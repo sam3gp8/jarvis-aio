@@ -183,7 +183,7 @@
           "classifier": "Classifier (Tier 1 — cheap)",
           "reasoning": "Reasoning (Tier 2 — main)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Configurações do modo observador",
           "back": "Voltar ao menu de configuração"
         }
       },
@@ -224,11 +224,11 @@
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Configurações do modo observador",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Ativar o modo observador",
+          "observer_quiet_start": "Início do horário silencioso (HH:MM)",
+          "observer_quiet_end": "Fim do horário silencioso (HH:MM)"
         }
       },
       "identity": {
