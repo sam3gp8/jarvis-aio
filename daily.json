@@ -788,5 +788,15 @@
    "count": 475,
    "uniques": 129
   }
+ },
+ "2026-11-28": {
+  "views": {
+   "count": 84,
+   "uniques": 32
+  },
+  "clones": {
+   "count": 331,
+   "uniques": 100
+  }
  }
 }
