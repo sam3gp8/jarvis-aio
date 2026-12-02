@@ -210,3 +210,64 @@ async def test_status_reports_config(hz):
     assert st["enabled"] is True
     assert st["center"] == [40.77, -75.61]
     assert st["feeds"]["earthquakes"] is True
+
+
+# ── #645: spoken hazard alerts respect configured announcement speakers ───────
+
+async def test_hazard_announce_routes_to_configured_targets(hz, monkeypatch):
+    """#645: the hazard spoken path routes through
+    ``audio_routing.announcement_targets()`` (the configured
+    ``announcement_speakers`` / ``broadcast_group``), the same resolver sentinel /
+    notify / relay use — never ``speakers_in_area(hass, None)``, which returned
+    every area-less media_player (TVs, tablets) and ignored the user's choice."""
+    import types as _t
+    hz._cfg_store["hazard_monitor_enabled"] = True
+    captured = {}
+
+    ar = _t.ModuleType("jc.audio_routing")
+    ar.announcement_targets = lambda hass: (["media_player.bedroom"], "tts.engine")
+
+    def _forbidden(hass, area):
+        raise AssertionError("hazard must not call speakers_in_area() (#645)")
+    ar.speakers_in_area = _forbidden
+
+    th = _t.ModuleType("jc.tts_helper")
+    th.find_best_tts_entity = lambda hass: "tts.WRONG"      # must not be used
+
+    async def _announce(hass, message, tts, spk, context=None):
+        captured.update(tts=tts, spk=spk, ctx=context)
+    th.async_announce = _announce
+
+    cc = _t.ModuleType("jc.cognitive_core")
+    cc._CORE = None
+
+    async def _notify(*a, **k):
+        return None
+    cc._notify_all_devices = _notify
+
+    # Inject into sys.modules AND as attributes on the `jc` package: `_announce`
+    # does `from . import tts_helper, audio_routing`, which binds the package
+    # ATTRIBUTE — once another test has imported the real submodules, a
+    # sys.modules stub alone is bypassed (the jc-package-attribute isolation trap
+    # the fixture docstring warns about). monkeypatch restores both afterwards.
+    for full, short, mod in (("jc.audio_routing", "audio_routing", ar),
+                             ("jc.tts_helper", "tts_helper", th),
+                             ("jc.cognitive_core", "cognitive_core", cc)):
+        monkeypatch.setitem(sys.modules, full, mod)
+        monkeypatch.setattr(sys.modules["jc"], short, mod, raising=False)
+
+    async def _one_wx(hass, lat, lon):
+        return [{"event": "Flood Watch"}]
+
+    async def _none(hass, lat, lon):
+        return []
+    monkeypatch.setattr(hz, "_check_weather", _one_wx)
+    monkeypatch.setattr(hz, "_check_earthquakes", _none)
+    monkeypatch.setattr(hz, "_check_disasters", _none)
+    monkeypatch.setattr(hz, "_fmt_weather", lambda w, h: "ALERT WX")
+
+    res = await hz.periodic_check(_Hass())
+    assert res["fired"]["wx"] == 1
+    assert captured["spk"] == ["media_player.bedroom"]     # configured, not area-less
+    assert captured["tts"] == "tts.engine"                 # resolved engine
+    assert captured["ctx"] == "hazard"
