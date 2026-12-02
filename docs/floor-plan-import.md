@@ -115,6 +115,23 @@ the house's eave) — a plan keyed anything else (the old default was `main`) lo
 shows on no tab, so it looks like nothing happened. Rooms without a SweetHome3D
 level now default to **`1f`**; override with `--floor` if you need `2f`/`bsmt`.
 
+### Explicit roofs (`roof`)
+
+The 3D roof is normally guessed from the `1f` footprint. When that guess is
+wrong (an annex whose ridge runs across its short side, one roof that should
+span several rooms), add a `roof` entry: one rectangle per roof, in plan units.
+
+```json
+"roof": {"rooms": [
+  {"name": "Main roof", "type": "roof", "x": 78, "y": 181, "w": 186, "h": 159,
+   "roof": "gable", "ridge_axis": "x", "eave_ft": 13.8, "ridge_ft": 22.4}
+]}
+```
+
+`ridge_axis` forces the ridge direction (`x` = parallel to the front wall);
+`eave_ft` / `ridge_ft` set its heights. Each `1f` room's exterior walls rise to
+the eave of the roof over its centre. `roof` is not a storey: it has no tab.
+
 ### Rotated vs. mirrored imports
 
 If the plan comes out turned relative to the house model, `--rotate 90|180|270`

@@ -520,8 +520,8 @@ const JARVIS3D = (function () {
   function _oneFloorTop() { return FLOOR_Z['1f'][1]; }                                  // 1st-floor eave
   function _roofRise(spanShort) { var p = SPEC.pitch != null ? SPEC.pitch : 1; return (spanShort / 2) * 0.9 * Math.max(p, 0.08); }
 
-  function gableRoofOver(L, GL, x0, y0, x1, y1, zE, minRise, pitchOv) {
-    var W = x1 - x0, Dd = y1 - y0, ov = OVH, alongX = W >= Dd, span = alongX ? Dd : W;
+  function gableRoofOver(L, GL, x0, y0, x1, y1, zE, minRise, pitchOv, axis) {
+    var W = x1 - x0, Dd = y1 - y0, ov = OVH, alongX = axis ? axis === 'x' : W >= Dd, span = alongX ? Dd : W;
     var p = pitchOv != null ? pitchOv : (SPEC.pitch != null ? SPEC.pitch : 1);
     var rise = Math.max((span / 2) * 0.9 * Math.max(p, 0.08), minRise || 0), zR = zE + rise;
     if (alongX) {
@@ -745,7 +745,21 @@ const JARVIS3D = (function () {
     var eave = (rt !== 'flat' && stories < 2 && has2f) ? _oneFloorTop() : ztop;
     var minRise = (rt !== 'flat' && stories < 2 && has2f) ? (ztop - eave) + 2.5 : 0;
 
-    if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave);
+    // Explicit roofs (#attic-floor): plan.roof holds one rectangle per roof —
+    // {roof:'gable', ridge_axis:'x'|'y', eave_ft, ridge_ft} — for houses whose
+    // real roofs the footprint heuristics can't guess (e.g. an annex whose ridge
+    // runs across its short side). Each 1f room belongs to the roof over its centre.
+    var _xr = (plan.roof || []).slice().sort(function (a, b) { return b.w * b.d - a.w * a.d; });
+    var _xrOf = function (r) { var cx = r.x + r.w / 2, cy = r.y + r.d / 2; for (var i = 0; i < _xr.length; i++) { var q = _xr[i]; if (cx >= q.x && cx <= q.x + q.w && cy >= q.y && cy <= q.y + q.d) return q; } return null; };
+    if (_xr.length && (plan['1f'] || []).length) {
+      _xr.forEach(function (q) {
+        var grp = (plan['1f'] || []).filter(function (r) { return _xrOf(r) === q; });
+        if (grp.length) extWallsPoly(L, grp, 0, q.eave_ft != null ? q.eave_ft : eave);
+      });
+      var _orph = (plan['1f'] || []).filter(function (r) { return !_xrOf(r); });
+      if (_orph.length) extWallsPoly(L, _orph, 0, eave);
+    }
+    else if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave);
     else extWalls(L, minx, miny, maxx, maxy, 0, eave);
 
     var TOL = 1.5, EDGE = 3, z0 = 3, z1 = 7, garageRoom = null;
@@ -940,7 +954,16 @@ const JARVIS3D = (function () {
       if (rt === 'hipvalley')   return hipRoofOver(L, GL, x0, y0, x1, y1, eave, rise);
       return gableRoofOver(L, GL, x0, y0, x1, y1, eave, rise);   // gable / dormer / unknown
     }
-    if (rt === 'flat' || rt === 'hip') {
+    if (_xr.length) {
+      _xr.forEach(function (q, qi) {
+        var qe = q.eave_ft != null ? q.eave_ft : eave, qt = q.roof || rt, _r;
+        var qrise = q.ridge_ft != null ? Math.max(q.ridge_ft - qe, 0.5) : minRise;
+        if (qt === 'gable') _r = gableRoofOver(L, GL, q.x, q.y, q.x + q.w, q.y + q.d, qe, qrise, q.ridge_ft != null ? 0.08 : null, q.ridge_axis);
+        else _r = roofOver(L, GL, qt, q.x, q.y, q.x + q.w, q.y + q.d, qe, qrise, ztop);
+        if (qi === 0) roof = _r;
+      });
+    }
+    else if (rt === 'flat' || rt === 'hip') {
       // Per-mass: a flat or hip roof belongs to EACH building — one slab must
       // never span from the main house across every detached outbuilding.
       var _fm = _footprintMasses(plan['1f'] || []);
@@ -1132,7 +1155,7 @@ const JARVIS3D = (function () {
     var minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9, ztop = -1e9;
     Object.keys(plan).forEach(function (fk) {
       var z = _planZ(fk);
-      if (fk !== 'b' && fk !== 'bsmt' && fk !== 'attic' && z[1] > ztop) ztop = z[1];
+      if (fk !== 'b' && fk !== 'bsmt' && fk !== 'attic' && fk !== 'roof' && z[1] > ztop) ztop = z[1];
       (plan[fk] || []).forEach(function (r) {
         if (r.x < minx) minx = r.x; if (r.y < miny) miny = r.y;
         if (r.x + r.w > maxx) maxx = r.x + r.w; if (r.y + r.d > maxy) maxy = r.y + r.d;
@@ -1214,8 +1237,22 @@ const JARVIS3D = (function () {
       });
       return { faces: L, glow: GL, labels: LBL };
     }
-    // Whole-house view: clean exterior shell with presence as lit windows.
-    return buildExteriorFromPlan(opts, plan, minx, miny, maxx, maxy, ztop);
+    // Whole-house view: exterior shell with presence as lit windows ...
+    var ext = buildExteriorFromPlan(opts, plan, minx, miny, maxx, maxy, ztop);
+    if (SPEC.stackAll === false) return ext;
+    // ... and every storey stacked inside it, under a see-through roof, so the
+    // levels read one above the other (#attic-floor).
+    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk) f.f = 'rgba(10,24,36,0.28)'; });
+    var _noLbl = [];
+    Object.keys(plan).forEach(function (fk) {
+      if (fk === 'roof') return;
+      var z = _planZ(fk);
+      (plan[fk] || []).forEach(function (r) {
+        if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
+        else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], z[1], r.label || r.name, stOf(r.name));
+      });
+    });
+    return ext;
   }
 
   // ---------- assemble a frame for given options ----------
@@ -3843,7 +3880,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         name: (r.name || '').toLowerCase(),
         label: (r.name || '').toUpperCase(),
         x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT,
-        type: r.type, roof: r.roof,
+        type: r.type, roof: r.roof, ridge_axis: r.ridge_axis, eave_ft: r.eave_ft, ridge_ft: r.ridge_ft,
         points: (Array.isArray(r.points) && r.points.length >= 3) ? r.points.map(p => [p[0] * FT, p[1] * FT]) : undefined,
       }));
     });
