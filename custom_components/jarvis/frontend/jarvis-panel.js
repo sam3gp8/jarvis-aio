@@ -1255,8 +1255,8 @@ const JARVIS3D = (function () {
       var z = _planZ(fk);
       (plan[fk] || []).forEach(function (r) {
         if (_underRoof(plan, fk, r, z)) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
-        else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
-        else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], z[1], r.label || r.name, stOf(r.name));
+        else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
+        else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
       });
     };
     if (floor !== 'all') {
@@ -1337,8 +1337,8 @@ const JARVIS3D = (function () {
       var z = _planZ(fk);
       (plan[fk] || []).forEach(function (r) {
         if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
-        else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
-        else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], z[1], r.label || r.name, stOf(r.name));
+        else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
+        else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
       });
     });
     return ext;
@@ -3972,6 +3972,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         type: r.type, roof: r.roof, ridge_axis: r.ridge_axis, eave_ft: r.eave_ft, ridge_ft: r.ridge_ft,
         chimneys: Array.isArray(r.chimneys) ? r.chimneys.map(c => [c[0] * FT, c[1] * FT]) : undefined,
         door_span: Array.isArray(r.door_span) ? r.door_span.map(v => v * FT) : undefined,
+        z1_ft: r.z1_ft != null ? Number(r.z1_ft) : undefined,
         points: (Array.isArray(r.points) && r.points.length >= 3) ? r.points.map(p => [p[0] * FT, p[1] * FT]) : undefined,
       }));
     });
