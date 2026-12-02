@@ -1,3 +1,25 @@
+## [9.191.0] — Hazard alerts respect the configured announcement speakers (#645)
+
+Fix a routing bug where multi-hazard alerts (earthquake, severe weather, disaster)
+were spoken on **every area-less media player** in the house — TVs, tablets, every
+Music Assistant group — ignoring the user's configured speakers, so an NWS Flood
+Watch update could blast the whole house at 01:40.
+
+- `hazard_monitor.periodic_check._announce()` resolved speakers with
+  `audio_routing.speakers_in_area(hass, None)`, which with `area=None` returns
+  every media_player that has no area assigned. It now routes through
+  `audio_routing.announcement_targets(hass)` — the configured
+  `announcement_speakers`, else `broadcast_group` — exactly like the sentinel,
+  notify-queue and relay paths.
+- Safety alerts are never silenced: the push / `_notify_all_devices` path still
+  fires on every hazard regardless; only the **spoken** route is corrected to go
+  where the user chose. When no announcement speaker is configured, hazards now
+  reach the user by push (consistent with every other proactive alert) rather than
+  speaking on random area-less players.
+
+New test asserts the hazard spoken path uses `announcement_targets()` and never
+`speakers_in_area(hass, None)`. Reported by @gtreecenv.
+
 ## [9.190.0] — Suggestion engine Phase 2i: multi-entity & time-tolerant cross-referencing (completes #40)
 
 The final part of the automation suggestion-engine cleanup (#40 §7H, part 3).

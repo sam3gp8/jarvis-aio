@@ -336,11 +336,16 @@ async def periodic_check(hass, honorific: str = "sir") -> dict:
             await cc._notify_all_devices(hass, cfg_obj, message, _ACTION[action_key])
         except Exception as exc:
             _LOGGER.debug("hazard: notify failed: %s", exc)
-        # also speak it, if announcements are on and speakers exist
+        # also speak it, if announcements are on and speakers exist. #645: route
+        # through announcement_targets() — the configured announcement_speakers /
+        # broadcast_group, the same resolver every other proactive alert (sentinel,
+        # notify queue, relay) uses — instead of speakers_in_area(hass, None), which
+        # returned EVERY area-less media_player (TVs, tablets) and ignored the user's
+        # configured speakers entirely. The push path above still fires regardless,
+        # so a safety alert is never silenced — only routed where the user chose.
         try:
             from . import tts_helper, audio_routing
-            tts = tts_helper.find_best_tts_entity(hass)
-            spk = audio_routing.speakers_in_area(hass, None)
+            spk, tts = audio_routing.announcement_targets(hass)
             if tts and spk:
                 await tts_helper.async_announce(hass, message, tts, spk, context="hazard")
         except Exception:
