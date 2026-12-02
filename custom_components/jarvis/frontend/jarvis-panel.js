@@ -1195,7 +1195,17 @@ const JARVIS3D = (function () {
     var ridgeZ = (roof && roof.ridge != null) ? roof.ridge : ztop;
     var _cfrac = function (i) { return (i + 1) / (cn + 1); };
     var ci;
-    if (side === 'center') {
+    // Explicit roofs may pin chimneys where the flue really is: roof.chimneys =
+    // [[x, y], ...] in plan units; each stack rises through the roof there (#attic-floor).
+    var _xch = [];
+    _xr.forEach(function (q) { (q.chimneys || []).forEach(function (c) { _xch.push(c); }); });
+    if (_xch.length) {
+      _xch.forEach(function (c) {
+        var zr = _roofZAt(_xr, c[0], c[1]); if (zr == null) zr = ridgeZ;
+        var top = Math.max(zr, ridgeZ - 2) + 3;
+        chimneyStack(L, c[0], c[1], zr - 1.5, top);
+      });
+    } else if (side === 'center') {
       for (ci = 0; ci < cn; ci++) {
         var ccx, ccy;
         if (roof && roof.axis === 'x' && roof.a != null) { ccx = roof.a + (roof.b - roof.a) * _cfrac(ci); ccy = (roof.mid != null ? roof.mid : yc); }
@@ -3948,6 +3958,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         label: (r.name || '').toUpperCase(),
         x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT,
         type: r.type, roof: r.roof, ridge_axis: r.ridge_axis, eave_ft: r.eave_ft, ridge_ft: r.ridge_ft,
+        chimneys: Array.isArray(r.chimneys) ? r.chimneys.map(c => [c[0] * FT, c[1] * FT]) : undefined,
         points: (Array.isArray(r.points) && r.points.length >= 3) ? r.points.map(p => [p[0] * FT, p[1] * FT]) : undefined,
       }));
     });

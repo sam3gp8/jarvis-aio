@@ -131,6 +131,8 @@ span several rooms), add a `roof` entry: one rectangle per roof, in plan units.
 `ridge_axis` forces the ridge direction (`x` = parallel to the front wall);
 `eave_ft` / `ridge_ft` set its heights. Each `1f` room's exterior walls rise to
 the eave of the roof over its centre. `roof` is not a storey: it has no tab.
+A roof may also carry `"chimneys": [[x, y]]` (plan units) to put each stack
+where the flue really comes through, instead of the `chimney_side` guess.
 
 ### Rotated vs. mirrored imports
 
