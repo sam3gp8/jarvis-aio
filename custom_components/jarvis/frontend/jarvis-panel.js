@@ -909,7 +909,9 @@ const JARVIS3D = (function () {
     if (garageRoom) {
       var g = garageRoom;
       var gy = Math.abs(g.y - miny) < TOL ? miny : (Math.abs(g.y + g.d - maxy) < TOL ? maxy : g.y);
-      garageDoorsOn(L, GL, g.x + 0.5, g.x + g.w - 0.5, gy, wOf(g.name), opts.garage);
+      // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
+      var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? g.door_span : [g.x + 0.5, g.x + g.w - 0.5];
+      garageDoorsOn(L, GL, gds[0], gds[1], gy, wOf(g.name), opts.garage);
     }
 
     var roof, gLow = ((rt === 'gable' || rt === 'gambrel') && garageRoom && garageRoom.w > 8);
@@ -3969,6 +3971,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT,
         type: r.type, roof: r.roof, ridge_axis: r.ridge_axis, eave_ft: r.eave_ft, ridge_ft: r.ridge_ft,
         chimneys: Array.isArray(r.chimneys) ? r.chimneys.map(c => [c[0] * FT, c[1] * FT]) : undefined,
+        door_span: Array.isArray(r.door_span) ? r.door_span.map(v => v * FT) : undefined,
         points: (Array.isArray(r.points) && r.points.length >= 3) ? r.points.map(p => [p[0] * FT, p[1] * FT]) : undefined,
       }));
     });
