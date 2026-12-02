@@ -82,3 +82,56 @@ def test_wiring_present_in_run_agent():
     # Salvage runs on the no-structured-tool-calls path, before the empty-turn
     # fallback, and feeds its result back into tool_calls/text.
     assert "tool_calls, text = _salvage_inline_tool_call(text, tools)" in src
+
+
+# ── #644: Python-style parenthesised calls — toolname(arg="val") ──────────────
+
+def test_salvages_python_style_call(agent):
+    text = 'weather_forecast(kind="daily")'
+    calls, cleaned = agent._salvage_inline_tool_call(text, _tools("weather_forecast"))
+    assert calls == [{"id": "call_inline_0", "name": "weather_forecast",
+                      "args": {"kind": "daily"}}]
+    assert cleaned == ""
+
+
+def test_python_style_strips_surrounding_text(agent):
+    text = 'Sure. weather_forecast(kind="daily") coming up.'
+    calls, cleaned = agent._salvage_inline_tool_call(text, _tools("weather_forecast"))
+    assert calls[0]["name"] == "weather_forecast"
+    assert calls[0]["args"] == {"kind": "daily"}
+    assert "weather_forecast(" not in cleaned
+
+
+def test_python_style_multiple_literal_kwargs(agent):
+    text = 'control_device(entity_id="light.kitchen", brightness=200, on=True)'
+    calls, _ = agent._salvage_inline_tool_call(text, _tools("control_device"))
+    assert calls[0]["args"] == {"entity_id": "light.kitchen", "brightness": 200, "on": True}
+
+
+def test_python_style_no_arg_call(agent):
+    text = 'get_home_summary()'
+    calls, cleaned = agent._salvage_inline_tool_call(text, _tools("get_home_summary"))
+    assert calls == [{"id": "call_inline_0", "name": "get_home_summary", "args": {}}]
+    assert cleaned == ""
+
+
+def test_python_style_undeclared_name_not_salvaged(agent):
+    text = 'definitely_not(kind="daily")'
+    assert agent._salvage_inline_tool_call(text, _tools("weather_forecast")) == ([], text)
+
+
+def test_python_style_positional_arg_not_salvaged(agent):
+    # No schema to map a positional onto → don't guess, leave it alone.
+    text = 'weather_forecast("daily")'
+    assert agent._salvage_inline_tool_call(text, _tools("weather_forecast")) == ([], text)
+
+
+def test_python_style_nonliteral_value_not_salvaged(agent):
+    # A bare name / expression as a value must never be eval'd.
+    text = 'weather_forecast(kind=something_else)'
+    assert agent._salvage_inline_tool_call(text, _tools("weather_forecast")) == ([], text)
+
+
+def test_plain_reply_with_parens_untouched(agent):
+    text = "I checked the weather (it is sunny), sir."
+    assert agent._salvage_inline_tool_call(text, _tools("weather_forecast")) == ([], text)

@@ -4429,7 +4429,10 @@ def _salvage_inline_tool_call(text: str, tools) -> tuple:
     ``toolname{arg:<|"|>value<|"|>}`` into ``message.content`` (Gemma 4 uses
     ``<|"|>`` as its string delimiter) while returning NO structured tool_calls.
     Without this, JARVIS treats that string as a normal reply and speaks the raw
-    ``toolname{...}`` to TTS instead of acting on it.
+    ``toolname{...}`` to TTS instead of acting on it. Since #644 it also recovers
+    Python-style calls — ``toolname(arg="value")`` — that some ``llama.cpp`` builds
+    emit with parentheses, parsing the keyword arguments with ``ast`` (literal
+    values only, so a non-literal or a positional arg is never executed).
 
     Returns ``(tool_calls, cleaned_text)``: a one-element tool_calls list in
     JARVIS's internal ``{"id", "name", "args"}`` shape plus the text with the raw
@@ -4442,7 +4445,7 @@ def _salvage_inline_tool_call(text: str, tools) -> tuple:
     reporter.
     """
     try:
-        if not text or "{" not in text or not tools:
+        if not text or not tools or ("{" not in text and "(" not in text):
             return [], text
         valid = set()
         for t in tools:
@@ -4453,18 +4456,51 @@ def _salvage_inline_tool_call(text: str, tools) -> tuple:
         if not valid:
             return [], text
         import re
-        m = re.search(r"([A-Za-z0-9_.:\-]+)\s*(\{.*\})", text, re.DOTALL)
-        if not m or m.group(1) not in valid:
-            return [], text
-        # Normalise Gemma 4's <|"|> string delimiter and unquoted JS-style object
-        # keys ({query: ...} -> {"query": ...}) so the body parses as JSON.
-        body = m.group(2).replace('<|"|>', '"')
-        body = re.sub(r'([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:', r'\1"\2":', body)
-        args = json.loads(body)
-        if not isinstance(args, dict):
-            return [], text
-        cleaned = (text[:m.start()] + text[m.end():]).strip()
-        return [{"id": "call_inline_0", "name": m.group(1), "args": args}], cleaned
+        # 1) Gemma-4 brace form: toolname{arg:<|"|>val<|"|>}
+        if "{" in text:
+            m = re.search(r"([A-Za-z0-9_.:\-]+)\s*(\{.*\})", text, re.DOTALL)
+            if m and m.group(1) in valid:
+                # Normalise Gemma 4's <|"|> string delimiter and unquoted JS-style
+                # object keys ({query: ...} -> {"query": ...}) so the body parses.
+                body = m.group(2).replace('<|"|>', '"')
+                body = re.sub(r'([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:', r'\1"\2":', body)
+                try:
+                    args = json.loads(body)
+                except Exception:
+                    args = None
+                if isinstance(args, dict):
+                    cleaned = (text[:m.start()] + text[m.end():]).strip()
+                    return [{"id": "call_inline_0", "name": m.group(1), "args": args}], cleaned
+        # 2) #644 Python-style form: toolname(arg="val", k=2). Some llama.cpp builds
+        # emit inline calls with parentheses instead of braces. Parse the arguments
+        # with ast — LITERAL keyword arguments only — so an undeclared name, a
+        # positional arg that can't be mapped without the schema, or a non-literal
+        # value (a bare name / expression) is never executed.
+        if "(" in text:
+            import ast as _ast
+            mp = re.search(r"([A-Za-z0-9_.:\-]+)\s*\((.*?)\)", text, re.DOTALL)
+            if mp and mp.group(1) in valid:
+                try:
+                    node = _ast.parse("_f(%s)" % mp.group(2), mode="eval")
+                except SyntaxError:
+                    node = None
+                call = getattr(node, "body", None)
+                if isinstance(call, _ast.Call) and not call.args:
+                    kwargs, ok = {}, True
+                    for kw in call.keywords:
+                        if kw.arg is None:          # **splat — can't resolve
+                            ok = False
+                            break
+                        try:
+                            kwargs[kw.arg] = _ast.literal_eval(kw.value)
+                        except Exception:
+                            ok = False
+                            break
+                    if ok:
+                        cleaned = (text[:mp.start()] + text[mp.end():]).strip()
+                        return [{"id": "call_inline_0", "name": mp.group(1),
+                                 "args": kwargs}], cleaned
+        return [], text
     except Exception:
         return [], text
 
