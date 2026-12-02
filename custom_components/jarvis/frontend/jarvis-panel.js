@@ -359,12 +359,19 @@ const JARVIS3D = (function () {
     }
     return null;
   }
-  function _ridgeOf(roofs, x, y) {
+  // The ridge line of the roof over (x,y), plus where that roof crosses height `cap`:
+  // { k: axis index (0=x, 1=y), v: ridge position, cuts: [positions] }.
+  function _ridgeOf(roofs, x, y, cap) {
     for (var i = 0; i < (roofs || []).length; i++) {
       var q = roofs[i];
       if (x >= q.x - 0.01 && x <= q.x + q.w + 0.01 && y >= q.y - 0.01 && y <= q.y + q.d + 0.01) {
         var ax = q.ridge_axis ? q.ridge_axis === 'x' : q.w >= q.d;
-        return ax ? { k: 1, v: q.y + q.d / 2 } : { k: 0, v: q.x + q.w / 2 };
+        var v = ax ? q.y + q.d / 2 : q.x + q.w / 2, half = ax ? q.d / 2 : q.w / 2, cuts = [v];
+        if (cap != null && q.eave_ft != null && q.ridge_ft != null && cap > q.eave_ft && cap < q.ridge_ft) {
+          var off = half * (1 - (cap - q.eave_ft) / (q.ridge_ft - q.eave_ft));
+          cuts.push(v - off, v + off);
+        }
+        return { k: ax ? 1 : 0, v: v, cuts: cuts.sort(function (a, b) { return a - b; }) };
       }
     }
     return null;
@@ -385,34 +392,39 @@ const JARVIS3D = (function () {
     if (fk === 'attic') return true;
     return _roomCorners(r).some(function (p) { var zr = _roofZAt(plan.roof, p[0], p[1]); return zr != null && zr < z[1]; });
   }
-  // A room whose ceiling is the roof: floor at z0, walls and top follow the slopes.
+  // A room under the roof: floor at z0, ceiling at its storey top (z1) where the
+  // roof is higher, on the roof slope where it is lower. Walls and ceiling are split
+  // at the ridge and where the slope meets z1, so every face stays planar.
   function atticPrism(L, LBL, pts, z0, z1, roofs, name, state) {
     var cx0 = 0, cy0 = 0; pts.forEach(function (p) { cx0 += p[0]; cy0 += p[1]; }); cx0 /= pts.length; cy0 /= pts.length;
-    var rg = _ridgeOf(roofs, cx0, cy0);
+    var rg = _ridgeOf(roofs, cx0, cy0, z1);
     if (!rg) return roomPrism(L, LBL, pts, z0, z1, name, state);
-    var zt = function (p) { var z = _roofZAt(roofs, p[0], p[1]); return Math.max(z0 + 0.3, z == null ? z1 : z - 0.15); };
+    var zt = function (p) { var z = _roofZAt(roofs, p[0], p[1]); z = z == null ? z1 : Math.min(z1, z - 0.15); return Math.max(z0 + 0.3, z); };
     var occ = state !== 'off', mm = state === 'mmwave';
     var ff = state === 'dom' ? 'rgba(0,245,160,0.15)' : mm ? 'rgba(30,255,180,0.22)' : occ ? 'rgba(0,242,254,0.13)' : 'rgba(0,242,254,0.035)';
     var ss = state === 'dom' ? 'rgba(130,255,205,0.9)' : mm ? 'rgba(70,255,195,1)' : occ ? 'rgba(0,242,254,0.62)' : 'rgba(0,242,254,0.24)';
     var sw = mm ? 1.3 : occ ? 1.0 : 0.6;
     var wf = state === 'dom' ? 'rgba(0,245,160,0.06)' : mm ? 'rgba(20,255,170,0.1)' : occ ? 'rgba(0,242,254,0.05)' : 'rgba(0,242,254,0.018)';
+    var K = rg.k, cuts = rg.cuts;
     F(L, pts.map(function (p) { return [p[0], p[1], z0]; }), ff, ss, sw * 0.7);       // floor
-    for (var i = 0; i < pts.length; i++) {                                            // walls, split at the ridge
-      var a = pts[i], b = pts[(i + 1) % pts.length], seg = [a];
-      if ((a[rg.k] - rg.v) * (b[rg.k] - rg.v) < 0) { var t = (rg.v - a[rg.k]) / (b[rg.k] - a[rg.k]); seg.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
-      seg.push(b);
-      for (var j = 0; j < seg.length - 1; j++) {
-        var u = seg[j], w = seg[j + 1];
+    for (var i = 0; i < pts.length; i++) {                                            // walls, split at every cut
+      var a = pts[i], b = pts[(i + 1) % pts.length], ts = [0, 1];
+      cuts.forEach(function (c) { if ((a[K] - c) * (b[K] - c) < 0) ts.push((c - a[K]) / (b[K] - a[K])); });
+      ts.sort(function (p, q) { return p - q; });
+      for (var j = 0; j < ts.length - 1; j++) {
+        var u = [a[0] + (b[0] - a[0]) * ts[j], a[1] + (b[1] - a[1]) * ts[j]], w = [a[0] + (b[0] - a[0]) * ts[j + 1], a[1] + (b[1] - a[1]) * ts[j + 1]];
         F(L, [[u[0], u[1], z0], [w[0], w[1], z0], [w[0], w[1], zt(w)], [u[0], u[1], zt(u)]], wf, ss, sw * 0.5);
       }
     }
-    [-1, 1].forEach(function (side) {                                                 // sloped ceiling, one plane per side
-      var h = _clipHalf(pts, rg.k, rg.v, side);
+    var edges = [-1e9].concat(cuts, [1e9]);                                           // ceiling, one planar piece per band
+    for (var e = 0; e < edges.length - 1; e++) {
+      var h = _clipHalf(_clipHalf(pts, K, edges[e], 1), K, edges[e + 1], -1);
       if (h.length >= 3) F(L, h.map(function (p) { return [p[0], p[1], zt(p)]; }), wf, ss, sw * 0.6);
-    });
+    }
     LBL.push({ x: cx0, y: cy0, z: z0 + 0.2, t: name, st: state, big: true });
     if (occ) LBL.push({ x: cx0, y: cy0, z: z0 + 2, st: state, dot: true });
   }
+
 
   // interior door on an x=const wall (shown on the floor-plan views)
   function intDoorX(L, x, y0, y1, z0, z1, state) {
@@ -4035,7 +4047,26 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const views = [['FRONT', 0], ['RIGHT', 90], ['REAR', 180], ['LEFT', 270], ['ISO', 35]];
     return '<div class="view-presets">' + views.map(v =>
       '<button class="view-btn" data-vscope="' + scope + '" data-vtheta="' + v[1] + '">' + v[0] + '</button>').join('') +
-      '<span class="view-hint">drag to rotate</span></div>';
+      '<button class="zoom-btn" data-zscope="' + scope + '" data-zoom="out" title="Zoom out">−</button>' +
+      '<button class="zoom-btn" data-zscope="' + scope + '" data-zoom="in" title="Zoom in">+</button>' +
+      '<button class="zoom-btn" data-zscope="' + scope + '" data-zoom="reset" title="Reset zoom">1:1</button>' +
+      '<span class="view-hint">drag to rotate · wheel to zoom</span></div>';
+  }
+  // Zoom on the 3D views (#attic-floor): narrows the rendered SVG's viewBox
+  // around its centre; re-applied after every render.
+  _applyZoom(el, z) {
+    const svg = el && el.querySelector('svg');
+    if (!svg || !z || z === 1) return;
+    const vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+    if (vb.length !== 4 || vb.some(isNaN)) return;
+    const w = vb[2] / z, h = vb[3] / z, cx = vb[0] + vb[2] / 2, cy = vb[1] + vb[3] / 2;
+    svg.setAttribute('viewBox', (cx - w / 2) + ' ' + (cy - h / 2) + ' ' + w + ' ' + h);
+  }
+  _zoomBy(scope, f) {
+    this._zoom = this._zoom || { editor: 1, residence: 1 };
+    const k = scope === 'editor' ? 'editor' : 'residence';
+    this._zoom[k] = f === 0 ? 1 : Math.max(0.5, Math.min(8, (this._zoom[k] || 1) * f));
+    if (k === 'editor') this._refreshEditorPreview(); else this._renderHouse3d();
   }
   _setView(scope, theta) {
     if (scope === 'editor') { this._editorTheta = theta; this._refreshEditorPreview(); }
@@ -4045,6 +4076,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const el = this.shadowRoot && this.shadowRoot.querySelector('#fp-3d-preview');
     if (!el || el._dragWired) return;
     el._dragWired = true;
+    el.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     let dragging = false, lastX = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
     const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
@@ -4065,7 +4097,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
   _refreshEditorPreview() {
     const el = this.shadowRoot && this.shadowRoot.querySelector('#fp-3d-preview');
-    if (el) el.innerHTML = this._renderEditorPreview();
+    if (el) { el.innerHTML = this._renderEditorPreview(); this._applyZoom(el, (this._zoom || {}).editor || 1); }
   }
 
   // Per-bay garage door open/closed from the split door_mapping slots (v7.94.0).
@@ -4258,6 +4290,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     mount.innerHTML = JARVIS3D.renderSVG({
       theta: this._house3dTheta, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage
     });
+    this._applyZoom(mount, (this._zoom || {}).residence || 1);
     const d = this._data();
     const occ = (d.areasGrid || []).filter(a => a.active).length;
     const tot = (d.areasGrid || []).length || 14;
@@ -4534,6 +4567,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const scene = this.shadowRoot?.querySelector('#house3d-scene');
     if (!scene || scene._house3dWired) return;
     scene._house3dWired = true;
+    scene.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomBy('residence', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     let dragging = false, lastX = 0, startX = 0, startY = 0, axis = null, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._renderHouse3d(); }); };
     const pt = (e) => (e.touches && e.touches[0] ? e.touches[0] : e);
@@ -7322,6 +7356,12 @@ ${this._renderExcludedEntities(d)}
         this._setView(scope, theta);
         t.parentElement.querySelectorAll(".view-btn").forEach(b => b.classList.remove("active"));
         t.classList.add("active");
+      });
+    });
+    this.shadowRoot.querySelectorAll(".zoom-btn").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        const t = e.currentTarget, z = t.getAttribute("data-zoom");
+        this._zoomBy(t.getAttribute("data-zscope"), z === 'in' ? 1.25 : z === 'out' ? 0.8 : 0);
       });
     });
     this._wireEditorPreviewDrag();
@@ -13932,6 +13972,8 @@ ${this._renderExcludedEntities(d)}
   .area-chip.on { color: var(--cyan); border-color: var(--cyan); background: rgba(0,242,254,0.16); }
   .view-presets { display: flex; align-items: center; gap: 4px; margin: 0 0 8px; flex-wrap: wrap; }
   .view-btn { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em; padding: 3px 9px; background: rgba(0,242,254,0.06); border: 1px solid var(--cyan-dim); color: var(--text-dim); border-radius: 4px; cursor: pointer; }
+  .zoom-btn { font-family: var(--font-mono); font-size: 10px; padding: 2px 8px; background: rgba(0,242,254,0.06); border: 1px solid var(--cyan-dim); color: var(--text-dim); border-radius: 4px; cursor: pointer; }
+  .zoom-btn:hover { color: var(--cyan); border-color: var(--cyan); }
   .view-btn:hover, .view-btn.active { color: var(--cyan); border-color: var(--cyan); background: rgba(0,242,254,0.14); }
   .view-hint { font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; color: var(--text-dim); opacity: 0.6; margin-left: 4px; }
   #fp-3d-preview { cursor: grab; }
