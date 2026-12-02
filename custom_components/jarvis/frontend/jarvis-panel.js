@@ -339,6 +339,71 @@ const JARVIS3D = (function () {
     if (occ) LBL.push({ x: cx, y: cy, z: z1 - 0.5, st: state, dot: true });
   }
 
+
+  // ---------- attic under explicit roofs (#attic-floor) ----------
+  // Height of the roof surface at (x,y): linear from eave to ridge across the
+  // roof's short span. Null when no explicit roof covers the point.
+  function _roofZAt(roofs, x, y) {
+    for (var i = 0; i < (roofs || []).length; i++) {
+      var q = roofs[i];
+      if (x < q.x - 0.01 || x > q.x + q.w + 0.01 || y < q.y - 0.01 || y > q.y + q.d + 0.01) continue;
+      if (q.eave_ft == null || q.ridge_ft == null) continue;
+      var ax = q.ridge_axis ? q.ridge_axis === 'x' : q.w >= q.d;
+      var half = ax ? q.d / 2 : q.w / 2, off = ax ? Math.abs(y - (q.y + q.d / 2)) : Math.abs(x - (q.x + q.w / 2));
+      return q.eave_ft + (q.ridge_ft - q.eave_ft) * Math.max(0, 1 - off / Math.max(half, 0.01));
+    }
+    return null;
+  }
+  function _ridgeOf(roofs, x, y) {
+    for (var i = 0; i < (roofs || []).length; i++) {
+      var q = roofs[i];
+      if (x >= q.x - 0.01 && x <= q.x + q.w + 0.01 && y >= q.y - 0.01 && y <= q.y + q.d + 0.01) {
+        var ax = q.ridge_axis ? q.ridge_axis === 'x' : q.w >= q.d;
+        return ax ? { k: 1, v: q.y + q.d / 2 } : { k: 0, v: q.x + q.w / 2 };
+      }
+    }
+    return null;
+  }
+  // Clip polygon pts to the half-plane p[k] <= v (keep=-1) or p[k] >= v (keep=1).
+  function _clipHalf(pts, k, v, keep) {
+    var out = [];
+    for (var i = 0; i < pts.length; i++) {
+      var a = pts[i], b = pts[(i + 1) % pts.length];
+      var ina = keep * (a[k] - v) >= -1e-9, inb = keep * (b[k] - v) >= -1e-9;
+      if (ina) out.push(a);
+      if (ina !== inb) { var t = (v - a[k]) / (b[k] - a[k]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+    }
+    return out;
+  }
+  // A room whose ceiling is the roof: floor at z0, walls and top follow the slopes.
+  function atticPrism(L, LBL, pts, z0, z1, roofs, name, state) {
+    var cx0 = 0, cy0 = 0; pts.forEach(function (p) { cx0 += p[0]; cy0 += p[1]; }); cx0 /= pts.length; cy0 /= pts.length;
+    var rg = _ridgeOf(roofs, cx0, cy0);
+    if (!rg) return roomPrism(L, LBL, pts, z0, z1, name, state);
+    var zt = function (p) { var z = _roofZAt(roofs, p[0], p[1]); return Math.max(z0 + 0.3, z == null ? z1 : z - 0.15); };
+    var occ = state !== 'off', mm = state === 'mmwave';
+    var ff = state === 'dom' ? 'rgba(0,245,160,0.15)' : mm ? 'rgba(30,255,180,0.22)' : occ ? 'rgba(0,242,254,0.13)' : 'rgba(0,242,254,0.035)';
+    var ss = state === 'dom' ? 'rgba(130,255,205,0.9)' : mm ? 'rgba(70,255,195,1)' : occ ? 'rgba(0,242,254,0.62)' : 'rgba(0,242,254,0.24)';
+    var sw = mm ? 1.3 : occ ? 1.0 : 0.6;
+    var wf = state === 'dom' ? 'rgba(0,245,160,0.06)' : mm ? 'rgba(20,255,170,0.1)' : occ ? 'rgba(0,242,254,0.05)' : 'rgba(0,242,254,0.018)';
+    F(L, pts.map(function (p) { return [p[0], p[1], z0]; }), ff, ss, sw * 0.7);       // floor
+    for (var i = 0; i < pts.length; i++) {                                            // walls, split at the ridge
+      var a = pts[i], b = pts[(i + 1) % pts.length], seg = [a];
+      if ((a[rg.k] - rg.v) * (b[rg.k] - rg.v) < 0) { var t = (rg.v - a[rg.k]) / (b[rg.k] - a[rg.k]); seg.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+      seg.push(b);
+      for (var j = 0; j < seg.length - 1; j++) {
+        var u = seg[j], w = seg[j + 1];
+        F(L, [[u[0], u[1], z0], [w[0], w[1], z0], [w[0], w[1], zt(w)], [u[0], u[1], zt(u)]], wf, ss, sw * 0.5);
+      }
+    }
+    [-1, 1].forEach(function (side) {                                                 // sloped ceiling, one plane per side
+      var h = _clipHalf(pts, rg.k, rg.v, side);
+      if (h.length >= 3) F(L, h.map(function (p) { return [p[0], p[1], zt(p)]; }), wf, ss, sw * 0.6);
+    });
+    LBL.push({ x: cx0, y: cy0, z: z0 + 0.2, t: name, st: state, big: true });
+    if (occ) LBL.push({ x: cx0, y: cy0, z: z0 + 2, st: state, dot: true });
+  }
+
   // interior door on an x=const wall (shown on the floor-plan views)
   function intDoorX(L, x, y0, y1, z0, z1, state) {
     if (state === 'open') {
@@ -1167,7 +1232,8 @@ const JARVIS3D = (function () {
     var draw = function (fk) {
       var z = _planZ(fk);
       (plan[fk] || []).forEach(function (r) {
-        if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
+        if (fk === 'attic' && (plan.roof || []).length) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
+        else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
         else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], z[1], r.label || r.name, stOf(r.name));
       });
     };
@@ -1248,7 +1314,8 @@ const JARVIS3D = (function () {
       if (fk === 'roof') return;
       var z = _planZ(fk);
       (plan[fk] || []).forEach(function (r) {
-        if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
+        if (fk === 'attic' && (plan.roof || []).length) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
+        else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
         else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], z[1], r.label || r.name, stOf(r.name));
       });
     });
