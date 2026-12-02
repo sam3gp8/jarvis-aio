@@ -4478,7 +4478,15 @@ def _salvage_inline_tool_call(text: str, tools) -> tuple:
         # value (a bare name / expression) is never executed.
         if "(" in text:
             import ast as _ast
-            mp = re.search(r"([A-Za-z0-9_.:\-]+)\s*\((.*?)\)", text, re.DOTALL)
+            # Excessive-agency guard (advanced-security review on #647): only
+            # salvage when the ENTIRE message is the call expression (optionally a
+            # trailing .!?), via an anchored full-string match — NOT a call-shaped
+            # snippet embedded in prose. Otherwise a model that merely QUOTES an
+            # example like control_device(...) in a sentence would have it
+            # executed. The real failure mode (#644) is a reply that is nothing
+            # but the bare call, so anchoring loses no legitimate recovery.
+            mp = re.match(r"\s*([A-Za-z0-9_.:\-]+)\s*\((.*)\)\s*[.!?]*\s*\Z",
+                          text, re.DOTALL)
             if mp and mp.group(1) in valid:
                 try:
                     node = _ast.parse("_f(%s)" % mp.group(2), mode="eval")
@@ -4497,9 +4505,9 @@ def _salvage_inline_tool_call(text: str, tools) -> tuple:
                             ok = False
                             break
                     if ok:
-                        cleaned = (text[:mp.start()] + text[mp.end():]).strip()
+                        # the whole message was the call → nothing left to speak
                         return [{"id": "call_inline_0", "name": mp.group(1),
-                                 "args": kwargs}], cleaned
+                                 "args": kwargs}], ""
         return [], text
     except Exception:
         return [], text

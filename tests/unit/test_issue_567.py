@@ -94,12 +94,30 @@ def test_salvages_python_style_call(agent):
     assert cleaned == ""
 
 
-def test_python_style_strips_surrounding_text(agent):
-    text = 'Sure. weather_forecast(kind="daily") coming up.'
-    calls, cleaned = agent._salvage_inline_tool_call(text, _tools("weather_forecast"))
+def test_python_style_only_salvaged_when_standalone(agent):
+    # Excessive-agency guard (advanced-security review on #647): a call-shaped
+    # snippet QUOTED inside prose must never be executed — only a reply that IS
+    # the bare call. Parens are far too common in natural speech to salvage an
+    # embedded one the way the brace form (rare in prose) can.
+    embedded = 'Sure. weather_forecast(kind="daily") coming up.'
+    assert agent._salvage_inline_tool_call(
+        embedded, _tools("weather_forecast")) == ([], embedded)
+    # A standalone call IS salvaged, even with trailing punctuation; the whole
+    # message was the call, so nothing is left to speak.
+    standalone = 'weather_forecast(kind="daily").'
+    calls, cleaned = agent._salvage_inline_tool_call(
+        standalone, _tools("weather_forecast"))
     assert calls[0]["name"] == "weather_forecast"
     assert calls[0]["args"] == {"kind": "daily"}
-    assert "weather_forecast(" not in cleaned
+    assert cleaned == ""
+
+
+def test_python_style_quoted_example_in_prose_not_executed(agent):
+    # The concrete injection the review called out: the model explains / quotes
+    # an example call in a sentence. It must be spoken back verbatim, not run.
+    text = 'For example you could say control_device(entity_id="light.kitchen").'
+    assert agent._salvage_inline_tool_call(
+        text, _tools("control_device")) == ([], text)
 
 
 def test_python_style_multiple_literal_kwargs(agent):
