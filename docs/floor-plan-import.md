@@ -106,10 +106,12 @@ python3 scripts/sweethome3d_to_floorplan.py "plan.sh3d" --mirror x --origin-zero
 Then paste the JSON onto the Residence tab (or into the `floor_plan_rooms`
 config field).
 
-### Floors: use `1f` / `2f` / `bsmt`
+### Floors: use `1f` / `2f` / `bsmt` / `attic`
 
-The Residence tab's floor tabs are keyed **`1f`** (1st floor), **`2f`**, and
-**`bsmt`** — a plan keyed anything else (the old default was `main`) loads but
+The Residence tab's floor tabs are keyed **`1f`** (1st floor), **`2f`**,
+**`bsmt`**, and **`attic`** (a habitable attic above `2f`; its tab appears only
+when the plan has attic rooms, and it sits inside the roof so it doesn't raise
+the house's eave) — a plan keyed anything else (the old default was `main`) loads but
 shows on no tab, so it looks like nothing happened. Rooms without a SweetHome3D
 level now default to **`1f`**; override with `--floor` if you need `2f`/`bsmt`.
 

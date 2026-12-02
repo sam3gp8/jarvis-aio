@@ -299,7 +299,7 @@ const JARVIS3D = (function () {
     ]
   };
   var BSMT_ITEMS = [[34, 4, 'SUMP'], [34, 9.5, 'DEHUM'], [58, 9.5, 'ENERGY'], [58, 18, 'WASHER'], [46, 12, 'STAIRS']];
-  var FLOOR_Z = { '1f': [0.4, 8.6], '2f': [9.0, 13.8], 'b': [-7, -0.6] };
+  var FLOOR_Z = { '1f': [0.4, 8.6], '2f': [9.0, 13.8], 'attic': [14.2, 19.0], 'b': [-7, -0.6] };
 
   function roomBox(L, LBL, x0, y0, w, d, z0, z1, name, state) {
     var x1 = x0 + w, y1 = y0 + d, occ = state !== 'off';
@@ -1132,7 +1132,7 @@ const JARVIS3D = (function () {
     var minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9, ztop = -1e9;
     Object.keys(plan).forEach(function (fk) {
       var z = _planZ(fk);
-      if (fk !== 'b' && fk !== 'bsmt' && z[1] > ztop) ztop = z[1];
+      if (fk !== 'b' && fk !== 'bsmt' && fk !== 'attic' && z[1] > ztop) ztop = z[1];
       (plan[fk] || []).forEach(function (r) {
         if (r.x < minx) minx = r.x; if (r.y < miny) miny = r.y;
         if (r.x + r.w > maxx) maxx = r.x + r.w; if (r.y + r.d > maxy) maxy = r.y + r.d;
@@ -3506,7 +3506,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
   _setProperty(pts) { this._editingProperty = pts; }
   _propPathD(pts) { return pts.map((p, k) => (k ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ') + ' Z'; }
-  _floorBelow(floor) { return ({ '2f': '1f', '1f': 'bsmt' })[floor] || null; }
+  _floorBelow(floor) { return ({ 'attic': '2f', '2f': '1f', '1f': 'bsmt' })[floor] || null; }
 
   // ---------- opening anchors: a window/door sits on a wall EDGE ----------
   // An opening anchors to an edge of a room's polygon — or, with no room
@@ -5278,6 +5278,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <button class="floor-tab ${this._currentFloor === '1f' ? 'active' : ''}" data-floor="1f">1st Floor</button>
           ${String(d.config?.home_stories ?? '1.5') !== '1' ? `<button class="floor-tab ${this._currentFloor === '2f' ? 'active' : ''}" data-floor="2f">2nd Floor</button>` : ''}
           ${(d.config?.has_basement !== false) ? `<button class="floor-tab ${this._currentFloor === 'bsmt' ? 'active' : ''}" data-floor="bsmt">Basement</button>` : ''}
+          ${(((this._getFloorPlan() || {}).attic || {}).rooms || []).length ? `<button class="floor-tab ${this._currentFloor === 'attic' ? 'active' : ''}" data-floor="attic">Attic</button>` : ''}
         </div>
       </div>
 
