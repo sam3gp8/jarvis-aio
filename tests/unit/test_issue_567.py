@@ -82,3 +82,74 @@ def test_wiring_present_in_run_agent():
     # Salvage runs on the no-structured-tool-calls path, before the empty-turn
     # fallback, and feeds its result back into tool_calls/text.
     assert "tool_calls, text = _salvage_inline_tool_call(text, tools)" in src
+
+
+# ── #644: Python-style parenthesised calls — toolname(arg="val") ──────────────
+
+def test_salvages_python_style_call(agent):
+    text = 'weather_forecast(kind="daily")'
+    calls, cleaned = agent._salvage_inline_tool_call(text, _tools("weather_forecast"))
+    assert calls == [{"id": "call_inline_0", "name": "weather_forecast",
+                      "args": {"kind": "daily"}}]
+    assert cleaned == ""
+
+
+def test_python_style_only_salvaged_when_standalone(agent):
+    # Excessive-agency guard (advanced-security review on #647): a call-shaped
+    # snippet QUOTED inside prose must never be executed — only a reply that IS
+    # the bare call. Parens are far too common in natural speech to salvage an
+    # embedded one the way the brace form (rare in prose) can.
+    embedded = 'Sure. weather_forecast(kind="daily") coming up.'
+    assert agent._salvage_inline_tool_call(
+        embedded, _tools("weather_forecast")) == ([], embedded)
+    # A standalone call IS salvaged, even with trailing punctuation; the whole
+    # message was the call, so nothing is left to speak.
+    standalone = 'weather_forecast(kind="daily").'
+    calls, cleaned = agent._salvage_inline_tool_call(
+        standalone, _tools("weather_forecast"))
+    assert calls[0]["name"] == "weather_forecast"
+    assert calls[0]["args"] == {"kind": "daily"}
+    assert cleaned == ""
+
+
+def test_python_style_quoted_example_in_prose_not_executed(agent):
+    # The concrete injection the review called out: the model explains / quotes
+    # an example call in a sentence. It must be spoken back verbatim, not run.
+    text = 'For example you could say control_device(entity_id="light.kitchen").'
+    assert agent._salvage_inline_tool_call(
+        text, _tools("control_device")) == ([], text)
+
+
+def test_python_style_multiple_literal_kwargs(agent):
+    text = 'control_device(entity_id="light.kitchen", brightness=200, on=True)'
+    calls, _ = agent._salvage_inline_tool_call(text, _tools("control_device"))
+    assert calls[0]["args"] == {"entity_id": "light.kitchen", "brightness": 200, "on": True}
+
+
+def test_python_style_no_arg_call(agent):
+    text = 'get_home_summary()'
+    calls, cleaned = agent._salvage_inline_tool_call(text, _tools("get_home_summary"))
+    assert calls == [{"id": "call_inline_0", "name": "get_home_summary", "args": {}}]
+    assert cleaned == ""
+
+
+def test_python_style_undeclared_name_not_salvaged(agent):
+    text = 'definitely_not(kind="daily")'
+    assert agent._salvage_inline_tool_call(text, _tools("weather_forecast")) == ([], text)
+
+
+def test_python_style_positional_arg_not_salvaged(agent):
+    # No schema to map a positional onto → don't guess, leave it alone.
+    text = 'weather_forecast("daily")'
+    assert agent._salvage_inline_tool_call(text, _tools("weather_forecast")) == ([], text)
+
+
+def test_python_style_nonliteral_value_not_salvaged(agent):
+    # A bare name / expression as a value must never be eval'd.
+    text = 'weather_forecast(kind=something_else)'
+    assert agent._salvage_inline_tool_call(text, _tools("weather_forecast")) == ([], text)
+
+
+def test_plain_reply_with_parens_untouched(agent):
+    text = "I checked the weather (it is sunny), sir."
+    assert agent._salvage_inline_tool_call(text, _tools("weather_forecast")) == ([], text)

@@ -1,3 +1,25 @@
+## [9.192.0] — Salvage Python-style inline tool calls, not just brace calls (#644)
+
+Follow-up to #567. After a recent `llama.cpp` server update, some local models
+emit an inline tool call as a **Python-style function call** —
+`weather_forecast(kind="daily")` — instead of the Gemma-4 brace form
+`toolname{arg:<|"|>val<|"|>}`. `agent._salvage_inline_tool_call()` only looked for
+braces, so a parenthesised call bypassed the salvage path and got **spoken to TTS
+verbatim** instead of executed.
+
+- The salvage now tries the brace form first (unchanged), then a Python-style
+  form: it matches `toolname(...)` where the name is a **declared** tool, and
+  parses the arguments with `ast` — **literal keyword arguments only**.
+- Conservative by construction: an undeclared name, a positional argument that
+  can't be mapped to a parameter without the schema, a non-literal value (a bare
+  name or expression), or an unparseable body all leave the text untouched — a
+  wrong call is never fabricated (better spoken-but-wrong than executed-but-wrong).
+
+New tests cover a parenthesised call (stripped from surrounding text), multiple
+literal kwargs, a no-arg call, and the undeclared-name / positional / non-literal
+/ plain-prose-with-parentheses rejections. Reported with a repro and a suggested
+patch by @illuminaticaxt-glitch.
+
 ## [9.191.0] — Hazard alerts respect the configured announcement speakers (#645)
 
 Fix a routing bug where multi-hazard alerts (earthquake, severe weather, disaster)
