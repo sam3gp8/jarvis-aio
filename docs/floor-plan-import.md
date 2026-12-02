@@ -134,6 +134,16 @@ the eave of the roof over its centre. `roof` is not a storey: it has no tab.
 A roof may also carry `"chimneys": [[x, y]]` (plan units) to put each stack
 where the flue really comes through, instead of the `chimney_side` guess.
 
+### Storey heights and the European style
+
+Each floor may carry `"z_ft": [bottom, top]` (feet above the ground floor) when
+the default heights don't fit the house — e.g. full-height storeys and an attic
+above them. The **European** home style (Settings → home style) is a shortcut
+for the common European house: cellar reached by interior stairs (no outside
+bulkhead), full storeys, a habitable attic under a steeper gable, and the chimney
+coming through the roof from inside. Explicit `z_ft`, `roof` and `chimneys`
+values still win over the style.
+
 ### Rotated vs. mirrored imports
 
 If the plan comes out turned relative to the house model, `--rotate 90|180|270`

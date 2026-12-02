@@ -63,6 +63,10 @@ const JARVIS3D = (function () {
   var SPEC = {};
   function applySpec(s) {
     SPEC = s || {};
+    // Per-house storey heights (#attic-floor): spec.floorZ = { '1f': [z0, z1], ... } in feet.
+    FLOOR_Z = {};
+    Object.keys(DEFAULT_FLOOR_Z).forEach(function (k) { FLOOR_Z[k] = DEFAULT_FLOOR_Z[k]; });
+    if (SPEC.floorZ) Object.keys(SPEC.floorZ).forEach(function (k) { var z = SPEC.floorZ[k]; if (Array.isArray(z) && z.length === 2) FLOOR_Z[k] = z; });
     var p = SPEC.pitch > 0 ? SPEC.pitch : 1;
     RISE = BASE_RISE * p; RIDGE = WALL + RISE;
     GRISE = GBASE_RISE * p; GRIDGE = GWALL + GRISE;
@@ -299,7 +303,8 @@ const JARVIS3D = (function () {
     ]
   };
   var BSMT_ITEMS = [[34, 4, 'SUMP'], [34, 9.5, 'DEHUM'], [58, 9.5, 'ENERGY'], [58, 18, 'WASHER'], [46, 12, 'STAIRS']];
-  var FLOOR_Z = { '1f': [0.4, 8.6], '2f': [9.0, 13.8], 'attic': [14.2, 19.0], 'b': [-7, -0.6] };
+  var DEFAULT_FLOOR_Z = { '1f': [0.4, 8.6], '2f': [9.0, 13.8], 'attic': [14.2, 19.0], 'b': [-7, -0.6] };
+  var FLOOR_Z = DEFAULT_FLOOR_Z;
 
   function roomBox(L, LBL, x0, y0, w, d, z0, z1, name, state) {
     var x1 = x0 + w, y1 = y0 + d, occ = state !== 'off';
@@ -374,6 +379,11 @@ const JARVIS3D = (function () {
       if (ina !== inb) { var t = (v - a[k]) / (b[k] - a[k]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
     }
     return out;
+  }
+  function _underRoof(plan, fk, r, z) {
+    if (!(plan.roof || []).length || fk === 'roof' || fk === 'b' || fk === 'bsmt') return false;
+    if (fk === 'attic') return true;
+    return _roomCorners(r).some(function (p) { var zr = _roofZAt(plan.roof, p[0], p[1]); return zr != null && zr < z[1]; });
   }
   // A room whose ceiling is the roof: floor at z0, walls and top follow the slopes.
   function atticPrism(L, LBL, pts, z0, z1, roofs, name, state) {
@@ -1242,7 +1252,7 @@ const JARVIS3D = (function () {
     var draw = function (fk) {
       var z = _planZ(fk);
       (plan[fk] || []).forEach(function (r) {
-        if (fk === 'attic' && (plan.roof || []).length) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
+        if (_underRoof(plan, fk, r, z)) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
         else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
         else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], z[1], r.label || r.name, stOf(r.name));
       });
@@ -1324,7 +1334,7 @@ const JARVIS3D = (function () {
       if (fk === 'roof') return;
       var z = _planZ(fk);
       (plan[fk] || []).forEach(function (r) {
-        if (fk === 'attic' && (plan.roof || []).length) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
+        if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
         else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
         else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], z[1], r.label || r.name, stOf(r.name));
       });
@@ -4170,6 +4180,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       semi_detached: { roof: 'gable', pitch: 0.9, dormersFront: 0, dormersRear: 0 },
       end_terrace:   { roof: 'gable', pitch: 0.9, dormersFront: 0, dormersRear: 0 },
       terrace:       { roof: 'gable', pitch: 0.85, dormersFront: 0, dormersRear: 0 },
+      european:      { roof: 'gable', pitch: 1.0,  dormersFront: 0, dormersRear: 0 },
     };
     return T[style] || T.cape_cod;
   }
@@ -4181,6 +4192,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const fEx = num(c.dormers_front), rEx = num(c.dormers_rear);
     const spec = {};
     spec.roof = c.home_roof || sd.roof || 'gable';
+    // Storey heights may come with the plan: floor_plan_rooms[floor].z_ft = [z0, z1] (#attic-floor).
+    try {
+      const fp = this._getFloorPlan() || {};
+      Object.keys(fp).forEach(fk => { const z = fp[fk] && fp[fk].z_ft; if (Array.isArray(z) && z.length === 2) { spec.floorZ = spec.floorZ || {}; spec.floorZ[fk === 'bsmt' ? 'b' : fk] = z.map(Number); } });
+    } catch (_) {}
     spec.stories = num(c.home_stories) != null ? num(c.home_stories) : 1.5;
     if (sd.pitch != null) spec.pitch = sd.pitch;
     // Cape Cod with default dormers => let the model render its exact approved layout.
@@ -4203,6 +4219,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // the auto exterior bulkhead, so existing homes render byte-for-byte as before.
     spec.chimneyCount = Math.max(1, Math.min(4, num(c.chimney_count) || 1));
     spec.basementEntrance = c.basement_entrance || 'bulkhead';
+    // European house (#attic-floor): full storeys over a cellar reached by inside
+    // stairs, a habitable attic under a steep roof, and the chimney rising through
+    // the roof from inside rather than up an outside wall. The backend injects
+    // chimney_side=right / basement_entrance=bulkhead when unset, so the style
+    // wins over those values; chimney_side=none is still honoured.
+    if (style === 'european') {
+      spec.basementEntrance = 'interior';
+      if (c.chimney_side !== 'none') spec.chimney = 'center';
+      if (spec.stories < 2) spec.stories = 2;
+      const EZ = { b: [-8.2, -0.4], '1f': [0, 9.0], '2f': [10.0, 19.0], attic: [20.0, 27.0] };
+      spec.floorZ = Object.assign({}, EZ, spec.floorZ || {});
+    }
     // Attached housing (UK semi / terrace): which side(s) share a party wall —
     // 'none' | 'left' | 'right' | 'both'. Explicit setting beats style default.
     spec.attached = c.home_attached || sd.attached || 'none';
@@ -4291,6 +4319,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       semi_detached: { label: 'Semi-Detached (UK)', roof: 'gable', pitch: 0.9 },
       end_terrace:   { label: 'End-of-Terrace (UK)', roof: 'gable', pitch: 0.9 },
       terrace:       { label: 'Mid Terrace (UK)',   roof: 'gable', pitch: 0.85 },
+      european:      { label: 'European (cellar, attic, interior chimney)', roof: 'gable', pitch: 1.0 },
     };
   }
 
