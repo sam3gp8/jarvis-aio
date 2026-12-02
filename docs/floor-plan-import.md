@@ -131,6 +131,8 @@ span several rooms), add a `roof` entry: one rectangle per roof, in plan units.
 `ridge_axis` forces the ridge direction (`x` = parallel to the front wall);
 `eave_ft` / `ridge_ft` set its heights. Each `1f` room's exterior walls rise to
 the eave of the roof over its centre. `roof` is not a storey: it has no tab.
+A room of `"type": "void"` marks an opening onto the floor below (e.g. above a
+room without a ceiling); it is drawn in amber with no floor.
 Any room may carry `"z1_ft"` to set its own top height — e.g. a double-height
 room with no ceiling that opens onto the floor above.
 A `1f` room named like a garage may carry `"door_span": [x0, x1]` (plan units)

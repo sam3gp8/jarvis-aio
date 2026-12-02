@@ -361,6 +361,17 @@ const JARVIS3D = (function () {
   }
   // The ridge line of the roof over (x,y), plus where that roof crosses height `cap`:
   // { k: axis index (0=x, 1=y), v: ridge position, cuts: [positions] }.
+  function _roofOver(roofs, x, y) {
+    for (var i = 0; i < (roofs || []).length; i++) { var q = roofs[i]; if (x >= q.x - 0.01 && x <= q.x + q.w + 0.01 && y >= q.y - 0.01 && y <= q.y + q.d + 0.01) return q; }
+    return null;
+  }
+  // Height of roof q's surface above (x,y), extended past its edges (no bounds test).
+  function _roofZOf(q, x, y) {
+    if (!q || q.eave_ft == null || q.ridge_ft == null) return null;
+    var ax = q.ridge_axis ? q.ridge_axis === 'x' : q.w >= q.d;
+    var half = ax ? q.d / 2 : q.w / 2, off = ax ? Math.abs(y - (q.y + q.d / 2)) : Math.abs(x - (q.x + q.w / 2));
+    return q.eave_ft + (q.ridge_ft - q.eave_ft) * Math.max(0, 1 - off / Math.max(half, 0.01));
+  }
   function _ridgeOf(roofs, x, y, cap) {
     for (var i = 0; i < (roofs || []).length; i++) {
       var q = roofs[i];
@@ -387,10 +398,24 @@ const JARVIS3D = (function () {
     }
     return out;
   }
+  // An opening onto the floor below (e.g. above a room without a ceiling): amber
+  // outline, no floor, so it reads as a void rather than a room (#attic-floor).
+  function voidPrism(L, LBL, pts, z0, z1, name) {
+    var st = 'rgba(255,190,72,0.55)', wf = 'rgba(255,170,40,0.045)';
+    F(L, pts.map(function (p) { return [p[0], p[1], z0]; }), 'rgba(255,170,40,0.08)', st, 0.5, { dash: true });
+    for (var i = 0; i < pts.length; i++) {
+      var a = pts[i], b = pts[(i + 1) % pts.length];
+      F(L, [[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]], wf, st, 0.35);
+    }
+    var cx = 0, cy = 0; pts.forEach(function (p) { cx += p[0]; cy += p[1]; });
+    LBL.push({ x: cx / pts.length, y: cy / pts.length, z: z0 + 0.2, t: name, st: 'off', big: true });
+  }
   function _underRoof(plan, fk, r, z) {
     if (!(plan.roof || []).length || fk === 'roof' || fk === 'b' || fk === 'bsmt') return false;
     if (fk === 'attic') return true;
-    return _roomCorners(r).some(function (p) { var zr = _roofZAt(plan.roof, p[0], p[1]); return zr != null && zr < z[1]; });
+    var pts = _roomCorners(r), cx = 0, cy = 0; pts.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= pts.length; cy /= pts.length;
+    var q = _roofOver(plan.roof, cx, cy);
+    return !!q && pts.some(function (p) { var zr = _roofZOf(q, p[0], p[1]); return zr != null && zr < z[1]; });
   }
   // A room under the roof: floor at z0, ceiling at its storey top (z1) where the
   // roof is higher, on the roof slope where it is lower. Walls and ceiling are split
@@ -399,7 +424,8 @@ const JARVIS3D = (function () {
     var cx0 = 0, cy0 = 0; pts.forEach(function (p) { cx0 += p[0]; cy0 += p[1]; }); cx0 /= pts.length; cy0 /= pts.length;
     var rg = _ridgeOf(roofs, cx0, cy0, z1);
     if (!rg) return roomPrism(L, LBL, pts, z0, z1, name, state);
-    var zt = function (p) { var z = _roofZAt(roofs, p[0], p[1]); z = z == null ? z1 : Math.min(z1, z - 0.15); return Math.max(z0 + 0.3, z); };
+    var rq = _roofOver(roofs, cx0, cy0);
+    var zt = function (p) { var z = _roofZOf(rq, p[0], p[1]); z = z == null ? z1 : Math.min(z1, z - 0.15); return Math.max(z0 + 0.3, z); };
     var occ = state !== 'off', mm = state === 'mmwave';
     var ff = state === 'dom' ? 'rgba(0,245,160,0.15)' : mm ? 'rgba(30,255,180,0.22)' : occ ? 'rgba(0,242,254,0.13)' : 'rgba(0,242,254,0.035)';
     var ss = state === 'dom' ? 'rgba(130,255,205,0.9)' : mm ? 'rgba(70,255,195,1)' : occ ? 'rgba(0,242,254,0.62)' : 'rgba(0,242,254,0.24)';
@@ -1266,7 +1292,8 @@ const JARVIS3D = (function () {
     var draw = function (fk) {
       var z = _planZ(fk);
       (plan[fk] || []).forEach(function (r) {
-        if (_underRoof(plan, fk, r, z)) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
+        if (r.type === 'void') voidPrism(L, LBL, _roomCorners(r), z[0], z[1], r.label || r.name);
+        else if (_underRoof(plan, fk, r, z)) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
         else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
         else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
       });
@@ -1348,7 +1375,8 @@ const JARVIS3D = (function () {
       if (fk === 'roof') return;
       var z = _planZ(fk);
       (plan[fk] || []).forEach(function (r) {
-        if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
+        if (r.type === 'void') voidPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], r.label || r.name);
+        else if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
         else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
         else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
       });
