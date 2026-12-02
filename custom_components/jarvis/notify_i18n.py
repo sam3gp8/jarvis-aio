@@ -132,6 +132,34 @@ MESSAGES: dict[str, dict[str, str]] = {
         "nl": " (alarm ingeschakeld)", "pt": " (alarme armado)", "ru": " (сигнализация включена)",
         "uk": " (сигналізацію ввімкнено)", "pl": " (alarm uzbrojony)",
     },
+    # Night watch (#633): the household is ASLEEP (not away), so these replace the
+    # "while no one is home" wording. Two variants: a corroborated possible entry
+    # (breach-only mode) vs. bare motion. Same {honorific}/{where} params as the
+    # away alert; no {ctx} — the sleep path never appended one.
+    "intrusion_sleep_entry": {
+        "en": "{honorific}, a possible entry was detected at {where} while the household is asleep. Investigating.",
+        "fr": "{honorific}, une possible entrée a été détectée à {where} alors que la maisonnée dort. J'enquête.",
+        "de": "{honorific}, ein möglicher Zutritt wurde bei {where} erkannt, während alle schlafen. Ich sehe nach.",
+        "es": "{honorific}, se ha detectado un posible acceso en {where} mientras la casa duerme. Estoy investigando.",
+        "it": "{honorific}, è stato rilevato un possibile ingresso a {where} mentre la casa dorme. Sto verificando.",
+        "nl": "{honorific}, mogelijke toegang gedetecteerd bij {where} terwijl iedereen slaapt. Ik onderzoek het.",
+        "pt": "{honorific}, foi detetado um possível acesso em {where} enquanto a casa dorme. Estou a investigar.",
+        "ru": "{honorific}, обнаружено возможное проникновение в {where}, пока все спят. Проверяю.",
+        "uk": "{honorific}, виявлено можливе проникнення біля {where}, поки всі сплять. Перевіряю.",
+        "pl": "{honorific}, wykryto możliwe wejście przy {where}, gdy wszyscy śpią. Sprawdzam.",
+    },
+    "intrusion_sleep_motion": {
+        "en": "{honorific}, motion detected at {where} while the household is asleep. Investigating.",
+        "fr": "{honorific}, mouvement détecté à {where} alors que la maisonnée dort. J'enquête.",
+        "de": "{honorific}, Bewegung bei {where} erkannt, während alle schlafen. Ich sehe nach.",
+        "es": "{honorific}, movimiento detectado en {where} mientras la casa duerme. Estoy investigando.",
+        "it": "{honorific}, movimento rilevato a {where} mentre la casa dorme. Sto verificando.",
+        "nl": "{honorific}, beweging gedetecteerd bij {where} terwijl iedereen slaapt. Ik onderzoek het.",
+        "pt": "{honorific}, movimento detetado em {where} enquanto a casa dorme. Estou a investigar.",
+        "ru": "{honorific}, обнаружено движение в {where}, пока все спят. Проверяю.",
+        "uk": "{honorific}, виявлено рух біля {where}, поки всі сплять. Перевіряю.",
+        "pl": "{honorific}, wykryto ruch przy {where}, gdy wszyscy śpią. Sprawdzam.",
+    },
     "lockdown_lifted": {
         "en": "{honorific}, lockdown lifted. The house is back to normal.",
         "fr": "{honorific}, confinement levé. La maison est revenue à la normale.",

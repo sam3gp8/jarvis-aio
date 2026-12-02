@@ -1,3 +1,21 @@
+## [9.193.0] — Localize the night-watch intrusion push body (#633)
+
+Follow-up to #539 / #560, which localized anticipation and learned-routine
+alerts. The **nighttime intrusion** push (fired while the household is asleep)
+still spoke English even with `output_language=it`: an Italian home got a
+localized title ("JARVIS — Movimento rilevato") but an English body ("…a possible
+entry was detected at … while the household is asleep. Investigating.").
+
+- The *away* intrusion path already routed through `notify_i18n`; only the
+  *asleep* branch in `cognitive_core` hardcoded the body with f-strings.
+- Added two templates to `notify_i18n` — `intrusion_sleep_entry` (a corroborated
+  possible entry, breach-only mode) and `intrusion_sleep_motion` (bare motion) —
+  across all ten shipped languages, and routed the sleep branch through them. The
+  title path was already localized, so only the body changed.
+
+Reported by @maizz1970. The spoken arrival greeting (#640), a separate code path,
+is tracked on its own.
+
 ## [9.192.0] — Salvage Python-style inline tool calls, not just brace calls (#644)
 
 Follow-up to #567. After a recent `llama.cpp` server update, some local models
