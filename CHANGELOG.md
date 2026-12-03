@@ -1,3 +1,18 @@
+## [9.196.0] — Document ingestion: no duplicate watch-folder ingest; drop dead code (#638, #637)
+
+- **#638** — a file dropped in a configured watch folder was ingested **twice**:
+  once by `scan_watch_folders()` (which copies it into the documents dir and
+  ingests the copy) and again by the scheduled `auto_ingest_new()` DOCS_DIR scan
+  on the next tick, because only the original *source* path was recorded as seen,
+  not the copied *destination*. `scan_watch_folders()` now marks the copied
+  destination (with its own mtime) seen as well, so the DOCS_DIR scanner skips it.
+  A regression test covers the watch-folder → DOCS_DIR interaction.
+- **#637** — removed an unreachable duplicate block after the final `return` in
+  `ingest_directory_async()` (its `embedded_chunks` / `semantic_error`
+  assignments already run just before that return).
+
+Both reported with precise source findings by @crashoveride720.
+
 ## [9.195.0] — Editing greeting hours no longer crashes the panel (#639)
 
 Editing the Arrival-greeting **Greeting hours** (`type="time"`) fields in the

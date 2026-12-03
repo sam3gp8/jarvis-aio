@@ -339,12 +339,6 @@ async def ingest_directory_async(hass, directory: str = DOCS_DIR) -> dict:
     return base
 
 
-    base["embedded_chunks"] = embedded_chunks
-    if semantic_error:
-        base["semantic_error"] = semantic_error
-    return base
-
-
 def _safe_filename(name: str) -> Optional[str]:
     """Sanitize a user-supplied filename to a bare, safe basename. Returns None
     if it can't be made safe or isn't a supported type. Prevents path traversal
@@ -559,6 +553,16 @@ async def scan_watch_folders(hass) -> dict:
             new_results.append({"source": os.path.basename(key), **res})
             if res.get("ok"):
                 await _run_blocking(hass, _mark_watch_seen, key, mtime)
+                # #638: also record the copied DOCS_DIR destination (with its own
+                # mtime) as seen — otherwise auto_ingest_new() finds that path
+                # untracked on the next scheduled scan and ingests the file again.
+                dest = copied.get("path")
+                if dest:
+                    try:
+                        dest_mtime = await _run_blocking(hass, os.path.getmtime, dest)
+                    except Exception:
+                        dest_mtime = mtime
+                    await _run_blocking(hass, _mark_watch_seen, dest, dest_mtime)
         except Exception as exc:
             _LOGGER.debug("watch scan of %s failed: %s", key, exc)
 

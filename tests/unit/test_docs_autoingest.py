@@ -75,6 +75,27 @@ async def test_ignores_unsupported_extensions(docs):
     assert not any("photo.jpg" in c for c in docs._ingest_calls)
 
 
+async def test_watch_folder_file_not_reingested_by_docs_scan(docs, monkeypatch, tmp_path):
+    # #638: scan_watch_folders copies a watched file INTO DOCS_DIR and ingests it,
+    # then the scheduled DOCS_DIR scanner (auto_ingest_new) must NOT ingest that
+    # copy a second time. Regression: only the source path was marked seen, so the
+    # copied destination looked new on the next tick.
+    watch = tmp_path / "downloads"
+    watch.mkdir()
+    _write(watch, "report.txt", "quarterly figures")
+    monkeypatch.setattr(docs, "_watch_folders", lambda: [str(watch)])
+
+    scan = await docs.scan_watch_folders(None)
+    assert scan["new_files"] == 1                    # ingested once, via the watch folder
+    assert len(docs._ingest_calls) == 1
+    assert (docs._docs_dir / "report.txt").exists()  # the copy now lives in DOCS_DIR
+
+    docs._ingest_calls.clear()
+    res = await docs.auto_ingest_new(None)           # next scheduled DOCS_DIR scan
+    assert res["new_files"] == 0                     # dest was marked seen (#638)
+    assert docs._ingest_calls == []                  # NOT re-ingested
+
+
 async def test_missing_docs_dir_is_safe(docs, monkeypatch):
     monkeypatch.setattr(docs, "DOCS_DIR", "/nonexistent/path/xyz")
     res = await docs.auto_ingest_new(None)
