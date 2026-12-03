@@ -52,26 +52,70 @@ REQUIRED_ADDONS = {
 }
 
 
+def supervisor_socket() -> str:
+    """Path to the Supervisor Unix socket (SUPERVISOR_SOCKET), or '' if unset.
+
+    HA 2026.12+ talks to the Supervisor over this socket with no token — the
+    supported replacement for the deprecated token-over-TCP access.
+    """
+    return os.environ.get("SUPERVISOR_SOCKET", "")
+
+
 def supervisor_token() -> str:
     return os.environ.get("SUPERVISOR_TOKEN", "")
 
 
 def is_supervised() -> bool:
-    """True only when running under the Supervisor (HA OS / Supervised)."""
-    return bool(supervisor_token())
+    """True only when running under the Supervisor (HA OS / Supervised).
+
+    Modern installs expose the Supervisor over a Unix socket (SUPERVISOR_SOCKET);
+    older ones only set SUPERVISOR_TOKEN. Either means the Supervisor API is
+    reachable, so the add-on bootstrap can run.
+    """
+    return bool(supervisor_socket() or supervisor_token())
 
 
 # ── Supervisor REST ──────────────────────────────────────────────────────────
 
 async def _sup(hass: HomeAssistant, method: str, path: str,
                *, timeout: int = 60) -> tuple[int, Optional[dict]]:
-    """Call the Supervisor REST API. Returns (status, body|None)."""
-    session = async_get_clientsession(hass)
-    headers = {"Authorization": f"Bearer {supervisor_token()}"}
+    """Call the Supervisor REST API. Returns (status, body|None).
+
+    Prefers HA's Unix socket (SUPERVISOR_SOCKET, HA 2026.12+): the socket
+    connection is authenticated by the Supervisor, so no token is sent. Falls
+    back to the legacy TCP endpoint with the SUPERVISOR_TOKEN bearer only when
+    the socket isn't exposed (older supported installs). Sending the token over
+    TCP is what HA 2026.12 flags as deprecated (removed in 2027.6.0), so once the
+    socket is present we never send it — which is what clears the repair warning.
+    Parse / error / return semantics are unchanged from the TCP-only version: a
+    failure logs a warning and yields (0, None).
+    """
+    socket_path = supervisor_socket()
+    token = supervisor_token()
+    if not socket_path and not token:
+        _LOGGER.warning(
+            "JARVIS bootstrap: no Supervisor access (neither SUPERVISOR_SOCKET "
+            "nor SUPERVISOR_TOKEN set); skipping %s %s", method, path)
+        return 0, None
+    ct = aiohttp.ClientTimeout(total=timeout)
     try:
+        if socket_path:
+            # HA's shared session is TCP-only; the Unix socket needs its own
+            # connector + session. No Authorization header — the socket
+            # connection is already authenticated by the Supervisor.
+            connector = aiohttp.UnixConnector(path=socket_path)
+            async with aiohttp.ClientSession(connector=connector, timeout=ct) as session:
+                async with session.request(method, f"{SUPERVISOR}{path}") as resp:
+                    try:
+                        body = await resp.json()
+                    except Exception:
+                        body = None
+                    return resp.status, body
+        # Legacy TCP + token fallback (older supported installs).
+        session = async_get_clientsession(hass)
+        headers = {"Authorization": f"Bearer {token}"}
         async with session.request(
-            method, f"{SUPERVISOR}{path}", headers=headers,
-            timeout=aiohttp.ClientTimeout(total=timeout),
+            method, f"{SUPERVISOR}{path}", headers=headers, timeout=ct,
         ) as resp:
             try:
                 body = await resp.json()

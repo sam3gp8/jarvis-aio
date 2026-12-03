@@ -1,3 +1,27 @@
+## [9.200.0] — Supervisor API over Unix socket: fix deprecated-token repair (#652, #658)
+
+Home Assistant 2026.12 raises a repair — **"Deprecated use of the Supervisor API
+token"** (stops working in 2027.6.0) — because JARVIS's bootstrap called the
+Supervisor over TCP with `SUPERVISOR_TOKEN` (e.g. `GET /addons/core_piper/info`).
+Core itself now talks to the Supervisor over a Unix socket with no token, so any
+remaining token-over-TCP caller is flagged on every boot.
+
+- **Prefer the Unix socket.** `bootstrap._sup()` now routes through HA's Supervisor
+  Unix socket (`SUPERVISOR_SOCKET`, HA 2026.12+) with its own `aiohttp.UnixConnector`
+  and **no** `Authorization` header — the socket connection is authenticated by the
+  Supervisor. The legacy TCP + `SUPERVISOR_TOKEN` bearer path is kept only as a
+  fallback for older supported installs, so once the socket exists the deprecated
+  token is never sent and the repair clears.
+- **`is_supervised()`** now treats either `SUPERVISOR_SOCKET` or `SUPERVISOR_TOKEN`
+  as "supervised"; if neither is present `_sup()` returns a clear no-access result
+  instead of silently attempting a tokenless request.
+
+Transport/auth only — `_sup()`'s `(status, body|None)` return, parsing, logging and
+error-swallowing are unchanged, so add-on discovery/install/start/restart (Piper,
+Whisper, openWakeWord), the voice download, Wyoming reload and pipeline setup all
+behave exactly as before. Reported by @epajfl00 (#652); fix proposed by
+@crashoveride720 (#658).
+
 ## [9.199.0] — Canonical SQLite connection handling: embeddings store (part of #636)
 
 First increment of #636 (standardize SQLite connection handling). The document

@@ -16,6 +16,7 @@ if "aiohttp" not in sys.modules:
     _aiohttp = types.ModuleType("aiohttp")
     _aiohttp.ClientTimeout = lambda **kw: None
     _aiohttp.ClientSession = object
+    _aiohttp.UnixConnector = object      # #652/#658: socket transport in _sup()
     sys.modules["aiohttp"] = _aiohttp
 if "homeassistant.helpers.aiohttp_client" not in sys.modules:
     _ac = types.ModuleType("homeassistant.helpers.aiohttp_client")
@@ -41,14 +42,138 @@ def _isolate_fs(tmp_path, monkeypatch, bootstrap):
     yield
 
 
+# ── Supervisor transport fakes (#652/#658: socket-preferred, token fallback) ──
+
+class _FakeResp:
+    def __init__(self, status, payload):
+        self.status = status
+        self._payload = payload
+    async def __aenter__(self):
+        return self
+    async def __aexit__(self, *a):
+        return False
+    async def json(self):
+        return self._payload
+
+
+class _RecordingSession:
+    """Stands in for both aiohttp.ClientSession(...) (socket path) and the shared
+    session from async_get_clientsession (TCP path). Records every request()."""
+    def __init__(self, sink, *, status=200, payload=None):
+        self._sink = sink
+        self._status = status
+        self._payload = payload if payload is not None else {"data": {"ok": True}}
+    async def __aenter__(self):          # socket path: `async with ClientSession(...)`
+        return self
+    async def __aexit__(self, *a):
+        return False
+    def request(self, method, url, *, headers=None, timeout=None):
+        self._sink.append({"method": method, "url": url,
+                           "headers": dict(headers or {})})
+        return _FakeResp(self._status, self._payload)
+
+
+class _FakeUnixConnector:
+    def __init__(self, path=None):
+        self.path = path
+
+
 # ── supervisor detection ─────────────────────────────────────────────────────
 
-def test_is_supervised_reflects_token(bootstrap, monkeypatch):
+def test_is_supervised_reflects_socket_or_token(bootstrap, monkeypatch):
     monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    monkeypatch.delenv("SUPERVISOR_SOCKET", raising=False)
     assert bootstrap.is_supervised() is False
+    # legacy: token alone still counts (older supported installs)
     monkeypatch.setenv("SUPERVISOR_TOKEN", "tok")
     assert bootstrap.is_supervised() is True
     assert bootstrap.supervisor_token() == "tok"
+    # modern (HA 2026.12+): the Unix socket alone counts, no token needed
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    monkeypatch.setenv("SUPERVISOR_SOCKET", "/run/os/sv.sock")
+    assert bootstrap.is_supervised() is True
+    assert bootstrap.supervisor_socket() == "/run/os/sv.sock"
+
+
+# ── Supervisor transport selection (#652/#658) ───────────────────────────────
+
+@pytest.mark.asyncio
+async def test_sup_prefers_unix_socket_no_token(bootstrap, fake_hass, monkeypatch):
+    # Socket AND token both present → the socket wins and NO bearer token is sent
+    # (sending the token over TCP is exactly what HA 2026.12 deprecates).
+    monkeypatch.setenv("SUPERVISOR_SOCKET", "/run/os/sv.sock")
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "tok")
+    sink, made = [], {}
+
+    def _factory(*a, **kw):
+        made["connector"] = kw.get("connector")
+        return _RecordingSession(sink)
+
+    monkeypatch.setattr(bootstrap.aiohttp, "UnixConnector", _FakeUnixConnector)
+    monkeypatch.setattr(bootstrap.aiohttp, "ClientSession", _factory)
+
+    def _boom(hass):
+        raise AssertionError("TCP session used though the socket is available")
+    monkeypatch.setattr(bootstrap, "async_get_clientsession", _boom)
+
+    status, body = await bootstrap._sup(fake_hass, "GET", "/addons/core_piper/info")
+    assert status == 200 and body == {"data": {"ok": True}}
+    assert isinstance(made["connector"], _FakeUnixConnector)
+    assert made["connector"].path == "/run/os/sv.sock"       # routed to the socket
+    assert sink[0]["url"] == "http://supervisor/addons/core_piper/info"
+    assert "Authorization" not in sink[0]["headers"]         # no token over socket
+
+
+@pytest.mark.asyncio
+async def test_sup_falls_back_to_tcp_token(bootstrap, fake_hass, monkeypatch):
+    # No socket, token present → legacy TCP path with the bearer token.
+    monkeypatch.delenv("SUPERVISOR_SOCKET", raising=False)
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "sekret")
+    sink = []
+    monkeypatch.setattr(bootstrap, "async_get_clientsession",
+                        lambda hass: _RecordingSession(sink))
+
+    def _no_socket(*a, **kw):
+        raise AssertionError("socket session used though only a token is set")
+    monkeypatch.setattr(bootstrap.aiohttp, "ClientSession", _no_socket)
+
+    status, body = await bootstrap._sup(fake_hass, "GET", "/addons/core_piper/info")
+    assert status == 200
+    assert sink[0]["headers"].get("Authorization") == "Bearer sekret"
+    assert sink[0]["url"] == "http://supervisor/addons/core_piper/info"
+
+
+@pytest.mark.asyncio
+async def test_sup_no_access_returns_zero(bootstrap, fake_hass, monkeypatch):
+    # Neither variable → a clear (0, None), and neither transport is touched.
+    monkeypatch.delenv("SUPERVISOR_SOCKET", raising=False)
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+
+    def _boom_socket(*a, **k):
+        raise AssertionError("socket attempted with no SUPERVISOR_SOCKET")
+
+    def _boom_tcp(hass):
+        raise AssertionError("TCP attempted with no SUPERVISOR_TOKEN")
+    monkeypatch.setattr(bootstrap.aiohttp, "ClientSession", _boom_socket)
+    monkeypatch.setattr(bootstrap, "async_get_clientsession", _boom_tcp)
+
+    status, body = await bootstrap._sup(fake_hass, "GET", "/addons/core_piper/info")
+    assert (status, body) == (0, None)
+
+
+@pytest.mark.asyncio
+async def test_addon_info_over_socket_preserves_structure(bootstrap, fake_hass, monkeypatch):
+    # The {"data": {...}} unwrap in _addon_info is unchanged by the transport swap.
+    monkeypatch.setenv("SUPERVISOR_SOCKET", "/run/os/sv.sock")
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    sink = []
+    payload = {"result": "ok", "data": {"version": "1.2.3", "state": "started"}}
+    monkeypatch.setattr(bootstrap.aiohttp, "UnixConnector", _FakeUnixConnector)
+    monkeypatch.setattr(bootstrap.aiohttp, "ClientSession",
+                        lambda *a, **k: _RecordingSession(sink, payload=payload))
+    info = await bootstrap._addon_info(fake_hass, "core_piper")
+    assert info == {"version": "1.2.3", "state": "started"}
+    assert sink[0]["url"].endswith("/addons/core_piper/info")
 
 
 # ── run-once marker ──────────────────────────────────────────────────────────
@@ -88,6 +213,7 @@ async def test_skips_when_flag_disabled(bootstrap, jarvis_config, fake_hass, mon
 @pytest.mark.asyncio
 async def test_skips_without_supervisor(bootstrap, jarvis_config, fake_hass, monkeypatch):
     monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    monkeypatch.delenv("SUPERVISOR_SOCKET", raising=False)
     monkeypatch.setattr(jarvis_config, "get", lambda k, d=None: d)
     status = await bootstrap.async_run_bootstrap(fake_hass)
     assert status["supervised"] is False
