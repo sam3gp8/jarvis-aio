@@ -1,3 +1,19 @@
+## [9.201.0] — Camera DIAG: stop the false "fix Google Nest" warning with no Nest cameras (#650)
+
+The Command Center camera **DIAG** overlay showed a red warning telling the user
+to fix Google Nest SDM credentials whenever HA had no `nest`-platform camera
+entities — even on a setup that uses only Reolink / Synology / ONVIF cameras and
+has nothing to do with Nest. The selected camera worked fine; the warning was
+pure noise.
+
+- The "HA CAMERAS" line now shows a neutral **"no Nest cameras (N/A)"** note
+  instead of a red error when no Nest entities are present. Having no Nest
+  cameras isn't a fault — JARVIS consumes whatever cameras HA exposes. The
+  per-tier probe below still reports the selected camera's real health on any
+  platform, so a genuine fault is still surfaced.
+
+Frontend-only; reported by @vinceefr (#650).
+
 ## [9.200.0] — Supervisor API over Unix socket: fix deprecated-token repair (#652, #658)
 
 Home Assistant 2026.12 raises a repair — **"Deprecated use of the Supervisor API
