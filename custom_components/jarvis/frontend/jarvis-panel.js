@@ -4221,6 +4221,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // rounded by a round-joined stroke in CSS. D = depth, T = taper (share of a face).
     const D = 0.14, T = 0.08, V0 = 0.2, V1 = 0.8;
     const poly = (q, uv) => uv.map(k => at(q, k[0], k[1]));
+    // Rounded-corner path through projected points (the rounding stays inside the shape).
+    const rpath = (P3, r) => {
+      const P = P3.map(pr), n = P.length; let d = '';
+      for (let i = 0; i < n; i++) {
+        const a = P[(i + n - 1) % n], b = P[i], c = P[(i + 1) % n];
+        const l1 = Math.hypot(a[0] - b[0], a[1] - b[1]), l2 = Math.hypot(c[0] - b[0], c[1] - b[1]);
+        const k1 = Math.min(r, l1 / 2) / (l1 || 1), k2 = Math.min(r, l2 / 2) / (l2 || 1);
+        const s1 = [b[0] + (a[0] - b[0]) * k1, b[1] + (a[1] - b[1]) * k1], s2 = [b[0] + (c[0] - b[0]) * k2, b[1] + (c[1] - b[1]) * k2];
+        d += (i ? 'L' : 'M') + s1[0].toFixed(2) + ' ' + s1[1].toFixed(2) + 'Q' + b[0].toFixed(2) + ' ' + b[1].toFixed(2) + ' ' + s2[0].toFixed(2) + ' ' + s2[1].toFixed(2);
+      }
+      return d + 'Z';
+    };
     faces.forEach(f => {
       const nry = f.n[0] * s + f.n[1] * c;
       if (nry >= -0.02) return;
@@ -4229,9 +4241,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       out += '<g class="vc-face" data-t="' + f.t + '" data-p="10"><polygon points="' + pts(q) + '"/>' +
              '<text x="' + cq[0].toFixed(1) + '" y="' + (cq[1] + 3).toFixed(1) + '" transform="translate(' + cq[0].toFixed(1) + ' 0) scale(' + (sk * 0.85).toFixed(2) + ' 1) translate(' + (-cq[0]).toFixed(1) + ' 0)">' + f.l + '</text></g>';
       // notches: one in each vertical edge (look along that edge), one in the top edge (from above that side)
-      out += '<polygon class="vc-notch" data-t="' + CT[q[0][0] + ',' + q[0][1]] + '" points="' + pts(poly(q, [[0, V0], [D, V0 + T], [D, V1 - T], [0, V1]])) + '"/>';
-      out += '<polygon class="vc-notch" data-t="' + CT[q[1][0] + ',' + q[1][1]] + '" points="' + pts(poly(q, [[1, V0], [1, V1], [1 - D, V1 - T], [1 - D, V0 + T]])) + '"/>';
-      out += '<polygon class="vc-notch" data-t="' + f.t + '" data-p="55" points="' + pts(poly(q, [[V0, 1], [V1, 1], [V1 - T, 1 - D], [V0 + T, 1 - D]])) + '"/>';
+      out += '<path class="vc-notch" data-t="' + CT[q[0][0] + ',' + q[0][1]] + '" d="' + rpath(poly(q, [[0, V0], [D, V0 + T], [D, V1 - T], [0, V1]]), 2.4) + '"/>';
+      out += '<path class="vc-notch" data-t="' + CT[q[1][0] + ',' + q[1][1]] + '" d="' + rpath(poly(q, [[1, V0], [1, V1], [1 - D, V1 - T], [1 - D, V0 + T]]), 2.4) + '"/>';
+      out += '<path class="vc-notch" data-t="' + f.t + '" data-p="55" d="' + rpath(poly(q, [[V0, 1], [V1, 1], [V1 - T, 1 - D], [V0 + T, 1 - D]]), 2.4) + '"/>';
     });
     const top = [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
     out += '<g class="vc-top" data-t="' + Math.round(this._navTheta(scope)) + '" data-p="89"><polygon points="' + pts(top) + '"/>' +
@@ -4242,7 +4254,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     [[0, 0, top[0]], [1, 0, top[1]], [1, 1, top[2]], [0, 1, top[3]]].forEach(k => {
       const su = k[0] ? -1 : 1, sv = k[1] ? -1 : 1, u = k[0], v = k[1];
       const uv = [[u, v], [u + su * C2, v], [u + su * C2, v + sv * C2 * 0.4], [u + su * C2 * 0.4, v + sv * C2], [u, v + sv * C2]];
-      out += '<polygon class="vc-notch vc-cnotch" data-t="' + CT[k[2][0] + ',' + k[2][1]] + '" data-p="45" points="' + pts(poly(top, uv)) + '"/>';
+      out += '<path class="vc-notch vc-cnotch" data-t="' + CT[k[2][0] + ',' + k[2][1]] + '" data-p="45" d="' + rpath(poly(top, uv), 2.4) + '"/>';
     });
     svg.innerHTML = out;
   }
@@ -12356,8 +12368,8 @@ ${this._renderExcludedEntities(d)}
   .vc-face:hover polygon { fill: rgba(0,242,254,0.22); }
   .vc-face text { font: 700 9.5px var(--font-mono, monospace); letter-spacing: .08em; fill: rgba(190,245,255,0.92); text-anchor: middle; pointer-events: none; }
   .vc-top polygon { fill: rgba(22,46,62,0.92); stroke: rgba(0,242,254,0.5); stroke-width: 0.8; }
-  .vc-notch { fill: rgba(0,242,254,0.16); stroke: rgba(0,242,254,0.16); stroke-width: 3.6; stroke-linejoin: round; paint-order: stroke; cursor: pointer; transition: fill .15s, stroke .15s; }
-  .vc-notch:hover { fill: rgba(0,242,254,0.55); stroke: rgba(0,242,254,0.55); }
+  .vc-notch { fill: rgba(0,242,254,0.18); stroke: rgba(0,242,254,0.45); stroke-width: 0.5; cursor: pointer; transition: fill .15s; }
+  .vc-notch:hover { fill: rgba(0,242,254,0.55); }
   .vc-top text { font: 700 8px var(--font-mono, monospace); letter-spacing: .08em; fill: rgba(190,245,255,0.85); text-anchor: middle; pointer-events: none; }
   .vc-top { cursor: pointer; }
   .vc-top:hover polygon { fill: rgba(0,242,254,0.18); }
