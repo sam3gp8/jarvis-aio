@@ -8023,7 +8023,7 @@ ${this._renderExcludedEntities(d)}
         try {
           await this._hass.callWS({ type: "jarvis/goal_action", goal_id: gid, action: "cancel" });
           this._toast("✓ goal cancelled", "ok");
-          await this._fetchLiveData();
+          await this._fetchAndRender();   // #643: force a re-render so the Goals card updates
         } catch (err) {
           this._toast(`✗ cancel — ${err?.message || err}`, "err");
           e.currentTarget.disabled = false;
@@ -8041,7 +8041,7 @@ ${this._renderExcludedEntities(d)}
         try {
           await this._hass.callWS({ type: "jarvis/goal_action", goal_id: gid, action: "delete" });
           this._toast("✓ goal deleted", "ok");
-          await this._fetchLiveData();
+          await this._fetchAndRender();   // #643: force a re-render so the Goals card updates
         } catch (err) {
           this._toast(`✗ delete — ${err?.message || err}`, "err");
           e.currentTarget.disabled = false;
@@ -8061,7 +8061,11 @@ ${this._renderExcludedEntities(d)}
         await this._hass.callWS({ type: "jarvis/goal_action", action: "create", outcome });
         this._toast("✓ goal added", "ok");
         if (goalInput) goalInput.value = "";
-        await this._fetchLiveData();
+        // #643: the create succeeds but _fetchLiveData() only patches the DOM (no
+        // Goals-card refresh unless the area count changed), so the card kept
+        // showing "No goals yet" with the input/button stuck disabled. Force a
+        // full re-render so the new goal shows and the controls are restored.
+        await this._fetchAndRender();
       } catch (err) {
         this._toast(`✗ add — ${err?.message || err}`, "err");
         if (goalBtn) goalBtn.disabled = false;
