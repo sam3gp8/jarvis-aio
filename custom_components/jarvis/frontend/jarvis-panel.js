@@ -439,10 +439,21 @@ const JARVIS3D = (function () {
     } else if (o.axis === 'x') winY(L, GL, o.y, o.x - w / 2, o.x + w / 2, z0, z1, st, w > 2.5, off);
     else winX(L, GL, o.x, o.y - w / 2, o.y + w / 2, z0, z1, st, w > 2.5, off);
   }
-  function _openingRoomState(rooms, o, stOf) {
+  function _openingRoomState(rooms, o, stOf, lights) {
     var px = o.axis === 'x' ? o.x : o.x - (o.out || -1) * 1.5, py = o.axis === 'x' ? o.y - (o.out || -1) * 1.5 : o.y;
-    for (var i = 0; i < (rooms || []).length; i++) if (_ptInPoly(px, py, _roomCorners(rooms[i]))) return stOf(rooms[i].name);
+    for (var i = 0; i < (rooms || []).length; i++) if (_ptInPoly(px, py, _roomCorners(rooms[i]))) {
+      var st = stOf(rooms[i].name);
+      return st === 'off' && lights && lights[String(rooms[i].name).toLowerCase()] ? 'on' : st;   // lights on -> lit window
+    }
     return 'off';
+  }
+  // Lights on in a room (#attic-floor): warm floor wash + a lamp glowing under the ceiling.
+  function lightMark(L, GL, pts, z0, z1) {
+    var cx = 0, cy = 0; pts.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= pts.length; cy /= pts.length;
+    F(L, pts.map(function (p) { return [p[0], p[1], z0 + 0.05]; }), 'rgba(255,184,90,0.16)', 'rgba(255,200,120,0.5)', 0.6);
+    var zl = Math.max(z0 + 1, z1 - 0.6), r = 0.9;
+    F(L, [[cx - r, cy, zl], [cx, cy - r, zl], [cx + r, cy, zl], [cx, cy + r, zl]], 'rgba(255,214,140,0.95)', 'rgba(255,230,170,1)', 0.8);
+    if (GL) GL.push({ p: [[cx - 3, cy, zl], [cx, cy - 3, zl], [cx + 3, cy, zl], [cx, cy + 3, zl]], f: 'rgba(255,190,90,0.45)' });
   }
   function _underRoof(plan, fk, r, z) {
     if (!(plan.roof || []).length || fk === 'roof' || fk === 'b' || fk === 'bsmt') return false;
@@ -979,7 +990,7 @@ const JARVIS3D = (function () {
     }
 
     Object.keys(opts.openings || {}).forEach(function (fk) {
-      (opts.openings[fk] || []).forEach(function (o) { drawOpening(L, GL, o, _openingRoomState(plan[fk], o, wOf)); });
+      (opts.openings[fk] || []).forEach(function (o) { drawOpening(L, GL, o, _openingRoomState(plan[fk], o, wOf, opts.lights)); });
     });
     if (garageRoom) {
       var g = garageRoom;
@@ -1338,13 +1349,14 @@ const JARVIS3D = (function () {
         else if (_underRoof(plan, fk, r, z)) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
         else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
         else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(L, GL, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1]);
       });
     };
     if (floor !== 'all') {
       var pf = _planFloorKey(plan, floor);
       draw(pf);
       // upper storeys: show the explicit roofs as a see-through ghost (#attic-floor)
-      ((opts.openings || {})[pf] || []).forEach(function (o) { drawOpening(L, GL, o, _openingRoomState(plan[pf], o, stOf)); });
+      ((opts.openings || {})[pf] || []).forEach(function (o) { drawOpening(L, GL, o, _openingRoomState(plan[pf], o, stOf, opts.lights)); });
       if ((pf === '2f' || pf === 'attic') && (plan.roof || []).length && !opts.hideRoof) {
         plan.roof.forEach(function (q) {
           if (q.eave_ft == null || q.ridge_ft == null) return;
@@ -1444,6 +1456,7 @@ const JARVIS3D = (function () {
         else if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
         else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
         else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(ext.faces, ext.glow, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1]);
       });
     });
     return ext;
@@ -4138,6 +4151,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     });
     return out;
   }
+  // Rooms with lights on (HA area name, lower-cased -> count) (#attic-floor).
+  _house3dLights() {
+    const out = {};
+    (this._data().areasGrid || []).forEach(a => { if (a.lights_on > 0) out[String(a.name).toLowerCase()] = a.lights_on; });
+    return out;
+  }
   // Real doors/windows carried by the plan (floor.openings, plan units) -> feet (#attic-floor).
   _house3dOpenings() {
     const fp = this._getFloorPlan() || {}, FT = 0.2, out = {};
@@ -4329,7 +4348,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const spec = this._houseSpec();
       const garage = this._house3dGarage();
       const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage, tilt: true });
-      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof });
+      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights() });
     } catch (e) { return '<div class="fp-3d-empty">3D preview</div>'; }
   }
   _refreshEditorPreview() {
@@ -4526,7 +4545,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }
     mount.innerHTML = JARVIS3D.renderSVG({
       theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
-      openings: this._house3dOpenings(), hideRoof: !!this._hideRoof
+      openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights()
     });
     this._applyZoom(mount, (this._zoom || {}).residence || 1);
     this._drawViewCube('residence');
