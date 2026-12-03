@@ -101,7 +101,7 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
 | `loop_detect` | ● enforce | `actuation` |
 | `optimize` | ◑ parity | `decision_record` |
 | `outcome` | ● enforce | `actuation` |
-| `persistence` | · pure | `embeddings`, `memory` |
+| `persistence` | · pure | `documents`, `embeddings`, `memory` |
 | `plan` | ◑ parity | `actuation`, `agent`, `goals` |
 | `priority` | · pure | — *(staged ahead)* |
 | `privacy` | ● enforce | `knowledge` |
