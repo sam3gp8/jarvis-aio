@@ -948,7 +948,8 @@ const JARVIS3D = (function () {
       var g = garageRoom;
       var gy = Math.abs(g.y - miny) < TOL ? miny : (Math.abs(g.y + g.d - maxy) < TOL ? maxy : g.y);
       // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
-      var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? g.door_span : [g.x + 0.5, g.x + g.w - 0.5];
+      // garageDoorsOn keeps a 1.8 ft jamb gap each side: widen by it so the door itself spans door_span
+      var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? [g.door_span[0] - 1.8, g.door_span[1] + 1.8] : [g.x + 0.5, g.x + g.w - 0.5];
       garageDoorsOn(L, GL, gds[0], gds[1], gy, wOf(g.name), opts.garage);
     }
 
