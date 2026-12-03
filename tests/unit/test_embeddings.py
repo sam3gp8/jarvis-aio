@@ -83,6 +83,29 @@ def test_store_mismatched_lengths_is_noop(emb):
     assert emb.store_vectors("x", ["a", "b"], [[1.0]], "t") == 0
 
 
+def test_search_vectors_filters_by_active_model(emb, monkeypatch):
+    # #635: a vector embedded under one model must not be compared against a query
+    # once the configured model changes — equal dims don't mean compatible spaces.
+    emb.init_store()
+    monkeypatch.setattr(emb, "_model", lambda: "model-A")
+    emb.store_vectors("a.txt", ["furnace filter"], [[1.0, 0.0, 0.0]], "t")
+    assert emb.search_vectors([1.0, 0.0, 0.0], k=4)                 # same model → found
+    monkeypatch.setattr(emb, "_model", lambda: "model-B")
+    assert emb.search_vectors([1.0, 0.0, 0.0], k=4) == []           # changed model → excluded
+    monkeypatch.setattr(emb, "_model", lambda: "model-A")
+    assert emb.search_vectors([1.0, 0.0, 0.0], k=4)                 # back to original → found
+
+
+def test_search_vectors_filters_by_dim(emb, monkeypatch):
+    # a query of a different dimension than the stored vectors must yield nothing
+    # rather than a garbage cosine (#635).
+    emb.init_store()
+    monkeypatch.setattr(emb, "_model", lambda: "model-A")
+    emb.store_vectors("a.txt", ["x"], [[1.0, 0.0, 0.0]], "t")
+    assert emb.search_vectors([1.0, 0.0], k=4) == []                # wrong dim → excluded
+    assert emb.search_vectors([1.0, 0.0, 0.0], k=4)                 # right dim → found
+
+
 # ── is_enabled gating ────────────────────────────────────────────────────────
 
 def test_is_enabled_follows_the_opt_in_flag(emb, monkeypatch):
