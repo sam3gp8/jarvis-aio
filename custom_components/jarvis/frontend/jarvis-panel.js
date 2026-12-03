@@ -448,12 +448,14 @@ const JARVIS3D = (function () {
     return 'off';
   }
   // Lights on in a room (#attic-floor): warm floor wash + a lamp glowing under the ceiling.
-  function lightMark(L, GL, pts, z0, z1) {
+  var _LAMPS = [];   // hover targets for lamps, collected per render
+  function lightMark(L, GL, pts, z0, z1, names, room) {
     var cx = 0, cy = 0; pts.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= pts.length; cy /= pts.length;
     F(L, pts.map(function (p) { return [p[0], p[1], z0 + 0.05]; }), 'rgba(255,184,90,0.16)', 'rgba(255,200,120,0.5)', 0.6);
     var zl = Math.max(z0 + 1, z1 - 0.6), r = 0.9;
     F(L, [[cx - r, cy, zl], [cx, cy - r, zl], [cx + r, cy, zl], [cx, cy + r, zl]], 'rgba(255,214,140,0.95)', 'rgba(255,230,170,1)', 0.8);
     if (GL) GL.push({ p: [[cx - 3, cy, zl], [cx, cy - 3, zl], [cx + 3, cy, zl], [cx, cy + 3, zl]], f: 'rgba(255,190,90,0.45)' });
+    _LAMPS.push({ x: cx, y: cy, z: zl, names: Array.isArray(names) ? names : [], room: room || '' });
   }
   function _underRoof(plan, fk, r, z) {
     if (!(plan.roof || []).length || fk === 'roof' || fk === 'b' || fk === 'bsmt') return false;
@@ -1349,7 +1351,7 @@ const JARVIS3D = (function () {
         else if (_underRoof(plan, fk, r, z)) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
         else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
         else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(L, GL, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1]);
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(L, GL, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1], opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
       });
     };
     if (floor !== 'all') {
@@ -1456,7 +1458,7 @@ const JARVIS3D = (function () {
         else if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
         else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
         else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(ext.faces, ext.glow, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1]);
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(ext.faces, ext.glow, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1], opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
       });
     });
     return ext;
@@ -1525,6 +1527,7 @@ const JARVIS3D = (function () {
     opts = opts || {};
     _setPitch(opts);
     var theta = opts.theta == null ? 35 : opts.theta;
+    _LAMPS = [];
     var built = build(opts);
     var faces = built.faces, glow = built.glow, labels = built.labels || [];
     // depth sort: farthest first
@@ -1573,6 +1576,13 @@ const JARVIS3D = (function () {
               + ' font-family="JetBrains Mono, ui-monospace, monospace" font-size="' + fs + '" font-weight="600" letter-spacing="0.8"'
               + ' paint-order="stroke" stroke="#04080c" stroke-width="0.8" stroke-linejoin="round" fill="' + tc + '">' + lb.t + '</text>';
       }
+    }
+    // lamp hover targets (last, so labels and occupancy dots never cover them): native tooltip listing the lights on
+    var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    for (i = 0; i < _LAMPS.length; i++) {
+      var lp = _LAMPS[i], lq = project([lp.x, lp.y, lp.z], theta);
+      body += '<circle class="lamp-hit" data-room="' + esc(lp.room) + '" cx="' + lq[0].toFixed(1) + '" cy="' + lq[1].toFixed(1) + '" r="9" fill="transparent" pointer-events="all" style="cursor:help">'
+            + '<title>' + esc((lp.names.length ? lp.names.length + (lp.names.length > 1 ? ' lights on' : ' light on') + ':\n• ' + lp.names.join('\n• ') : 'Lights on') + '\n(click for controls)') + '</title></circle>';
     }
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(0) + '" height="' + H.toFixed(0) + '" viewBox="' + vb + '">' + body + '</svg>';
   }
@@ -4153,9 +4163,64 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
   // Rooms with lights on (HA area name, lower-cased -> count) (#attic-floor).
   _house3dLights() {
-    const out = {};
-    (this._data().areasGrid || []).forEach(a => { if (a.lights_on > 0) out[String(a.name).toLowerCase()] = a.lights_on; });
+    const out = {}, h = this._hass || {}, st = h.states || {}, ents = h.entities || {}, devs = h.devices || {}, areas = h.areas || {};
+    Object.keys(st).forEach(eid => {
+      if (!eid.startsWith('light.') || st[eid].state !== 'on') return;
+      const en = ents[eid] || {}, aid = en.area_id || (devs[en.device_id] || {}).area_id, an = aid && areas[aid] && areas[aid].name;
+      if (!an || en.entity_category || en.hidden) return;
+      const k = String(an).toLowerCase(), b = st[eid].attributes || {};
+      const nm = (b.friendly_name || eid) + (b.brightness != null ? ' (' + Math.round(b.brightness / 2.55) + '%)' : '');
+      (out[k] = out[k] || []).push(nm);
+    });
+    // fall back to the panel's per-area counts when the registries aren't available
+    if (!Object.keys(out).length) (this._data().areasGrid || []).forEach(a => { if (a.lights_on > 0) out[String(a.name).toLowerCase()] = []; });
     return out;
+  }
+  // Lights and switches of the HA area named `key` (lower-cased), for the lamp popover.
+  _roomControls(key) {
+    const h = this._hass || {}, st = h.states || {}, ents = h.entities || {}, devs = h.devices || {}, areas = h.areas || {};
+    let title = key;
+    const rows = Object.keys(st).filter(eid => eid.startsWith('light.') || eid.startsWith('switch.')).map(eid => {
+      const en = ents[eid] || {}, aid = en.area_id || (devs[en.device_id] || {}).area_id, a = aid && areas[aid];
+      if (!a || String(a.name).toLowerCase() !== key || en.entity_category || en.hidden) return null;
+      title = a.name;
+      const s = st[eid], b = s.attributes || {}, modes = b.supported_color_modes || [];
+      const dim = eid.startsWith('light.') && modes.some(m => m !== 'onoff');
+      return { eid, name: b.friendly_name || eid, on: s.state === 'on', dim, pct: b.brightness != null ? Math.round(b.brightness / 2.55) : null, unavailable: s.state === 'unavailable' };
+    }).filter(Boolean).sort((a, b) => (b.on - a.on) || a.name.localeCompare(b.name));
+    return { title, rows };
+  }
+  _showLampPopover(key, clientX, clientY) {
+    const scene = this.shadowRoot && this.shadowRoot.querySelector('#house3d-scene');
+    if (!scene) return;
+    let pop = scene.querySelector('.lamp-pop');
+    if (!pop) { pop = document.createElement('div'); pop.className = 'lamp-pop'; scene.appendChild(pop); this._wireLampPopover(pop); }
+    const { title, rows } = this._roomControls(key), esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    pop.dataset.room = key;
+    pop.innerHTML = '<div class="lp-head"><span>' + esc(title) + '</span><button class="lp-x" title="Close">×</button></div>' +
+      (rows.length ? rows.map(r => '<div class="lp-row' + (r.on ? ' on' : '') + '">' +
+        '<span class="lp-dot"></span><span class="lp-name" title="' + esc(r.eid) + '">' + esc(r.name) + '</span>' +
+        (r.dim && r.on ? '<input class="lp-dim" type="range" min="1" max="100" value="' + (r.pct || 100) + '" data-eid="' + esc(r.eid) + '">' : '') +
+        '<button class="lp-tog" data-eid="' + esc(r.eid) + '"' + (r.unavailable ? ' disabled' : '') + '>' + (r.unavailable ? 'n/a' : r.on ? 'ON' : 'OFF') + '</button></div>').join('')
+        : '<div class="lp-empty">No lights or switches in this area</div>');
+    const rc = scene.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(rc.width - 270, clientX - rc.left + 12)) + 'px';
+    pop.style.top = Math.max(8, Math.min(rc.height - 40 - rows.length * 34, clientY - rc.top - 12)) + 'px';
+    pop.hidden = false;
+  }
+  _wireLampPopover(pop) {
+    ['mousedown', 'touchstart', 'pointerdown', 'wheel'].forEach(ev => pop.addEventListener(ev, e => e.stopPropagation(), { passive: true }));
+    const refresh = () => setTimeout(() => { if (!pop.hidden && pop.dataset.room) { const r = pop.getBoundingClientRect(); this._showLampPopover(pop.dataset.room, r.left - 12, r.top + 12); } }, 700);
+    pop.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (e.target.closest('.lp-x')) { pop.hidden = true; return; }
+      const t = e.target.closest('.lp-tog');
+      if (t && this._hass) { const eid = t.dataset.eid; this._hass.callService(eid.split('.')[0], 'toggle', { entity_id: eid }); refresh(); }
+    });
+    pop.addEventListener('change', (e) => {
+      const d = e.target.closest('.lp-dim');
+      if (d && this._hass) { this._hass.callService('light', 'turn_on', { entity_id: d.dataset.eid, brightness_pct: +d.value }); refresh(); }
+    });
   }
   // Real doors/windows carried by the plan (floor.openings, plan units) -> feet (#attic-floor).
   _house3dOpenings() {
@@ -4826,6 +4891,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (!scene || scene._house3dWired) return;
     scene._house3dWired = true;
     scene.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomBy('residence', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+    // Lamps react on mousedown (capture): the SVG is re-rendered often, which can
+    // swallow the click between press and release; it also keeps the drag from starting.
+    const lampDown = (e) => {
+      const hit = e.target.closest && e.target.closest('.lamp-hit');
+      const pop = scene.querySelector('.lamp-pop');
+      if (hit) { e.stopPropagation(); e.preventDefault(); const p = e.touches ? e.touches[0] : e; this._showLampPopover(hit.getAttribute('data-room'), p.clientX, p.clientY); return; }
+      if (pop && !pop.hidden && !(e.target.closest && e.target.closest('.lamp-pop'))) pop.hidden = true;
+    };
+    scene.addEventListener('mousedown', lampDown, true);
+    scene.addEventListener('touchstart', lampDown, { capture: true, passive: false });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const pop = scene.querySelector('.lamp-pop'); if (pop) pop.hidden = true; } });
     let dragging = false, lastX = 0, startX = 0, startY = 0, axis = null, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._renderHouse3d(); }); };
     const pt = (e) => (e.touches && e.touches[0] ? e.touches[0] : e);
@@ -12381,6 +12457,20 @@ ${this._renderExcludedEntities(d)}
 
   /* 3D House Scene */
   .nav-host { position: relative; }
+  .lamp-pop { position: absolute; z-index: 5; min-width: 240px; max-width: 300px; padding: 8px 10px; background: rgba(8,20,30,0.92); border: 1px solid rgba(255,200,120,0.35);
+    border-radius: 12px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 10px 28px rgba(0,0,0,0.5); font-size: 12px; color: rgba(220,240,250,0.92); cursor: default; }
+  .lamp-pop[hidden] { display: none; }
+  .lp-head { display: flex; justify-content: space-between; align-items: center; font: 700 10px var(--font-mono, monospace); letter-spacing: .12em; text-transform: uppercase; color: rgba(255,210,150,0.95); margin-bottom: 6px; }
+  .lp-x { background: none; border: 0; color: rgba(220,240,250,0.6); font-size: 16px; cursor: pointer; line-height: 1; }
+  .lp-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid rgba(0,242,254,0.08); }
+  .lp-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(160,180,190,0.35); flex: none; }
+  .lp-row.on .lp-dot { background: #ffd28a; box-shadow: 0 0 8px rgba(255,200,110,0.9); }
+  .lp-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lp-dim { width: 70px; accent-color: #ffc870; }
+  .lp-tog { min-width: 42px; padding: 3px 8px; border-radius: 999px; border: 1px solid rgba(0,242,254,0.3); background: transparent; color: rgba(160,235,250,0.85); font: 700 10px var(--font-mono, monospace); cursor: pointer; }
+  .lp-row.on .lp-tog { background: rgba(255,200,110,0.18); border-color: rgba(255,200,110,0.6); color: #ffd9a0; }
+  .lp-tog:disabled { opacity: .4; cursor: default; }
+  .lp-empty { color: rgba(220,240,250,0.5); padding: 4px 0; }
   .nav3d { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
   .nav3d .viewcube { position: absolute; right: 14px; bottom: 58px; width: 124px; height: 124px; pointer-events: auto; overflow: visible; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45)); }
   .vc-face polygon { fill: rgba(16,34,48,0.88); stroke: rgba(0,242,254,0.45); stroke-width: 0.8; cursor: pointer; transition: fill .15s; }
