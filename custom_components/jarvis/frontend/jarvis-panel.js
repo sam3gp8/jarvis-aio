@@ -1875,6 +1875,54 @@ class JarvisPanel extends HTMLElement {
     this._render();
   }
 
+  // #634: export the System Log view — the SAME category + text filter the
+  // screen is showing — as a timestamped .txt the user can attach to a bug
+  // report, without leaving the panel. Pulls a FRESH snapshot from
+  // jarvis/get_debug_log rather than scraping the rendered DOM.
+  async _downloadLogs() {
+    if (!this._hass) return;
+    const btn = this.shadowRoot && this.shadowRoot.querySelector("#log-download");
+    const orig = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "PREPARING…"; }
+    try {
+      const result = await this._hass.callWS({ type: "jarvis/get_debug_log" });
+      const entries = Array.isArray(result && result.entries) ? result.entries : [];
+      const activeFilter = this._logFilter || "all";
+      const search = (this._logSearch || "").trim().toLowerCase();
+      const filtered = entries.filter(e => {
+        if (activeFilter !== "all" && e.cat !== activeFilter) return false;
+        if (search && !((e.msg || "").toLowerCase().includes(search) ||
+                        (e.cat || "").toLowerCase().includes(search))) return false;
+        return true;
+      });
+      const lines = filtered.map(e =>
+        `[${e.date || ""} ${e.ts || ""}] ${String(e.cat || "").padEnd(8)} ${e.msg || ""}`.replace(/\s+$/, ""));
+      const now = new Date();
+      const header = [
+        `JARVIS system log — exported ${now.toISOString()}`,
+        `category=${activeFilter}${search ? ` · search="${search}"` : ""}`,
+        `${filtered.length} of ${entries.length} entries`,
+      ].join("\n");
+      const text = header + "\n\n" +
+        (lines.join("\n") || "(no entries match the current filter)") + "\n";
+      const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const stamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `jarvis-system-log-${stamp}.txt`;
+      (this.shadowRoot || document).appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 2000);
+      this._toast(`✓ downloaded ${filtered.length} log ${filtered.length === 1 ? "entry" : "entries"}`, "ok");
+    } catch (err) {
+      this._toast(`✗ log download failed — ${(err && err.message) || err}`, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = orig || "⬇ DOWNLOAD LOGS"; }
+    }
+  }
+
   async _fetchDebugLog() {
     if (!this._hass) return;
     try {
@@ -6957,6 +7005,7 @@ ${this._renderExcludedEntities(d)}
         <button class="log-filter ${this._logFilter === 'CAMERA' ? 'active' : ''}" data-filter="CAMERA">CAMERA</button>
         <button class="log-filter ${this._logFilter === 'ROUTE' ? 'active' : ''}" data-filter="ROUTE">ROUTE</button>
         <button class="log-filter ${this._logFilter === 'ERROR' ? 'active' : ''}" data-filter="ERROR">ERROR</button>
+        <button id="log-download" class="log-download-btn" title="Download the current system-log view as a .txt file">⬇ DOWNLOAD LOGS</button>
       </div>
       <div class="log-count" id="log-count"></div>
       <div id="debug-log-entries" class="log-entries">
@@ -7663,6 +7712,14 @@ ${this._renderExcludedEntities(d)}
         this._fetchDebugLog();
       });
     });
+
+    // #634: export the current System Log view as a .txt (NOT a .log-filter, so
+    // the category handler above never treats it as a filter selection).
+    const logDownload = this.shadowRoot.querySelector("#log-download");
+    if (logDownload && !logDownload._dlWired) {
+      logDownload._dlWired = true;
+      logDownload.addEventListener("click", () => this._downloadLogs());
+    }
 
     // Log text search — debounced, filters client-side alongside the category buttons
     const logSearch = this.shadowRoot.querySelector("#log-search");
@@ -13155,6 +13212,21 @@ ${this._renderExcludedEntities(d)}
     color: var(--text);
     background: rgba(0, 242, 254, 0.04);
   }
+  .log-download-btn {
+    margin-left: auto;
+    padding: 4px 12px;
+    border: 1px solid var(--cyan-dim);
+    border-radius: 20px;
+    background: rgba(0, 242, 254, 0.06);
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .log-download-btn:hover { border-color: var(--cyan); color: var(--cyan); background: rgba(0, 242, 254, 0.14); }
+  .log-download-btn:disabled { opacity: 0.6; cursor: default; }
   .log-search {
     padding: 4px 12px;
     border: 1px solid var(--line);
