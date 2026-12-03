@@ -1,3 +1,17 @@
+## [9.197.0] — Download the system log from the panel Logs tab (#634)
+
+Add a **⬇ DOWNLOAD LOGS** button to the Agent UI's System Log screen, so logs can
+be exported for a bug report without leaving the panel or digging through Home
+Assistant's integration diagnostics.
+
+- The button pulls a fresh snapshot from `jarvis/get_debug_log`, applies the SAME
+  category + text filter the screen is showing, and downloads a timestamped
+  `.txt` (`jarvis-system-log-<when>.txt`) — a short header (export time, active
+  filter, entry count) followed by one `[date time] CAT  message` line per entry.
+- Frontend-only; no new backend endpoint or permission. The button deliberately
+  does not carry the `.log-filter` class, so the category-filter handler never
+  treats it as a filter. Implemented from @crashoveride720's proposal.
+
 ## [9.196.0] — Document ingestion: no duplicate watch-folder ingest; drop dead code (#638, #637)
 
 - **#638** — a file dropped in a configured watch folder was ingested **twice**:

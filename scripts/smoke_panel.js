@@ -695,6 +695,39 @@ setTimeout(async () => {
       /Eliana's Room/.test(el.shadowRoot.getElementById("cam-strip")?.textContent || "")],
   );
 
+  // ── #634: System Log → DOWNLOAD LOGS exports the current view as a .txt ──
+  el._currentTab = "logs";
+  el._render();
+  {
+    const dl = el.shadowRoot.querySelector("#log-download");
+    const notFilter = !!dl && !dl.classList.contains("log-filter");
+    let blobText = "", downloadName = null;
+    const _oCreate = window.URL.createObjectURL, _oRevoke = window.URL.revokeObjectURL;
+    const _oClick = window.HTMLAnchorElement.prototype.click;
+    const _oBlob = global.Blob;
+    // capture the exported text at Blob construction (the panel resolves the
+    // global Blob, and jsdom's Blob.text() is flaky)
+    global.Blob = function (parts, opts) { try { blobText = String((parts && parts[0]) || ""); } catch (_) {} return new _oBlob(parts, opts); };
+    window.URL.createObjectURL = () => "blob:test";
+    window.URL.revokeObjectURL = () => {};
+    window.HTMLAnchorElement.prototype.click = function () { downloadName = this.getAttribute("download"); };
+    el._logFilter = "ERROR";           // export must respect the active category filter
+    if (dl) dl.click();
+    await new Promise(r => setTimeout(r, 15));
+    global.Blob = _oBlob; window.URL.createObjectURL = _oCreate; window.URL.revokeObjectURL = _oRevoke;
+    window.HTMLAnchorElement.prototype.click = _oClick;
+    el._logFilter = "all";
+    checks.push(
+      ["#634 DOWNLOAD LOGS button present and is not a category filter", notFilter],
+      ["#634 download writes a timestamped .txt", /^jarvis-system-log-.*\.txt$/.test(downloadName || "")],
+      ["#634 export respects the active category filter (ERROR only)",
+        /camera\.front unavailable/.test(blobText) && !/porch light/.test(blobText) && /category=ERROR/.test(blobText)],
+    );
+  }
+
+  el._currentTab = "dashboard";
+  el._render();
+
   // ── switch to Memory tab: person routines fetch + render ──
   el._currentTab = "memory";
   el._render();
