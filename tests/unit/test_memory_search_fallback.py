@@ -55,3 +55,65 @@ def test_pgvector_raise_falls_back_to_fts(mem, monkeypatch):
     _stub_pgvector(monkeypatch, _boom)
     hits = mem.search_memory("furnace filter", k=5)
     assert hits and any("furnace" in (h.get("text") or "").lower() for h in hits)
+
+
+# ── #636: FTS ops use the canonical kernel.persistence.connect ────────────────
+# memory.py's FTS fallback opened bare sqlite3 connections and closed them by
+# hand, so an error between open and close leaked the handle (and its write
+# lock). The ops now go through persistence.connect — a context manager that
+# commits / rolls back and closes deterministically, with the 10s busy-timeout.
+
+def test_fts_ops_route_through_persistence_and_close(mem, monkeypatch):
+    import sqlite3
+    real_connect = mem.persistence.connect
+    handed = []
+
+    def track(path, **kw):
+        c = real_connect(path, **kw)
+        handed.append(c)
+        return c
+
+    monkeypatch.setattr(mem.persistence, "connect", track)
+    assert mem.store_memory("the porch light stays on past midnight", role="user")
+    assert mem.search_memory("porch light", k=5)
+    assert handed                        # store + search both opened via persistence
+    for c in handed:
+        with pytest.raises(sqlite3.ProgrammingError):
+            c.execute("SELECT 1")        # closed on exit → operating on it raises
+
+
+def test_fts_store_closes_connection_even_on_error(mem, monkeypatch):
+    import sqlite3, json as _json
+    real_connect = mem.persistence.connect
+    handed = []
+
+    def track(path, **kw):
+        c = real_connect(path, **kw)
+        handed.append(c)
+        return c
+
+    monkeypatch.setattr(mem.persistence, "connect", track)
+    orig_dumps = _json.dumps
+
+    def boom(*a, **k):
+        raise RuntimeError("metadata serialization blew up mid-transaction")
+
+    monkeypatch.setattr(_json, "dumps", boom)
+    assert mem.store_memory("a memory that fails to serialize", role="user") is False
+    assert handed
+    for c in handed:
+        with pytest.raises(sqlite3.ProgrammingError):
+            c.execute("SELECT 1")        # rolled back + closed despite the error
+    # restore just json.dumps (NOT monkeypatch.undo() — the mem fixture shares
+    # this monkeypatch, and undo would revert its _DB_PATH patch too)
+    monkeypatch.setattr(_json, "dumps", orig_dumps)
+    assert mem.store_memory("a memory that stores fine now", role="user")  # DB usable
+    assert mem.search_memory("stores fine", k=5)
+
+
+def test_fts_inherits_canonical_busy_timeout(mem):
+    conn = mem.persistence.connect(mem._DB_PATH)
+    try:
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 10000
+    finally:
+        conn.close()

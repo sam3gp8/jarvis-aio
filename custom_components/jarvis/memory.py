@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from .kernel import persistence
 from .paths import config_path_str
 
 _LOGGER = logging.getLogger(__name__)
@@ -80,14 +81,11 @@ def _init_fts():
     """Initialize FTS5 virtual table in the existing JARVIS database."""
     global _fts_available
     try:
-        import sqlite3
-        conn = sqlite3.connect(_DB_PATH)
-        conn.execute("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts
-            USING fts5(content, metadata, timestamp)
-        """)
-        conn.commit()
-        conn.close()
+        with persistence.connect(_DB_PATH) as conn:
+            conn.execute("""
+                CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts
+                USING fts5(content, metadata, timestamp)
+            """)
         _fts_available = True
         _LOGGER.info("JARVIS memory: FTS5 fallback initialized")
         return True
@@ -161,14 +159,12 @@ def store_memory(
 
     if _fts_available:
         try:
-            import sqlite3, json
-            conn = sqlite3.connect(_DB_PATH)
-            conn.execute(
-                "INSERT INTO memory_fts (content, metadata, timestamp) VALUES (?, ?, ?)",
-                (text, json.dumps(metadata), ts),
-            )
-            conn.commit()
-            conn.close()
+            import json
+            with persistence.connect(_DB_PATH) as conn:
+                conn.execute(
+                    "INSERT INTO memory_fts (content, metadata, timestamp) VALUES (?, ?, ?)",
+                    (text, json.dumps(metadata), ts),
+                )
             return True
         except Exception as exc:
             _LOGGER.debug("FTS5 store failed: %s", exc)
@@ -239,13 +235,12 @@ def search_memory(
     if _fts_available:
         try:
             import sqlite3, json
-            conn = sqlite3.connect(_DB_PATH)
-            conn.row_factory = sqlite3.Row
-            # FTS5 MATCH query
-            query_clean = " OR ".join(query.split()[:8])  # limit query terms
-            sql = "SELECT content, metadata, rank FROM memory_fts WHERE memory_fts MATCH ? ORDER BY rank LIMIT ?"
-            rows = conn.execute(sql, (query_clean, k)).fetchall()
-            conn.close()
+            with persistence.connect(_DB_PATH) as conn:
+                conn.row_factory = sqlite3.Row
+                # FTS5 MATCH query
+                query_clean = " OR ".join(query.split()[:8])  # limit query terms
+                sql = "SELECT content, metadata, rank FROM memory_fts WHERE memory_fts MATCH ? ORDER BY rank LIMIT ?"
+                rows = conn.execute(sql, (query_clean, k)).fetchall()
 
             memories = []
             for row in rows:
@@ -311,10 +306,8 @@ def get_memory_stats() -> dict:
             pass
     elif _fts_available:
         try:
-            import sqlite3
-            conn = sqlite3.connect(_DB_PATH)
-            row = conn.execute("SELECT COUNT(*) FROM memory_fts").fetchone()
-            conn.close()
+            with persistence.connect(_DB_PATH) as conn:
+                row = conn.execute("SELECT COUNT(*) FROM memory_fts").fetchone()
             stats["backend"] = "fts5"
             stats["total_memories"] = row[0] if row else 0
         except Exception:
