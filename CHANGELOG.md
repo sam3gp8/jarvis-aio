@@ -1,3 +1,20 @@
+## [9.195.0] — Editing greeting hours no longer crashes the panel (#639)
+
+Editing the Arrival-greeting **Greeting hours** (`type="time"`) fields in the
+panel could tear the UI down and restart Core. The generic settings-field handler
+re-rendered the whole panel on every `change`; for a native time picker that
+rebuilt the DOM mid-interaction, destroying the open picker so the browser
+re-fired `change` on the torn-down field — a save+re-render storm (it left the
+tell-tale 1–2-minute windows the reporter saw, e.g. 14:45–14:47) that could take
+Home Assistant down with it.
+
+- A `type="time"` field now saves its value without the full re-render; the field
+  already holds the value and the 5-second poll reconciles. Other fields keep the
+  re-render (some reveal dependent settings). The WebSocket save path was already
+  reload-free, so the stored value and every other field are unchanged.
+
+Frontend-only. Reported by @maizz1970.
+
 ## [9.194.0] — Localize the spoken arrival greeting (#640)
 
 Sibling of #633. The arrival greeting — spoken when a resident comes home through

@@ -658,6 +658,36 @@ setTimeout(async () => {
     ["camera metadata refreshed from response",
       (el._cams.find(c => c.entity_id === "camera.front") || {}).location_mode === "outdoor"],
   );
+
+  // #639: editing a native type="time" picker (Arrival greeting hours) must save
+  // WITHOUT a full panel re-render — rebuilding the DOM mid-interaction destroyed
+  // the open picker and re-fired `change` in a save+render storm that crashed the
+  // panel / restarted Core. A non-time field must still re-render (fix is scoped).
+  el._currentTab = "settings";
+  el._render();
+  {
+    const tstart = el.shadowRoot.querySelector('input[type="time"][data-cfg-key="arrival_greeting_start"]');
+    const numfld = el.shadowRoot.querySelector('input.cfg-field[type="number"][data-cfg-key]');
+    const _origFR = el._fetchAndRender, _origSC = el._saveConfig;
+    let renders = 0; const saved = [];
+    el._fetchAndRender = async () => { renders++; };
+    el._saveConfig = async (k, v) => { saved.push([k, v]); };
+    if (tstart) { tstart.value = "08:00"; tstart.dispatchEvent(new window.Event("change")); }
+    await new Promise(r => setTimeout(r, 10));
+    const timeRenders = renders, timeSaved = saved.length;
+    renders = 0;
+    if (numfld) { numfld.value = String(Number(numfld.value || 0) + 1); numfld.dispatchEvent(new window.Event("change")); }
+    await new Promise(r => setTimeout(r, 10));
+    const numRenders = renders;
+    el._fetchAndRender = _origFR; el._saveConfig = _origSC;
+    checks.push(
+      ["#639 greeting-hours time picker saves once with NO full re-render",
+        !!tstart && timeSaved === 1 && timeRenders === 0],
+      ["#639 a non-time cfg field still re-renders (fix scoped to type=time)",
+        !!numfld && numRenders === 1],
+    );
+  }
+
   el._currentTab = "dashboard";
   el._render();
   checks.push(
