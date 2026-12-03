@@ -1381,9 +1381,21 @@ const JARVIS3D = (function () {
     // levels read one above the other (#attic-floor).
     ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk) f.f = 'rgba(10,24,36,0.28)'; });
     var _noLbl = [];
+    // floor slabs: fill the gap between a storey's ceiling and the floor above
+    var _BELOW = { '2f': '1f', attic: '2f', '1f': 'b' };
+    var slab = function (pts, za, zb) {
+      var sf = 'rgba(0,242,254,0.05)', ss = 'rgba(0,242,254,0.16)';
+      F(ext.faces, pts.map(function (p) { return [p[0], p[1], zb]; }), sf, ss, 0.4);
+      for (var i = 0; i < pts.length; i++) {
+        var a = pts[i], b = pts[(i + 1) % pts.length];
+        F(ext.faces, [[a[0], a[1], za], [b[0], b[1], za], [b[0], b[1], zb], [a[0], a[1], zb]], 'rgba(0,242,254,0.035)', ss, 0.3);
+      }
+    };
     Object.keys(plan).forEach(function (fk) {
       if (fk === 'roof') return;
       var z = _planZ(fk);
+      var bk = _BELOW[fk === 'bsmt' ? 'b' : fk], zb = bk ? (FLOOR_Z[bk] || [0, 0])[1] : null;
+      if (zb != null && z[0] - zb > 0.15) (plan[fk] || []).forEach(function (r) { if (r.type !== 'void') slab(_roomCorners(r), zb, z[0]); });
       (plan[fk] || []).forEach(function (r) {
         if (r.type === 'void') voidPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], r.label || r.name);
         else if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
@@ -4154,7 +4166,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       { n: [1, 0], t: 270, l: 'LEFT', p: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
     ];
     let out = '';
-    const N = 0.13, G = 0.05;                                     // notch depth / inset gap (share of a face)
+    const N = 0.22, G = 0.04;                                     // notch depth / inset gap (share of a face)
     faces.forEach(f => {
       const nry = f.n[0] * s + f.n[1] * c;
       if (nry >= -0.02) return;
@@ -4163,9 +4175,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       out += '<g class="vc-face" data-t="' + f.t + '" data-p="10"><polygon points="' + pts(q) + '"/>' +
              '<text x="' + cq[0].toFixed(1) + '" y="' + (cq[1] + 3).toFixed(1) + '" transform="translate(' + cq[0].toFixed(1) + ' 0) scale(' + (sk * 0.85).toFixed(2) + ' 1) translate(' + (-cq[0]).toFixed(1) + ' 0)">' + f.l + '</text></g>';
       // notches: one in each vertical edge (look along that edge), one in the top edge (from above that side)
-      out += '<polygon class="vc-notch" data-t="' + CT[q[0][0] + ',' + q[0][1]] + '" points="' + pts(rect(q, G, N, 0.3, 0.7)) + '"/>';
-      out += '<polygon class="vc-notch" data-t="' + CT[q[1][0] + ',' + q[1][1]] + '" points="' + pts(rect(q, 1 - N, 1 - G, 0.3, 0.7)) + '"/>';
-      out += '<polygon class="vc-notch" data-t="' + f.t + '" data-p="55" points="' + pts(rect(q, 0.3, 0.7, 1 - N, 1 - G)) + '"/>';
+      out += '<polygon class="vc-notch" data-t="' + CT[q[0][0] + ',' + q[0][1]] + '" points="' + pts(rect(q, G, N, 0.22, 0.78)) + '"/>';
+      out += '<polygon class="vc-notch" data-t="' + CT[q[1][0] + ',' + q[1][1]] + '" points="' + pts(rect(q, 1 - N, 1 - G, 0.22, 0.78)) + '"/>';
+      out += '<polygon class="vc-notch" data-t="' + f.t + '" data-p="55" points="' + pts(rect(q, 0.22, 0.78, 1 - N, 1 - G)) + '"/>';
     });
     const top = [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
     out += '<g class="vc-top" data-t="' + Math.round(this._navTheta(scope)) + '" data-p="89"><polygon points="' + pts(top) + '"/>' +
