@@ -4132,22 +4132,29 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       { n: [0, 1], t: 180, l: 'BACK', p: [[1, 1, -1], [-1, 1, -1], [-1, 1, 1], [1, 1, 1]] },
       { n: [1, 0], t: 270, l: 'LEFT', p: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
     ];
+    // Corner (x, y) of the plan square -> the view angle that looks along that edge.
+    const CT = { '-1,-1': 45, '-1,1': 135, '1,1': 225, '1,-1': 315 };
+    const pts = (a) => a.map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).join(' ');
+    const lerp = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    const E = 0.24;                                              // width of the edge cut-outs (share of a face)
     let out = '';
     faces.forEach(f => {
       const nry = f.n[0] * s + f.n[1] * c;                       // rotated normal depth: < 0 faces the viewer
       if (nry >= -0.02) return;
-      const q = f.p.map(v => pr(v[0], v[1], v[2]));
-      const cx = q.reduce((a, v) => a + v[0], 0) / 4, cy = q.reduce((a, v) => a + v[1], 0) / 4;
+      // f.p = [bottom-A, bottom-B, top-B, top-A] in cube coords
+      const bA = f.p[0], bB = f.p[1], tB = f.p[2], tA = f.p[3];
+      const P3 = (v) => pr(v[0], v[1], v[2]);
+      const b1 = lerp(bA, bB, E), b2 = lerp(bA, bB, 1 - E), t1 = lerp(tA, tB, E), t2 = lerp(tA, tB, 1 - E);
+      const centre = [b1, b2, t2, t1].map(P3), edgeA = [bA, b1, t1, tA].map(P3), edgeB = [b2, bB, tB, t2].map(P3);
+      const cx = centre.reduce((a, v) => a + v[0], 0) / 4, cy = centre.reduce((a, v) => a + v[1], 0) / 4;
       const sk = Math.max(0.25, -nry);
-      out += '<g class="vc-face" data-t="' + f.t + '"><polygon points="' + q.map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).join(' ') + '"/>' +
-             '<text x="' + cx.toFixed(1) + '" y="' + (cy + 3).toFixed(1) + '" transform="translate(' + cx.toFixed(1) + ' 0) scale(' + sk.toFixed(2) + ' 1) translate(' + (-cx).toFixed(1) + ' 0)">' + f.l + '</text></g>';
+      out += '<g class="vc-edge" data-t="' + CT[bA[0] + ',' + bA[1]] + '"><polygon points="' + pts(edgeA) + '"/></g>';
+      out += '<g class="vc-edge" data-t="' + CT[bB[0] + ',' + bB[1]] + '"><polygon points="' + pts(edgeB) + '"/></g>';
+      out += '<g class="vc-face" data-t="' + f.t + '"><polygon points="' + pts(centre) + '"/>' +
+             '<text x="' + cx.toFixed(1) + '" y="' + (cy + 3).toFixed(1) + '" transform="translate(' + cx.toFixed(1) + ' 0) scale(' + (sk * 0.8).toFixed(2) + ' 1) translate(' + (-cx).toFixed(1) + ' 0)">' + f.l + '</text></g>';
     });
     const top = [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map(v => pr(v[0], v[1], v[2]));
-    out += '<g class="vc-top"><polygon points="' + top.map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).join(' ') + '"/></g>';
-    [[-1, -1, 45], [-1, 1, 135], [1, 1, 225], [1, -1, 315]].forEach(k => {
-      const v = pr(k[0], k[1], 1);
-      out += '<circle class="vc-corner" data-t="' + k[2] + '" cx="' + v[0].toFixed(1) + '" cy="' + v[1].toFixed(1) + '" r="5"/>';
-    });
+    out += '<g class="vc-top" data-t="35"><polygon points="' + pts(top) + '"/></g>';
     svg.innerHTML = out;
   }
   _wireNav() {
@@ -12247,8 +12254,10 @@ ${this._renderExcludedEntities(d)}
   .vc-face:hover polygon { fill: rgba(0,242,254,0.22); }
   .vc-face text { font: 700 9.5px var(--font-mono, monospace); letter-spacing: .08em; fill: rgba(190,245,255,0.92); text-anchor: middle; pointer-events: none; }
   .vc-top polygon { fill: rgba(22,46,62,0.92); stroke: rgba(0,242,254,0.5); stroke-width: 0.8; }
-  .vc-corner { fill: rgba(0,242,254,0.18); stroke: rgba(0,242,254,0.6); stroke-width: 0.7; cursor: pointer; }
-  .vc-corner:hover { fill: rgba(0,242,254,0.65); }
+  .vc-edge polygon { fill: rgba(10,26,38,0.9); stroke: rgba(0,242,254,0.32); stroke-width: 0.6; cursor: pointer; transition: fill .15s; }
+  .vc-edge:hover polygon { fill: rgba(0,242,254,0.3); }
+  .vc-top { cursor: pointer; }
+  .vc-top:hover polygon { fill: rgba(0,242,254,0.18); }
   .nav3d .navbar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px 8px;
     background: rgba(8,20,30,0.72); border: 1px solid rgba(0,242,254,0.22); border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     box-shadow: 0 6px 18px rgba(0,0,0,0.4); pointer-events: auto; }
