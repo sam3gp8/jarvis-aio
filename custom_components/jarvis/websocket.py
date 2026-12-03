@@ -3974,8 +3974,19 @@ async def ws_mmwave_overview(
         rooms = []
         total_sensors = 0
         rooms_detecting = 0
+        # Only real presence detectors: drop binary sensors that belong to a camera
+        # (Frigate/Protect motion + object occupancy), which are video motion, not mmWave.
+        from homeassistant.helpers import entity_registry as _er
+        _reg = _er.async_get(hass)
+        _CAM_PLATFORMS = {"frigate", "unifiprotect", "reolink", "amcrest", "onvif", "hikvision", "axis", "dahua", "blink", "ring", "nest", "tapo_control", "eufy_security"}
+        _cam_devices = {en.device_id for en in _reg.entities.values() if en.domain == "camera" and en.device_id}
+        def _is_camera_sensor(eid):
+            en = _reg.async_get(eid)
+            if en is None:
+                return False
+            return en.platform in _CAM_PLATFORMS or (en.device_id is not None and en.device_id in _cam_devices)
         for aid in _all_areas_with_anything(hass):
-            sensors = audio_routing.presence_entities_in_area(hass, aid)
+            sensors = [e for e in audio_routing.presence_entities_in_area(hass, aid) if not _is_camera_sensor(e)]
             if not sensors:
                 continue
             detecting = 0

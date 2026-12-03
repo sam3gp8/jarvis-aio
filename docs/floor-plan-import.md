@@ -106,12 +106,49 @@ python3 scripts/sweethome3d_to_floorplan.py "plan.sh3d" --mirror x --origin-zero
 Then paste the JSON onto the Residence tab (or into the `floor_plan_rooms`
 config field).
 
-### Floors: use `1f` / `2f` / `bsmt`
+### Floors: use `1f` / `2f` / `bsmt` / `attic`
 
-The Residence tab's floor tabs are keyed **`1f`** (1st floor), **`2f`**, and
-**`bsmt`** — a plan keyed anything else (the old default was `main`) loads but
+The Residence tab's floor tabs are keyed **`1f`** (1st floor), **`2f`**,
+**`bsmt`**, and **`attic`** (a habitable attic above `2f`; its tab appears only
+when the plan has attic rooms, and it sits inside the roof so it doesn't raise
+the house's eave) — a plan keyed anything else (the old default was `main`) loads but
 shows on no tab, so it looks like nothing happened. Rooms without a SweetHome3D
 level now default to **`1f`**; override with `--floor` if you need `2f`/`bsmt`.
+
+### Explicit roofs (`roof`)
+
+The 3D roof is normally guessed from the `1f` footprint. When that guess is
+wrong (an annex whose ridge runs across its short side, one roof that should
+span several rooms), add a `roof` entry: one rectangle per roof, in plan units.
+
+```json
+"roof": {"rooms": [
+  {"name": "Main roof", "type": "roof", "x": 78, "y": 181, "w": 186, "h": 159,
+   "roof": "gable", "ridge_axis": "x", "eave_ft": 13.8, "ridge_ft": 22.4}
+]}
+```
+
+`ridge_axis` forces the ridge direction (`x` = parallel to the front wall);
+`eave_ft` / `ridge_ft` set its heights. Each `1f` room's exterior walls rise to
+the eave of the roof over its centre. `roof` is not a storey: it has no tab.
+A room of `"type": "void"` marks an opening onto the floor below (e.g. above a
+room without a ceiling); it is drawn in amber with no floor.
+Any room may carry `"z1_ft"` to set its own top height — e.g. a double-height
+room with no ceiling that opens onto the floor above.
+A `1f` room named like a garage may carry `"door_span": [x0, x1]` (plan units)
+so the garage door is drawn at its real width and position on the wall.
+A roof may also carry `"chimneys": [[x, y]]` (plan units) to put each stack
+where the flue really comes through, instead of the `chimney_side` guess.
+
+### Storey heights and the European style
+
+Each floor may carry `"z_ft": [bottom, top]` (feet above the ground floor) when
+the default heights don't fit the house — e.g. full-height storeys and an attic
+above them. The **European** home style (Settings → home style) is a shortcut
+for the common European house: cellar reached by interior stairs (no outside
+bulkhead), full storeys, a habitable attic under a steeper gable, and the chimney
+coming through the roof from inside. Explicit `z_ft`, `roof` and `chimneys`
+values still win over the style.
 
 ### Rotated vs. mirrored imports
 

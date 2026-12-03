@@ -63,6 +63,10 @@ const JARVIS3D = (function () {
   var SPEC = {};
   function applySpec(s) {
     SPEC = s || {};
+    // Per-house storey heights (#attic-floor): spec.floorZ = { '1f': [z0, z1], ... } in feet.
+    FLOOR_Z = {};
+    Object.keys(DEFAULT_FLOOR_Z).forEach(function (k) { FLOOR_Z[k] = DEFAULT_FLOOR_Z[k]; });
+    if (SPEC.floorZ) Object.keys(SPEC.floorZ).forEach(function (k) { var z = SPEC.floorZ[k]; if (Array.isArray(z) && z.length === 2) FLOOR_Z[k] = z; });
     var p = SPEC.pitch > 0 ? SPEC.pitch : 1;
     RISE = BASE_RISE * p; RIDGE = WALL + RISE;
     GRISE = GBASE_RISE * p; GRIDGE = GWALL + GRISE;
@@ -299,7 +303,8 @@ const JARVIS3D = (function () {
     ]
   };
   var BSMT_ITEMS = [[34, 4, 'SUMP'], [34, 9.5, 'DEHUM'], [58, 9.5, 'ENERGY'], [58, 18, 'WASHER'], [46, 12, 'STAIRS']];
-  var FLOOR_Z = { '1f': [0.4, 8.6], '2f': [9.0, 13.8], 'b': [-7, -0.6] };
+  var DEFAULT_FLOOR_Z = { '1f': [0.4, 8.6], '2f': [9.0, 13.8], 'attic': [14.2, 19.0], 'b': [-7, -0.6] };
+  var FLOOR_Z = DEFAULT_FLOOR_Z;
 
   function roomBox(L, LBL, x0, y0, w, d, z0, z1, name, state) {
     var x1 = x0 + w, y1 = y0 + d, occ = state !== 'off';
@@ -338,6 +343,161 @@ const JARVIS3D = (function () {
     LBL.push({ x: cx, y: cy, z: z0 + 0.2, t: name, st: state, big: (mxx - mnx) > 14 });
     if (occ) LBL.push({ x: cx, y: cy, z: z1 - 0.5, st: state, dot: true });
   }
+
+
+  // ---------- attic under explicit roofs (#attic-floor) ----------
+  // Height of the roof surface at (x,y): linear from eave to ridge across the
+  // roof's short span. Null when no explicit roof covers the point.
+  function _roofZAt(roofs, x, y) {
+    for (var i = 0; i < (roofs || []).length; i++) {
+      var q = roofs[i];
+      if (x < q.x - 0.01 || x > q.x + q.w + 0.01 || y < q.y - 0.01 || y > q.y + q.d + 0.01) continue;
+      if (q.eave_ft == null || q.ridge_ft == null) continue;
+      var ax = q.ridge_axis ? q.ridge_axis === 'x' : q.w >= q.d;
+      var half = ax ? q.d / 2 : q.w / 2, off = ax ? Math.abs(y - (q.y + q.d / 2)) : Math.abs(x - (q.x + q.w / 2));
+      return q.eave_ft + (q.ridge_ft - q.eave_ft) * Math.max(0, 1 - off / Math.max(half, 0.01));
+    }
+    return null;
+  }
+  // The ridge line of the roof over (x,y), plus where that roof crosses height `cap`:
+  // { k: axis index (0=x, 1=y), v: ridge position, cuts: [positions] }.
+  function _roofOver(roofs, x, y) {
+    for (var i = 0; i < (roofs || []).length; i++) { var q = roofs[i]; if (x >= q.x - 0.01 && x <= q.x + q.w + 0.01 && y >= q.y - 0.01 && y <= q.y + q.d + 0.01) return q; }
+    return null;
+  }
+  // Height of roof q's surface above (x,y), extended past its edges (no bounds test).
+  function _roofZOf(q, x, y) {
+    if (!q || q.eave_ft == null || q.ridge_ft == null) return null;
+    var ax = q.ridge_axis ? q.ridge_axis === 'x' : q.w >= q.d;
+    var half = ax ? q.d / 2 : q.w / 2, off = ax ? Math.abs(y - (q.y + q.d / 2)) : Math.abs(x - (q.x + q.w / 2));
+    return q.eave_ft + (q.ridge_ft - q.eave_ft) * Math.max(0, 1 - off / Math.max(half, 0.01));
+  }
+  function _ridgeOf(roofs, x, y, cap) {
+    for (var i = 0; i < (roofs || []).length; i++) {
+      var q = roofs[i];
+      if (x >= q.x - 0.01 && x <= q.x + q.w + 0.01 && y >= q.y - 0.01 && y <= q.y + q.d + 0.01) {
+        var ax = q.ridge_axis ? q.ridge_axis === 'x' : q.w >= q.d;
+        var v = ax ? q.y + q.d / 2 : q.x + q.w / 2, half = ax ? q.d / 2 : q.w / 2, cuts = [v];
+        if (cap != null && q.eave_ft != null && q.ridge_ft != null && cap > q.eave_ft && cap < q.ridge_ft) {
+          var off = half * (1 - (cap - q.eave_ft) / (q.ridge_ft - q.eave_ft));
+          cuts.push(v - off, v + off);
+        }
+        return { k: ax ? 1 : 0, v: v, cuts: cuts.sort(function (a, b) { return a - b; }) };
+      }
+    }
+    return null;
+  }
+  // Clip polygon pts to the half-plane p[k] <= v (keep=-1) or p[k] >= v (keep=1).
+  function _clipHalf(pts, k, v, keep) {
+    var out = [];
+    for (var i = 0; i < pts.length; i++) {
+      var a = pts[i], b = pts[(i + 1) % pts.length];
+      var ina = keep * (a[k] - v) >= -1e-9, inb = keep * (b[k] - v) >= -1e-9;
+      if (ina) out.push(a);
+      if (ina !== inb) { var t = (v - a[k]) / (b[k] - a[k]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+    }
+    return out;
+  }
+  // An opening onto the floor below (e.g. above a room without a ceiling): amber
+  // light translucent grey, so it reads as a void rather than a room (#attic-floor).
+  function voidPrism(L, LBL, pts, z0, z1, name) {
+    var st = 'rgba(205,215,225,0.42)', wf = 'rgba(205,215,225,0.05)';
+    F(L, pts.map(function (p) { return [p[0], p[1], z0]; }), 'rgba(205,215,225,0.10)', st, 0.5);
+    for (var i = 0; i < pts.length; i++) {
+      var a = pts[i], b = pts[(i + 1) % pts.length];
+      F(L, [[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]], wf, st, 0.35);
+    }
+    var cx = 0, cy = 0; pts.forEach(function (p) { cx += p[0]; cy += p[1]; });
+    LBL.push({ x: cx / pts.length, y: cy / pts.length, z: z0 + 0.2, t: name, st: 'off', big: true });
+  }
+  // Plain gable for explicit roofs: two smooth slopes + two gable ends, no
+  // shingle strips (they read as hatching once the roof is see-through).
+  function plainGable(L, x0, y0, x1, y1, zE, zR, axis) {
+    var ov = OVH, ax = axis ? axis === 'x' : (x1 - x0) >= (y1 - y0);
+    if (ax) {
+      var yC = (y0 + y1) / 2;
+      F(L, [[x0 - ov, y0 - ov, zE], [x1 + ov, y0 - ov, zE], [x1 + ov, yC, zR], [x0 - ov, yC, zR]], C.roofF, C.roofS, 0.85);
+      F(L, [[x0 - ov, y1 + ov, zE], [x1 + ov, y1 + ov, zE], [x1 + ov, yC, zR], [x0 - ov, yC, zR]], C.roofDk, C.roofSdk, 0.7);
+      F(L, [[x0, y0, zE], [x0, y1, zE], [x0, yC, zR]], C.gableF, C.gableS, 0.7);
+      F(L, [[x1, y0, zE], [x1, y1, zE], [x1, yC, zR]], C.gableF, C.gableS, 0.7);
+      return { axis: 'x', front: y0, back: y1, eave: zE, ridge: zR, mid: yC, a: x0, b: x1 };
+    }
+    var xC = (x0 + x1) / 2;
+    F(L, [[x0 - ov, y0 - ov, zE], [x0 - ov, y1 + ov, zE], [xC, y1 + ov, zR], [xC, y0 - ov, zR]], C.roofF, C.roofS, 0.85);
+    F(L, [[x1 + ov, y0 - ov, zE], [x1 + ov, y1 + ov, zE], [xC, y1 + ov, zR], [xC, y0 - ov, zR]], C.roofDk, C.roofSdk, 0.7);
+    F(L, [[x0, y0, zE], [x1, y0, zE], [xC, y0, zR]], C.gableF, C.gableS, 0.7);
+    F(L, [[x0, y1, zE], [x1, y1, zE], [xC, y1, zR]], C.gableF, C.gableS, 0.7);
+    return { axis: 'y', front: y0, back: y1, eave: zE, ridge: zR, mid: xC, a: y0, b: y1 };
+  }
+  // A real door or window (from the plan's floor.openings): o = {kind, x, y, w, axis
+  // ('x' = wall runs along x), out (-1/1 = outside side), z0_ft, z1_ft}, in feet.
+  function drawOpening(L, GL, o, st) {
+    var w = Math.max(o.w, 0.8), z0 = o.z0_ft, z1 = o.z1_ft, off = (o.out || -1) * 0.07;
+    if (o.kind === 'door') {
+      var wall = o.axis === 'x' ? (o.out < 0 ? 'front' : 'back') : (o.out < 0 ? 'left' : 'right');
+      doorOnWall(L, GL, wall, o.x, o.y, w, z0, z1, !!o.open);
+    } else if (o.axis === 'x') winY(L, GL, o.y, o.x - w / 2, o.x + w / 2, z0, z1, st, w > 2.5, off);
+    else winX(L, GL, o.x, o.y - w / 2, o.y + w / 2, z0, z1, st, w > 2.5, off);
+  }
+  function _openingRoomState(rooms, o, stOf, lights) {
+    var px = o.axis === 'x' ? o.x : o.x - (o.out || -1) * 1.5, py = o.axis === 'x' ? o.y - (o.out || -1) * 1.5 : o.y;
+    for (var i = 0; i < (rooms || []).length; i++) if (_ptInPoly(px, py, _roomCorners(rooms[i]))) {
+      var st = stOf(rooms[i].name);
+      return st === 'off' && lights && lights[String(rooms[i].name).toLowerCase()] ? 'on' : st;   // lights on -> lit window
+    }
+    return 'off';
+  }
+  // Lights on in a room (#attic-floor): warm floor wash + a lamp glowing under the ceiling.
+  var _LAMPS = [];   // hover targets for lamps, collected per render
+  function lightMark(L, GL, pts, z0, z1, names, room) {
+    var cx = 0, cy = 0; pts.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= pts.length; cy /= pts.length;
+    F(L, pts.map(function (p) { return [p[0], p[1], z0 + 0.05]; }), 'rgba(255,184,90,0.16)', 'rgba(255,200,120,0.5)', 0.6);
+    var zl = Math.max(z0 + 1, z1 - 0.6), r = 0.9;
+    F(L, [[cx - r, cy, zl], [cx, cy - r, zl], [cx + r, cy, zl], [cx, cy + r, zl]], 'rgba(255,214,140,0.95)', 'rgba(255,230,170,1)', 0.8);
+    if (GL) GL.push({ p: [[cx - 3, cy, zl], [cx, cy - 3, zl], [cx + 3, cy, zl], [cx, cy + 3, zl]], f: 'rgba(255,190,90,0.45)' });
+    _LAMPS.push({ x: cx, y: cy, z: zl, names: Array.isArray(names) ? names : [], room: room || '' });
+  }
+  function _underRoof(plan, fk, r, z) {
+    if (!(plan.roof || []).length || fk === 'roof' || fk === 'b' || fk === 'bsmt') return false;
+    if (fk === 'attic') return true;
+    var pts = _roomCorners(r), cx = 0, cy = 0; pts.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= pts.length; cy /= pts.length;
+    var q = _roofOver(plan.roof, cx, cy);
+    return !!q && pts.some(function (p) { var zr = _roofZOf(q, p[0], p[1]); return zr != null && zr < z[1]; });
+  }
+  // A room under the roof: floor at z0, ceiling at its storey top (z1) where the
+  // roof is higher, on the roof slope where it is lower. Walls and ceiling are split
+  // at the ridge and where the slope meets z1, so every face stays planar.
+  function atticPrism(L, LBL, pts, z0, z1, roofs, name, state) {
+    var cx0 = 0, cy0 = 0; pts.forEach(function (p) { cx0 += p[0]; cy0 += p[1]; }); cx0 /= pts.length; cy0 /= pts.length;
+    var rg = _ridgeOf(roofs, cx0, cy0, z1);
+    if (!rg) return roomPrism(L, LBL, pts, z0, z1, name, state);
+    var rq = _roofOver(roofs, cx0, cy0);
+    var zt = function (p) { var z = _roofZOf(rq, p[0], p[1]); z = z == null ? z1 : Math.min(z1, z - 0.15); return Math.max(z0 + 0.3, z); };
+    var occ = state !== 'off', mm = state === 'mmwave';
+    var ff = state === 'dom' ? 'rgba(0,245,160,0.15)' : mm ? 'rgba(30,255,180,0.22)' : occ ? 'rgba(0,242,254,0.13)' : 'rgba(0,242,254,0.035)';
+    var ss = state === 'dom' ? 'rgba(130,255,205,0.9)' : mm ? 'rgba(70,255,195,1)' : occ ? 'rgba(0,242,254,0.62)' : 'rgba(0,242,254,0.24)';
+    var sw = mm ? 1.3 : occ ? 1.0 : 0.6;
+    var wf = state === 'dom' ? 'rgba(0,245,160,0.06)' : mm ? 'rgba(20,255,170,0.1)' : occ ? 'rgba(0,242,254,0.05)' : 'rgba(0,242,254,0.018)';
+    var K = rg.k, cuts = rg.cuts;
+    F(L, pts.map(function (p) { return [p[0], p[1], z0]; }), ff, ss, sw * 0.7);       // floor
+    for (var i = 0; i < pts.length; i++) {                                            // walls, split at every cut
+      var a = pts[i], b = pts[(i + 1) % pts.length], ts = [0, 1];
+      cuts.forEach(function (c) { if ((a[K] - c) * (b[K] - c) < 0) ts.push((c - a[K]) / (b[K] - a[K])); });
+      ts.sort(function (p, q) { return p - q; });
+      for (var j = 0; j < ts.length - 1; j++) {
+        var u = [a[0] + (b[0] - a[0]) * ts[j], a[1] + (b[1] - a[1]) * ts[j]], w = [a[0] + (b[0] - a[0]) * ts[j + 1], a[1] + (b[1] - a[1]) * ts[j + 1]];
+        F(L, [[u[0], u[1], z0], [w[0], w[1], z0], [w[0], w[1], zt(w)], [u[0], u[1], zt(u)]], wf, ss, sw * 0.5);
+      }
+    }
+    var edges = [-1e9].concat(cuts, [1e9]);                                           // ceiling, one planar piece per band
+    for (var e = 0; e < edges.length - 1; e++) {
+      var h = _clipHalf(_clipHalf(pts, K, edges[e], 1), K, edges[e + 1], -1);
+      if (h.length >= 3) F(L, h.map(function (p) { return [p[0], p[1], zt(p)]; }), wf, ss, sw * 0.6);
+    }
+    LBL.push({ x: cx0, y: cy0, z: z0 + 0.2, t: name, st: state, big: true });
+    if (occ) LBL.push({ x: cx0, y: cy0, z: z0 + 2, st: state, dot: true });
+  }
+
 
   // interior door on an x=const wall (shown on the floor-plan views)
   function intDoorX(L, x, y0, y1, z0, z1, state) {
@@ -520,8 +680,8 @@ const JARVIS3D = (function () {
   function _oneFloorTop() { return FLOOR_Z['1f'][1]; }                                  // 1st-floor eave
   function _roofRise(spanShort) { var p = SPEC.pitch != null ? SPEC.pitch : 1; return (spanShort / 2) * 0.9 * Math.max(p, 0.08); }
 
-  function gableRoofOver(L, GL, x0, y0, x1, y1, zE, minRise, pitchOv) {
-    var W = x1 - x0, Dd = y1 - y0, ov = OVH, alongX = W >= Dd, span = alongX ? Dd : W;
+  function gableRoofOver(L, GL, x0, y0, x1, y1, zE, minRise, pitchOv, axis) {
+    var W = x1 - x0, Dd = y1 - y0, ov = OVH, alongX = axis ? axis === 'x' : W >= Dd, span = alongX ? Dd : W;
     var p = pitchOv != null ? pitchOv : (SPEC.pitch != null ? SPEC.pitch : 1);
     var rise = Math.max((span / 2) * 0.9 * Math.max(p, 0.08), minRise || 0), zR = zE + rise;
     if (alongX) {
@@ -745,7 +905,21 @@ const JARVIS3D = (function () {
     var eave = (rt !== 'flat' && stories < 2 && has2f) ? _oneFloorTop() : ztop;
     var minRise = (rt !== 'flat' && stories < 2 && has2f) ? (ztop - eave) + 2.5 : 0;
 
-    if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave);
+    // Explicit roofs (#attic-floor): plan.roof holds one rectangle per roof —
+    // {roof:'gable', ridge_axis:'x'|'y', eave_ft, ridge_ft} — for houses whose
+    // real roofs the footprint heuristics can't guess (e.g. an annex whose ridge
+    // runs across its short side). Each 1f room belongs to the roof over its centre.
+    var _xr = (plan.roof || []).slice().sort(function (a, b) { return b.w * b.d - a.w * a.d; });
+    var _xrOf = function (r) { var cx = r.x + r.w / 2, cy = r.y + r.d / 2; for (var i = 0; i < _xr.length; i++) { var q = _xr[i]; if (cx >= q.x && cx <= q.x + q.w && cy >= q.y && cy <= q.y + q.d) return q; } return null; };
+    if (_xr.length && (plan['1f'] || []).length) {
+      _xr.forEach(function (q) {
+        var grp = (plan['1f'] || []).filter(function (r) { return _xrOf(r) === q; });
+        if (grp.length) extWallsPoly(L, grp, 0, q.eave_ft != null ? q.eave_ft : eave);
+      });
+      var _orph = (plan['1f'] || []).filter(function (r) { return !_xrOf(r); });
+      if (_orph.length) extWallsPoly(L, _orph, 0, eave);
+    }
+    else if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave);
     else extWalls(L, minx, miny, maxx, maxy, 0, eave);
 
     var TOL = 1.5, EDGE = 3, z0 = 3, z1 = 7, garageRoom = null;
@@ -803,7 +977,7 @@ const JARVIS3D = (function () {
           doorOnWall(L, GL, e.wall, cx, cy, Math.max(w, 3), 0.4, 6.8, e.open);
         }
       });
-    } else {
+    } else if (!Object.keys(opts.openings || {}).some(function (k) { return (opts.openings[k] || []).length; })) {
       // auto: a window on each room's exterior-facing wall (fallback when nothing placed)
       (plan['1f'] || []).forEach(function (r) {
         if (String(r.name).toLowerCase().indexOf('garage') >= 0) return;
@@ -817,10 +991,16 @@ const JARVIS3D = (function () {
       });
     }
 
+    Object.keys(opts.openings || {}).forEach(function (fk) {
+      (opts.openings[fk] || []).forEach(function (o) { drawOpening(L, GL, o, _openingRoomState(plan[fk], o, wOf, opts.lights)); });
+    });
     if (garageRoom) {
       var g = garageRoom;
       var gy = Math.abs(g.y - miny) < TOL ? miny : (Math.abs(g.y + g.d - maxy) < TOL ? maxy : g.y);
-      garageDoorsOn(L, GL, g.x + 0.5, g.x + g.w - 0.5, gy, wOf(g.name), opts.garage);
+      // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
+      // garageDoorsOn keeps a 1.8 ft jamb gap each side: widen by it so the door itself spans door_span
+      var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? [g.door_span[0] - 1.8, g.door_span[1] + 1.8] : [g.x + 0.5, g.x + g.w - 0.5];
+      garageDoorsOn(L, GL, gds[0], gds[1], gy, wOf(g.name), opts.garage);
     }
 
     var roof, gLow = ((rt === 'gable' || rt === 'gambrel') && garageRoom && garageRoom.w > 8);
@@ -940,7 +1120,17 @@ const JARVIS3D = (function () {
       if (rt === 'hipvalley')   return hipRoofOver(L, GL, x0, y0, x1, y1, eave, rise);
       return gableRoofOver(L, GL, x0, y0, x1, y1, eave, rise);   // gable / dormer / unknown
     }
-    if (rt === 'flat' || rt === 'hip') {
+    var _roofK0 = L.length;
+    if (_xr.length) {
+      _xr.forEach(function (q, qi) {
+        var qe = q.eave_ft != null ? q.eave_ft : eave, qt = q.roof || rt, _r;
+        var qrise = q.ridge_ft != null ? Math.max(q.ridge_ft - qe, 0.5) : minRise;
+        if (qt === 'gable') _r = plainGable(L, q.x, q.y, q.x + q.w, q.y + q.d, qe, qe + qrise, q.ridge_axis);
+        else _r = roofOver(L, GL, qt, q.x, q.y, q.x + q.w, q.y + q.d, qe, qrise, ztop);
+        if (qi === 0) roof = _r;
+      });
+    }
+    else if (rt === 'flat' || rt === 'hip') {
       // Per-mass: a flat or hip roof belongs to EACH building — one slab must
       // never span from the main house across every detached outbuilding.
       var _fm = _footprintMasses(plan['1f'] || []);
@@ -1032,6 +1222,7 @@ const JARVIS3D = (function () {
       }
     }
 
+    for (var _rk = _roofK0; _rk < L.length; _rk++) L[_rk].roof = true;
     // 2nd-floor placed windows: side walls land on the gable ends, front/back on the
     // roof slope (front-facing 2F windows are the dormers). Lit by upstairs occupancy.
     var h2 = null;
@@ -1100,6 +1291,7 @@ const JARVIS3D = (function () {
       bulkheadDoor(L, GL, 'back', (minx + maxx) / 2, maxy, 6, false);
     }
 
+    var _chK0 = L.length;
     // Chimney: single edge stack (right/left) as before, or one-or-more central
     // stacks rising through the ridge (common on European houses) (#324).
     var side = SPEC.chimney, yc = (miny + maxy) / 2;
@@ -1107,7 +1299,17 @@ const JARVIS3D = (function () {
     var ridgeZ = (roof && roof.ridge != null) ? roof.ridge : ztop;
     var _cfrac = function (i) { return (i + 1) / (cn + 1); };
     var ci;
-    if (side === 'center') {
+    // Explicit roofs may pin chimneys where the flue really is: roof.chimneys =
+    // [[x, y], ...] in plan units; each stack rises through the roof there (#attic-floor).
+    var _xch = [];
+    _xr.forEach(function (q) { (q.chimneys || []).forEach(function (c) { _xch.push(c); }); });
+    if (_xch.length) {
+      _xch.forEach(function (c) {
+        var zr = _roofZAt(_xr, c[0], c[1]); if (zr == null) zr = ridgeZ;
+        var top = Math.max(zr, ridgeZ - 2) + 3;
+        chimneyStack(L, c[0], c[1], zr - 1.5, top);
+      });
+    } else if (side === 'center') {
       for (ci = 0; ci < cn; ci++) {
         var ccx, ccy;
         if (roof && roof.axis === 'x' && roof.a != null) { ccx = roof.a + (roof.b - roof.a) * _cfrac(ci); ccy = (roof.mid != null ? roof.mid : yc); }
@@ -1121,6 +1323,7 @@ const JARVIS3D = (function () {
       for (ci = 0; ci < cn; ci++) chimneyAt(L, maxx, cn === 1 ? yc : miny + (maxy - miny) * _cfrac(ci), roof.ridge + 4, 1);
     }
 
+    for (var _ck = _chK0; _ck < L.length; _ck++) L[_ck].roof = true;
     return { faces: L, glow: GL, labels: LBL };
   }
 
@@ -1132,7 +1335,7 @@ const JARVIS3D = (function () {
     var minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9, ztop = -1e9;
     Object.keys(plan).forEach(function (fk) {
       var z = _planZ(fk);
-      if (fk !== 'b' && fk !== 'bsmt' && z[1] > ztop) ztop = z[1];
+      if (fk !== 'b' && fk !== 'bsmt' && fk !== 'attic' && fk !== 'roof' && z[1] > ztop) ztop = z[1];
       (plan[fk] || []).forEach(function (r) {
         if (r.x < minx) minx = r.x; if (r.y < miny) miny = r.y;
         if (r.x + r.w > maxx) maxx = r.x + r.w; if (r.y + r.d > maxy) maxy = r.y + r.d;
@@ -1144,13 +1347,30 @@ const JARVIS3D = (function () {
     var draw = function (fk) {
       var z = _planZ(fk);
       (plan[fk] || []).forEach(function (r) {
-        if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], z[1], r.label || r.name, stOf(r.name));
-        else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], z[1], r.label || r.name, stOf(r.name));
+        if (r.type === 'void') voidPrism(L, LBL, _roomCorners(r), z[0], z[1], r.label || r.name);
+        else if (_underRoof(plan, fk, r, z)) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
+        else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
+        else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(L, GL, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1], opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
       });
     };
     if (floor !== 'all') {
       var pf = _planFloorKey(plan, floor);
       draw(pf);
+      // upper storeys: show the explicit roofs as a see-through ghost (#attic-floor)
+      ((opts.openings || {})[pf] || []).forEach(function (o) { drawOpening(L, GL, o, _openingRoomState(plan[pf], o, stOf, opts.lights)); });
+      if ((pf === '2f' || pf === 'attic') && (plan.roof || []).length && !opts.hideRoof) {
+        // only roofs with no storey above this one under them (2f: the annex roof,
+        // not the main roof, which sits over the attic)
+        var _above = pf === '2f' ? (plan.attic || []) : [];
+        plan.roof.forEach(function (q) {
+          if (q.eave_ft == null || q.ridge_ft == null) return;
+          if (_above.some(function (r) { var cx = r.x + r.w / 2, cy = r.y + r.d / 2; return cx >= q.x && cx <= q.x + q.w && cy >= q.y && cy <= q.y + q.d; })) return;
+          var n0 = L.length;
+          plainGable(L, q.x, q.y, q.x + q.w, q.y + q.d, q.eave_ft, q.ridge_ft, q.ridge_axis);
+          for (var gi = n0; gi < L.length; gi++) { L[gi].f = 'rgba(150,190,210,0.05)'; L[gi].s = 'rgba(0,242,254,0.22)'; L[gi].w = 0.5; }
+        });
+      }
       // interior doors on this floor's rooms, open/closed from their sensor (v7.94.0)
       var zf = _planZ(pf);
       ((opts.elements && opts.elements[pf]) || []).filter(function (e) { return e.type === 'door' && e.kind === 'interior'; }).forEach(function (e) {
@@ -1214,8 +1434,38 @@ const JARVIS3D = (function () {
       });
       return { faces: L, glow: GL, labels: LBL };
     }
-    // Whole-house view: clean exterior shell with presence as lit windows.
-    return buildExteriorFromPlan(opts, plan, minx, miny, maxx, maxy, ztop);
+    // Whole-house view: exterior shell with presence as lit windows ...
+    var ext = buildExteriorFromPlan(opts, plan, minx, miny, maxx, maxy, ztop);
+    if (opts.hideRoof) ext.faces = ext.faces.filter(function (f) { return !f.roof; });
+    if (SPEC.stackAll === false) return ext;
+    // ... and every storey stacked inside it, under a see-through roof, so the
+    // levels read one above the other (#attic-floor).
+    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk || (f.roof && f.f === C.gableF)) f.f = 'rgba(10,24,36,0.28)'; });
+    var _noLbl = [];
+    // floor slabs: fill the gap between a storey's ceiling and the floor above
+    var _BELOW = { '2f': '1f', attic: '2f', '1f': 'b' };
+    var slab = function (pts, za, zb) {
+      var sf = 'rgba(0,242,254,0.05)', ss = 'rgba(0,242,254,0.16)';
+      F(ext.faces, pts.map(function (p) { return [p[0], p[1], zb]; }), sf, ss, 0.4);
+      for (var i = 0; i < pts.length; i++) {
+        var a = pts[i], b = pts[(i + 1) % pts.length];
+        F(ext.faces, [[a[0], a[1], za], [b[0], b[1], za], [b[0], b[1], zb], [a[0], a[1], zb]], 'rgba(0,242,254,0.035)', ss, 0.3);
+      }
+    };
+    Object.keys(plan).forEach(function (fk) {
+      if (fk === 'roof') return;
+      var z = _planZ(fk);
+      var bk = _BELOW[fk === 'bsmt' ? 'b' : fk], zb = bk ? (FLOOR_Z[bk] || [0, 0])[1] : null;
+      if (zb != null && z[0] - zb > 0.15) (plan[fk] || []).forEach(function (r) { if (r.type !== 'void') slab(_roomCorners(r), zb, z[0]); });
+      (plan[fk] || []).forEach(function (r) {
+        if (r.type === 'void') voidPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], r.label || r.name);
+        else if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
+        else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
+        else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(ext.faces, ext.glow, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1], opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
+      });
+    });
+    return ext;
   }
 
   // ---------- assemble a frame for given options ----------
@@ -1276,9 +1526,12 @@ const JARVIS3D = (function () {
   }
 
   // ---------- render to SVG ----------
+  function _setPitch(o) { var d = o && o.pitch != null ? Math.max(5, Math.min(89, +o.pitch)) : 30; PITCH = d * Math.PI / 180; }
   function renderSVG(opts) {
     opts = opts || {};
+    _setPitch(opts);
     var theta = opts.theta == null ? 35 : opts.theta;
+    _LAMPS = [];
     var built = build(opts);
     var faces = built.faces, glow = built.glow, labels = built.labels || [];
     // depth sort: farthest first
@@ -1328,6 +1581,13 @@ const JARVIS3D = (function () {
               + ' paint-order="stroke" stroke="#04080c" stroke-width="0.8" stroke-linejoin="round" fill="' + tc + '">' + lb.t + '</text>';
       }
     }
+    // lamp hover targets (last, so labels and occupancy dots never cover them): native tooltip listing the lights on
+    var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    for (i = 0; i < _LAMPS.length; i++) {
+      var lp = _LAMPS[i], lq = project([lp.x, lp.y, lp.z], theta);
+      body += '<circle class="lamp-hit" data-room="' + esc(lp.room) + '" cx="' + lq[0].toFixed(1) + '" cy="' + lq[1].toFixed(1) + '" r="9" fill="transparent" pointer-events="all" style="cursor:help">'
+            + '<title>' + esc((lp.names.length ? lp.names.length + (lp.names.length > 1 ? ' lights on' : ' light on') + ':\n• ' + lp.names.join('\n• ') : 'Lights on') + '\n(click for controls)') + '</title></circle>';
+    }
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(0) + '" height="' + H.toFixed(0) + '" viewBox="' + vb + '">' + body + '</svg>';
   }
 
@@ -1335,12 +1595,15 @@ const JARVIS3D = (function () {
   function fixedBox(opts) {
     var b = build(opts || {}), all = b.faces.concat(b.glow);
     var mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9, t, i, j, q;
+    var pitches = opts && opts.tilt ? [10, 30, 50] : [30], pi;
+    for (pi = 0; pi < pitches.length; pi++) { _setPitch({ pitch: pitches[pi] });
     for (t = 0; t < 360; t += 15)
       for (i = 0; i < all.length; i++) for (j = 0; j < all[i].p.length; j++) {
         q = project(all[i].p[j], t);
         if (q[0] < mnx) mnx = q[0]; if (q[0] > mxx) mxx = q[0];
         if (q[1] < mny) mny = q[1]; if (q[1] > mxy) mxy = q[1];
-      }
+      } }
+    _setPitch(null);
     var pad = 46;
     return [mnx - pad, mny - pad, (mxx - mnx) + 2 * pad, (mxy - mny) + 2 * pad];
   }
@@ -3506,7 +3769,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
   _setProperty(pts) { this._editingProperty = pts; }
   _propPathD(pts) { return pts.map((p, k) => (k ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ') + ' Z'; }
-  _floorBelow(floor) { return ({ '2f': '1f', '1f': 'bsmt' })[floor] || null; }
+  _floorBelow(floor) { return ({ 'attic': '2f', '2f': '1f', '1f': 'bsmt' })[floor] || null; }
 
   // ---------- opening anchors: a window/door sits on a wall EDGE ----------
   // An opening anchors to an edge of a room's polygon — or, with no room
@@ -3831,6 +4094,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     this._renderHouse3d();
     this._buildResidenceAnnotations();
     this._wire3DDrag();
+    this._wireNav();
   }
 
   // Panel floor key -> model floor key ('bsmt' is 'b' in the model).
@@ -3843,7 +4107,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         name: (r.name || '').toLowerCase(),
         label: (r.name || '').toUpperCase(),
         x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT,
-        type: r.type, roof: r.roof,
+        type: r.type, roof: r.roof, ridge_axis: r.ridge_axis, eave_ft: r.eave_ft, ridge_ft: r.ridge_ft,
+        chimneys: Array.isArray(r.chimneys) ? r.chimneys.map(c => [c[0] * FT, c[1] * FT]) : undefined,
+        door_span: Array.isArray(r.door_span) ? r.door_span.map(v => v * FT) : undefined,
+        z1_ft: r.z1_ft != null ? Number(r.z1_ft) : undefined,
         points: (Array.isArray(r.points) && r.points.length >= 3) ? r.points.map(p => [p[0] * FT, p[1] * FT]) : undefined,
       }));
     });
@@ -3898,6 +4165,73 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     });
     return out;
   }
+  // Rooms with lights on (HA area name, lower-cased -> count) (#attic-floor).
+  _house3dLights() {
+    const out = {}, h = this._hass || {}, st = h.states || {}, ents = h.entities || {}, devs = h.devices || {}, areas = h.areas || {};
+    Object.keys(st).forEach(eid => {
+      if (!eid.startsWith('light.') || st[eid].state !== 'on') return;
+      const en = ents[eid] || {}, aid = en.area_id || (devs[en.device_id] || {}).area_id, an = aid && areas[aid] && areas[aid].name;
+      if (!an || en.entity_category || en.hidden) return;
+      const k = String(an).toLowerCase(), b = st[eid].attributes || {};
+      const nm = (b.friendly_name || eid) + (b.brightness != null ? ' (' + Math.round(b.brightness / 2.55) + '%)' : '');
+      (out[k] = out[k] || []).push(nm);
+    });
+    // fall back to the panel's per-area counts when the registries aren't available
+    if (!Object.keys(out).length) (this._data().areasGrid || []).forEach(a => { if (a.lights_on > 0) out[String(a.name).toLowerCase()] = []; });
+    return out;
+  }
+  // Lights and switches of the HA area named `key` (lower-cased), for the lamp popover.
+  _roomControls(key) {
+    const h = this._hass || {}, st = h.states || {}, ents = h.entities || {}, devs = h.devices || {}, areas = h.areas || {};
+    let title = key;
+    const rows = Object.keys(st).filter(eid => eid.startsWith('light.') || eid.startsWith('switch.')).map(eid => {
+      const en = ents[eid] || {}, aid = en.area_id || (devs[en.device_id] || {}).area_id, a = aid && areas[aid];
+      if (!a || String(a.name).toLowerCase() !== key || en.entity_category || en.hidden) return null;
+      title = a.name;
+      const s = st[eid], b = s.attributes || {}, modes = b.supported_color_modes || [];
+      const dim = eid.startsWith('light.') && modes.some(m => m !== 'onoff');
+      return { eid, name: b.friendly_name || eid, on: s.state === 'on', dim, pct: b.brightness != null ? Math.round(b.brightness / 2.55) : null, unavailable: s.state === 'unavailable' };
+    }).filter(Boolean).sort((a, b) => (b.on - a.on) || a.name.localeCompare(b.name));
+    return { title, rows };
+  }
+  _showLampPopover(key, clientX, clientY) {
+    const scene = this.shadowRoot && this.shadowRoot.querySelector('#house3d-scene');
+    if (!scene) return;
+    let pop = scene.querySelector('.lamp-pop');
+    if (!pop) { pop = document.createElement('div'); pop.className = 'lamp-pop'; scene.appendChild(pop); this._wireLampPopover(pop); }
+    const { title, rows } = this._roomControls(key), esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    pop.dataset.room = key;
+    pop.innerHTML = '<div class="lp-head"><span>' + esc(title) + '</span><button class="lp-x" title="Close">×</button></div>' +
+      (rows.length ? rows.map(r => '<div class="lp-row' + (r.on ? ' on' : '') + '">' +
+        '<span class="lp-dot"></span><span class="lp-name" title="' + esc(r.eid) + '">' + esc(r.name) + '</span>' +
+        (r.dim && r.on ? '<input class="lp-dim" type="range" min="1" max="100" value="' + (r.pct || 100) + '" data-eid="' + esc(r.eid) + '">' : '') +
+        '<button class="lp-tog" data-eid="' + esc(r.eid) + '"' + (r.unavailable ? ' disabled' : '') + '>' + (r.unavailable ? 'n/a' : r.on ? 'ON' : 'OFF') + '</button></div>').join('')
+        : '<div class="lp-empty">No lights or switches in this area</div>');
+    const rc = scene.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(rc.width - 270, clientX - rc.left + 12)) + 'px';
+    pop.style.top = Math.max(8, Math.min(rc.height - 40 - rows.length * 34, clientY - rc.top - 12)) + 'px';
+    pop.hidden = false;
+  }
+  _wireLampPopover(pop) {
+    ['mousedown', 'touchstart', 'pointerdown', 'wheel'].forEach(ev => pop.addEventListener(ev, e => e.stopPropagation(), { passive: true }));
+    const refresh = () => setTimeout(() => { if (!pop.hidden && pop.dataset.room) { const r = pop.getBoundingClientRect(); this._showLampPopover(pop.dataset.room, r.left - 12, r.top + 12); } }, 700);
+    pop.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (e.target.closest('.lp-x')) { pop.hidden = true; return; }
+      const t = e.target.closest('.lp-tog');
+      if (t && this._hass) { const eid = t.dataset.eid; this._hass.callService(eid.split('.')[0], 'toggle', { entity_id: eid }); refresh(); }
+    });
+    pop.addEventListener('change', (e) => {
+      const d = e.target.closest('.lp-dim');
+      if (d && this._hass) { this._hass.callService('light', 'turn_on', { entity_id: d.dataset.eid, brightness_pct: +d.value }); refresh(); }
+    });
+  }
+  // Real doors/windows carried by the plan (floor.openings, plan units) -> feet (#attic-floor).
+  _house3dOpenings() {
+    const fp = this._getFloorPlan() || {}, FT = 0.2, out = {};
+    Object.keys(fp).forEach(fk => { const o = (fp[fk] && fp[fk].openings) || []; if (o.length) out[fk] = o.map(e => ({ ...e, x: e.x * FT, y: e.y * FT, w: e.w * FT })); });
+    return out;
+  }
   _house3dElements() { return this._elementsToFeet(this._getFloorElements(), this._getFloorPlan()); }
 
   // Live 3D preview for the editor — built from the working copies so it updates
@@ -3906,16 +4240,168 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const views = [['FRONT', 0], ['RIGHT', 90], ['REAR', 180], ['LEFT', 270], ['ISO', 35]];
     return '<div class="view-presets">' + views.map(v =>
       '<button class="view-btn" data-vscope="' + scope + '" data-vtheta="' + v[1] + '">' + v[0] + '</button>').join('') +
-      '<span class="view-hint">drag to rotate</span></div>';
+      '<button class="zoom-btn" data-zscope="' + scope + '" data-zoom="out" title="Zoom out">−</button>' +
+      '<button class="zoom-btn" data-zscope="' + scope + '" data-zoom="in" title="Zoom in">+</button>' +
+      '<button class="zoom-btn" data-zscope="' + scope + '" data-zoom="reset" title="Reset zoom">1:1</button>' +
+      '<span class="view-hint">drag to rotate · wheel to zoom</span></div>';
+  }
+
+  // ---------- 3D navigation: view cube + toolbar (Fusion-style) (#attic-floor) ----------
+  _navOverlay(scope) {
+    const ic = (d) => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+    const b = (act, title, d) => '<button class="nav-b" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
+    return '<div class="nav3d" data-scope="' + scope + '">' +
+      '<svg class="viewcube" data-scope="' + scope + '" viewBox="-52 -52 104 104"></svg>' +
+      '<div class="navbar">' +
+        b('orbl', 'Orbit left', '<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/>') +
+        b('home', 'Home view', '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>') +
+        '<span class="nav-sep"></span>' +
+        b('zout', 'Zoom out', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/>') +
+        b('zin', 'Zoom in', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4-4"/>') +
+        b('fit', 'Fit', '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>') +
+        '<span class="nav-sep"></span>' +
+        b('roof', 'Show / hide roof', '<path d="M3 12l9-7 9 7"/><path d="M6 10.5V19h12v-8.5"/><path d="M15 6V4h2v3.5"/>') +
+        '<span class="nav-sep"></span>' +
+        b('orbr', 'Orbit right', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/>') +
+        b('tup', 'Tilt up (look from above)', '<path d="M6 15l6-6 6 6"/>') +
+        b('tdn', 'Tilt down', '<path d="M6 9l6 6 6-6"/>') +
+      '</div></div>';
+  }
+  _navTheta(scope) { return scope === 'editor' ? (this._editorTheta || 0) : (this._house3dTheta || 0); }
+  _navPitch(scope) { const v = scope === 'editor' ? this._editorPitch : this._house3dPitch; return v == null ? 30 : v; }
+  _setView3(scope, t, ph) {
+    if (scope === 'editor') { this._editorTheta = t; this._editorPitch = ph; this._refreshEditorPreview(); }
+    else { this._house3dTheta = t; this._house3dPitch = ph; this._renderHouse3d(); }
+  }
+  // Animate to a view: theta (turntable, shortest way round) and optional pitch (tilt).
+  _animateTheta(scope, target, pitch) {
+    const from = this._navTheta(scope), d = ((target - from) % 360 + 540) % 360 - 180, t0 = performance.now(), dur = 320;
+    const p0 = this._navPitch(scope), p1 = pitch == null ? p0 : Math.max(5, Math.min(89, pitch));
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      this._setView3(scope, from + d * e, p0 + (p1 - p0) * e);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  // Draw the cube with the model's own projection (turntable angle + 30° pitch), so
+  // its faces turn exactly like the house. Face labels follow the view presets.
+  _drawViewCube(scope) {
+    const svg = this.shadowRoot && this.shadowRoot.querySelector('.viewcube[data-scope="' + scope + '"]');
+    if (!svg) return;
+    const th = this._navTheta(scope) * Math.PI / 180, c = Math.cos(th), s = Math.sin(th), P = this._navPitch(scope) * Math.PI / 180, S = 25;
+    const pr = (v) => { const rx = v[0] * c - v[1] * s, ry = v[0] * s + v[1] * c; return [-rx * S, -(ry * Math.sin(P) + v[2] * Math.cos(P)) * S]; };
+    const pts = (a) => a.map(v => { const q = pr(v); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ');
+    const lerp = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    // point on a quad [p0, p1, p2, p3] at (u along p0->p1, v along p0->p3)
+    const at = (q, u, v) => lerp(lerp(q[0], q[1], u), lerp(q[3], q[2], u), v);
+    const rect = (q, u0, u1, v0, v1) => [at(q, u0, v0), at(q, u1, v0), at(q, u1, v1), at(q, u0, v1)];
+    const CT = { '-1,-1': 45, '-1,1': 135, '1,1': 225, '1,-1': 315 };
+    const ph = Math.round(this._navPitch(scope));
+    const faces = [
+      { n: [0, -1], t: 0, l: 'FRONT', p: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] },
+      { n: [-1, 0], t: 90, l: 'RIGHT', p: [[-1, 1, -1], [-1, -1, -1], [-1, -1, 1], [-1, 1, 1]] },
+      { n: [0, 1], t: 180, l: 'BACK', p: [[1, 1, -1], [-1, 1, -1], [-1, 1, 1], [1, 1, 1]] },
+      { n: [1, 0], t: 270, l: 'LEFT', p: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
+    ];
+    let out = '';
+    // Notches: thin trapezoids flush with the cube's edges (wide side on the edge),
+    // rounded by a round-joined stroke in CSS. D = depth, T = taper (share of a face).
+    const D = 0.14, T = 0.08, V0 = 0.2, V1 = 0.8;
+    const poly = (q, uv) => uv.map(k => at(q, k[0], k[1]));
+    // Rounded-corner path through projected points (the rounding stays inside the shape).
+    const rpath = (P3, r) => {
+      const P = P3.map(pr), n = P.length; let d = '';
+      for (let i = 0; i < n; i++) {
+        const a = P[(i + n - 1) % n], b = P[i], c = P[(i + 1) % n];
+        const l1 = Math.hypot(a[0] - b[0], a[1] - b[1]), l2 = Math.hypot(c[0] - b[0], c[1] - b[1]);
+        const k1 = Math.min(r, l1 / 2) / (l1 || 1), k2 = Math.min(r, l2 / 2) / (l2 || 1);
+        const s1 = [b[0] + (a[0] - b[0]) * k1, b[1] + (a[1] - b[1]) * k1], s2 = [b[0] + (c[0] - b[0]) * k2, b[1] + (c[1] - b[1]) * k2];
+        d += (i ? 'L' : 'M') + s1[0].toFixed(2) + ' ' + s1[1].toFixed(2) + 'Q' + b[0].toFixed(2) + ' ' + b[1].toFixed(2) + ' ' + s2[0].toFixed(2) + ' ' + s2[1].toFixed(2);
+      }
+      return d + 'Z';
+    };
+    faces.forEach(f => {
+      const nry = f.n[0] * s + f.n[1] * c;
+      if (nry >= -0.02) return;
+      const q = [f.p[0], f.p[1], f.p[2], f.p[3]];                 // bottom-A, bottom-B, top-B, top-A
+      const fc = q.reduce((a, v) => a.map((x, k) => x + v[k] / 4), [0, 0, 0]), cq = pr(fc), sk = Math.max(0.25, -nry);
+      out += '<g class="vc-face" data-t="' + f.t + '" data-p="10"><polygon points="' + pts(q) + '"/>' +
+             '<text x="' + cq[0].toFixed(1) + '" y="' + (cq[1] + 3).toFixed(1) + '" transform="translate(' + cq[0].toFixed(1) + ' 0) scale(' + (sk * 0.85).toFixed(2) + ' 1) translate(' + (-cq[0]).toFixed(1) + ' 0)">' + f.l + '</text></g>';
+      // notches: one in each vertical edge (look along that edge), one in the top edge (from above that side)
+      out += '<path class="vc-notch" data-t="' + CT[q[0][0] + ',' + q[0][1]] + '" d="' + rpath(poly(q, [[0, V0], [D, V0 + T], [D, V1 - T], [0, V1]]), 2.4) + '"/>';
+      out += '<path class="vc-notch" data-t="' + CT[q[1][0] + ',' + q[1][1]] + '" d="' + rpath(poly(q, [[1, V0], [1, V1], [1 - D, V1 - T], [1 - D, V0 + T]]), 2.4) + '"/>';
+      out += '<path class="vc-notch" data-t="' + f.t + '" data-p="55" d="' + rpath(poly(q, [[V0, 1], [V1, 1], [V1 - T, 1 - D], [V0 + T, 1 - D]]), 2.4) + '"/>';
+    });
+    const top = [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+    out += '<g class="vc-top" data-t="' + Math.round(this._navTheta(scope)) + '" data-p="89"><polygon points="' + pts(top) + '"/>' +
+           (ph >= 50 ? '<text x="' + pr([0, 0, 1])[0].toFixed(1) + '" y="' + (pr([0, 0, 1])[1] + 3).toFixed(1) + '">TOP</text>' : '') + '</g>';
+    // corner notches on the top face: three-quarter views from above
+    // corner notches: a small chamfered tab tucked into each top corner
+    const C2 = 0.21;
+    [[0, 0, top[0]], [1, 0, top[1]], [1, 1, top[2]], [0, 1, top[3]]].forEach(k => {
+      const su = k[0] ? -1 : 1, sv = k[1] ? -1 : 1, u = k[0], v = k[1];
+      const uv = [[u, v], [u + su * C2, v], [u + su * C2, v + sv * C2 * 0.4], [u + su * C2 * 0.4, v + sv * C2], [u, v + sv * C2]];
+      out += '<path class="vc-notch vc-cnotch" data-t="' + CT[k[2][0] + ',' + k[2][1]] + '" data-p="45" d="' + rpath(poly(top, uv), 2.4) + '"/>';
+    });
+    svg.innerHTML = out;
+  }
+  _wireNav() {
+    (this.shadowRoot ? this.shadowRoot.querySelectorAll('.nav3d') : []).forEach(nav => {
+      if (nav._navWired) return;
+      nav._navWired = true;
+      const scope = nav.getAttribute('data-scope');
+      const stop = (e) => e.stopPropagation();
+      ['mousedown', 'touchstart', 'pointerdown'].forEach(ev => nav.addEventListener(ev, stop));
+      nav.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const t = e.target.closest('[data-t]'), b = e.target.closest('[data-nav]');
+        if (t) { const dp = t.getAttribute('data-p'); return this._animateTheta(scope, parseFloat(t.getAttribute('data-t')), dp == null ? null : parseFloat(dp)); }
+        if (!b) return;
+        const a = b.getAttribute('data-nav');
+        if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
+        else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
+        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35, 30); }
+        else if (a === 'tup') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) + 15);
+        else if (a === 'tdn') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) - 15);
+        else if (a === 'zin') this._zoomBy(scope, 1.25);
+        else if (a === 'zout') this._zoomBy(scope, 0.8);
+        else if (a === 'fit') this._zoomBy(scope, 0);
+        else if (a === 'roof') {
+          this._hideRoof = !this._hideRoof;
+          this.shadowRoot.querySelectorAll('.nav-b[data-nav="roof"]').forEach(x => x.classList.toggle('off', this._hideRoof));
+          this._renderHouse3d(); this._refreshEditorPreview();
+        }
+      });
+      this._drawViewCube(scope);
+    });
+  }
+  // Zoom on the 3D views (#attic-floor): narrows the rendered SVG's viewBox
+  // around its centre; re-applied after every render.
+  _applyZoom(el, z) {
+    const svg = el && el.querySelector('svg');
+    if (!svg || !z || z === 1) return;
+    const vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+    if (vb.length !== 4 || vb.some(isNaN)) return;
+    const w = vb[2] / z, h = vb[3] / z, cx = vb[0] + vb[2] / 2, cy = vb[1] + vb[3] / 2;
+    svg.setAttribute('viewBox', (cx - w / 2) + ' ' + (cy - h / 2) + ' ' + w + ' ' + h);
+  }
+  _zoomBy(scope, f) {
+    this._zoom = this._zoom || { editor: 1, residence: 1 };
+    const k = scope === 'editor' ? 'editor' : 'residence';
+    this._zoom[k] = f === 0 ? 1 : Math.max(0.5, Math.min(8, (this._zoom[k] || 1) * f));
+    if (k === 'editor') this._refreshEditorPreview(); else this._renderHouse3d();
   }
   _setView(scope, theta) {
     if (scope === 'editor') { this._editorTheta = theta; this._refreshEditorPreview(); }
     else { this._house3dTheta = theta; this._renderHouse3d(); }
   }
   _wireEditorPreviewDrag() {
+    this._wireNav();
     const el = this.shadowRoot && this.shadowRoot.querySelector('#fp-3d-preview');
     if (!el || el._dragWired) return;
     el._dragWired = true;
+    el.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     let dragging = false, lastX = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
     const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
@@ -3930,13 +4416,13 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const elements = this._elementsToFeet(this._getEditingElements(), this._getEditingPlan());
       const spec = this._houseSpec();
       const garage = this._house3dGarage();
-      const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage });
-      return JARVIS3D.renderSVG({ theta: this._editorTheta, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box });
+      const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage, tilt: true });
+      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights() });
     } catch (e) { return '<div class="fp-3d-empty">3D preview</div>'; }
   }
   _refreshEditorPreview() {
     const el = this.shadowRoot && this.shadowRoot.querySelector('#fp-3d-preview');
-    if (el) el.innerHTML = this._renderEditorPreview();
+    if (el) { el.innerHTML = this._renderEditorPreview(); this._applyZoom(el, (this._zoom || {}).editor || 1); this._drawViewCube('editor'); }
   }
 
   // Per-bay garage door open/closed from the split door_mapping slots (v7.94.0).
@@ -4055,6 +4541,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       semi_detached: { roof: 'gable', pitch: 0.9, dormersFront: 0, dormersRear: 0 },
       end_terrace:   { roof: 'gable', pitch: 0.9, dormersFront: 0, dormersRear: 0 },
       terrace:       { roof: 'gable', pitch: 0.85, dormersFront: 0, dormersRear: 0 },
+      european:      { roof: 'gable', pitch: 1.0,  dormersFront: 0, dormersRear: 0 },
     };
     return T[style] || T.cape_cod;
   }
@@ -4066,6 +4553,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const fEx = num(c.dormers_front), rEx = num(c.dormers_rear);
     const spec = {};
     spec.roof = c.home_roof || sd.roof || 'gable';
+    // Storey heights may come with the plan: floor_plan_rooms[floor].z_ft = [z0, z1] (#attic-floor).
+    try {
+      const fp = this._getFloorPlan() || {};
+      Object.keys(fp).forEach(fk => { const z = fp[fk] && fp[fk].z_ft; if (Array.isArray(z) && z.length === 2) { spec.floorZ = spec.floorZ || {}; spec.floorZ[fk === 'bsmt' ? 'b' : fk] = z.map(Number); } });
+    } catch (_) {}
     spec.stories = num(c.home_stories) != null ? num(c.home_stories) : 1.5;
     if (sd.pitch != null) spec.pitch = sd.pitch;
     // Cape Cod with default dormers => let the model render its exact approved layout.
@@ -4088,6 +4580,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // the auto exterior bulkhead, so existing homes render byte-for-byte as before.
     spec.chimneyCount = Math.max(1, Math.min(4, num(c.chimney_count) || 1));
     spec.basementEntrance = c.basement_entrance || 'bulkhead';
+    // European house (#attic-floor): full storeys over a cellar reached by inside
+    // stairs, a habitable attic under a steep roof, and the chimney rising through
+    // the roof from inside rather than up an outside wall. The backend injects
+    // chimney_side=right / basement_entrance=bulkhead when unset, so the style
+    // wins over those values; chimney_side=none is still honoured.
+    if (style === 'european') {
+      spec.basementEntrance = 'interior';
+      if (c.chimney_side !== 'none') spec.chimney = 'center';
+      if (spec.stories < 2) spec.stories = 2;
+      const EZ = { b: [-8.2, -0.4], '1f': [0, 9.0], '2f': [10.0, 19.0], attic: [20.0, 27.0] };
+      spec.floorZ = Object.assign({}, EZ, spec.floorZ || {});
+    }
     // Attached housing (UK semi / terrace): which side(s) share a party wall —
     // 'none' | 'left' | 'right' | 'both'. Explicit setting beats style default.
     spec.attached = c.home_attached || sd.attached || 'none';
@@ -4105,12 +4609,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const garage = this._house3dGarage();
     const key = floor + '|' + JSON.stringify(spec) + '|' + JSON.stringify(plan) + '|' + JSON.stringify(elements) + '|' + JSON.stringify(garage);
     if (this._house3dBoxKey !== key) {
-      this._house3dBox = JARVIS3D.fixedBox({ floor, spec, plan, elements, garage });
+      this._house3dBox = JARVIS3D.fixedBox({ floor, spec, plan, elements, garage, tilt: true });
       this._house3dBoxKey = key;
     }
     mount.innerHTML = JARVIS3D.renderSVG({
-      theta: this._house3dTheta, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage
+      theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
+      openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights()
     });
+    this._applyZoom(mount, (this._zoom || {}).residence || 1);
+    this._drawViewCube('residence');
     const d = this._data();
     const occ = (d.areasGrid || []).filter(a => a.active).length;
     const tot = (d.areasGrid || []).length || 14;
@@ -4176,6 +4683,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       semi_detached: { label: 'Semi-Detached (UK)', roof: 'gable', pitch: 0.9 },
       end_terrace:   { label: 'End-of-Terrace (UK)', roof: 'gable', pitch: 0.9 },
       terrace:       { label: 'Mid Terrace (UK)',   roof: 'gable', pitch: 0.85 },
+      european:      { label: 'European (cellar, attic, interior chimney)', roof: 'gable', pitch: 1.0 },
     };
   }
 
@@ -4386,6 +4894,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const scene = this.shadowRoot?.querySelector('#house3d-scene');
     if (!scene || scene._house3dWired) return;
     scene._house3dWired = true;
+    scene.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomBy('residence', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+    // Lamps react on mousedown (capture): the SVG is re-rendered often, which can
+    // swallow the click between press and release; it also keeps the drag from starting.
+    const lampDown = (e) => {
+      const hit = e.target.closest && e.target.closest('.lamp-hit');
+      const pop = scene.querySelector('.lamp-pop');
+      if (hit) { e.stopPropagation(); e.preventDefault(); const p = e.touches ? e.touches[0] : e; this._showLampPopover(hit.getAttribute('data-room'), p.clientX, p.clientY); return; }
+      if (pop && !pop.hidden && !(e.target.closest && e.target.closest('.lamp-pop'))) pop.hidden = true;
+    };
+    scene.addEventListener('mousedown', lampDown, true);
+    scene.addEventListener('touchstart', lampDown, { capture: true, passive: false });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const pop = scene.querySelector('.lamp-pop'); if (pop) pop.hidden = true; } });
     let dragging = false, lastX = 0, startX = 0, startY = 0, axis = null, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._renderHouse3d(); }); };
     const pt = (e) => (e.touches && e.touches[0] ? e.touches[0] : e);
@@ -4399,11 +4919,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const dx = Math.abs(p.clientX - startX), dy = Math.abs(p.clientY - startY);
         if (dx < 6 && dy < 6) return;          // too small to classify yet
         axis = dx >= dy ? 'x' : 'y';
-        if (axis === 'y') { dragging = false; return; }  // release to the page scroller
+        if (axis === 'y' && e.touches) { dragging = false; return; }  // touch: release to the page scroller
       }
       if (e.cancelable) e.preventDefault();    // horizontal → keep the page from scrolling
       this._house3dTheta -= (p.clientX - lastX) * 0.5;
       lastX = p.clientX;
+      if (!e.touches) {                         // mouse: up/down tilts the camera
+        const b = this._house3dPitch == null ? 30 : this._house3dPitch;
+        this._house3dPitch = Math.max(5, Math.min(89, b + (p.clientY - (this._lastDragY == null ? p.clientY : this._lastDragY)) * 0.35));
+      }
+      this._lastDragY = p.clientY;
       schedule();
     };
     const up = () => {
@@ -4413,7 +4938,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     };
     const down = (e) => {
       const p = pt(e);
-      dragging = true; axis = null; startX = lastX = p.clientX; startY = p.clientY;
+      dragging = true; axis = null; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
       scene.classList.add('dragging');
       window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
       window.addEventListener('touchmove', move, { passive: false });   // non-passive: rotation can block scroll
@@ -4485,8 +5010,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     html += '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);letter-spacing:0.06em;margin-bottom:6px;">DRAG to move · Bottom-right handle to resize · Right-click to delete · Click to select · select a room → ◇ Reshape for L-shapes · drag door/window markers onto any wall</div>';
 
     // Floor plan canvas (full width)
-    html += this._viewPresetBar('editor');
-    html += '<div class="fp-3d-preview" id="fp-3d-preview">' + this._renderEditorPreview() + '</div>';
+    html += '<div class="nav-host"><div class="fp-3d-preview" id="fp-3d-preview">' + this._renderEditorPreview() + '</div>' + this._navOverlay('editor') + '</div>';
     html += '<div class="fp-zoom-bar" style="display:flex;align-items:center;gap:8px;margin:4px 0 6px;">'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom \u00b7 middle-drag or drag empty space to pan</span></div>';
@@ -5278,13 +5802,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <button class="floor-tab ${this._currentFloor === '1f' ? 'active' : ''}" data-floor="1f">1st Floor</button>
           ${String(d.config?.home_stories ?? '1.5') !== '1' ? `<button class="floor-tab ${this._currentFloor === '2f' ? 'active' : ''}" data-floor="2f">2nd Floor</button>` : ''}
           ${(d.config?.has_basement !== false) ? `<button class="floor-tab ${this._currentFloor === 'bsmt' ? 'active' : ''}" data-floor="bsmt">Basement</button>` : ''}
+          ${(((this._getFloorPlan() || {}).attic || {}).rooms || []).length ? `<button class="floor-tab ${this._currentFloor === 'attic' ? 'active' : ''}" data-floor="attic">Attic</button>` : ''}
         </div>
       </div>
 
-      ${this._viewPresetBar('residence')}
       <div class="floorplan-wrap res-wrap-big" id="floorplan-wrap">
         <div class="house3d-scene iso-scene" id="house3d-scene">
           <div class="res-iso" id="res-iso"></div>
+          ${this._navOverlay('residence')}
           <div class="res-callouts" id="res-callouts"></div>
           <div class="res-banner">
             <div class="res-banner-t">PROPERTY · <span id="res-addr">ADDRESS NOT SET</span></div>
@@ -7173,6 +7698,13 @@ ${this._renderExcludedEntities(d)}
         this._setView(scope, theta);
         t.parentElement.querySelectorAll(".view-btn").forEach(b => b.classList.remove("active"));
         t.classList.add("active");
+      });
+    });
+    this._wireNav();
+    this.shadowRoot.querySelectorAll(".zoom-btn").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        const t = e.currentTarget, z = t.getAttribute("data-zoom");
+        this._zoomBy(t.getAttribute("data-zscope"), z === 'in' ? 1.25 : z === 'out' ? 0.8 : 0);
       });
     });
     this._wireEditorPreviewDrag();
@@ -11928,6 +12460,42 @@ ${this._renderExcludedEntities(d)}
   }
 
   /* 3D House Scene */
+  .nav-host { position: relative; }
+  .lamp-pop { position: absolute; z-index: 5; min-width: 240px; max-width: 300px; padding: 8px 10px; background: rgba(8,20,30,0.92); border: 1px solid rgba(255,200,120,0.35);
+    border-radius: 12px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 10px 28px rgba(0,0,0,0.5); font-size: 12px; color: rgba(220,240,250,0.92); cursor: default; }
+  .lamp-pop[hidden] { display: none; }
+  .lp-head { display: flex; justify-content: space-between; align-items: center; font: 700 10px var(--font-mono, monospace); letter-spacing: .12em; text-transform: uppercase; color: rgba(255,210,150,0.95); margin-bottom: 6px; }
+  .lp-x { background: none; border: 0; color: rgba(220,240,250,0.6); font-size: 16px; cursor: pointer; line-height: 1; }
+  .lp-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid rgba(0,242,254,0.08); }
+  .lp-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(160,180,190,0.35); flex: none; }
+  .lp-row.on .lp-dot { background: #ffd28a; box-shadow: 0 0 8px rgba(255,200,110,0.9); }
+  .lp-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lp-dim { width: 70px; accent-color: #ffc870; }
+  .lp-tog { min-width: 42px; padding: 3px 8px; border-radius: 999px; border: 1px solid rgba(0,242,254,0.3); background: transparent; color: rgba(160,235,250,0.85); font: 700 10px var(--font-mono, monospace); cursor: pointer; }
+  .lp-row.on .lp-tog { background: rgba(255,200,110,0.18); border-color: rgba(255,200,110,0.6); color: #ffd9a0; }
+  .lp-tog:disabled { opacity: .4; cursor: default; }
+  .lp-empty { color: rgba(220,240,250,0.5); padding: 4px 0; }
+  .nav3d { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+  .nav3d .viewcube { position: absolute; right: 14px; bottom: 58px; width: 124px; height: 124px; pointer-events: auto; overflow: visible; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45)); }
+  .vc-face polygon { fill: rgba(16,34,48,0.88); stroke: rgba(0,242,254,0.45); stroke-width: 0.8; cursor: pointer; transition: fill .15s; }
+  .vc-face:hover polygon { fill: rgba(0,242,254,0.22); }
+  .vc-face text { font: 700 9.5px var(--font-mono, monospace); letter-spacing: .08em; fill: rgba(190,245,255,0.92); text-anchor: middle; pointer-events: none; }
+  .vc-top polygon { fill: rgba(22,46,62,0.92); stroke: rgba(0,242,254,0.5); stroke-width: 0.8; }
+  .vc-notch { fill: rgba(0,242,254,0.18); stroke: rgba(0,242,254,0.45); stroke-width: 0.5; cursor: pointer; transition: fill .15s; }
+  .vc-notch:hover { fill: rgba(0,242,254,0.55); }
+  .vc-top text { font: 700 8px var(--font-mono, monospace); letter-spacing: .08em; fill: rgba(190,245,255,0.85); text-anchor: middle; pointer-events: none; }
+  .vc-top { cursor: pointer; }
+  .vc-top:hover polygon { fill: rgba(0,242,254,0.18); }
+  .nav3d .navbar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px 8px;
+    background: rgba(8,20,30,0.72); border: 1px solid rgba(0,242,254,0.22); border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.4); pointer-events: auto; }
+  .nav-b { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: rgba(160,235,250,0.85); cursor: pointer; transition: background .15s, color .15s; }
+  .nav-b:hover { background: rgba(0,242,254,0.14); color: var(--cyan, #00f2fe); }
+  .nav-b:active { transform: scale(0.94); }
+  .nav-b.off { color: rgba(160,235,250,0.3); }
+  .nav-b.off svg { stroke-dasharray: 2 2; }
+  .nav-sep { width: 1px; height: 18px; background: rgba(0,242,254,0.2); margin: 0 4px; }
+  .fp-3d-preview + .nav3d .viewcube { width: 72px; height: 72px; bottom: 50px; }
   .house3d-scene {
     width: 100%;
     height: 450px;
@@ -13783,6 +14351,8 @@ ${this._renderExcludedEntities(d)}
   .area-chip.on { color: var(--cyan); border-color: var(--cyan); background: rgba(0,242,254,0.16); }
   .view-presets { display: flex; align-items: center; gap: 4px; margin: 0 0 8px; flex-wrap: wrap; }
   .view-btn { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em; padding: 3px 9px; background: rgba(0,242,254,0.06); border: 1px solid var(--cyan-dim); color: var(--text-dim); border-radius: 4px; cursor: pointer; }
+  .zoom-btn { font-family: var(--font-mono); font-size: 10px; padding: 2px 8px; background: rgba(0,242,254,0.06); border: 1px solid var(--cyan-dim); color: var(--text-dim); border-radius: 4px; cursor: pointer; }
+  .zoom-btn:hover { color: var(--cyan); border-color: var(--cyan); }
   .view-btn:hover, .view-btn.active { color: var(--cyan); border-color: var(--cyan); background: rgba(0,242,254,0.14); }
   .view-hint { font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; color: var(--text-dim); opacity: 0.6; margin-left: 4px; }
   #fp-3d-preview { cursor: grab; }
