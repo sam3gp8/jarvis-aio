@@ -818,5 +818,15 @@
    "count": 49,
    "uniques": 33
   }
+ },
+ "2026-12-01": {
+  "views": {
+   "count": 23,
+   "uniques": 15
+  },
+  "clones": {
+   "count": 230,
+   "uniques": 28
+  }
  }
 }
