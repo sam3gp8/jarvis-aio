@@ -1452,8 +1452,10 @@ const JARVIS3D = (function () {
   }
 
   // ---------- render to SVG ----------
+  function _setPitch(o) { var d = o && o.pitch != null ? Math.max(5, Math.min(89, +o.pitch)) : 30; PITCH = d * Math.PI / 180; }
   function renderSVG(opts) {
     opts = opts || {};
+    _setPitch(opts);
     var theta = opts.theta == null ? 35 : opts.theta;
     var built = build(opts);
     var faces = built.faces, glow = built.glow, labels = built.labels || [];
@@ -1511,12 +1513,15 @@ const JARVIS3D = (function () {
   function fixedBox(opts) {
     var b = build(opts || {}), all = b.faces.concat(b.glow);
     var mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9, t, i, j, q;
+    var pitches = opts && opts.tilt ? [10, 30, 50, 70, 89] : [30], pi;
+    for (pi = 0; pi < pitches.length; pi++) { _setPitch({ pitch: pitches[pi] });
     for (t = 0; t < 360; t += 15)
       for (i = 0; i < all.length; i++) for (j = 0; j < all[i].p.length; j++) {
         q = project(all[i].p[j], t);
         if (q[0] < mnx) mnx = q[0]; if (q[0] > mxx) mxx = q[0];
         if (q[1] < mny) mny = q[1]; if (q[1] > mxy) mxy = q[1];
-      }
+      } }
+    _setPitch(null);
     var pad = 46;
     return [mnx - pad, mny - pad, (mxx - mnx) + 2 * pad, (mxy - mny) + 2 * pad];
   }
@@ -4107,15 +4112,23 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         b('fit', 'Fit', '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>') +
         '<span class="nav-sep"></span>' +
         b('orbr', 'Orbit right', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/>') +
+        b('tup', 'Tilt up (look from above)', '<path d="M6 15l6-6 6 6"/>') +
+        b('tdn', 'Tilt down', '<path d="M6 9l6 6 6-6"/>') +
       '</div></div>';
   }
   _navTheta(scope) { return scope === 'editor' ? (this._editorTheta || 0) : (this._house3dTheta || 0); }
-  _setTheta(scope, t) { if (scope === 'editor') { this._editorTheta = t; this._refreshEditorPreview(); } else { this._house3dTheta = t; this._renderHouse3d(); } }
-  _animateTheta(scope, target) {
+  _navPitch(scope) { const v = scope === 'editor' ? this._editorPitch : this._house3dPitch; return v == null ? 30 : v; }
+  _setView3(scope, t, ph) {
+    if (scope === 'editor') { this._editorTheta = t; this._editorPitch = ph; this._refreshEditorPreview(); }
+    else { this._house3dTheta = t; this._house3dPitch = ph; this._renderHouse3d(); }
+  }
+  // Animate to a view: theta (turntable, shortest way round) and optional pitch (tilt).
+  _animateTheta(scope, target, pitch) {
     const from = this._navTheta(scope), d = ((target - from) % 360 + 540) % 360 - 180, t0 = performance.now(), dur = 320;
+    const p0 = this._navPitch(scope), p1 = pitch == null ? p0 : Math.max(5, Math.min(89, pitch));
     const step = (now) => {
       const k = Math.min(1, (now - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-      this._setTheta(scope, from + d * e);
+      this._setView3(scope, from + d * e, p0 + (p1 - p0) * e);
       if (k < 1) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -4125,37 +4138,43 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _drawViewCube(scope) {
     const svg = this.shadowRoot && this.shadowRoot.querySelector('.viewcube[data-scope="' + scope + '"]');
     if (!svg) return;
-    const th = this._navTheta(scope) * Math.PI / 180, c = Math.cos(th), s = Math.sin(th), P = 30 * Math.PI / 180, S = 26;
-    const pr = (x, y, z) => { const rx = x * c - y * s, ry = x * s + y * c; return [-rx * S, -(ry * Math.sin(P) + z * Math.cos(P)) * S, ry]; };
+    const th = this._navTheta(scope) * Math.PI / 180, c = Math.cos(th), s = Math.sin(th), P = this._navPitch(scope) * Math.PI / 180, S = 25;
+    const pr = (v) => { const rx = v[0] * c - v[1] * s, ry = v[0] * s + v[1] * c; return [-rx * S, -(ry * Math.sin(P) + v[2] * Math.cos(P)) * S]; };
+    const pts = (a) => a.map(v => { const q = pr(v); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ');
+    const lerp = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    // point on a quad [p0, p1, p2, p3] at (u along p0->p1, v along p0->p3)
+    const at = (q, u, v) => lerp(lerp(q[0], q[1], u), lerp(q[3], q[2], u), v);
+    const rect = (q, u0, u1, v0, v1) => [at(q, u0, v0), at(q, u1, v0), at(q, u1, v1), at(q, u0, v1)];
+    const CT = { '-1,-1': 45, '-1,1': 135, '1,1': 225, '1,-1': 315 };
+    const ph = Math.round(this._navPitch(scope));
     const faces = [
       { n: [0, -1], t: 0, l: 'FRONT', p: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] },
       { n: [-1, 0], t: 90, l: 'RIGHT', p: [[-1, 1, -1], [-1, -1, -1], [-1, -1, 1], [-1, 1, 1]] },
       { n: [0, 1], t: 180, l: 'BACK', p: [[1, 1, -1], [-1, 1, -1], [-1, 1, 1], [1, 1, 1]] },
       { n: [1, 0], t: 270, l: 'LEFT', p: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
     ];
-    // Corner (x, y) of the plan square -> the view angle that looks along that edge.
-    const CT = { '-1,-1': 45, '-1,1': 135, '1,1': 225, '1,-1': 315 };
-    const pts = (a) => a.map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).join(' ');
-    const lerp = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-    const E = 0.24;                                              // width of the edge cut-outs (share of a face)
     let out = '';
+    const N = 0.13, G = 0.05;                                     // notch depth / inset gap (share of a face)
     faces.forEach(f => {
-      const nry = f.n[0] * s + f.n[1] * c;                       // rotated normal depth: < 0 faces the viewer
+      const nry = f.n[0] * s + f.n[1] * c;
       if (nry >= -0.02) return;
-      // f.p = [bottom-A, bottom-B, top-B, top-A] in cube coords
-      const bA = f.p[0], bB = f.p[1], tB = f.p[2], tA = f.p[3];
-      const P3 = (v) => pr(v[0], v[1], v[2]);
-      const b1 = lerp(bA, bB, E), b2 = lerp(bA, bB, 1 - E), t1 = lerp(tA, tB, E), t2 = lerp(tA, tB, 1 - E);
-      const centre = [b1, b2, t2, t1].map(P3), edgeA = [bA, b1, t1, tA].map(P3), edgeB = [b2, bB, tB, t2].map(P3);
-      const cx = centre.reduce((a, v) => a + v[0], 0) / 4, cy = centre.reduce((a, v) => a + v[1], 0) / 4;
-      const sk = Math.max(0.25, -nry);
-      out += '<g class="vc-edge" data-t="' + CT[bA[0] + ',' + bA[1]] + '"><polygon points="' + pts(edgeA) + '"/></g>';
-      out += '<g class="vc-edge" data-t="' + CT[bB[0] + ',' + bB[1]] + '"><polygon points="' + pts(edgeB) + '"/></g>';
-      out += '<g class="vc-face" data-t="' + f.t + '"><polygon points="' + pts(centre) + '"/>' +
-             '<text x="' + cx.toFixed(1) + '" y="' + (cy + 3).toFixed(1) + '" transform="translate(' + cx.toFixed(1) + ' 0) scale(' + (sk * 0.8).toFixed(2) + ' 1) translate(' + (-cx).toFixed(1) + ' 0)">' + f.l + '</text></g>';
+      const q = [f.p[0], f.p[1], f.p[2], f.p[3]];                 // bottom-A, bottom-B, top-B, top-A
+      const fc = q.reduce((a, v) => a.map((x, k) => x + v[k] / 4), [0, 0, 0]), cq = pr(fc), sk = Math.max(0.25, -nry);
+      out += '<g class="vc-face" data-t="' + f.t + '" data-p="10"><polygon points="' + pts(q) + '"/>' +
+             '<text x="' + cq[0].toFixed(1) + '" y="' + (cq[1] + 3).toFixed(1) + '" transform="translate(' + cq[0].toFixed(1) + ' 0) scale(' + (sk * 0.85).toFixed(2) + ' 1) translate(' + (-cq[0]).toFixed(1) + ' 0)">' + f.l + '</text></g>';
+      // notches: one in each vertical edge (look along that edge), one in the top edge (from above that side)
+      out += '<polygon class="vc-notch" data-t="' + CT[q[0][0] + ',' + q[0][1]] + '" points="' + pts(rect(q, G, N, 0.3, 0.7)) + '"/>';
+      out += '<polygon class="vc-notch" data-t="' + CT[q[1][0] + ',' + q[1][1]] + '" points="' + pts(rect(q, 1 - N, 1 - G, 0.3, 0.7)) + '"/>';
+      out += '<polygon class="vc-notch" data-t="' + f.t + '" data-p="55" points="' + pts(rect(q, 0.3, 0.7, 1 - N, 1 - G)) + '"/>';
     });
-    const top = [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map(v => pr(v[0], v[1], v[2]));
-    out += '<g class="vc-top" data-t="35"><polygon points="' + pts(top) + '"/></g>';
+    const top = [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+    out += '<g class="vc-top" data-t="' + Math.round(this._navTheta(scope)) + '" data-p="89"><polygon points="' + pts(top) + '"/>' +
+           (ph >= 50 ? '<text x="' + pr([0, 0, 1])[0].toFixed(1) + '" y="' + (pr([0, 0, 1])[1] + 3).toFixed(1) + '">TOP</text>' : '') + '</g>';
+    // corner notches on the top face: three-quarter views from above
+    [[0, 0, top[0]], [1, 0, top[1]], [1, 1, top[2]], [0, 1, top[3]]].forEach(k => {
+      const u0 = k[0] ? 1 - N - G : G, v0 = k[1] ? 1 - N - G : G;
+      out += '<polygon class="vc-notch vc-cnotch" data-t="' + CT[k[2][0] + ',' + k[2][1]] + '" data-p="45" points="' + pts(rect(top, u0, u0 + N, v0, v0 + N)) + '"/>';
+    });
     svg.innerHTML = out;
   }
   _wireNav() {
@@ -4168,12 +4187,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       nav.addEventListener('click', (e) => {
         e.stopPropagation();
         const t = e.target.closest('[data-t]'), b = e.target.closest('[data-nav]');
-        if (t) return this._animateTheta(scope, parseFloat(t.getAttribute('data-t')));
+        if (t) { const dp = t.getAttribute('data-p'); return this._animateTheta(scope, parseFloat(t.getAttribute('data-t')), dp == null ? null : parseFloat(dp)); }
         if (!b) return;
         const a = b.getAttribute('data-nav');
         if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
         else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
-        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35); }
+        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35, 30); }
+        else if (a === 'tup') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) + 15);
+        else if (a === 'tdn') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) - 15);
         else if (a === 'zin') this._zoomBy(scope, 1.25);
         else if (a === 'zout') this._zoomBy(scope, 0.8);
         else if (a === 'fit') this._zoomBy(scope, 0);
@@ -4221,8 +4242,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const elements = this._elementsToFeet(this._getEditingElements(), this._getEditingPlan());
       const spec = this._houseSpec();
       const garage = this._house3dGarage();
-      const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage });
-      return JARVIS3D.renderSVG({ theta: this._editorTheta, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box });
+      const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage, tilt: true });
+      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box });
     } catch (e) { return '<div class="fp-3d-empty">3D preview</div>'; }
   }
   _refreshEditorPreview() {
@@ -4414,11 +4435,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const garage = this._house3dGarage();
     const key = floor + '|' + JSON.stringify(spec) + '|' + JSON.stringify(plan) + '|' + JSON.stringify(elements) + '|' + JSON.stringify(garage);
     if (this._house3dBoxKey !== key) {
-      this._house3dBox = JARVIS3D.fixedBox({ floor, spec, plan, elements, garage });
+      this._house3dBox = JARVIS3D.fixedBox({ floor, spec, plan, elements, garage, tilt: true });
       this._house3dBoxKey = key;
     }
     mount.innerHTML = JARVIS3D.renderSVG({
-      theta: this._house3dTheta, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage
+      theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage
     });
     this._applyZoom(mount, (this._zoom || {}).residence || 1);
     this._drawViewCube('residence');
@@ -4712,11 +4733,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const dx = Math.abs(p.clientX - startX), dy = Math.abs(p.clientY - startY);
         if (dx < 6 && dy < 6) return;          // too small to classify yet
         axis = dx >= dy ? 'x' : 'y';
-        if (axis === 'y') { dragging = false; return; }  // release to the page scroller
+        if (axis === 'y' && e.touches) { dragging = false; return; }  // touch: release to the page scroller
       }
       if (e.cancelable) e.preventDefault();    // horizontal → keep the page from scrolling
       this._house3dTheta -= (p.clientX - lastX) * 0.5;
       lastX = p.clientX;
+      if (!e.touches) {                         // mouse: up/down tilts the camera
+        const b = this._house3dPitch == null ? 30 : this._house3dPitch;
+        this._house3dPitch = Math.max(5, Math.min(89, b + (p.clientY - (this._lastDragY == null ? p.clientY : this._lastDragY)) * 0.35));
+      }
+      this._lastDragY = p.clientY;
       schedule();
     };
     const up = () => {
@@ -4726,7 +4752,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     };
     const down = (e) => {
       const p = pt(e);
-      dragging = true; axis = null; startX = lastX = p.clientX; startY = p.clientY;
+      dragging = true; axis = null; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
       scene.classList.add('dragging');
       window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
       window.addEventListener('touchmove', move, { passive: false });   // non-passive: rotation can block scroll
@@ -12255,8 +12281,9 @@ ${this._renderExcludedEntities(d)}
   .vc-face:hover polygon { fill: rgba(0,242,254,0.22); }
   .vc-face text { font: 700 9.5px var(--font-mono, monospace); letter-spacing: .08em; fill: rgba(190,245,255,0.92); text-anchor: middle; pointer-events: none; }
   .vc-top polygon { fill: rgba(22,46,62,0.92); stroke: rgba(0,242,254,0.5); stroke-width: 0.8; }
-  .vc-edge polygon { fill: rgba(10,26,38,0.9); stroke: rgba(0,242,254,0.32); stroke-width: 0.6; cursor: pointer; transition: fill .15s; }
-  .vc-edge:hover polygon { fill: rgba(0,242,254,0.3); }
+  .vc-notch { fill: rgba(4,12,20,0.92); stroke: rgba(0,242,254,0.35); stroke-width: 0.5; cursor: pointer; transition: fill .15s; }
+  .vc-notch:hover { fill: rgba(0,242,254,0.45); }
+  .vc-top text { font: 700 8px var(--font-mono, monospace); letter-spacing: .08em; fill: rgba(190,245,255,0.85); text-anchor: middle; pointer-events: none; }
   .vc-top { cursor: pointer; }
   .vc-top:hover polygon { fill: rgba(0,242,254,0.18); }
   .nav3d .navbar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px 8px;
