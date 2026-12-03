@@ -90,6 +90,49 @@ _GREET = {
     "de": ("Guten Morgen", "Guten Tag", "Guten Abend"),
 }
 
+# ── Arrival greeting (#640) ──────────────────────────────────────────────────
+# Spoken by the door-arrival listener when a resident comes home. It is
+# deterministic (no model call), so it needs its own translations to honour a
+# non-English household — the old path hard-coded English. Two parts:
+#
+#   * _ARRIVAL_WORDS — the time-of-day opener, in FOUR buckets matching
+#     ``briefing._time_greeting``'s cutoffs (<12, <17, <22, else) so the English
+#     line is byte-for-byte what it was. The 4th (late-night) slot is English's
+#     "Still awake"; other languages reuse the evening greeting, which reads
+#     naturally late and avoids a gendered "still awake".
+#   * _WELCOME — the "welcome home" sentence. Phrased WITHOUT any adjective that
+#     agrees with the (unknown-gender) resident: a noun ("la bienvenida", "il
+#     benvenuto", "boas-vindas") or an invariant greeting, so one wording is
+#     correct whoever comes home.
+#
+# English is canonical; a missing language falls back to it (never a blank).
+_ARRIVAL_WORDS = {
+    "en": ("Good morning", "Good afternoon", "Good evening", "Still awake"),
+    "fr": ("Bonjour", "Bon après-midi", "Bonsoir", "Bonsoir"),
+    "de": ("Guten Morgen", "Guten Tag", "Guten Abend", "Guten Abend"),
+    "es": ("Buenos días", "Buenas tardes", "Buenas noches", "Buenas noches"),
+    "it": ("Buongiorno", "Buon pomeriggio", "Buonasera", "Buonasera"),
+    "nl": ("Goedemorgen", "Goedemiddag", "Goedenavond", "Goedenavond"),
+    "pt": ("Bom dia", "Boa tarde", "Boa noite", "Boa noite"),
+    "ru": ("Доброе утро", "Добрый день", "Добрый вечер", "Добрый вечер"),
+    "uk": ("Доброго ранку", "Добрий день", "Добрий вечір", "Добрий вечір"),
+    "pl": ("Dzień dobry", "Dzień dobry", "Dobry wieczór", "Dobry wieczór"),
+}
+
+# (timed template with {g} + {name}, plain template with {name}).
+_WELCOME = {
+    "en": ("{g}, {name}. Welcome home.", "Welcome home, {name}."),
+    "fr": ("{g}, {name}. Bienvenue à la maison.", "Bienvenue à la maison, {name}."),
+    "de": ("{g}, {name}. Willkommen zu Hause.", "Willkommen zu Hause, {name}."),
+    "es": ("{g}, {name}. Te damos la bienvenida a casa.", "Te damos la bienvenida a casa, {name}."),
+    "it": ("{g}, {name}. Ti do il benvenuto a casa.", "Ti do il benvenuto a casa, {name}."),
+    "nl": ("{g}, {name}. Welkom thuis.", "Welkom thuis, {name}."),
+    "pt": ("{g}, {name}. Dou-te as boas-vindas a casa.", "Dou-te as boas-vindas a casa, {name}."),
+    "ru": ("{g}, {name}. Добро пожаловать домой.", "Добро пожаловать домой, {name}."),
+    "uk": ("{g}, {name}. Ласкаво просимо додому.", "Ласкаво просимо додому, {name}."),
+    "pl": ("{g}, {name}. Witaj w domu.", "Witaj w domu, {name}."),
+}
+
 # German weekday / month names so the date reply is actually German (strftime
 # emits English regardless of locale). English keeps strftime.
 _DE_WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag",
@@ -323,6 +366,48 @@ def greet_word(hour: int, lang: Optional[str] = "en") -> str:
     if hour < 18:
         return afternoon
     return evening
+
+
+def time_of_day_greeting(hour, lang: Optional[str] = "en") -> str:
+    """Localised time-of-day opener for the ARRIVAL greeting (#640).
+
+    Four buckets with ``briefing._time_greeting``'s cutoffs (<12, <17, <22,
+    else), so English is unchanged. Falls back to English for a missing language.
+    """
+    code = _norm(lang)
+    words = _ARRIVAL_WORDS.get(code) or _ARRIVAL_WORDS["en"]
+    try:
+        h = int(hour)
+    except Exception:
+        h = 12
+    if h < 12:
+        return words[0]
+    if h < 17:
+        return words[1]
+    if h < 22:
+        return words[2]
+    return words[3]
+
+
+def welcome_home(name: str, time_greeting: str = "", lang: Optional[str] = "en") -> str:
+    """The spoken arrival line (#640), localised by ``lang``.
+
+    With a time-of-day greeting: '<greeting>, <name>. Welcome home.'; without it:
+    'Welcome home, <name>.' Empty when there's no name. Entity/person names pass
+    through untranslated; English is byte-for-byte the original wording. Never
+    raises — a bad language or field set falls back to the English template."""
+    nm = str(name or "").strip()
+    if not nm:
+        return ""
+    tg = str(time_greeting or "").strip()
+    code = _norm(lang)
+    timed, plain = _WELCOME.get(code) or _WELCOME["en"]
+    tmpl = timed if tg else plain
+    try:
+        return tmpl.format(g=tg, name=nm)
+    except Exception:
+        en_timed, en_plain = _WELCOME["en"]
+        return (en_timed if tg else en_plain).format(g=tg, name=nm)
 
 
 def state_word(state, lang: Optional[str] = "en") -> str:

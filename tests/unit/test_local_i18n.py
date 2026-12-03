@@ -86,6 +86,27 @@ def test_greet_word_by_hour(i18n):
     assert i18n.greet_word(9, "en") == "Good morning"
 
 
+def test_time_of_day_greeting_arrival_buckets(i18n):
+    # #640: four buckets (<12, <17, <22, else), English wording/cutoffs preserved.
+    assert i18n.time_of_day_greeting(8, "en") == "Good morning"
+    assert i18n.time_of_day_greeting(13, "en") == "Good afternoon"
+    assert i18n.time_of_day_greeting(19, "en") == "Good evening"
+    assert i18n.time_of_day_greeting(23, "en") == "Still awake"
+    assert i18n.time_of_day_greeting(8, "fr") == "Bonjour"
+    assert i18n.time_of_day_greeting(23, "xx") == "Still awake"      # fallback to en
+
+
+def test_welcome_home_localized_and_nongendered(i18n):
+    # #640: the arrival line honours output_language and never raises.
+    assert i18n.welcome_home("Sam", "Good evening", "en") == "Good evening, Sam. Welcome home."
+    assert i18n.welcome_home("Sam", "", "en") == "Welcome home, Sam."
+    assert i18n.welcome_home("", "Good morning", "en") == ""          # no name → silent
+    # Italian: non-gendered "il benvenuto" is correct whoever comes home
+    assert i18n.welcome_home("Giulia", "Buonasera", "it") == \
+        "Buonasera, Giulia. Ti do il benvenuto a casa."
+    assert i18n.welcome_home("Sam", "Hi", "xx") == "Hi, Sam. Welcome home."   # en fallback
+
+
 def test_format_date_german_names(i18n):
     d = datetime.datetime(2026, 11, 13, 9, 0)      # a Friday
     out = i18n.format_date(d, "de")

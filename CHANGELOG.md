@@ -1,3 +1,24 @@
+## [9.194.0] — Localize the spoken arrival greeting (#640)
+
+Sibling of #633. The arrival greeting — spoken when a resident comes home through
+a watched door — was hardcoded English: `arrival_greeting.greeting_text()` built
+"Welcome home" and used `briefing._time_greeting()`'s English opener, so an
+`output_language=it` home heard English at the door.
+
+- The arrival line now routes through `local_i18n`: a new `welcome_home()` (the
+  "welcome home" sentence) and `time_of_day_greeting()` (the opener, in the same
+  four buckets the English line always used). Both follow the household's
+  `output_language` via `language.configured_language`.
+- Templates ship for all ten supported languages, phrased WITHOUT a
+  gender-agreeing adjective (a noun like "il benvenuto" / "la bienvenida" /
+  "boas-vindas", or an invariant greeting) so one wording is right whoever comes
+  home. A missing language falls back to English, never a blank or mixed line.
+- English is byte-for-byte unchanged (same wording and cutoffs, including the
+  late-night "Still awake"). `briefing._time_greeting()` is untouched — it stays
+  the English anchor the LLM briefing translates (#79).
+
+Reported by @maizz1970.
+
 ## [9.193.0] — Localize the night-watch intrusion push body (#633)
 
 Follow-up to #539 / #560, which localized anticipation and learned-routine

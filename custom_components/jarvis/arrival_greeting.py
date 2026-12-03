@@ -134,14 +134,19 @@ def identify_arrival(hass, within_secs: int = 120) -> Optional[str]:
     return _recent_home_resident(hass, within_secs)
 
 
-def greeting_text(name: str, time_greeting: str = "") -> str:
-    """The spoken line. With a time-of-day greeting: 'Good evening, Sam. Welcome
-    home.'; without: 'Welcome home, Sam.' Empty when there's no name."""
-    name = str(name or "").strip()
-    if not name:
-        return ""
-    tg = str(time_greeting or "").strip()
-    return f"{tg}, {name}. Welcome home." if tg else f"Welcome home, {name}."
+def greeting_text(name: str, time_greeting: str = "", lang: str = "en") -> str:
+    """The spoken line, localised by ``lang`` (#640). With a time-of-day greeting:
+    'Good evening, Sam. Welcome home.'; without: 'Welcome home, Sam.' Empty when
+    there's no name. English is byte-for-byte the original wording."""
+    from . import local_i18n
+    return local_i18n.welcome_home(name, time_greeting, lang)
+
+
+def time_greeting(hour, lang: str = "en") -> str:
+    """Localised time-of-day opener for the arrival greeting (#640), in the same
+    four buckets the English line always used."""
+    from . import local_i18n
+    return local_i18n.time_of_day_greeting(hour, lang)
 
 
 def allow_greeting(name: str, cooldown_min: int, now: float = None) -> bool:

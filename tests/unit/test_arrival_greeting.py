@@ -49,6 +49,28 @@ def test_greeting_text(ag):
     assert ag.greeting_text("", "Good morning") == ""
 
 
+def test_greeting_text_localized_italian(ag):
+    # #640: honour output_language — an Italian home hears Italian at the door,
+    # not hard-coded English. The welcome is non-gendered ("il benvenuto").
+    assert ag.greeting_text("Maurizio", "Buonasera", "it") == \
+        "Buonasera, Maurizio. Ti do il benvenuto a casa."
+    assert ag.greeting_text("Maurizio", "", "it") == "Ti do il benvenuto a casa, Maurizio."
+    # unknown language falls back to English, never a blank or mixed line
+    assert ag.greeting_text("Sam", "Hello", "xx") == "Hello, Sam. Welcome home."
+
+
+def test_time_greeting_buckets_match_english_cutoffs(ag):
+    # English is unchanged: same four buckets/cutoffs as the old English opener.
+    assert ag.time_greeting(9, "en") == "Good morning"
+    assert ag.time_greeting(14, "en") == "Good afternoon"
+    assert ag.time_greeting(20, "en") == "Good evening"
+    assert ag.time_greeting(23, "en") == "Still awake"
+    # Italian localizes; late-night reuses the evening greeting (no gendered form)
+    assert ag.time_greeting(9, "it") == "Buongiorno"
+    assert ag.time_greeting(20, "it") == "Buonasera"
+    assert ag.time_greeting(23, "it") == "Buonasera"
+
+
 # ── cooldown ─────────────────────────────────────────────────────────────────
 def test_allow_greeting_cooldown(ag):
     assert ag.allow_greeting("Sam", 30, now=1000.0) is True            # first time
