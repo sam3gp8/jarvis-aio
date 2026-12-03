@@ -352,6 +352,40 @@ setTimeout(async () => {
     ["activity feed rows carry category icons", sr.querySelectorAll("#activity-feed .evt .evt-icon").length === 3],
   ];
 
+  // ── #643: adding a goal must refresh the Goals card, not leave it stale ──
+  {
+    let _goalAdded = false;
+    const _goalCW = hass.callWS;
+    hass.callWS = async (m) => {
+      if (m.type === "jarvis/goal_action" && m.action === "create") { _goalAdded = true; return { ok: true }; }
+      if (m.type === "jarvis/get_panel_data") {
+        const base = await _goalCW(m);
+        if (!_goalAdded) return base;
+        return { ...base, goals: [...(base.goals || []), {
+          id: 3, title: "Trip packing", outcome: "Bags packed for the trip", status: "active",
+          steps_done: 0, steps_total: 3, steps: [], next_check_ts: "", deadline_ts: null,
+          last_result: "", updated_ts: "2026-07-14T09:00:00" }] };
+      }
+      return _goalCW(m);
+    };
+    const gInput = el.shadowRoot.querySelector(".goal-new-input");
+    const gBtn = el.shadowRoot.querySelector(".goal-new-btn");
+    gInput.value = "Bags packed for the trip";
+    gBtn.click();
+    await new Promise(r => setTimeout(r, 40));   // create → fetch → re-render
+    const goalsAfter = el.shadowRoot.querySelectorAll(".goal").length;
+    const reInput = el.shadowRoot.querySelector(".goal-new-input");
+    const reBtn = el.shadowRoot.querySelector(".goal-new-btn");
+    checks.push(
+      ["#643 adding a goal refreshes the card (new goal shown, not stale)", goalsAfter === 3],
+      ["#643 the new-goal input is re-enabled after add", !!reInput && reInput.disabled === false],
+      ["#643 the + ADD button is re-enabled after add", !!reBtn && reBtn.disabled === false],
+    );
+    hass.callWS = _goalCW;
+    _goalAdded = false;
+    await el._fetchAndRender();   // reset _liveData to the base fixture for later checks
+  }
+
   // ── activity feed search: narrow, count, empty state, live-patch respect ──
   el._activitySearch = "garage";
   el._updateActivityFeed();

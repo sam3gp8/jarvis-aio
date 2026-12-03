@@ -1,3 +1,20 @@
+## [9.202.0] — Goals panel: show a newly added goal immediately (#643)
+
+Adding a goal from the panel's **Goals** section (`+ ADD`) created the goal
+(it was in `patterns.db` and the log), but the card kept showing `0 ACTIVE` /
+`No goals yet.` with the input and button stuck disabled — so it looked like the
+add had failed, and users retried or assumed it was broken. Switching tabs or
+reloading revealed the goal that was already there.
+
+- The goal create / cancel / delete handlers called `_fetchLiveData()`, which
+  only patches the live DOM (and only full-renders when the area count changes) —
+  it never rebuilds the Goals card. They now call `_fetchAndRender()` (the same
+  helper the toggle/dropdown handlers use), forcing a re-render so the new goal
+  shows and the input + `+ ADD` button are restored immediately. Cancel and
+  delete refresh the list the same way.
+
+Frontend-only; root-caused and proposed by @epajfl00 (#643).
+
 ## [9.201.0] — Camera DIAG: stop the false "fix Google Nest" warning with no Nest cameras (#650)
 
 The Command Center camera **DIAG** overlay showed a red warning telling the user
