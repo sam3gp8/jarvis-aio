@@ -1,3 +1,27 @@
+## [9.205.0] — Canonical SQLite connection handling: decision records + migration logging (closes #636)
+
+Final increment of #636 (standardize SQLite connection handling), after the
+embeddings (9.199.0), memory (9.203.0) and documents (9.204.0) stores. This
+converts the last store — `decision_record.py` — and fixes the issue's Finding #3.
+
+- **Canonical connection.** `_connect()` opened a bare `sqlite3.connect()` with no
+  explicit timeout. It now opens through `kernel.persistence.connect` (the shared
+  `ClosingConnection` + the project-wide 10s busy-timeout), matching the other
+  stores. Because this module is deliberately dependency-light and must keep
+  logging decisions even if the kernel layer is unavailable, it falls back to a
+  bare connection when `persistence` can't be imported.
+- **Finding #3 — migration failures no longer hidden.** The post-schema
+  `ALTER TABLE` migration (adding `ref` / `correlation_id` to old databases) was
+  wrapped in a bare `except: pass`, so a failed migration was swallowed silently
+  and callers could operate against a schema that wasn't fully up to date. It now
+  logs a warning with the database path and the error, so the condition is
+  diagnosable instead of invisible.
+
+All four SQLite stores flagged in the issue — `embeddings`, `memory`,
+`documents`, `decision_record` — now use `kernel.persistence.connect`
+(`KERNEL_ADOPTION.md` regenerated). This **closes #636**. Raised by
+@crashoveride720.
+
 ## [9.204.0] — Canonical SQLite connection handling: documents store (part of #636)
 
 Third increment of #636 (standardize SQLite connection handling), after the
