@@ -46,6 +46,26 @@ def test_intrusion_ctx_fragments(i18n):
     assert i18n.message("intrusion_ctx_armed", "es") == " (alarma armada)"
 
 
+def test_intrusion_sleep_body_localized(i18n):
+    # #633: the night-watch (household asleep) push body was hardcoded English
+    # even with output_language=it. Both variants now localize via notify_i18n.
+    it_entry = i18n.message("intrusion_sleep_entry", "it",
+                            honorific="Maurizio", where="il disimpegno")
+    assert "possibile ingresso" in it_entry and "il disimpegno" in it_entry
+    assert "Maurizio" in it_entry and "asleep" not in it_entry   # not mixed EN
+    it_motion = i18n.message("intrusion_sleep_motion", "it",
+                             honorific="Maurizio", where="il disimpegno")
+    assert "movimento" in it_motion and "la casa dorme" in it_motion
+    # English base keeps the original wording.
+    assert i18n.message("intrusion_sleep_entry", "en", honorific="Sir",
+                        where="the hallway") == (
+        "Sir, a possible entry was detected at the hallway while the household "
+        "is asleep. Investigating.")
+    # Unknown language falls back to English, never a mixed-language body.
+    assert i18n.message("intrusion_sleep_motion", "xx", honorific="Sir",
+                        where="the hallway").startswith("Sir, motion detected at")
+
+
 def test_russian_freeze_is_russian_and_filled(i18n):
     msg = i18n.message("freeze_critical", "ru", honorific="сэр",
                        reading="-18°C", set_to="13°C")

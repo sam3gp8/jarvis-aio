@@ -1115,14 +1115,18 @@ class SafetyManager:
 
         if sleeping:
             self._last_intrusion_alert = now
-            # Under breach-only the seed is a real breach/person, not bare motion,
-            # so phrase it as a possible entry rather than "motion detected".
-            if self.config.get("intrusion_breach_only", True):
-                msg = (f"{honorific.title()}, a possible entry was detected at "
-                       f"{where} while the household is asleep. Investigating.")
-            else:
-                msg = (f"{honorific.title()}, motion detected at {where} "
-                       f"while the household is asleep. Investigating.")
+            # Localize the body (#633): the away path above already routes through
+            # notify_i18n, but the sleep path hardcoded English. `_lang`/`_i18n`
+            # are bound in the away branch, which doesn't run when sleeping, so
+            # resolve them here. Under breach-only the seed is a real breach/person,
+            # not bare motion, so phrase it as a possible entry rather than motion.
+            _i18n = _notify_i18n()
+            _lang = _hass_lang(self.hass)
+            _sleep_key = ("intrusion_sleep_entry"
+                          if self.config.get("intrusion_breach_only", True)
+                          else "intrusion_sleep_motion")
+            msg = _i18n.message(_sleep_key, _lang,
+                                honorific=honorific.title(), where=where)
             self._log_standdown_reason(where)
             return {
                 "type": "intrusion_sleep", "urgency": "high",
