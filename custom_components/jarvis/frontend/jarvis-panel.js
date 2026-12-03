@@ -399,10 +399,10 @@ const JARVIS3D = (function () {
     return out;
   }
   // An opening onto the floor below (e.g. above a room without a ceiling): amber
-  // outline, no floor, so it reads as a void rather than a room (#attic-floor).
+  // light translucent grey, so it reads as a void rather than a room (#attic-floor).
   function voidPrism(L, LBL, pts, z0, z1, name) {
-    var st = 'rgba(255,190,72,0.55)', wf = 'rgba(255,170,40,0.045)';
-    F(L, pts.map(function (p) { return [p[0], p[1], z0]; }), 'rgba(255,170,40,0.08)', st, 0.5, { dash: true });
+    var st = 'rgba(205,215,225,0.42)', wf = 'rgba(205,215,225,0.05)';
+    F(L, pts.map(function (p) { return [p[0], p[1], z0]; }), 'rgba(205,215,225,0.10)', st, 0.5);
     for (var i = 0; i < pts.length; i++) {
       var a = pts[i], b = pts[(i + 1) % pts.length];
       F(L, [[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]], wf, st, 0.35);
@@ -1301,6 +1301,15 @@ const JARVIS3D = (function () {
     if (floor !== 'all') {
       var pf = _planFloorKey(plan, floor);
       draw(pf);
+      // upper storeys: show the explicit roofs as a see-through ghost (#attic-floor)
+      if ((pf === '2f' || pf === 'attic') && (plan.roof || []).length) {
+        plan.roof.forEach(function (q) {
+          if (q.eave_ft == null || q.ridge_ft == null) return;
+          var n0 = L.length, g0 = [];
+          gableRoofOver(L, g0, q.x, q.y, q.x + q.w, q.y + q.d, q.eave_ft, Math.max(q.ridge_ft - q.eave_ft, 0.5), 0.08, q.ridge_axis);
+          for (var gi = n0; gi < L.length; gi++) { L[gi].f = 'rgba(150,190,210,0.05)'; L[gi].s = 'rgba(0,242,254,0.22)'; L[gi].w = 0.5; }
+        });
+      }
       // interior doors on this floor's rooms, open/closed from their sensor (v7.94.0)
       var zf = _planZ(pf);
       ((opts.elements && opts.elements[pf]) || []).filter(function (e) { return e.type === 'door' && e.kind === 'interior'; }).forEach(function (e) {
@@ -3997,6 +4006,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     this._renderHouse3d();
     this._buildResidenceAnnotations();
     this._wire3DDrag();
+    this._wireNav();
   }
 
   // Panel floor key -> model floor key ('bsmt' is 'b' in the model).
@@ -4080,6 +4090,89 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       '<button class="zoom-btn" data-zscope="' + scope + '" data-zoom="reset" title="Reset zoom">1:1</button>' +
       '<span class="view-hint">drag to rotate · wheel to zoom</span></div>';
   }
+
+  // ---------- 3D navigation: view cube + toolbar (Fusion-style) (#attic-floor) ----------
+  _navOverlay(scope) {
+    const ic = (d) => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+    const b = (act, title, d) => '<button class="nav-b" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
+    return '<div class="nav3d" data-scope="' + scope + '">' +
+      '<svg class="viewcube" data-scope="' + scope + '" viewBox="-52 -52 104 104"></svg>' +
+      '<div class="navbar">' +
+        b('orbl', 'Orbit left', '<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/>') +
+        b('home', 'Home view', '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>') +
+        '<span class="nav-sep"></span>' +
+        b('zout', 'Zoom out', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/>') +
+        b('zin', 'Zoom in', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4-4"/>') +
+        b('fit', 'Fit', '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>') +
+        '<span class="nav-sep"></span>' +
+        b('orbr', 'Orbit right', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/>') +
+      '</div></div>';
+  }
+  _navTheta(scope) { return scope === 'editor' ? (this._editorTheta || 0) : (this._house3dTheta || 0); }
+  _setTheta(scope, t) { if (scope === 'editor') { this._editorTheta = t; this._refreshEditorPreview(); } else { this._house3dTheta = t; this._renderHouse3d(); } }
+  _animateTheta(scope, target) {
+    const from = this._navTheta(scope), d = ((target - from) % 360 + 540) % 360 - 180, t0 = performance.now(), dur = 320;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      this._setTheta(scope, from + d * e);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  // Draw the cube with the model's own projection (turntable angle + 30° pitch), so
+  // its faces turn exactly like the house. Face labels follow the view presets.
+  _drawViewCube(scope) {
+    const svg = this.shadowRoot && this.shadowRoot.querySelector('.viewcube[data-scope="' + scope + '"]');
+    if (!svg) return;
+    const th = this._navTheta(scope) * Math.PI / 180, c = Math.cos(th), s = Math.sin(th), P = 30 * Math.PI / 180, S = 26;
+    const pr = (x, y, z) => { const rx = x * c - y * s, ry = x * s + y * c; return [-rx * S, -(ry * Math.sin(P) + z * Math.cos(P)) * S, ry]; };
+    const faces = [
+      { n: [0, -1], t: 0, l: 'FRONT', p: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] },
+      { n: [-1, 0], t: 90, l: 'RIGHT', p: [[-1, 1, -1], [-1, -1, -1], [-1, -1, 1], [-1, 1, 1]] },
+      { n: [0, 1], t: 180, l: 'BACK', p: [[1, 1, -1], [-1, 1, -1], [-1, 1, 1], [1, 1, 1]] },
+      { n: [1, 0], t: 270, l: 'LEFT', p: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
+    ];
+    let out = '';
+    faces.forEach(f => {
+      const nry = f.n[0] * s + f.n[1] * c;                       // rotated normal depth: < 0 faces the viewer
+      if (nry >= -0.02) return;
+      const q = f.p.map(v => pr(v[0], v[1], v[2]));
+      const cx = q.reduce((a, v) => a + v[0], 0) / 4, cy = q.reduce((a, v) => a + v[1], 0) / 4;
+      const sk = Math.max(0.25, -nry);
+      out += '<g class="vc-face" data-t="' + f.t + '"><polygon points="' + q.map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).join(' ') + '"/>' +
+             '<text x="' + cx.toFixed(1) + '" y="' + (cy + 3).toFixed(1) + '" transform="translate(' + cx.toFixed(1) + ' 0) scale(' + sk.toFixed(2) + ' 1) translate(' + (-cx).toFixed(1) + ' 0)">' + f.l + '</text></g>';
+    });
+    const top = [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map(v => pr(v[0], v[1], v[2]));
+    out += '<g class="vc-top"><polygon points="' + top.map(v => v[0].toFixed(1) + ',' + v[1].toFixed(1)).join(' ') + '"/></g>';
+    [[-1, -1, 45], [-1, 1, 135], [1, 1, 225], [1, -1, 315]].forEach(k => {
+      const v = pr(k[0], k[1], 1);
+      out += '<circle class="vc-corner" data-t="' + k[2] + '" cx="' + v[0].toFixed(1) + '" cy="' + v[1].toFixed(1) + '" r="5"/>';
+    });
+    svg.innerHTML = out;
+  }
+  _wireNav() {
+    (this.shadowRoot ? this.shadowRoot.querySelectorAll('.nav3d') : []).forEach(nav => {
+      if (nav._navWired) return;
+      nav._navWired = true;
+      const scope = nav.getAttribute('data-scope');
+      const stop = (e) => e.stopPropagation();
+      ['mousedown', 'touchstart', 'pointerdown'].forEach(ev => nav.addEventListener(ev, stop));
+      nav.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const t = e.target.closest('[data-t]'), b = e.target.closest('[data-nav]');
+        if (t) return this._animateTheta(scope, parseFloat(t.getAttribute('data-t')));
+        if (!b) return;
+        const a = b.getAttribute('data-nav');
+        if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
+        else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
+        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35); }
+        else if (a === 'zin') this._zoomBy(scope, 1.25);
+        else if (a === 'zout') this._zoomBy(scope, 0.8);
+        else if (a === 'fit') this._zoomBy(scope, 0);
+      });
+      this._drawViewCube(scope);
+    });
+  }
   // Zoom on the 3D views (#attic-floor): narrows the rendered SVG's viewBox
   // around its centre; re-applied after every render.
   _applyZoom(el, z) {
@@ -4101,6 +4194,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     else { this._house3dTheta = theta; this._renderHouse3d(); }
   }
   _wireEditorPreviewDrag() {
+    this._wireNav();
     const el = this.shadowRoot && this.shadowRoot.querySelector('#fp-3d-preview');
     if (!el || el._dragWired) return;
     el._dragWired = true;
@@ -4125,7 +4219,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
   _refreshEditorPreview() {
     const el = this.shadowRoot && this.shadowRoot.querySelector('#fp-3d-preview');
-    if (el) { el.innerHTML = this._renderEditorPreview(); this._applyZoom(el, (this._zoom || {}).editor || 1); }
+    if (el) { el.innerHTML = this._renderEditorPreview(); this._applyZoom(el, (this._zoom || {}).editor || 1); this._drawViewCube('editor'); }
   }
 
   // Per-bay garage door open/closed from the split door_mapping slots (v7.94.0).
@@ -4319,6 +4413,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       theta: this._house3dTheta, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage
     });
     this._applyZoom(mount, (this._zoom || {}).residence || 1);
+    this._drawViewCube('residence');
     const d = this._data();
     const occ = (d.areasGrid || []).filter(a => a.active).length;
     const tot = (d.areasGrid || []).length || 14;
@@ -4695,8 +4790,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     html += '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);letter-spacing:0.06em;margin-bottom:6px;">DRAG to move · Bottom-right handle to resize · Right-click to delete · Click to select · select a room → ◇ Reshape for L-shapes · drag door/window markers onto any wall</div>';
 
     // Floor plan canvas (full width)
-    html += this._viewPresetBar('editor');
-    html += '<div class="fp-3d-preview" id="fp-3d-preview">' + this._renderEditorPreview() + '</div>';
+    html += '<div class="nav-host"><div class="fp-3d-preview" id="fp-3d-preview">' + this._renderEditorPreview() + '</div>' + this._navOverlay('editor') + '</div>';
     html += '<div class="fp-zoom-bar" style="display:flex;align-items:center;gap:8px;margin:4px 0 6px;">'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom \u00b7 middle-drag or drag empty space to pan</span></div>';
@@ -5492,10 +5586,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         </div>
       </div>
 
-      ${this._viewPresetBar('residence')}
       <div class="floorplan-wrap res-wrap-big" id="floorplan-wrap">
         <div class="house3d-scene iso-scene" id="house3d-scene">
           <div class="res-iso" id="res-iso"></div>
+          ${this._navOverlay('residence')}
           <div class="res-callouts" id="res-callouts"></div>
           <div class="res-banner">
             <div class="res-banner-t">PROPERTY · <span id="res-addr">ADDRESS NOT SET</span></div>
@@ -7386,6 +7480,7 @@ ${this._renderExcludedEntities(d)}
         t.classList.add("active");
       });
     });
+    this._wireNav();
     this.shadowRoot.querySelectorAll(".zoom-btn").forEach(btn => {
       btn.addEventListener("click", (e) => {
         const t = e.currentTarget, z = t.getAttribute("data-zoom");
@@ -12145,6 +12240,23 @@ ${this._renderExcludedEntities(d)}
   }
 
   /* 3D House Scene */
+  .nav-host { position: relative; }
+  .nav3d { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+  .nav3d .viewcube { position: absolute; right: 14px; bottom: 58px; width: 124px; height: 124px; pointer-events: auto; overflow: visible; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45)); }
+  .vc-face polygon { fill: rgba(16,34,48,0.88); stroke: rgba(0,242,254,0.45); stroke-width: 0.8; cursor: pointer; transition: fill .15s; }
+  .vc-face:hover polygon { fill: rgba(0,242,254,0.22); }
+  .vc-face text { font: 700 9.5px var(--font-mono, monospace); letter-spacing: .08em; fill: rgba(190,245,255,0.92); text-anchor: middle; pointer-events: none; }
+  .vc-top polygon { fill: rgba(22,46,62,0.92); stroke: rgba(0,242,254,0.5); stroke-width: 0.8; }
+  .vc-corner { fill: rgba(0,242,254,0.18); stroke: rgba(0,242,254,0.6); stroke-width: 0.7; cursor: pointer; }
+  .vc-corner:hover { fill: rgba(0,242,254,0.65); }
+  .nav3d .navbar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px 8px;
+    background: rgba(8,20,30,0.72); border: 1px solid rgba(0,242,254,0.22); border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.4); pointer-events: auto; }
+  .nav-b { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: rgba(160,235,250,0.85); cursor: pointer; transition: background .15s, color .15s; }
+  .nav-b:hover { background: rgba(0,242,254,0.14); color: var(--cyan, #00f2fe); }
+  .nav-b:active { transform: scale(0.94); }
+  .nav-sep { width: 1px; height: 18px; background: rgba(0,242,254,0.2); margin: 0 4px; }
+  .fp-3d-preview + .nav3d .viewcube { width: 72px; height: 72px; bottom: 50px; }
   .house3d-scene {
     width: 100%;
     height: 450px;
