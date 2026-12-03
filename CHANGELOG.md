@@ -1,3 +1,21 @@
+## [9.198.0] — Memory & embeddings correctness: pgvector fallback + per-model isolation (#635)
+
+Two retrieval-correctness fixes (reported with source findings by @crashoveride720).
+
+- **pgvector fallback.** `memory_pgvector.search()` is fail-soft — it returns an
+  empty list on connection / embedding / query errors — so `memory.search_memory()`
+  returning the pgvector result unconditionally meant an empty-or-failed pgvector
+  query never fell through to the ChromaDB / FTS5 backends `memory.py` still
+  initializes. It now short-circuits only when pgvector actually returns results;
+  on empty or error it falls through to the local backends. A single failed query
+  no longer disables pgvector — the fallback is per-search.
+- **Per-model embedding isolation.** `embeddings.search_vectors()` compared every
+  stored `doc_vectors` row against the query, so after the configured embedding
+  model changed, vectors from the old and new models were ranked together — equal
+  dimensions don't imply a compatible space. It now filters to the active model
+  and the query's dimension, so stale-model vectors drop out of the ranking (a
+  re-ingest re-embeds them under the new model).
+
 ## [9.197.0] — Download the system log from the panel Logs tab (#634)
 
 Add a **⬇ DOWNLOAD LOGS** button to the Agent UI's System Log screen, so logs can

@@ -192,11 +192,20 @@ def search_memory(
     _ensure_initialized()
 
     if _pgvector_available:
+        # #635: memory_pgvector.search() is fail-soft — it catches connection /
+        # embedding / query errors and returns []. Returning unconditionally here
+        # therefore defeated the ChromaDB / FTS5 fallback that memory.py still
+        # initializes when pgvector is selected. Only short-circuit when pgvector
+        # actually produced results; on empty-or-error, fall through to the local
+        # backends. (A single failed query must NOT disable pgvector globally.)
         try:
             from . import memory_pgvector
-            return memory_pgvector.search(query, k=k, hours=hours)
+            memories = memory_pgvector.search(query, k=k, hours=hours)
+            if memories:
+                return memories
+            _LOGGER.debug("pgvector search returned no results; trying local memory fallback")
         except Exception as exc:
-            _LOGGER.debug("pgvector search failed: %s", exc)
+            _LOGGER.warning("pgvector search failed; trying local memory fallback: %s", exc)
 
     if _chromadb_available and _collection is not None:
         try:

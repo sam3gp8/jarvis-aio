@@ -188,14 +188,21 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
 
 def search_vectors(query_vec: list[float], k: int = 4) -> list[dict]:
-    """Top-k stored chunks by cosine similarity to query_vec."""
+    """Top-k stored chunks by cosine similarity to query_vec, restricted to the
+    ACTIVE embedding model (#635). Vectors from a different model — even at the
+    same dimension — live in an incompatible space, so comparing them yields a
+    meaningless ranking with no obvious error. Filter by model and dim so a
+    model change can't silently mix spaces; stale-model vectors simply drop out
+    (a re-ingest re-embeds them under the new model)."""
     if not query_vec:
         return []
+    model = _model()
     try:
         conn = sqlite3.connect(_DB_PATH)
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
-            "SELECT source, chunk, content, vec FROM doc_vectors").fetchall()
+            "SELECT source, chunk, content, vec FROM doc_vectors "
+            "WHERE model = ? AND dim = ?", (model, len(query_vec))).fetchall()
         conn.close()
     except Exception as exc:
         _LOGGER.debug("doc_vectors read failed: %s", exc)
