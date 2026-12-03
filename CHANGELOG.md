@@ -1,3 +1,25 @@
+## [9.199.0] — Canonical SQLite connection handling: embeddings store (part of #636)
+
+First increment of #636 (standardize SQLite connection handling). The document
+vector store (`embeddings.py`) opened bare `sqlite3.connect()` handles and closed
+them by hand, so any exception between open and close leaked the connection and
+its write lock — the exact class of fragility #636 is about.
+
+- **Deterministic cleanup.** `init_store`, `forget_source`, `store_vectors`,
+  `vector_count`, and `search_vectors` now open through `kernel.persistence.connect`
+  as a context manager (`with persistence.connect(_DB_PATH) as conn:`), which
+  commits on success, rolls back on error, and **always** closes — so a mid-write
+  failure can no longer wedge the store with a leaked handle.
+- **Consistent busy-timeout.** Routing through `persistence.connect` gives the
+  store the project-wide 10s busy-timeout (vs sqlite's 5s default on a bare
+  connect), so a concurrent writer backs off instead of failing `database is
+  locked` immediately. Behavior is otherwise unchanged (same SQL, same scoring).
+
+Scoped deliberately to the embeddings store so the conversion stays reviewable;
+the remaining stores (`memory.py`, `documents.py`, `decision_record.py`) and the
+broader busy-timeout / transaction convergence are left as follow-up increments
+for @crashoveride720 / the maintainer to steer. Does **not** close #636.
+
 ## [9.198.0] — Memory & embeddings correctness: pgvector fallback + per-model isolation (#635)
 
 Two retrieval-correctness fixes (reported with source findings by @crashoveride720).

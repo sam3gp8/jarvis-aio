@@ -2,6 +2,7 @@
 vector math (pack/unpack/cosine), the SQLite vector store, and the async embed
 path with a mocked Ollama HTTP session. No network and no chromadb needed."""
 import math
+import sqlite3
 
 import pytest
 
@@ -104,6 +105,81 @@ def test_search_vectors_filters_by_dim(emb, monkeypatch):
     emb.store_vectors("a.txt", ["x"], [[1.0, 0.0, 0.0]], "t")
     assert emb.search_vectors([1.0, 0.0], k=4) == []                # wrong dim → excluded
     assert emb.search_vectors([1.0, 0.0, 0.0], k=4)                 # right dim → found
+
+
+# ── #636: canonical connection handling via kernel.persistence ───────────────
+# The store used to open bare sqlite3 connections and close them by hand, so any
+# error between open and close leaked the handle (and its write lock). It now
+# goes through persistence.connect — a context manager that commits / rolls back
+# and closes deterministically, with the project-wide 10s busy-timeout.
+
+def test_store_ops_route_through_persistence_and_close(emb, monkeypatch):
+    """Every vector-store op opens via persistence.connect and has released the
+    connection by the time it returns — nothing is left open holding a lock."""
+    real_connect = emb.persistence.connect
+    handed_out = []
+
+    def tracking_connect(path, **kw):
+        conn = real_connect(path, **kw)
+        handed_out.append(conn)
+        return conn
+
+    monkeypatch.setattr(emb.persistence, "connect", tracking_connect)
+
+    assert emb.init_store()
+    assert emb.store_vectors("a.txt", ["x"], [[1.0, 0.0]], "t") == 1
+    assert emb.vector_count() == 1
+    emb.search_vectors([1.0, 0.0], k=1)
+    emb.forget_source("a.txt")
+
+    assert len(handed_out) == 5          # one per op, all through persistence
+    for conn in handed_out:
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")     # closed → operating on it raises
+
+
+def test_store_connection_closed_even_on_error(emb, monkeypatch):
+    """A failure mid-transaction still rolls back and closes the connection (so a
+    mid-op error can't wedge the store), and the DB stays usable afterwards."""
+    assert emb.init_store()
+
+    real_connect = emb.persistence.connect
+    handed_out = []
+
+    def tracking_connect(path, **kw):
+        conn = real_connect(path, **kw)
+        handed_out.append(conn)
+        return conn
+
+    monkeypatch.setattr(emb.persistence, "connect", tracking_connect)
+
+    orig_pack = emb._pack
+
+    def boom(_vec):
+        raise RuntimeError("pack blew up mid-transaction")
+
+    monkeypatch.setattr(emb, "_pack", boom)
+    assert emb.store_vectors("a.txt", ["x"], [[1.0, 0.0]], "t") == 0   # swallowed
+
+    assert handed_out                    # it did open a connection
+    for conn in handed_out:
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")     # ...and closed it despite the error
+
+    monkeypatch.setattr(emb, "_pack", orig_pack)   # recover (keep connect wrapper)
+    assert emb.store_vectors("b.txt", ["y"], [[0.0, 1.0]], "t") == 1
+    assert emb.vector_count() == 1       # store still works → no leaked lock
+
+
+def test_store_inherits_canonical_busy_timeout(emb):
+    """persistence.connect applies the project's 10s busy-timeout (vs sqlite's 5s
+    default on a bare connect), so a concurrent writer backs off instead of
+    failing 'database is locked' immediately."""
+    conn = emb.persistence.connect(emb._DB_PATH)
+    try:
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 10000
+    finally:
+        conn.close()
 
 
 # ── is_enabled gating ────────────────────────────────────────────────────────
