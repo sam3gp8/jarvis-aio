@@ -11699,7 +11699,15 @@ ${this._renderExcludedEntities(d)}
         .map(([p, n]) => `${esc(p)}×${n}`).join("  ") || "none";
       const lines = [];
       lines.push(`<div class="cam-diag-line">${tileLine}</div>`);
-      lines.push(`<div class="cam-diag-line"><b>HA CAMERAS</b> ${plats}${/nest/.test(plats) ? "" : "  <span class='cam-diag-bad'>— NO nest-platform entities: the Google Nest integration isn't delivering cameras to HA. Fix that first (SDM credentials / integration setup); JARVIS can only consume what HA has.</span>"}</div>`);
+      // #650: no Nest cameras is normal — Reolink / Synology / ONVIF / generic
+      // cameras all work — so don't cry wolf about Google Nest SDM credentials
+      // when the user doesn't use Nest at all. Show a neutral N/A note instead of
+      // a red error (the per-tier probe below reports the selected camera's real
+      // health regardless of platform).
+      const _nestNote = /nest/.test(plats)
+        ? ""
+        : "  <span class='cam-diag-hint'>— no Nest cameras (N/A)</span>";
+      lines.push(`<div class="cam-diag-line"><b>HA CAMERAS</b> ${plats}${_nestNote}</div>`);
       const p = res?.probe;
       if (p) {
         lines.push(`<div class="cam-diag-line"><b>${esc(p.entity_id)}</b>  state=${esc(p.state)}  platform=${esc(p.platform || "?")}${p.attrs?.frontend_stream_type ? "  stream=" + esc(p.attrs.frontend_stream_type) : ""}</div>`);

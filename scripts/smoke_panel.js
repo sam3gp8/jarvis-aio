@@ -581,6 +581,36 @@ setTimeout(async () => {
     ["DIAG toggles closed on second tap", !el.shadowRoot.querySelector("#cam-feed .cam-diag")],
   );
 
+  // ── #650: no-Nest environment must NOT show a red "fix Google Nest SDM
+  //          credentials" warning — a neutral N/A instead ──
+  const _diagCW = hass.callWS;
+  hass.callWS = async (m) => {
+    if (m.type === "jarvis/camera_diagnostics") return {
+      summary: [{ entity_id: "camera.front", state: "idle", platform: "reolink" }],
+      platforms: { reolink: 3, synology_dsm: 1 },        // reporter's env: no Nest
+      probe: {
+        entity_id: "camera.front", state: "idle", platform: "reolink",
+        attrs: { frontend_stream_type: "hls" },
+        tiers: [["snapshot", "OK 896×512 (224ms)"]],
+        verdict: "OK — snapshot 896×512", elapsed_ms: 224,
+      },
+    };
+    return _diagCW(m);
+  };
+  el.shadowRoot.getElementById("cam-diag-btn")?.click();
+  await new Promise(r => setTimeout(r, 20));
+  const diag650Text = el.shadowRoot.querySelector("#cam-feed .cam-diag")?.textContent || "";
+  checks.push(
+    ["#650 no-Nest DIAG drops the false Google-Nest SDM-credentials warning",
+      !/SDM credentials/i.test(diag650Text) && !/isn.t delivering cameras/i.test(diag650Text)],
+    ["#650 no-Nest DIAG shows a neutral N/A note instead",
+      /no Nest cameras \(N\/A\)/.test(diag650Text)],
+    ["#650 DIAG still lists the real camera platforms",
+      /reolink×3/.test(diag650Text) && /synology_dsm×1/.test(diag650Text)],
+  );
+  el.shadowRoot.getElementById("cam-diag-btn")?.click();   // toggle off
+  hass.callWS = _diagCW;
+
   // ── camera_overrides: frames reroute to the restream twin ──
   el._liveData.config.camera_overrides = { "camera.front": "camera.back" };
   el._camMode = "stream"; delete el._camModeByEntity["camera.front"];
