@@ -8302,7 +8302,14 @@ ${this._renderExcludedEntities(d)}
           value = (value === "" ? null : Number(value));
         }
         await this._saveConfig(key, value);
-        await this._fetchAndRender();
+        // #639: a native type="time" picker must NOT trigger a full panel
+        // re-render. Rebuilding the DOM mid-interaction destroys the open picker,
+        // and the browser then re-fires `change` on the torn-down/rebuilt field —
+        // a save+re-render storm that pollutes the window (14:45–14:47…) and could
+        // take Home Assistant down with it. The field already holds its value and
+        // the 5s poll reconciles; other fields keep the re-render (some reveal
+        // dependent settings when they change).
+        if (el.type !== "time") await this._fetchAndRender();
       });
     });
 
