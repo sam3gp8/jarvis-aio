@@ -1,3 +1,24 @@
+## [9.203.0] — Canonical SQLite connection handling: memory FTS store (part of #636)
+
+Second increment of #636 (standardize SQLite connection handling), after the
+embeddings store in 9.199.0. `memory.py`'s SQLite FTS5 fallback opened bare
+`sqlite3.connect()` handles and closed them by hand, so an exception between open
+and close leaked the connection and its write lock.
+
+- The four FTS sites — `_init_fts`, the `store_memory` FTS write, the
+  `search_memory` FTS query, and the FTS branch of the stats helper — now open
+  through `kernel.persistence.connect` as a context manager
+  (`with persistence.connect(_DB_PATH) as conn:`), which commits on success,
+  rolls back on error, and **always** closes, with the project-wide 10s
+  busy-timeout (vs sqlite's 5s default on a bare connect). Behavior is otherwise
+  unchanged — same FTS5 schema, same MATCH query and ranking — and the existing
+  ChromaDB / pgvector backends and their fallback order are untouched.
+
+`memory` is now recorded as an adopter of the `persistence` kernel module
+(regenerated `KERNEL_ADOPTION.md`). Remaining #636 stores still to convert:
+`documents.py`, `decision_record.py` (+ its Finding #3 migration-logging).
+Does **not** close #636. Raised by @crashoveride720.
+
 ## [9.202.0] — Goals panel: show a newly added goal immediately (#643)
 
 Adding a goal from the panel's **Goals** section (`+ ADD`) created the goal
