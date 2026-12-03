@@ -410,6 +410,40 @@ const JARVIS3D = (function () {
     var cx = 0, cy = 0; pts.forEach(function (p) { cx += p[0]; cy += p[1]; });
     LBL.push({ x: cx / pts.length, y: cy / pts.length, z: z0 + 0.2, t: name, st: 'off', big: true });
   }
+  // Plain gable for explicit roofs: two smooth slopes + two gable ends, no
+  // shingle strips (they read as hatching once the roof is see-through).
+  function plainGable(L, x0, y0, x1, y1, zE, zR, axis) {
+    var ov = OVH, ax = axis ? axis === 'x' : (x1 - x0) >= (y1 - y0);
+    if (ax) {
+      var yC = (y0 + y1) / 2;
+      F(L, [[x0 - ov, y0 - ov, zE], [x1 + ov, y0 - ov, zE], [x1 + ov, yC, zR], [x0 - ov, yC, zR]], C.roofF, C.roofS, 0.85);
+      F(L, [[x0 - ov, y1 + ov, zE], [x1 + ov, y1 + ov, zE], [x1 + ov, yC, zR], [x0 - ov, yC, zR]], C.roofDk, C.roofSdk, 0.7);
+      F(L, [[x0, y0, zE], [x0, y1, zE], [x0, yC, zR]], C.gableF, C.gableS, 0.7);
+      F(L, [[x1, y0, zE], [x1, y1, zE], [x1, yC, zR]], C.gableF, C.gableS, 0.7);
+      return { axis: 'x', front: y0, back: y1, eave: zE, ridge: zR, mid: yC, a: x0, b: x1 };
+    }
+    var xC = (x0 + x1) / 2;
+    F(L, [[x0 - ov, y0 - ov, zE], [x0 - ov, y1 + ov, zE], [xC, y1 + ov, zR], [xC, y0 - ov, zR]], C.roofF, C.roofS, 0.85);
+    F(L, [[x1 + ov, y0 - ov, zE], [x1 + ov, y1 + ov, zE], [xC, y1 + ov, zR], [xC, y0 - ov, zR]], C.roofDk, C.roofSdk, 0.7);
+    F(L, [[x0, y0, zE], [x1, y0, zE], [xC, y0, zR]], C.gableF, C.gableS, 0.7);
+    F(L, [[x0, y1, zE], [x1, y1, zE], [xC, y1, zR]], C.gableF, C.gableS, 0.7);
+    return { axis: 'y', front: y0, back: y1, eave: zE, ridge: zR, mid: xC, a: y0, b: y1 };
+  }
+  // A real door or window (from the plan's floor.openings): o = {kind, x, y, w, axis
+  // ('x' = wall runs along x), out (-1/1 = outside side), z0_ft, z1_ft}, in feet.
+  function drawOpening(L, GL, o, st) {
+    var w = Math.max(o.w, 0.8), z0 = o.z0_ft, z1 = o.z1_ft, off = (o.out || -1) * 0.07;
+    if (o.kind === 'door') {
+      var wall = o.axis === 'x' ? (o.out < 0 ? 'front' : 'back') : (o.out < 0 ? 'left' : 'right');
+      doorOnWall(L, GL, wall, o.x, o.y, w, z0, z1, !!o.open);
+    } else if (o.axis === 'x') winY(L, GL, o.y, o.x - w / 2, o.x + w / 2, z0, z1, st, w > 2.5, off);
+    else winX(L, GL, o.x, o.y - w / 2, o.y + w / 2, z0, z1, st, w > 2.5, off);
+  }
+  function _openingRoomState(rooms, o, stOf) {
+    var px = o.axis === 'x' ? o.x : o.x - (o.out || -1) * 1.5, py = o.axis === 'x' ? o.y - (o.out || -1) * 1.5 : o.y;
+    for (var i = 0; i < (rooms || []).length; i++) if (_ptInPoly(px, py, _roomCorners(rooms[i]))) return stOf(rooms[i].name);
+    return 'off';
+  }
   function _underRoof(plan, fk, r, z) {
     if (!(plan.roof || []).length || fk === 'roof' || fk === 'b' || fk === 'bsmt') return false;
     if (fk === 'attic') return true;
@@ -930,7 +964,7 @@ const JARVIS3D = (function () {
           doorOnWall(L, GL, e.wall, cx, cy, Math.max(w, 3), 0.4, 6.8, e.open);
         }
       });
-    } else {
+    } else if (!Object.keys(opts.openings || {}).some(function (k) { return (opts.openings[k] || []).length; })) {
       // auto: a window on each room's exterior-facing wall (fallback when nothing placed)
       (plan['1f'] || []).forEach(function (r) {
         if (String(r.name).toLowerCase().indexOf('garage') >= 0) return;
@@ -944,6 +978,9 @@ const JARVIS3D = (function () {
       });
     }
 
+    Object.keys(opts.openings || {}).forEach(function (fk) {
+      (opts.openings[fk] || []).forEach(function (o) { drawOpening(L, GL, o, _openingRoomState(plan[fk], o, wOf)); });
+    });
     if (garageRoom) {
       var g = garageRoom;
       var gy = Math.abs(g.y - miny) < TOL ? miny : (Math.abs(g.y + g.d - maxy) < TOL ? maxy : g.y);
@@ -1070,11 +1107,12 @@ const JARVIS3D = (function () {
       if (rt === 'hipvalley')   return hipRoofOver(L, GL, x0, y0, x1, y1, eave, rise);
       return gableRoofOver(L, GL, x0, y0, x1, y1, eave, rise);   // gable / dormer / unknown
     }
+    var _roofK0 = L.length;
     if (_xr.length) {
       _xr.forEach(function (q, qi) {
         var qe = q.eave_ft != null ? q.eave_ft : eave, qt = q.roof || rt, _r;
         var qrise = q.ridge_ft != null ? Math.max(q.ridge_ft - qe, 0.5) : minRise;
-        if (qt === 'gable') _r = gableRoofOver(L, GL, q.x, q.y, q.x + q.w, q.y + q.d, qe, qrise, q.ridge_ft != null ? 0.08 : null, q.ridge_axis);
+        if (qt === 'gable') _r = plainGable(L, q.x, q.y, q.x + q.w, q.y + q.d, qe, qe + qrise, q.ridge_axis);
         else _r = roofOver(L, GL, qt, q.x, q.y, q.x + q.w, q.y + q.d, qe, qrise, ztop);
         if (qi === 0) roof = _r;
       });
@@ -1171,6 +1209,7 @@ const JARVIS3D = (function () {
       }
     }
 
+    for (var _rk = _roofK0; _rk < L.length; _rk++) L[_rk].roof = true;
     // 2nd-floor placed windows: side walls land on the gable ends, front/back on the
     // roof slope (front-facing 2F windows are the dormers). Lit by upstairs occupancy.
     var h2 = null;
@@ -1239,6 +1278,7 @@ const JARVIS3D = (function () {
       bulkheadDoor(L, GL, 'back', (minx + maxx) / 2, maxy, 6, false);
     }
 
+    var _chK0 = L.length;
     // Chimney: single edge stack (right/left) as before, or one-or-more central
     // stacks rising through the ridge (common on European houses) (#324).
     var side = SPEC.chimney, yc = (miny + maxy) / 2;
@@ -1270,6 +1310,7 @@ const JARVIS3D = (function () {
       for (ci = 0; ci < cn; ci++) chimneyAt(L, maxx, cn === 1 ? yc : miny + (maxy - miny) * _cfrac(ci), roof.ridge + 4, 1);
     }
 
+    for (var _ck = _chK0; _ck < L.length; _ck++) L[_ck].roof = true;
     return { faces: L, glow: GL, labels: LBL };
   }
 
@@ -1303,11 +1344,12 @@ const JARVIS3D = (function () {
       var pf = _planFloorKey(plan, floor);
       draw(pf);
       // upper storeys: show the explicit roofs as a see-through ghost (#attic-floor)
-      if ((pf === '2f' || pf === 'attic') && (plan.roof || []).length) {
+      ((opts.openings || {})[pf] || []).forEach(function (o) { drawOpening(L, GL, o, _openingRoomState(plan[pf], o, stOf)); });
+      if ((pf === '2f' || pf === 'attic') && (plan.roof || []).length && !opts.hideRoof) {
         plan.roof.forEach(function (q) {
           if (q.eave_ft == null || q.ridge_ft == null) return;
-          var n0 = L.length, g0 = [];
-          gableRoofOver(L, g0, q.x, q.y, q.x + q.w, q.y + q.d, q.eave_ft, Math.max(q.ridge_ft - q.eave_ft, 0.5), 0.08, q.ridge_axis);
+          var n0 = L.length;
+          plainGable(L, q.x, q.y, q.x + q.w, q.y + q.d, q.eave_ft, q.ridge_ft, q.ridge_axis);
           for (var gi = n0; gi < L.length; gi++) { L[gi].f = 'rgba(150,190,210,0.05)'; L[gi].s = 'rgba(0,242,254,0.22)'; L[gi].w = 0.5; }
         });
       }
@@ -1376,10 +1418,11 @@ const JARVIS3D = (function () {
     }
     // Whole-house view: exterior shell with presence as lit windows ...
     var ext = buildExteriorFromPlan(opts, plan, minx, miny, maxx, maxy, ztop);
+    if (opts.hideRoof) ext.faces = ext.faces.filter(function (f) { return !f.roof; });
     if (SPEC.stackAll === false) return ext;
     // ... and every storey stacked inside it, under a see-through roof, so the
     // levels read one above the other (#attic-floor).
-    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk) f.f = 'rgba(10,24,36,0.28)'; });
+    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk || (f.roof && f.f === C.gableF)) f.f = 'rgba(10,24,36,0.28)'; });
     var _noLbl = [];
     // floor slabs: fill the gap between a storey's ceiling and the floor above
     var _BELOW = { '2f': '1f', attic: '2f', '1f': 'b' };
@@ -1525,7 +1568,7 @@ const JARVIS3D = (function () {
   function fixedBox(opts) {
     var b = build(opts || {}), all = b.faces.concat(b.glow);
     var mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9, t, i, j, q;
-    var pitches = opts && opts.tilt ? [10, 30, 50, 70, 89] : [30], pi;
+    var pitches = opts && opts.tilt ? [10, 30, 50] : [30], pi;
     for (pi = 0; pi < pitches.length; pi++) { _setPitch({ pitch: pitches[pi] });
     for (t = 0; t < 360; t += 15)
       for (i = 0; i < all.length; i++) for (j = 0; j < all[i].p.length; j++) {
@@ -4095,6 +4138,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     });
     return out;
   }
+  // Real doors/windows carried by the plan (floor.openings, plan units) -> feet (#attic-floor).
+  _house3dOpenings() {
+    const fp = this._getFloorPlan() || {}, FT = 0.2, out = {};
+    Object.keys(fp).forEach(fk => { const o = (fp[fk] && fp[fk].openings) || []; if (o.length) out[fk] = o.map(e => ({ ...e, x: e.x * FT, y: e.y * FT, w: e.w * FT })); });
+    return out;
+  }
   _house3dElements() { return this._elementsToFeet(this._getFloorElements(), this._getFloorPlan()); }
 
   // Live 3D preview for the editor — built from the working copies so it updates
@@ -4122,6 +4171,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         b('zout', 'Zoom out', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/>') +
         b('zin', 'Zoom in', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4-4"/>') +
         b('fit', 'Fit', '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>') +
+        '<span class="nav-sep"></span>' +
+        b('roof', 'Show / hide roof', '<path d="M3 12l9-7 9 7"/><path d="M6 10.5V19h12v-8.5"/><path d="M15 6V4h2v3.5"/>') +
         '<span class="nav-sep"></span>' +
         b('orbr', 'Orbit right', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/>') +
         b('tup', 'Tilt up (look from above)', '<path d="M6 15l6-6 6 6"/>') +
@@ -4210,6 +4261,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         else if (a === 'zin') this._zoomBy(scope, 1.25);
         else if (a === 'zout') this._zoomBy(scope, 0.8);
         else if (a === 'fit') this._zoomBy(scope, 0);
+        else if (a === 'roof') {
+          this._hideRoof = !this._hideRoof;
+          this.shadowRoot.querySelectorAll('.nav-b[data-nav="roof"]').forEach(x => x.classList.toggle('off', this._hideRoof));
+          this._renderHouse3d(); this._refreshEditorPreview();
+        }
       });
       this._drawViewCube(scope);
     });
@@ -4255,7 +4311,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const spec = this._houseSpec();
       const garage = this._house3dGarage();
       const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage, tilt: true });
-      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box });
+      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof });
     } catch (e) { return '<div class="fp-3d-empty">3D preview</div>'; }
   }
   _refreshEditorPreview() {
@@ -4451,7 +4507,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dBoxKey = key;
     }
     mount.innerHTML = JARVIS3D.renderSVG({
-      theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage
+      theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
+      openings: this._house3dOpenings(), hideRoof: !!this._hideRoof
     });
     this._applyZoom(mount, (this._zoom || {}).residence || 1);
     this._drawViewCube('residence');
@@ -12304,6 +12361,8 @@ ${this._renderExcludedEntities(d)}
   .nav-b { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: rgba(160,235,250,0.85); cursor: pointer; transition: background .15s, color .15s; }
   .nav-b:hover { background: rgba(0,242,254,0.14); color: var(--cyan, #00f2fe); }
   .nav-b:active { transform: scale(0.94); }
+  .nav-b.off { color: rgba(160,235,250,0.3); }
+  .nav-b.off svg { stroke-dasharray: 2 2; }
   .nav-sep { width: 1px; height: 18px; background: rgba(0,242,254,0.2); margin: 0 4px; }
   .fp-3d-preview + .nav3d .viewcube { width: 72px; height: 72px; bottom: 50px; }
   .house3d-scene {
