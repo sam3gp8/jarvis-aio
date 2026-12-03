@@ -773,12 +773,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if not arrival_greeting.allow_greeting(name, cd):
                 return
             arrival_greeting.clear_departure(name)   # consume: one welcome per leave→return
+            # Speak the greeting in the household's output_language (#640): the old
+            # path built an English time-of-day opener + "Welcome home" and spoke
+            # it verbatim, so a non-English home heard English at the door.
             try:
-                from . import briefing
-                tg = briefing._time_greeting()
+                from .language import configured_language
+                from datetime import datetime as _dtn
+                lang = configured_language(hass)
+                tg = arrival_greeting.time_greeting(_dtn.now().hour, lang)
             except Exception:
-                tg = ""
-            text = arrival_greeting.greeting_text(name, tg)
+                lang, tg = "en", ""
+            text = arrival_greeting.greeting_text(name, tg, lang)
             if not text:
                 return
             tts = _get_tts(hass, entry, context="greeting")
