@@ -286,3 +286,50 @@ async def test_scan_watch_no_folders(docs, fake_hass, monkeypatch):
     monkeypatch.setattr(docs, "_cfg", lambda k, d: "" if k == "document_watch_folders" else d)
     res = await docs.scan_watch_folders(fake_hass)
     assert res["ok"] is True and res["watched"] == 0
+
+
+# ── #636: FTS ops use the canonical kernel.persistence.connect ────────────────
+# documents.py's FTS fallback and watch-state tables opened bare sqlite3
+# connections and closed them by hand, so an error between open and close leaked
+# the handle (and its write lock). The ops now go through persistence.connect —
+# a context manager that commits / rolls back and closes deterministically, with
+# the project-wide 10s busy-timeout.
+
+def test_fts_ops_route_through_persistence_and_close(docs, tmp_path, monkeypatch):
+    import sqlite3
+    monkeypatch.setattr(docs, "_DB_PATH", str(tmp_path / "jarvis.db"))
+    monkeypatch.setattr(docs, "_chroma_ok", False)
+    monkeypatch.setattr(docs, "_collection", None)
+    monkeypatch.setattr(docs, "_fts_ok", True)
+    monkeypatch.setattr(docs, "_initialized", True)   # skip _ensure_init churn
+
+    real_connect = docs.persistence.connect
+    handed = []
+
+    def track(path, **kw):
+        c = real_connect(path, **kw)
+        handed.append(c)
+        return c
+
+    monkeypatch.setattr(docs.persistence, "connect", track)
+
+    assert docs._init_fts()                                     # CREATE VIRTUAL TABLE
+    assert docs._watch_seen() == {}                             # CREATE watch table + SELECT
+    docs._mark_watch_seen("/docs/manual.pdf", 123.0)            # INSERT OR REPLACE
+    assert docs._watch_seen().get("/docs/manual.pdf") == 123.0  # the write persisted
+    assert docs.search_documents("furnace filter", k=4) == []   # FTS MATCH (empty)
+    assert docs.library_status().get("fts") is True             # COUNT / GROUP BY
+
+    assert handed                        # every FTS op opened via persistence
+    for c in handed:
+        with pytest.raises(sqlite3.ProgrammingError):
+            c.execute("SELECT 1")        # closed on exit → operating on it raises
+
+
+def test_fts_inherits_canonical_busy_timeout(docs, tmp_path, monkeypatch):
+    monkeypatch.setattr(docs, "_DB_PATH", str(tmp_path / "jarvis.db"))
+    conn = docs.persistence.connect(docs._DB_PATH)
+    try:
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 10000
+    finally:
+        conn.close()

@@ -1,3 +1,26 @@
+## [9.204.0] — Canonical SQLite connection handling: documents store (part of #636)
+
+Third increment of #636 (standardize SQLite connection handling), after the
+embeddings (9.199.0) and memory (9.203.0) stores. `documents.py` opened bare
+`sqlite3.connect()` handles across seven sites and closed them by hand, so an
+exception between open and close leaked the connection and its write lock.
+
+- All seven sites — `_init_fts`, `_forget_source`, the ingest FTS write, the
+  `_watch_seen` / `_mark_watch_seen` watch-state tables, the `search_documents`
+  FTS query, and the `library_status` counts — now open through
+  `kernel.persistence.connect` as a context manager
+  (`with persistence.connect(_DB_PATH) as conn:`), which commits on success,
+  rolls back on error, and **always** closes, with the project-wide 10s
+  busy-timeout (vs sqlite's 5s default on a bare connect). `sqlite3` is kept only
+  where still needed (`sqlite3.Row` in the search and status paths). Behavior is
+  otherwise unchanged — same FTS5 schema, same queries — and the ChromaDB path
+  is untouched.
+
+`documents` is now recorded as an adopter of the `persistence` kernel module
+(regenerated `KERNEL_ADOPTION.md`). Remaining #636 store: `decision_record.py`
+(+ its Finding #3 migration-logging), which closes #636. Raised by
+@crashoveride720.
+
 ## [9.203.0] — Canonical SQLite connection handling: memory FTS store (part of #636)
 
 Second increment of #636 (standardize SQLite connection handling), after the

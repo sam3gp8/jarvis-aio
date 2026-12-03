@@ -37,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from .kernel import persistence
 from .paths import config_path_str
 
 _LOGGER = logging.getLogger(__name__)
@@ -83,14 +84,11 @@ def _init_chroma() -> bool:
 def _init_fts() -> bool:
     global _fts_ok
     try:
-        import sqlite3
-        conn = sqlite3.connect(_DB_PATH)
-        conn.execute(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS document_fts "
-            "USING fts5(content, source, chunk_id, ingested)"
-        )
-        conn.commit()
-        conn.close()
+        with persistence.connect(_DB_PATH) as conn:
+            conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS document_fts "
+                "USING fts5(content, source, chunk_id, ingested)"
+            )
         _fts_ok = True
         _LOGGER.info("JARVIS documents: FTS5 fallback ready")
         return True
@@ -211,11 +209,8 @@ def _forget_source(source: str) -> None:
             _LOGGER.debug("doc forget (chroma) failed: %s", exc)
     if _fts_ok:
         try:
-            import sqlite3
-            conn = sqlite3.connect(_DB_PATH)
-            conn.execute("DELETE FROM document_fts WHERE source = ?", (source,))
-            conn.commit()
-            conn.close()
+            with persistence.connect(_DB_PATH) as conn:
+                conn.execute("DELETE FROM document_fts WHERE source = ?", (source,))
         except Exception as exc:
             _LOGGER.debug("doc forget (fts) failed: %s", exc)
 
@@ -279,15 +274,12 @@ def ingest_file(path: str) -> dict:
 
         if _fts_ok:
             try:
-                import sqlite3
-                conn = sqlite3.connect(_DB_PATH)
-                conn.executemany(
-                    "INSERT INTO document_fts (content, source, chunk_id, ingested) "
-                    "VALUES (?, ?, ?, ?)",
-                    [(c, source, str(i), ingested) for i, c in enumerate(chunks)],
-                )
-                conn.commit()
-                conn.close()
+                with persistence.connect(_DB_PATH) as conn:
+                    conn.executemany(
+                        "INSERT INTO document_fts (content, source, chunk_id, ingested) "
+                        "VALUES (?, ?, ?, ?)",
+                        [(c, source, str(i), ingested) for i, c in enumerate(chunks)],
+                    )
                 return {"source": source, "chunks": len(chunks), "ok": True,
                         "chunk_texts": chunks, "ingested": ingested}
             except Exception as exc:
@@ -443,15 +435,12 @@ def _cfg(key: str, default):
 
 
 def _watch_seen() -> dict[str, float]:
-    import sqlite3
     try:
-        conn = sqlite3.connect(_DB_PATH)
-        conn.execute("CREATE TABLE IF NOT EXISTS document_watch_seen ("
-                     "path TEXT PRIMARY KEY, mtime REAL, ingested TEXT)")
-        conn.commit()
-        seen = {row[0]: row[1] for row in
-                conn.execute("SELECT path, mtime FROM document_watch_seen")}
-        conn.close()
+        with persistence.connect(_DB_PATH) as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS document_watch_seen ("
+                         "path TEXT PRIMARY KEY, mtime REAL, ingested TEXT)")
+            seen = {row[0]: row[1] for row in
+                    conn.execute("SELECT path, mtime FROM document_watch_seen")}
         return seen
     except Exception:
         return {}
@@ -483,14 +472,11 @@ def _watch_candidates(folders: list[str], seen: dict[str, float]) -> list[tuple[
 
 
 def _mark_watch_seen(path: str, mtime: float) -> None:
-    import sqlite3
     try:
-        conn = sqlite3.connect(_DB_PATH)
-        conn.execute("INSERT OR REPLACE INTO document_watch_seen "
-                     "(path, mtime, ingested) VALUES (?, ?, ?)",
-                     (path, mtime, datetime.now(timezone.utc).replace(tzinfo=None).isoformat()))
-        conn.commit()
-        conn.close()
+        with persistence.connect(_DB_PATH) as conn:
+            conn.execute("INSERT OR REPLACE INTO document_watch_seen "
+                         "(path, mtime, ingested) VALUES (?, ?, ?)",
+                         (path, mtime, datetime.now(timezone.utc).replace(tzinfo=None).isoformat()))
     except Exception:
         pass
 
@@ -697,15 +683,14 @@ def search_documents(query: str, k: int = 4) -> list[dict]:
     if _fts_ok:
         try:
             import sqlite3
-            conn = sqlite3.connect(_DB_PATH)
-            conn.row_factory = sqlite3.Row
-            terms = " OR ".join(re.findall(r"\w+", query)[:8]) or query
-            rows = conn.execute(
-                "SELECT content, source, chunk_id, rank FROM document_fts "
-                "WHERE document_fts MATCH ? ORDER BY rank LIMIT ?",
-                (terms, k),
-            ).fetchall()
-            conn.close()
+            with persistence.connect(_DB_PATH) as conn:
+                conn.row_factory = sqlite3.Row
+                terms = " OR ".join(re.findall(r"\w+", query)[:8]) or query
+                rows = conn.execute(
+                    "SELECT content, source, chunk_id, rank FROM document_fts "
+                    "WHERE document_fts MATCH ? ORDER BY rank LIMIT ?",
+                    (terms, k),
+                ).fetchall()
             return [{"text": r["content"], "source": r["source"],
                      "chunk": r["chunk_id"], "score": None} for r in rows]
         except Exception as exc:
@@ -734,12 +719,11 @@ def library_status() -> dict:
     elif _fts_ok:
         try:
             import sqlite3
-            conn = sqlite3.connect(_DB_PATH)
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute(
-                "SELECT source, COUNT(*) n FROM document_fts GROUP BY source"
-            ).fetchall()
-            conn.close()
+            with persistence.connect(_DB_PATH) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    "SELECT source, COUNT(*) n FROM document_fts GROUP BY source"
+                ).fetchall()
             info["chunk_count"] = sum(r["n"] for r in rows)
             info["sources"] = [{"source": r["source"], "chunks": r["n"]} for r in rows]
         except Exception as exc:
