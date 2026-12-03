@@ -1360,8 +1360,12 @@ const JARVIS3D = (function () {
       // upper storeys: show the explicit roofs as a see-through ghost (#attic-floor)
       ((opts.openings || {})[pf] || []).forEach(function (o) { drawOpening(L, GL, o, _openingRoomState(plan[pf], o, stOf, opts.lights)); });
       if ((pf === '2f' || pf === 'attic') && (plan.roof || []).length && !opts.hideRoof) {
+        // only roofs with no storey above this one under them (2f: the annex roof,
+        // not the main roof, which sits over the attic)
+        var _above = pf === '2f' ? (plan.attic || []) : [];
         plan.roof.forEach(function (q) {
           if (q.eave_ft == null || q.ridge_ft == null) return;
+          if (_above.some(function (r) { var cx = r.x + r.w / 2, cy = r.y + r.d / 2; return cx >= q.x && cx <= q.x + q.w && cy >= q.y && cy <= q.y + q.d; })) return;
           var n0 = L.length;
           plainGable(L, q.x, q.y, q.x + q.w, q.y + q.d, q.eave_ft, q.ridge_ft, q.ridge_axis);
           for (var gi = n0; gi < L.length; gi++) { L[gi].f = 'rgba(150,190,210,0.05)'; L[gi].s = 'rgba(0,242,254,0.22)'; L[gi].w = 0.5; }
