@@ -1,3 +1,33 @@
+## [9.208.0] — Play music by voice with Music Assistant, routed to the right room (#593)
+
+JARVIS's media controls only did transport and volume (play/pause/next, set
+volume) — there was no way to actually *start* music. You can now ask JARVIS to
+play a song, artist, album, playlist or radio station, and it plays on the right
+speaker.
+
+- **New `play_music` tool.** Plays via Home Assistant's `music_assistant`
+  integration (`music_assistant.play_media`). Say *"play some Michael Jackson"*,
+  *"put on my chill playlist"*, *"play BBC Radio 1 in the kitchen"* — the model
+  supplies only *what* to play (and, optionally, a room or speaker **name**).
+- **Deterministic speaker routing — the model never guesses an entity id.**
+  JARVIS resolves the target itself: a named speaker → that player; a named room
+  → the best Music Assistant speaker there; otherwise **follow-me** — the room
+  the request was spoken in. Within a room a real speaker is preferred over a TV.
+- **No blind cross-room playback.** If the room you asked for (or are in) has no
+  Music Assistant speaker, JARVIS says so and asks which room, rather than
+  blasting music somewhere random. From the chat panel with one speaker it just
+  plays; with several it asks which room.
+- **Robust lookup.** A plain-text query is played directly; if Music Assistant
+  can't resolve it, JARVIS falls back to `music_assistant.search` (using the
+  current `config_entry_id` + `name` contract) to find a URI, then plays that —
+  so local folders, playlists and radio resolve reliably.
+- Works on small/local models too: the routing, filtering and fallback all run
+  in Python, so the model only has to extract the query. `play_music` is kept in
+  the slim tool set so a size-limited retry can't drop it.
+
+Based on a detailed feature request and field-tested prototypes by
+@illuminaticaxt-glitch, with design review by @epajfl00 (#593).
+
 ## [9.207.0] — Per-person, presence-aware form of address (#597)
 
 JARVIS's form of address was a single global string (`honorific`, default "sir"),

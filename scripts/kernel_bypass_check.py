@@ -89,6 +89,15 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     # user-requested calendar write: creates a calendar entry via
     # calendar.create_event — calendar data, not a physical device state change.
     ("comms.py", "create_event"): "calendar data write — calendar.create_event (#554)",
+    # user-requested music playback: music_assistant.play_media starts audio on a
+    # Music Assistant speaker (#593) — a house-speaker playback action, the same
+    # communication/entertainment class as the announce/TTS paths above, not a
+    # safety-relevant device state change.
+    ("music.py", "_play_on"): "music playback — music_assistant.play_media (#593)",
+    # resolves a text query to a playable URI via music_assistant.search (a read)
+    # on the playback path; classified here because the checker sees a dynamic
+    # domain.
+    ("music.py", "_search_uri"): "music search (read) — music_assistant.search (#593)",
 }
 
 

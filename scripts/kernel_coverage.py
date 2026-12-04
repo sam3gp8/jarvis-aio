@@ -478,6 +478,12 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # as relay_message and send_notification. It queues and delivers words; it
     # commands no device and changes no home state.
     "notify_when_seen",
+    # play_music starts entertainment audio on a Music Assistant speaker via
+    # music_assistant.play_media (#593). Like relay_message and the announce/TTS
+    # paths, it drives a house speaker — it commands no safety-relevant device
+    # (no lock, switch, cover or climate) and changes no protected home state,
+    # so it is not a kernel actuation path.
+    "play_music",
 })
 
 
