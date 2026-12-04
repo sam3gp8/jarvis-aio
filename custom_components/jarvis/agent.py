@@ -990,7 +990,10 @@ JARVIS_TOOLS = [
                 "date, weekday, time and title. Pass a larger days_ahead for "
                 "annual events like birthdays/anniversaries. Prefer this over "
                 "reading a calendar entity's state — for add-ons like Annuals "
-                "that state is a number (e.g. an age), not the date."
+                "that state is a number (e.g. an age), not the date. For a "
+                "SPECIFIC day ('what's on the 18th', 'anything on Dec 18'), pass "
+                "`date` (resolve it to YYYY-MM-DD yourself) — do NOT put the date "
+                "in `query`."
             ),
             "parameters": {
                 "type": "object",
@@ -1001,12 +1004,21 @@ JARVIS_TOOLS = [
                                        "(default 31; use up to ~366 for "
                                        "birthdays/anniversaries).",
                     },
+                    "date": {
+                        "type": "string",
+                        "description": "Optional: a specific day as YYYY-MM-DD "
+                                       "(resolve 'the 18th' / 'next Friday' to a "
+                                       "real date yourself). Returns only that "
+                                       "day's events. Use this for a specific "
+                                       "date — never put a date in `query`.",
+                    },
                     "query": {
                         "type": "string",
-                        "description": "Optional: only events whose title or "
-                                       "description contains this text "
+                        "description": "Optional TEXT filter: only events whose "
+                                       "title or description contains this "
                                        "(case-insensitive), e.g. 'birthday', "
-                                       "'waste'.",
+                                       "'waste'. This is not a date — use `date` "
+                                       "for a specific day.",
                     },
                     "calendar": {
                         "type": "string",
@@ -3113,6 +3125,7 @@ async def _exec_calendar_lookup(hass: HomeAssistant, args: dict) -> str:
             hass, days_ahead=days,
             query=args.get("query") or None,
             entity_id=args.get("calendar") or None,
+            date=args.get("date") or None,
         ))
     except Exception as exc:
         return json.dumps({"error": str(exc)})
