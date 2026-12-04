@@ -299,8 +299,10 @@ def _proximity_enabled() -> bool:
 
 
 def _resolve_honorific(hass: HomeAssistant, entry: ConfigEntry) -> str:
-    from . import jarvis_config
-    return jarvis_config.runtime_get(hass, entry, CONF_HONORIFIC, DEFAULT_HONORIFIC)
+    # #597: resolve per-person from presence, falling back to the global value.
+    from . import jarvis_config, honorific
+    base = jarvis_config.runtime_get(hass, entry, CONF_HONORIFIC, DEFAULT_HONORIFIC)
+    return honorific.resolve(hass, entry, base=base)
 
 
 def _questions_interactive() -> bool:

@@ -254,7 +254,9 @@ async def _trigger_briefing(
         return
 
     _STATE.last_briefing_time = now
-    honorific = config.get("honorific", "sir")
+    # #597: per-person, presence-aware form of address (global fallback unchanged).
+    from . import honorific as _honor
+    honorific = _honor.resolve(hass, base=config.get("honorific", "sir"))
 
     # Gather camera snapshot summary
     snap_summary = get_snapshot_summary(hours=4)

@@ -1,3 +1,26 @@
+## [9.207.0] — Per-person, presence-aware form of address (#597)
+
+JARVIS's form of address was a single global string (`honorific`, default "sir"),
+so a two-adult household got "sir" for everyone. You can now map a form of
+address per resident and have JARVIS pick it from who's actually home.
+
+- **New config.** `honorific_by_person` — a map from person entity to honorific,
+  e.g. `{"person.sindy": "ma'am", "person.joseph": "sir"}` — plus
+  `honorific_require_sole_occupant` (default **on**).
+- **Presence-aware resolution.** A new `honorific.resolve()` helper returns a
+  mapped person's honorific **only when they're the one home** (by default, the
+  sole occupant); otherwise it uses the global `honorific`. The conversation,
+  proactive-audio and briefing paths now resolve through it. It never raises —
+  any lookup problem falls back to the global value, and an install with no
+  mapping behaves exactly as before.
+- **Blank global preserved.** An explicitly-empty global honorific still means
+  "no form of address" — it's only overridden when a per-person mapping actually
+  applies.
+- **Panel.** Settings → Persona & Core gains a *Per-person address* JSON map and
+  an *Only when sole occupant* toggle; both are panel-writable and persisted.
+
+Reported with a precise design + implementation notes by @epajfl00 (#597).
+
 ## [9.206.0] — Residence config: no contradictory chimney count when there's no chimney (#631)
 
 Under **Settings → Residence**, setting **Chimney** to **None** still left **Chimneys**
