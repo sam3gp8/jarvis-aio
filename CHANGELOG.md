@@ -1,3 +1,24 @@
+## [9.211.0] — JARVIS will tell a joke when you actually ask (#648)
+
+JARVIS's humour is dry, understated asides woven into useful replies — by
+design. But asked outright to *"tell a joke"* or *"be funny,"* it would decline
+and steer back to the household, which came across as humourless. Now a genuine
+request for levity gets a brief, in-character witticism before JARVIS carries on.
+
+- **Asked-for jokes are obliged.** When things are calm and you sincerely ask
+  JARVIS to tell a joke or be funny, it offers one short, dry, in-character line
+  and then returns to being useful — instead of refusing.
+- **The character is unchanged otherwise.** Unprompted, the wit stays a dry
+  aside, not comedy on demand; genuine gravity (a safety alert, a fault) still
+  silences it entirely — JARVIS doesn't quip during a smoke alarm. Your existing
+  wit/banter level still applies (set it to plain and JARVIS stays strictly
+  functional, jokes included).
+- **Safety is untouched.** This is only about harmless levity. Commands to
+  ignore or override JARVIS's directives or safety rules are still refused,
+  however they're framed — that boundary is deliberate and unchanged.
+
+Reported by @illuminaticaxt-glitch (#648).
+
 ## [9.210.0] — Calendar lookups for a specific date actually work now (#632)
 
 Asking JARVIS *"what's on the calendar on the 18th?"* could come back "nothing"
