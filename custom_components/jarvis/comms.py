@@ -20,7 +20,8 @@ anything unparseable rather than guessing.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+import re
+from datetime import date as _date, datetime, timedelta
 from typing import Optional
 
 _LOGGER = logging.getLogger(__name__)
@@ -187,15 +188,92 @@ def _is_all_day(raw) -> bool:
     return "T" not in s and ":" not in s and len(s.strip()) <= 10
 
 
-async def list_events(hass, days_ahead: int = 31, query: Optional[str] = None,
-                      entity_id: Optional[str] = None) -> dict:
-    """Actual events across the household calendars over the next ``days_ahead``
-    days, via the ``calendar.get_events`` service (the real list with true dates,
-    not the entity's current+next-event attributes). Optionally filtered to one
-    calendar and/or to events whose title/description contains ``query``.
+# A small model asked "what's on <date>" often stuffs the date into `query` —
+# but `query` is a TITLE/description substring filter, so a date there matches
+# no event and the lookup wrongly comes back empty ("nothing in the calendar").
+# These let list_events treat a date-shaped input as a DATE, not a title filter
+# (#632). English + German (the reporter's locale) + a few common others.
+_MONTHS = {
+    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
+    "july": 7, "august": 8, "september": 9, "october": 10, "november": 11,
+    "december": 12, "jan": 1, "feb": 2, "mar": 3, "apr": 4, "jun": 6, "jul": 7,
+    "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+    "januar": 1, "februar": 2, "märz": 3, "maerz": 3, "mai": 5, "juni": 6,
+    "juli": 7, "oktober": 10, "dezember": 12,
+    "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6, "julio": 7,
+    "agosto": 8, "septiembre": 9, "octubre": 10, "noviembre": 11,
+    "diciembre": 12, "janvier": 1, "février": 2, "fevrier": 2, "avril": 4,
+    "juin": 6, "juillet": 7, "août": 8, "aout": 8, "septembre": 9,
+    "octobre": 10, "novembre": 11, "décembre": 12, "decembre": 12,
+}
 
-    Returns ``{events: [{calendar,title,date,weekday,time,start,end,all_day,
-    location}], count}`` with JSON-safe values. Never raises (#554)."""
+
+def _looks_like_date(text: Optional[str]) -> bool:
+    """True when ``text`` reads as a date rather than a title keyword — a numeric
+    date pattern, or a month name in any seeded locale. A date is never a valid
+    title filter, so list_events must not apply such a ``query`` as one."""
+    t = str(text or "").strip().lower()
+    if not t:
+        return False
+    if re.search(r"\d{1,4}[-/.]\d{1,2}", t):
+        return True
+    return any(w in _MONTHS for w in re.findall(r"[^\W\d_]+", t, re.UNICODE))
+
+
+def _parse_date(text: Optional[str]):
+    """Best-effort parse of a concrete date from ``text`` → a ``date`` or None.
+    Handles ISO ``YYYY-MM-DD``, ``D.M[.Y]`` / ``D/M[/Y]`` (day/month order tried
+    both ways), and ``<day> <named-month>`` in either order. A bare day+month
+    resolves to the next such date from today. Never raises."""
+    t = str(text or "").strip().lower()
+    if not t:
+        return None
+    today = _date.today()
+    m = re.search(r"\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b", t)
+    if m:
+        try:
+            return _date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    m = re.search(r"\b(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2,4}))?\b", t)
+    if m:
+        a, b, yr = int(m.group(1)), int(m.group(2)), m.group(3)
+        for dd, mo in ((a, b), (b, a)):   # day/month first, else month/day
+            try:
+                if yr:
+                    y = int(yr)
+                    return _date(y + 2000 if y < 100 else y, mo, dd)
+                cand = _date(today.year, mo, dd)
+                return cand if cand >= today else _date(today.year + 1, mo, dd)
+            except ValueError:
+                continue
+        return None
+    month = next((_MONTHS[w] for w in re.findall(r"[^\W\d_]+", t, re.UNICODE)
+                  if w in _MONTHS), None)
+    if month:
+        dm = re.search(r"\b(\d{1,2})\b", t)
+        if dm:
+            try:
+                cand = _date(today.year, month, int(dm.group(1)))
+                return (cand if cand >= today
+                        else _date(today.year + 1, month, int(dm.group(1))))
+            except ValueError:
+                return None
+    return None
+
+
+async def list_events(hass, days_ahead: int = 31, query: Optional[str] = None,
+                      entity_id: Optional[str] = None,
+                      date: Optional[str] = None) -> dict:
+    """Actual events across the household calendars, via ``calendar.get_events``
+    (the real list with true dates, not the entity's current+next attributes).
+
+    ``date`` ('YYYY-MM-DD' or a spoken date) restricts the result to that single
+    day and widens the window to reach it. Otherwise events over the next
+    ``days_ahead`` days are returned. ``query`` is a TITLE/description text filter
+    ('birthday', 'waste'); if it is actually a date (a small model put the day
+    into it), it is treated as ``date`` rather than filtering every event out
+    (#632). ``entity_id`` restricts to one calendar. JSON-safe; never raises."""
     out: dict = {"events": [], "count": 0}
     if hass is None:
         return out
@@ -203,8 +281,23 @@ async def list_events(hass, days_ahead: int = 31, query: Optional[str] = None,
         days = max(1, min(int(days_ahead or 31), 400))
     except Exception:
         days = 31
+
+    # Resolve a target day: an explicit `date`, else a date mistakenly passed as
+    # `query`. A date-shaped query is never applied as a title filter below.
+    target = _parse_date(date) if date else None
+    date_like_query = False
+    if target is None and query and _looks_like_date(query):
+        date_like_query = True
+        target = _parse_date(query)
+
     now = datetime.now()
-    end_dt = now + timedelta(days=days)
+    if target is not None:
+        start_dt = datetime(target.year, target.month, target.day)
+        end_dt = start_dt + timedelta(days=1)
+    else:
+        start_dt = now
+        end_dt = now + timedelta(days=days)
+
     ents = _calendar_entities(hass, entity_id)
     if not ents:
         return {"events": [], "count": 0,
@@ -216,7 +309,7 @@ async def list_events(hass, days_ahead: int = 31, query: Optional[str] = None,
             res = await hass.services.async_call(
                 "calendar", "get_events",
                 {"entity_id": eid,
-                 "start_date_time": now.strftime("%Y-%m-%d %H:%M:%S"),
+                 "start_date_time": start_dt.strftime("%Y-%m-%d %H:%M:%S"),
                  "end_date_time": end_dt.strftime("%Y-%m-%d %H:%M:%S")},
                 blocking=True, return_response=True,
             )
@@ -238,12 +331,23 @@ async def list_events(hass, days_ahead: int = 31, query: Optional[str] = None,
                 "location": ev.get("location"),
                 "description": ev.get("description"),
             })
-    if query:
+    raw_count = len(collected)
+    if target is not None:
+        iso = target.isoformat()
+        collected = [e for e in collected
+                     if e["start"].strftime("%Y-%m-%d") == iso]
+    elif query and not date_like_query:
         q = str(query).strip().lower()
         collected = [e for e in collected
                      if q in e["title"].lower()
                      or q in str(e.get("description") or "").lower()]
+    # A date-shaped query that didn't parse to a concrete day falls through
+    # unfiltered, so the model still receives the window and can read the dates.
     collected.sort(key=lambda e: e["start"])
+    _LOGGER.debug(
+        "list_events: entities=%d window=%s..%s date=%s query=%r raw=%d final=%d",
+        len(ents), start_dt.date(), end_dt.date(),
+        target.isoformat() if target else None, query, raw_count, len(collected))
     events = []
     for e in collected[:50]:
         events.append({
@@ -307,10 +411,12 @@ async def create_event(hass, summary: str, start: str, end: Optional[str] = None
         e = _parse(end) if end else None
         data["end_date_time"] = (e or (s + timedelta(hours=1))).strftime(
             "%Y-%m-%d %H:%M:%S")
+    _LOGGER.debug("create_event: calendar=%s data=%s", target, data)
     try:
         await hass.services.async_call("calendar", "create_event", data,
                                        blocking=True)
     except Exception as exc:
+        _LOGGER.debug("create_event failed on %s: %s", target, exc)
         return {"ok": False, "error": str(exc), "calendar": target}
     return {"ok": True, "calendar": target, "summary": summary,
             "all_day": bool(all_day or _is_all_day(start)),

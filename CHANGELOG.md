@@ -1,3 +1,29 @@
+## [9.210.0] — Calendar lookups for a specific date actually work now (#632)
+
+Asking JARVIS *"what's on the calendar on the 18th?"* could come back "nothing"
+even when the day had events. On smaller/local models (the reporter runs
+nemotron-bolt) the model calls `calendar_lookup` but puts the **date** into its
+`query` field — which is a title/description *text* filter, so it matched no
+event and the day looked empty.
+
+- **New `date` parameter on `calendar_lookup`.** For a specific day, JARVIS now
+  passes `date` (YYYY-MM-DD) and gets just that day's events — and the search
+  window widens to reach it, so a date months out resolves too, not only within
+  the default 31 days.
+- **A date put in `query` is treated as a date, not a title filter.** If the
+  model drops a date into `query` ("December 18", "18.12", or a spoken
+  "achtzehnten Dezember"), JARVIS recognises it as a date instead of filtering
+  every event out: it narrows to that day when it can pin it, otherwise returns
+  the window so the model can read the real dates. Genuine text filters
+  ("birthday", "waste") behave exactly as before. English, German and several
+  other locales' month names are recognised.
+- **Diagnostic logging** at DEBUG for calendar reads and writes (entities,
+  window, parsed date, raw vs. filtered counts; and the create payload/outcome),
+  so a future "calendar isn't working" report can be pinned down from the logs.
+
+Reported by @illuminaticaxt-glitch (#632), with a debug log that showed the tool
+being called but the lookup returning nothing.
+
 ## [9.209.0] — JARVIS can listen to a camera, not just speak through it (#552, listen half)
 
 The two-way camera audio talk half shipped in 9.167.0 (`jarvis.camera_speak`).

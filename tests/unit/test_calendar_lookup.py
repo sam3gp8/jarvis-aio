@@ -217,3 +217,106 @@ async def test_exec_calendar_create_event_tool(load, fake_hass):
         "summary": "Meeting", "start": "2026-11-21 10:00:00"}))
     assert out["ok"] is True
     assert "calendar_create_event" in agent._TOOL_MAP
+
+
+# ── date-aware lookup (#632) ──────────────────────────────────────────────────
+# A specific-date question must resolve, and a date accidentally put in `query`
+# (what nemotron-bolt did: "what's on the 18th" → query="…dezember") must NOT
+# filter every event out and come back empty.
+
+def test_looks_like_date(comms):
+    f = comms._looks_like_date
+    assert f("December 18") and f("18.12") and f("2026-12-18") and f("dezember")
+    assert f("achtzehnten Dezember")           # German month, no digit
+    assert not f("waste") and not f("birthday") and not f("")
+
+
+def test_parse_date(comms):
+    from datetime import date
+    assert comms._parse_date("2026-12-18") == date(2026, 12, 18)
+    assert comms._parse_date("18.12.2026") == date(2026, 12, 18)
+    assert comms._parse_date("12/18/2026") == date(2026, 12, 18)   # M/D fallback
+    assert comms._parse_date("waste") is None
+    assert comms._parse_date("achtzehnten dezember") is None       # no day digit
+    # named month + day resolves to the next such date, not the past
+    d = comms._parse_date("December 18")
+    assert d is not None and d.month == 12 and d.day == 18 and d >= date.today()
+
+
+async def test_list_events_date_param_filters_to_that_day(comms, fake_hass, monkeypatch):
+    fake_hass.states.set("calendar.home", "off")
+    now = datetime.now()
+    day_a = now + timedelta(days=9)
+    day_b = now + timedelta(days=10)
+    monkeypatch.setattr(fake_hass.services, "async_call", _canned_events({
+        "calendar.home": [
+            {"summary": "Dentist", "start": _iso(day_a.replace(hour=10)),
+             "end": _iso(day_a.replace(hour=11))},
+            {"summary": "Gym", "start": _iso(day_b.replace(hour=18)),
+             "end": _iso(day_b.replace(hour=19))},
+        ],
+    }))
+    res = await comms.list_events(fake_hass, date=day_a.strftime("%Y-%m-%d"))
+    assert res["count"] == 1 and res["events"][0]["title"] == "Dentist"
+
+
+async def test_list_events_date_reaches_beyond_days_ahead(comms, fake_hass, monkeypatch):
+    """A `date` far past the default 31-day window still resolves (the window
+    widens to reach the requested day)."""
+    fake_hass.states.set("calendar.home", "off")
+    far = datetime.now() + timedelta(days=90)
+    monkeypatch.setattr(fake_hass.services, "async_call", _canned_events({
+        "calendar.home": [{"summary": "Conference", "start": _iso(far.replace(hour=9)),
+                           "end": _iso(far.replace(hour=17))}],
+    }))
+    res = await comms.list_events(fake_hass, date=far.strftime("%Y-%m-%d"))
+    assert res["count"] == 1 and res["events"][0]["title"] == "Conference"
+
+
+async def test_date_shaped_query_does_not_empty_result(comms, fake_hass, monkeypatch):
+    """#632 regression: the model put the date into `query` ('achtzehnten
+    dezember'). That must NOT be applied as a title filter (which matched
+    nothing) — the window's events come back so the model can read the dates."""
+    fake_hass.states.set("calendar.home", "off")
+    now = datetime.now()
+    a, b = now + timedelta(days=5), now + timedelta(days=10)
+    monkeypatch.setattr(fake_hass.services, "async_call", _canned_events({
+        "calendar.home": [
+            {"summary": "Bio waste", "start": _iso(a), "end": _iso(a)},
+            {"summary": "Dentist", "start": _iso(b), "end": _iso(b)},
+        ],
+    }))
+    res = await comms.list_events(fake_hass, query="achtzehnten dezember")
+    assert res["count"] == 2            # not filtered to 0 by a date-as-title
+    res2 = await comms.list_events(fake_hass, query="waste")   # real text filter still works
+    assert res2["count"] == 1 and res2["events"][0]["title"] == "Bio waste"
+
+
+async def test_parseable_date_query_filters_to_that_day(comms, fake_hass, monkeypatch):
+    fake_hass.states.set("calendar.home", "off")
+    now = datetime.now()
+    target = now + timedelta(days=12)
+    other = now + timedelta(days=5)
+    monkeypatch.setattr(fake_hass.services, "async_call", _canned_events({
+        "calendar.home": [
+            {"summary": "Target day", "start": _iso(target.replace(hour=14)),
+             "end": _iso(target.replace(hour=15))},
+            {"summary": "Other day", "start": _iso(other), "end": _iso(other)},
+        ],
+    }))
+    q = f"{target.strftime('%B')} {target.day}"   # e.g. "December 16"
+    res = await comms.list_events(fake_hass, query=q)
+    assert [e["title"] for e in res["events"]] == ["Target day"]
+
+
+async def test_exec_calendar_lookup_passes_date(load, fake_hass, monkeypatch):
+    agent = load("agent")
+    fake_hass.states.set("calendar.home", "off")
+    day = datetime.now() + timedelta(days=14)
+    monkeypatch.setattr(fake_hass.services, "async_call", _canned_events({
+        "calendar.home": [{"summary": "Checkup", "start": _iso(day.replace(hour=9)),
+                           "end": _iso(day.replace(hour=10))}],
+    }))
+    out = json.loads(await agent._exec_calendar_lookup(
+        fake_hass, {"date": day.strftime("%Y-%m-%d")}))
+    assert out["count"] == 1 and out["events"][0]["title"] == "Checkup"
