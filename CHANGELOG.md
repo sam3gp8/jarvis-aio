@@ -1,3 +1,19 @@
+## [9.206.0] — Residence config: no contradictory chimney count when there's no chimney (#631)
+
+Under **Settings → Residence**, setting **Chimney** to **None** still left **Chimneys**
+showing `1`, which read as a contradiction (no chimney, yet "1 chimney").
+
+- The **Chimneys** control is now disabled and shows `0` whenever **Chimney** is
+  **None**; selecting an actual side (East/West/Center) re-enables it with the
+  usual 1–4 choice. The count dropdown only offers `0` in the None case, so a
+  real side can't be paired with a 0 count either.
+- `_houseSpec()` no longer forces the count to a minimum of 1 when the side is
+  `none` — it reports `0` chimneys, matching the 3D view (which already draws no
+  chimney for a `none` side). Any real side keeps the 1–4 clamp, so existing
+  homes render exactly as before.
+
+Frontend-only; reported with a precise fix by @epajfl00 (#631).
+
 ## [9.205.0] — Canonical SQLite connection handling: decision records + migration logging (closes #636)
 
 Final increment of #636 (standardize SQLite connection handling), after the

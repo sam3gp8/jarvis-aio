@@ -4626,7 +4626,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // #324: center / multiple chimneys (common on European houses) + where the
     // basement is entered. Defaults preserve the prior single-edge chimney and
     // the auto exterior bulkhead, so existing homes render byte-for-byte as before.
-    spec.chimneyCount = Math.max(1, Math.min(4, num(c.chimney_count) || 1));
+    // #631: "no chimney" means zero chimneys — the 3D draw already skips a
+    // 'none' side, and this keeps the config from being self-contradictory
+    // ("None" alongside a count of 1). A real side keeps the 1–4 clamp.
+    spec.chimneyCount = (spec.chimney === 'none') ? 0 : Math.max(1, Math.min(4, num(c.chimney_count) || 1));
     spec.basementEntrance = c.basement_entrance || 'bulkhead';
     // European house (#attic-floor): full storeys over a cellar reached by inside
     // stairs, a habitable attic under a steep roof, and the chimney rising through
@@ -5993,7 +5996,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>
           <div class="cfg-row">
             <label>Chimneys</label>
-            <select class="cfg-field" data-cfg-key="chimney_count">${this._opts(['1','2','3','4'], String(d.config?.chimney_count ?? '1'))}</select>
+            <select class="cfg-field" data-cfg-key="chimney_count"${(d.config?.chimney_side || 'right') === 'none' ? ' disabled' : ''}>${(d.config?.chimney_side || 'right') === 'none' ? this._opts(['0'], '0') : this._opts(['1','2','3','4'], String(d.config?.chimney_count ?? '1'))}</select>
           </div>
           <div class="cfg-row">
             <label>Basement</label>
