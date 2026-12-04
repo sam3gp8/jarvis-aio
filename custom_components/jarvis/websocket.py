@@ -825,6 +825,10 @@ async def ws_get_panel_data(
                 # the panel no longer snaps a cleared honorific back to "sir"
                 # (#400 #8).
                 "honorific": _honorific_payload(_runtime_opt(hass, entry, "honorific", None)),
+                # #597: per-person, presence-aware form of address.
+                "honorific_by_person": _runtime_opt(hass, entry, "honorific_by_person", {}) or {},
+                "honorific_require_sole_occupant":
+                    bool(_runtime_opt(hass, entry, "honorific_require_sole_occupant", True)),
                 # ── Config-flow parity (9.19.0): current values for the panel's
                 # mirrored settings. Secrets (api keys, imap password) are never
                 # surfaced here. ──
@@ -1812,6 +1816,8 @@ PANEL_WRITABLE_KEYS = {
     "bedroom_areas",                # list[area_id]: rooms whose presence triggers sleep during quiet hours
     "broadcast_group",              # str: media_player entity used as the announcement broadcast group
     "honorific",                    # str: form of address (e.g. "sir")
+    "honorific_by_person",          # dict: person entity -> honorific (#597)
+    "honorific_require_sole_occupant",  # bool: only map a person when sole occupant (#597)
     "directive_preset",             # str: persona directive preset key
     "directive",                    # str: custom standing directive (overrides the preset when set)
     "use_hass_api",                 # bool: let JARVIS use Home Assistant's own LLM API tools

@@ -7220,6 +7220,8 @@ ${this._renderExcludedEntities(d)}
         <div class="mem-sub">Who JARVIS is and how it addresses you. A custom directive overrides the preset when set.</div>
         <div class="home-cfg">
           <div class="cfg-row"><label>Form of address</label><input class="cfg-field cfg-text" type="text" data-cfg-key="honorific" value="${esc(c.honorific || '')}" placeholder="sir"></div>
+          <div class="cfg-row"><label>Per-person address <span class="mode-bind-sub">JSON: person entity → honorific (#597)</span></label><textarea class="cfg-field cfg-text" data-cfg-key="honorific_by_person" data-cfg-parse="json" rows="2" placeholder='{"person.sindy": "ma&#39;am"}'>${esc(JSON.stringify((c.honorific_by_person && typeof c.honorific_by_person === 'object') ? c.honorific_by_person : {}, null, 2))}</textarea></div>
+          <div class="cfg-row"><label>Only when sole occupant <span class="mode-bind-sub">use a person's address only when they're the only one home</span></label>${tog("honorific_require_sole_occupant", c.honorific_require_sole_occupant !== false)}</div>
           <div class="cfg-row"><label>Directive preset</label><select class="cfg-field" data-cfg-key="directive_preset">${this._opts(presets, String(c.directive_preset || ''))}</select></div>
           <div class="cfg-row"><label>Custom directive <span class="mode-bind-sub">overrides preset</span></label><textarea class="cfg-field cfg-text" data-cfg-key="directive" rows="3" placeholder="(optional) a custom standing directive">${esc(c.directive || '')}</textarea></div>
           <div class="cfg-row"><label>Use Home Assistant LLM API</label>${tog('use_hass_api', c.use_hass_api !== false)}</div>

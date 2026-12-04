@@ -375,7 +375,11 @@ class JarvisAgent(conversation.ConversationEntity):
         return self._opt(CONF_MODEL, DEFAULT_MODEL)
 
     def _honorific(self) -> str:
-        return self._opt(CONF_HONORIFIC, DEFAULT_HONORIFIC)
+        # #597: per-person, presence-aware form of address. Falls back to the
+        # global honorific (unchanged) when no per-person mapping applies.
+        from . import honorific
+        return honorific.resolve(self.hass, self.entry,
+                                 base=self._opt(CONF_HONORIFIC, DEFAULT_HONORIFIC))
 
     def _use_hass_api(self) -> bool:
         return bool(self._opt(CONF_USE_HASS_API, True))
