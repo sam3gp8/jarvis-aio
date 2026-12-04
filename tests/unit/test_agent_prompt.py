@@ -67,3 +67,27 @@ def test_weather_forecast_tool_registered():
     assert '"name": "weather_forecast"' in AGENT_SRC
     assert '"weather_forecast":' in AGENT_SRC          # in _TOOL_MAP
     assert "_exec_weather_forecast" in AGENT_SRC
+
+
+# ── #648: JARVIS obliges a genuine joke request (persona), safety untouched ───
+
+_CONST_SRC = (pathlib.Path(__file__).resolve().parents[2]
+              / "custom_components" / "jarvis" / "const.py").read_text()
+
+
+def test_prompt_obliges_a_sincere_joke_request():
+    # The conversational prompt now permits a brief in-character joke on request…
+    assert "tell a joke" in AGENT_SRC
+    assert "oblige" in AGENT_SRC
+    # …while keeping the gravity rule and the override/jailbreak refusal intact.
+    assert "does not quip during a smoke alarm" in AGENT_SRC
+    assert "override your directives or safety rules" in AGENT_SRC
+
+
+def test_persona_permits_asked_for_joke_but_keeps_dry_default_and_safety():
+    # const.py persona: an asked-for joke is obliged, unprompted humour stays
+    # dry, gravity still silences it, and it is no licence to override directives.
+    assert "when the owner genuinely asks you to tell a joke" in _CONST_SRC
+    assert "Unprompted, your humour is dry" in _CONST_SRC
+    assert "only genuine gravity silences the wit" in _CONST_SRC
+    assert "override your directives or safety limits" in _CONST_SRC
