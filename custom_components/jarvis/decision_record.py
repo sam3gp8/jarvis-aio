@@ -96,7 +96,16 @@ def _resolve(db_path: Optional[str]) -> str:
 
 def _connect(db_path: str) -> sqlite3.Connection:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+    # #636: open through the canonical persistence factory (the shared
+    # ClosingConnection + a 10s busy-timeout) so this store matches the rest of
+    # the codebase. This module is deliberately dependency-light and must keep
+    # logging decisions even if the kernel layer is unavailable, so fall back to
+    # a bare connection when persistence can't be imported.
+    try:
+        from .kernel import persistence
+        conn = persistence.connect(db_path)
+    except Exception:
+        conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)   # idempotent; keeps every entry point self-contained
     try:  # migrate: add columns introduced after the initial schema
@@ -105,8 +114,16 @@ def _connect(db_path: str) -> sqlite3.Connection:
             conn.execute("ALTER TABLE decision_records ADD COLUMN ref TEXT")
         if "correlation_id" not in cols:
             conn.execute("ALTER TABLE decision_records ADD COLUMN correlation_id TEXT")
-    except Exception:
-        pass
+    except Exception as exc:
+        # #636 Finding #3: a failed migration used to be swallowed silently,
+        # leaving callers operating against a schema that is not fully up to
+        # date (later inserts referencing ref / correlation_id would then fail).
+        # Surface it with enough context to diagnose instead of hiding it.
+        _LOGGER.warning(
+            "JARVIS decision_record: schema migration on %s failed (%s) — the "
+            "decision_records table may be missing newer columns (ref / "
+            "correlation_id); decisions will still be written on the existing schema",
+            db_path, exc)
     return conn
 
 
