@@ -1479,6 +1479,42 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "listen_to_camera",
+            "description": (
+                "Listen to a camera for a few seconds and report what is heard "
+                "— speech or sounds — as a transcript. Use when the user asks "
+                "what's going on somewhere by ear, e.g. 'can you hear anyone in "
+                "the garage', 'what's that noise at the front door', 'listen to "
+                "the nursery'. On-demand only (a short bounded window, never "
+                "continuous), and it must be enabled in Settings → Cameras. "
+                "Pair with look_at_camera to both see and hear a place. Resolve "
+                "a loose camera reference the same way look_at_camera does."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity_id": {
+                        "type": "string",
+                        "description": (
+                            "Which camera to listen to — a real entity_id "
+                            "(camera.garage) or a loose reference (a room, a "
+                            "name, a number), resolved to the nearest camera."
+                        ),
+                    },
+                    "seconds": {
+                        "type": "integer",
+                        "description": (
+                            "How long to listen, 1–30 seconds (default 8)."
+                        ),
+                    },
+                },
+                "required": ["entity_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "search_documents",
             "description": (
                 "Search the household's ingested manuals, receipts, and "
@@ -3684,6 +3720,26 @@ async def _exec_look_at_camera(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_listen_to_camera(hass: HomeAssistant, args: dict,
+                                 user_input: Optional[Any] = None) -> str:
+    """Listen to a camera (#552 listen half): capture a few seconds of its audio
+    and transcribe it. On-demand, gated off by default; camera_listen.listen
+    resolves the camera, source and STT engine and never raises. Takes
+    user_input only to pass the pipeline language through to STT."""
+    try:
+        from . import camera_listen
+        lang = getattr(user_input, "language", None) if user_input else None
+        res = await camera_listen.listen(
+            hass,
+            str(args.get("entity_id") or args.get("camera") or "").strip(),
+            seconds=args.get("seconds"),
+            language=lang,
+        )
+        return json.dumps(res)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_search_documents(hass: HomeAssistant, args: dict) -> str:
     """Document RAG agent — retrieve from ingested manuals/receipts (v6.55.0),
     semantic (Ollama) when enabled, else keyword (v6.57.0)."""
@@ -3762,6 +3818,7 @@ _TOOL_MAP = {
     "play_music":          _exec_play_music,
     "read_email":          _exec_read_email,
     "look_at_camera":      _exec_look_at_camera,
+    "listen_to_camera":    _exec_listen_to_camera,
     "who_do_you_see":      _exec_who_do_you_see,
     "where_last_seen":     _exec_where_last_seen,
     "usual_times":         _exec_usual_times,
@@ -5403,7 +5460,10 @@ async def run_agent(
         f"('keep an eye on the workshop for tools left out'), create a goal "
         f"whose recurring action is a look_at_camera check: alert only when the "
         f"thing is found, otherwise stay quiet. Vision is reliable for "
-        f"presence/absence, not fine detail.\n"
+        f"presence/absence, not fine detail. To check a camera by EAR instead — "
+        f"'can you hear anyone in the garage', 'what's that noise at the door' — "
+        f"use listen_to_camera (a short on-demand listen that returns a "
+        f"transcript); pair it with look_at_camera to both see and hear.\n"
         f"12. For a question about someone's HABITUAL schedule — 'what time do I "
         f"usually get home from work', 'when do I normally leave', 'what's my "
         f"routine', 'when is <person> usually back' — call usual_times (learned "

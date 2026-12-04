@@ -1,3 +1,30 @@
+## [9.209.0] — JARVIS can listen to a camera, not just speak through it (#552, listen half)
+
+The two-way camera audio talk half shipped in 9.167.0 (`jarvis.camera_speak`).
+This adds the direction the issue actually asked for: JARVIS can now **hear** a
+camera — capture a few seconds of its audio and tell you what's going on.
+
+- **New `listen_to_camera` tool.** Ask *"can you hear anyone in the garage?"*,
+  *"what's that noise at the front door?"*, *"listen to the nursery"* — JARVIS
+  captures a short window of that camera's audio and transcribes it, then
+  answers. Pair it with `look_at_camera` to both see and hear a place.
+- **On-demand only, never continuous.** Each call grabs a *bounded* window
+  (default 8s, max 30s) — there is no always-on recording of a camera's audio.
+- **Off by default, separately gated.** Camera audio is privacy-sensitive, so
+  listening ships **off**: turn on *Listen to cameras* under **Settings →
+  Cameras** (a new toggle beside the talk-half controls), with a clear consent
+  confirmation. Until then, the tool politely declines.
+- **Works with your existing setup.** Audio is pulled from the camera's own
+  stream (via ffmpeg) and transcribed by your configured speech-to-text engine
+  (or a specific one you name). For cameras whose audio lives on a particular
+  sub-stream, an optional per-camera **Listen source map** lets you point JARVIS
+  at the exact RTSP URL (e.g. a Hikvision/Frigate channel).
+- Fail-soft throughout: a missing source, no STT engine, or a silent stream each
+  return a clear message rather than an error.
+
+With this, **#552 (two-way camera audio) is complete** — JARVIS can both speak
+through and listen to a camera. Requested by @illuminaticaxt-glitch.
+
 ## [9.208.0] — Play music by voice with Music Assistant, routed to the right room (#593)
 
 JARVIS's media controls only did transport and volume (play/pause/next, set
