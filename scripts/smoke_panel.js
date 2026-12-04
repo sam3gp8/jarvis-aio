@@ -1623,6 +1623,23 @@ setTimeout(async () => {
     ["#324 residence renders with a center chimney without error", _render324ok && _iso324.length > 0],
   );
 
+  // #631: "Chimney: None" must not present a contradictory count — the Chimneys
+  // control is disabled (and shows 0), and the spec carries zero chimneys.
+  const _save631 = { side: _cfg324.chimney_side, cnt: _cfg324.chimney_count };
+  _cfg324.chimney_side = "none"; _cfg324.chimney_count = "3";   // old contradictory state
+  const _spec631 = el._houseSpec();
+  const _h631 = (() => { const prev = el._currentTab; el._currentTab = "settings"; const h = el._html(); el._currentTab = prev; return h; })();
+  let _render631ok = true;
+  try { el._currentTab = "residence"; el._render(); } catch (e) { _render631ok = false; }
+  _cfg324.chimney_side = _save631.side; _cfg324.chimney_count = _save631.cnt;
+  el._currentTab = "dashboard"; el._render();
+  const _chimRow631 = (_h631.match(/data-cfg-key="chimney_count"[^>]*>/) || [""])[0];
+  checks.push(
+    ["#631 no-chimney spec carries zero chimneys (not forced to 1)", _spec631.chimneyCount === 0],
+    ["#631 Chimneys control is disabled when side is None", /disabled/.test(_chimRow631)],
+    ["#631 residence still renders with no chimney, no error", _render631ok],
+  );
+
   // #324 pt2: interior windows + balcony/French doors attach to a room's wall,
   // not the four outer walls.
   let _op324 = "", _op324ok = true;
