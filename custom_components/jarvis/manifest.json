@@ -12,7 +12,8 @@
     "assist_pipeline",
     "recorder",
     "logbook",
-    "media_source"
+    "media_source",
+    "ffmpeg"
   ],
   "codeowners": [
     "@sam3gp8"
@@ -34,5 +35,5 @@
     "anthropic>=0.39.0",
     "pypdf>=4.0.0"
   ],
-  "version": "9.208.0"
+  "version": "9.209.0"
 }

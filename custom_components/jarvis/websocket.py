@@ -1065,6 +1065,9 @@ async def ws_get_panel_data(
                 "go2rtc_base_url": str(_runtime_opt(hass, entry, "go2rtc_base_url", "") or ""),
                 "camera_backchannel_map": _get_runtime_json(hass, entry, "camera_backchannel_map", {}),
                 "camera_backchannel_groups": _get_runtime_json(hass, entry, "camera_backchannel_groups", {}),
+                "camera_listen_enabled": bool(_runtime_opt(hass, entry, "camera_listen_enabled", False)),
+                "camera_listen_source": _get_runtime_json(hass, entry, "camera_listen_source", {}),
+                "camera_listen_stt": str(_runtime_opt(hass, entry, "camera_listen_stt", "") or ""),
                 # Scheduled briefings (v6.78.0)
                 "briefing_morning_enabled": bool(_runtime_opt(hass, entry, "briefing_morning_enabled", False)),
                 "briefing_evening_enabled": bool(_runtime_opt(hass, entry, "briefing_evening_enabled", False)),
@@ -1860,6 +1863,9 @@ PANEL_WRITABLE_KEYS = {
     "go2rtc_base_url",              # str: go2rtc REST base URL (default http://127.0.0.1:1984)
     "camera_backchannel_map",       # dict: camera entity/name -> go2rtc stream name for the 2-way backchannel
     "camera_backchannel_groups",    # dict: camera entity/name -> NVR backchannel mutex group
+    "camera_listen_enabled",        # bool: master gate — JARVIS may listen to a camera's audio (ships off, #552)
+    "camera_listen_source",         # dict: camera entity/name -> explicit RTSP audio URL (override the native stream)
+    "camera_listen_stt",            # str: STT entity to transcribe camera audio (default: the voice delegate / any stt.*)
 }
 
 # ── Debug log ring buffer ────────────────────────────────────────────────────

@@ -449,6 +449,10 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # changes no home state, the same class as create_automation below.
     "calendar_create_event",
     "read_email", "look_at_camera", "who_do_you_see", "where_last_seen",
+    # listen_to_camera captures a bounded window of a camera's audio and
+    # transcribes it (#552 listen half) — a read, like look_at_camera: it
+    # commands no device and changes no home state.
+    "listen_to_camera",
     "usual_times", "search_documents", "ingest_documents",
     # memory / preferences
     "remember", "ignore_entity", "unignore_entity",
