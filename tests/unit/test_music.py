@@ -99,18 +99,23 @@ class _Hass:
 
 
 def _setup(monkeypatch, *, ents=(), areas=(), devices=None):
-    """Install registry fakes into the HA helper stubs and return a hass whose
-    registries resolve to them. music.py reads registries lazily, so patching
-    sys.modules' async_get after import is sufficient."""
-    er = sys.modules["homeassistant.helpers.entity_registry"]
-    ar = sys.modules["homeassistant.helpers.area_registry"]
-    dr = sys.modules["homeassistant.helpers.device_registry"]
-    ent_reg = _EntReg(list(ents))
-    area_reg = _AreaReg(list(areas))
-    dev_reg = _DevReg(dict(devices or {}))
-    monkeypatch.setattr(er, "async_get", lambda hass: ent_reg)
-    monkeypatch.setattr(ar, "async_get", lambda hass: area_reg)
-    monkeypatch.setattr(dr, "async_get", lambda hass: dev_reg)
+    """Install registry fakes and return a hass whose registries resolve to
+    them. music.py reads a registry via ``from homeassistant.helpers import
+    <reg>``, i.e. the ``helpers`` package *attribute* — which, after other
+    tests run, can be a different object than the ``sys.modules`` entry. Patch
+    async_get on the exact object the import resolves to (and keep sys.modules
+    aligned), so the stub applies no matter the suite order."""
+    helpers = sys.modules["homeassistant.helpers"]
+    regs = {
+        "entity_registry": _EntReg(list(ents)),
+        "area_registry": _AreaReg(list(areas)),
+        "device_registry": _DevReg(dict(devices or {})),
+    }
+    for attr, reg in regs.items():
+        mod = getattr(helpers, attr)
+        monkeypatch.setattr(mod, "async_get", lambda hass, _r=reg: _r,
+                            raising=False)
+        monkeypatch.setitem(sys.modules, "homeassistant.helpers." + attr, mod)
     hass = _Hass()
     hass.services.register("music_assistant", "play_media")
     return hass
