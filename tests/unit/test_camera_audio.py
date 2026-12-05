@@ -257,3 +257,39 @@ async def test_mutex_allows_parallel_across_groups(ca, monkeypatch):
     tl = await _run_two(ca, monkeypatch, "camera.garage", "camera.driveway",
                         {"camera_audio_enabled": True})
     assert _overlapped(tl), f"independent pushes should overlap: {tl}"
+
+
+# ── #552 follow-up: Lorex/Dahua backchannel via NVR (real go2rtc evidence) ────
+
+def test_parse_single_stream_shape_with_l16_backchannel(ca):
+    # go2rtc `?src=X&microphone` returns a single-stream object (producers at the
+    # top level), and the Lorex/Dahua NVR backchannel advertises L16/8000.
+    body = {"producers": [{"medias": [
+        "video, recvonly, H264",
+        "audio, recvonly, MPEG4-GENERIC/8000",
+        "audio, sendonly, L16/8000",
+    ]}], "consumers": []}
+    caps = ca._parse_capabilities("Garage_2", body)
+    assert caps.talkback is True
+    assert "l16" in caps.codecs
+
+
+async def test_speak_l16_backchannel_pushes_pcma(ca, monkeypatch):
+    # An L16-only backchannel is driven by pushing pcma (go2rtc transcodes to
+    # it), never by emitting `l16`, which go2rtc may not produce.
+    _stub_ws(monkeypatch, {"camera_audio_enabled": True})
+    monkeypatch.setattr(ca, "probe_capabilities",
+                        await _probe(_caps(ca, talkback=True, codecs=["l16"],
+                                           online=True)))
+
+    async def _tts(hass, entry, msg):
+        return "http://ha/x.mp3"
+    monkeypatch.setattr(ca, "_tts_audio_url", _tts)
+    got = {}
+
+    async def _push(hass, entry, stream, src_url, codec):
+        got["codec"] = codec
+    monkeypatch.setattr(ca, "_push_audio", _push)
+    res = await ca.speak_to_camera(None, None, "camera.garage", "hi")
+    assert res["success"] is True
+    assert got["codec"] == "pcma"

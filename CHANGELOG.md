@@ -1,3 +1,25 @@
+## [9.213.0] — Camera talkback works through a Dahua/Lorex NVR now (#552)
+
+The talk half (9.167.0) speaks through a camera's go2rtc backchannel — but its
+capability probe asked go2rtc for the plain stream, where an NVR-fronted camera
+reports only its own mic (`recvonly`). The two-way backchannel only appears when
+you *request the microphone*, so JARVIS saw `recvonly`, called the camera
+listen-only, and refused — even on cameras that fully support talkback (every
+channel on a Lorex Fusion NVR, in the setup that surfaced this).
+
+- **The probe now asks for the microphone** (`?src=…&microphone`), so go2rtc
+  negotiates and reports the real `sendonly` backchannel. Talkback is detected
+  correctly on NVR-fronted Dahua/Lorex cameras.
+- **Handles go2rtc's single-stream response** (`?src=X`) as well as the stream
+  list — either shape resolves the camera's tracks.
+- **Drives an `L16/8000` backchannel** (what these NVRs advertise) by pushing
+  pcma and letting go2rtc transcode, rather than emitting a raw-PCM codec go2rtc
+  may not produce.
+
+Nest cameras stay listen-only (Google's SDM API exposes no talkback), so the
+probe still correctly refuses those. A follow-up to #552, from a Lorex Fusion
+N843A8 (8× two-way cameras) go2rtc capture that showed the backchannel is there.
+
 ## [9.212.0] — Listening to a camera finds the audio stream by itself (#552)
 
 The listen half (9.209.0) pulled audio from the camera's stream — but on a

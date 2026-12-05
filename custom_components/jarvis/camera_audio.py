@@ -47,6 +47,11 @@ DEFAULT_GO2RTC_BASE_URL = "http://127.0.0.1:1984"
 # safest default and go2rtc transcodes the TTS clip to it.
 DEFAULT_BACKCHANNEL_CODEC = "pcma"
 _VALID_CODECS = ("pcma", "pcmu", "l16", "opus", "aac")
+# Codecs go2rtc reliably emits for a backchannel push via `#audio=`. An L16/PCM
+# backchannel (e.g. Lorex/Dahua via NVR advertises `L16/8000`) is driven by
+# pushing pcma and letting go2rtc transcode to it — go2rtc's produce-name for
+# raw PCM varies, so we don't emit `l16` directly.
+_PUSH_CODECS = ("pcma", "pcmu", "opus", "aac")
 _HTTP_TIMEOUT = 15
 
 
@@ -147,11 +152,15 @@ async def _session(hass):
 async def probe_capabilities(hass, entry, camera_id: str) -> CameraAudioCapabilities:
     """Probe go2rtc for whether this camera's stream accepts outbound audio.
 
-    Reads `GET {base}/api/streams`, finds the camera's stream, and inspects
-    `producers[].medias` for an `audio` media with `sendonly` direction.
+    Queries the stream *with the microphone requested*
+    (`?src=<stream>&video=all&audio=all&microphone`) so go2rtc negotiates the
+    backchannel and reports it: the `audio, sendonly, …` track only appears when
+    the mic is asked for. (Probing the plain list instead shows only the camera's
+    recvonly mic, which read as "listen-only" and wrongly refused talkback.)
     """
     stream = stream_for(hass, entry, camera_id)
-    url = f"{base_url(hass, entry)}/api/streams"
+    url = (f"{base_url(hass, entry)}/api/streams?src={quote(stream, safe='')}"
+           f"&video=all&audio=all&microphone")
     try:
         session = await _session(hass)
         async with session.get(url, timeout=aiohttp.ClientTimeout(total=_HTTP_TIMEOUT)) as resp:
@@ -169,9 +178,19 @@ async def probe_capabilities(hass, entry, camera_id: str) -> CameraAudioCapabili
 
 
 def _parse_capabilities(stream: str, data: Any) -> CameraAudioCapabilities:
-    """Pure parse of a go2rtc /api/streams body → capabilities for `stream`."""
-    streams = data if isinstance(data, dict) else {}
-    info = streams.get(stream)
+    """Pure parse of a go2rtc /api/streams body → capabilities for `stream`.
+
+    Accepts either shape: a single-stream object from ``?src=X`` (has
+    ``producers``/``consumers`` at the top level) or the ``{name: info}`` map
+    from the plain list."""
+    if not isinstance(data, dict):
+        return CameraAudioCapabilities(
+            stream=stream, talkback=None, online=False,
+            detail="stream not found in go2rtc")
+    if "producers" in data or "consumers" in data:
+        info = data
+    else:
+        info = data.get(stream)
     if info is None:
         return CameraAudioCapabilities(
             stream=stream, talkback=None, online=False,
@@ -323,9 +342,13 @@ async def speak_to_camera(
         return {"success": False, "camera": camera_id, "stream": stream,
                 "error": "no TTS engine available to render the message"}
 
-    # Prefer a codec the camera actually advertised, if any.
-    if caps.codecs and codec not in caps.codecs:
-        codec = caps.codecs[0]
+    # Prefer a codec the camera advertised that go2rtc can emit; an L16/PCM-only
+    # backchannel is driven by pushing pcma and letting go2rtc transcode to it.
+    advertised = [c for c in (caps.codecs or ()) if c in _PUSH_CODECS]
+    if advertised and codec not in advertised:
+        codec = advertised[0]
+    if codec not in _PUSH_CODECS:
+        codec = DEFAULT_BACKCHANNEL_CODEC
 
     group = group_for(hass, entry, camera_id)
     lock = _lock_for(group)
