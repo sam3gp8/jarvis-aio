@@ -139,7 +139,9 @@ def test_no_stt_engine(cl, monkeypatch):
     assert "error" in res and "speech-to-text" in res["error"]
 
 
-def test_empty_pcm_reports_no_audio(cl, monkeypatch):
+def test_no_audio_track_reports_actionable_error(cl, monkeypatch):
+    # A stream with no audio track → an actionable error that points the user at
+    # camera_listen_source (not a silent "heard nothing").
     _inject_config(monkeypatch, {"camera_listen_enabled": True,
                                  "camera_listen_stt": "stt.whisper"})
     _inject_camera(monkeypatch, _resolver_ok())
@@ -148,11 +150,66 @@ def test_empty_pcm_reports_no_audio(cl, monkeypatch):
         return "rtsp://cam/stream"
 
     async def _cap(hass, source, seconds):
-        return b""
+        return b""   # stream carries no audio track
     monkeypatch.setattr(cl, "_audio_source", _src)
     monkeypatch.setattr(cl, "_capture_pcm", _cap)
     res = _run(cl.listen(FakeHass(), "garage"))
-    assert res["heard"] == "" and "no audio" in res["note"]
+    assert "error" in res and "carries audio" in res["error"]
+
+
+def test_go2rtc_audio_source_builds_rtsp_url(cl, monkeypatch):
+    _inject_config(monkeypatch, {
+        "go2rtc_base_url": "http://frigate-host:1984",
+        "camera_backchannel_map": {"camera.front_yard": "Front_Yard_2"}})
+    assert cl._go2rtc_audio_source(FakeHass(), None, "camera.front_yard") \
+        == "rtsp://frigate-host:8554/Front_Yard_2"
+    _inject_config(monkeypatch, {})   # no config → None
+    assert cl._go2rtc_audio_source(FakeHass(), None, "camera.front_yard") is None
+
+
+def test_audio_source_prefers_go2rtc_over_ha_restream(cl, monkeypatch):
+    # No explicit listen_source, but go2rtc + backchannel map → the '_2' stream
+    # (which carries audio) is chosen over HA's audio-less restream.
+    _inject_config(monkeypatch, {
+        "go2rtc_base_url": "http://frigate-host:1984",
+        "camera_backchannel_map": {"garage": "Garage_2"}})
+    called = {"ha": False}
+    ha_cam = sys.modules["homeassistant.components.camera"]
+
+    async def _stream_source(hass, eid):
+        called["ha"] = True
+        return "rtsp://ha/restream"
+    monkeypatch.setattr(ha_cam, "async_get_stream_source", _stream_source,
+                        raising=False)
+    src = _run(cl._audio_source(FakeHass(), None, "camera.garage"))
+    assert src == "rtsp://frigate-host:8554/Garage_2"
+    assert called["ha"] is False   # didn't fall through to the HA restream
+
+
+def test_listen_falls_back_to_go2rtc_when_primary_has_no_audio(cl, monkeypatch):
+    # The reporter's case: camera_listen_source points at the audio-less base
+    # stream; listen falls back to the go2rtc '_2' stream and succeeds (#552).
+    _inject_config(monkeypatch, {
+        "camera_listen_enabled": True, "camera_listen_stt": "stt.whisper",
+        "go2rtc_base_url": "http://frigate-host:1984",
+        "camera_listen_source":
+            {"camera.front_yard": "rtsp://frigate-host:8554/Front_Yard"},
+        "camera_backchannel_map": {"camera.front_yard": "Front_Yard_2"}})
+    _inject_camera(monkeypatch, _resolver_ok("camera.front_yard"))
+    seen = []
+
+    async def _cap(hass, src, secs):
+        seen.append(src)
+        return b"PCM" if src.endswith("Front_Yard_2") else b""  # base has no audio
+
+    async def _tx(hass, pcm, language, engine):
+        return "a voice at the door"
+    monkeypatch.setattr(cl, "_capture_pcm", _cap)
+    monkeypatch.setattr(cl, "_transcribe", _tx)
+    res = _run(cl.listen(FakeHass(), "front yard"))
+    assert res["heard"] == "a voice at the door"
+    assert seen == ["rtsp://frigate-host:8554/Front_Yard",
+                    "rtsp://frigate-host:8554/Front_Yard_2"]  # base first, then _2
 
 
 def test_empty_transcript_notes_silence(cl, monkeypatch):

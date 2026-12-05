@@ -1,3 +1,27 @@
+## [9.212.0] — Listening to a camera finds the audio stream by itself (#552)
+
+The listen half (9.209.0) pulled audio from the camera's stream — but on a
+Frigate setup the camera entity exposes the detect/record restream, which
+carries **no audio**, so `listen_to_camera` came back "no audio" even when the
+camera had a mic. The audio lives on Frigate's `#audio=…` live stream (the `_2`
+stream most setups also use for the two-way backchannel).
+
+- **JARVIS now prefers the audio-bearing go2rtc stream.** When go2rtc is
+  configured and the camera is in your backchannel map (the Frigate `_2` stream),
+  listening reads that stream — the one that actually carries audio — instead of
+  Home Assistant's audio-less restream, with no per-camera `camera_listen_source`
+  needed.
+- **Automatic fallback.** If the stream it tries turns out to have no audio
+  track, JARVIS retries on the go2rtc `_2` stream before giving up — so a
+  `camera_listen_source` pointed at the wrong (audio-less) stream now
+  self-corrects.
+- **Clearer failure.** When nothing carries audio, the message says the stream
+  has no audio and points you at `camera_listen_source`, instead of a vague
+  "no audio."
+
+A follow-up to the #552 listen half, from a real Frigate + Dahua multi-camera
+setup.
+
 ## [9.211.0] — JARVIS will tell a joke when you actually ask (#648)
 
 JARVIS's humour is dry, understated asides woven into useful replies — by
