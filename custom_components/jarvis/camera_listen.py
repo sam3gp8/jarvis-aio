@@ -65,17 +65,56 @@ def enabled(hass, entry=None) -> bool:
 
 # ── audio source resolution ───────────────────────────────────────────────────
 
+def _go2rtc_rtsp_host(hass, entry) -> Optional[str]:
+    """Host of the go2rtc server, from ``go2rtc_base_url``. go2rtc serves RTSP on
+    :8554 (the port Frigate restreams on), so that's where we read streams."""
+    raw = str(_cfg(hass, entry, "go2rtc_base_url", "") or "").strip()
+    if not raw:
+        return None
+    try:
+        from urllib.parse import urlparse
+        return urlparse(raw if "://" in raw else "http://" + raw).hostname or None
+    except Exception:
+        return None
+
+
+def _go2rtc_audio_source(hass, entry, camera_id: str) -> Optional[str]:
+    """The go2rtc RTSP URL for this camera's richest stream — the one named in
+    ``camera_backchannel_map`` (the Frigate ``_2`` live stream that carries the
+    ``#audio=`` track). HA's plain camera restream is usually the detect/record
+    stream with no audio, so this is what listening actually needs. None unless
+    both go2rtc and an explicit backchannel-map entry are configured (#552)."""
+    host = _go2rtc_rtsp_host(hass, entry)
+    if not host:
+        return None
+    mapping = _cfg_json(hass, entry, "camera_backchannel_map", {}) or {}
+    if not isinstance(mapping, dict):
+        return None
+    short = camera_id.split(".", 1)[-1]
+    stream = mapping.get(camera_id) or mapping.get(short)
+    if not stream:
+        return None
+    return "rtsp://%s:8554/%s" % (host, stream)
+
+
 async def _audio_source(hass, entry, camera_id: str) -> Optional[str]:
-    """A URL ffmpeg can read this camera's audio from. An explicit per-camera
-    override wins (honouring setups where the audio is on a specific sub-stream,
-    e.g. a Hikvision/Frigate RTSP channel); otherwise the camera's own stream
-    source as Home Assistant reports it."""
+    """Primary URL ffmpeg reads this camera's audio from. Order:
+      1. an explicit ``camera_listen_source`` override (the user knows best),
+      2. the camera's go2rtc ``_2``/backchannel stream, which carries audio where
+         HA's plain restream does not (Frigate exposes the audio-less detect
+         stream as the camera entity) — #552,
+      3. the camera's own stream source as Home Assistant reports it.
+    When the primary yields no audio, ``listen`` falls back to (2) via
+    ``_go2rtc_audio_source``."""
     mapping = _cfg_json(hass, entry, "camera_listen_source", {}) or {}
     short = camera_id.split(".", 1)[-1]
     if isinstance(mapping, dict):
         val = mapping.get(camera_id) or mapping.get(short)
         if val:
             return str(val)
+    alt = _go2rtc_audio_source(hass, entry, camera_id)
+    if alt:
+        return alt
     try:
         from homeassistant.components import camera as ha_camera
         getter = getattr(ha_camera, "async_get_stream_source", None)
@@ -227,14 +266,30 @@ async def listen(hass, camera_ref: str, *, entry: Any = None,
                 "error": "No speech-to-text engine is configured, so JARVIS "
                          "can't transcribe camera audio."}
 
-    try:
-        pcm = await _capture_pcm(hass, source, secs)
-    except Exception as exc:
-        return {"camera": entity_id,
-                "error": "Couldn't capture audio from %s: %s" % (entity_id, exc)}
+    # Capture from the primary source; if it carries no audio (Frigate often
+    # exposes the audio-less detect stream as the camera entity), fall back to
+    # the go2rtc '_2'/backchannel stream, which carries the #audio= track (#552).
+    candidates: list[str] = []
+    for cand in (source, _go2rtc_audio_source(hass, entry, entity_id)):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+    pcm = b""
+    cap_error = None
+    for cand in candidates:
+        try:
+            pcm = await _capture_pcm(hass, cand, secs)
+        except Exception as exc:
+            cap_error = str(exc)
+            _LOGGER.debug("camera_listen: capture from %s failed: %s", cand, exc)
+            continue
+        if pcm:
+            break
     if not pcm:
-        return {"camera": entity_id, "seconds": secs, "heard": "",
-                "note": "no audio on this camera's stream"}
+        return {"camera": entity_id,
+                "error": "Couldn't capture audio from %s (%s). If the camera has "
+                         "a mic, point camera_listen_source at a stream that "
+                         "carries audio — e.g. a Frigate restream with #audio=."
+                         % (entity_id, cap_error or "no audio on the stream")}
 
     try:
         text = await _transcribe(hass, pcm, language or "en-US", engine)
