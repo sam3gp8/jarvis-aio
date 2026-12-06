@@ -1,68 +1,67 @@
-# JARVIS traction report — 2026-12-05
+# JARVIS traction report — 2026-12-06
 
 Generated daily by `.github/workflows/traffic.yml`. What to do with these
 numbers lives in `docs/GROWTH.md` on the default branch. Clone counts
 include CI checkouts, so treat views and referrers as the audience signal.
 
-## 7 days to 2026-12-04 vs the 7 before
+## 7 days to 2026-12-05 vs the 7 before
 
 | Metric | Last 7d | Prior 7d | Change |
 |---|---:|---:|---:|
-| Views | 560 | 340 | +65% |
-| Unique visitors (sum of daily) | 206 | 189 | +9% |
-| Clones | 1560 | 1881 | -17% |
-| Unique cloners (sum of daily) | 426 | 512 | -17% |
+| Views | 553 | 348 | +59% |
+| Unique visitors (sum of daily) | 203 | 186 | +9% |
+| Clones | 1406 | 1970 | -29% |
+| Unique cloners (sum of daily) | 402 | 536 | -25% |
 
 ## Totals
 
 | Metric | Now | 7d change | 30d change |
 |---|---:|---:|---:|
-| Stars | 48 | +2 | +14 |
-| Forks | 20 | +2 | +10 |
+| Stars | 49 | +3 | +15 |
+| Forks | 19 | +1 | +8 |
 | Watchers | 1 | +0 | +0 |
-| HA analytics installs | 228 | +19 | +74 |
+| HA analytics installs | 229 | +18 | +76 |
 | Release asset downloads | 0 | +0 | +0 |
 
 ## HA forum thread
 
-[Jarvis-AIO](https://community.home-assistant.io/t/jarvis-aio/1027117): **3327** views, **13** replies.
-
-> **Waiting on a reply:** the newest post is from @wmorran-ship-it (2026-11-21).
-
-_No new posts in the last 7 days._
+_Forum thread not reachable today._
 
 ## Top referrers (rolling 14 days)
 
 | Source | Views | Uniques |
 |---|---:|---:|
-| community.home-assistant.io | 64 | 54 |
-| github.com | 51 | 39 |
-| Google | 37 | 31 |
+| community.home-assistant.io | 54 | 48 |
+| github.com | 44 | 34 |
+| Google | 39 | 32 |
 | perplexity.ai | 3 | 2 |
 | Bing | 1 | 1 |
 | Yahoo | 1 | 1 |
+| chatgpt.com | 1 | 1 |
 | l.meta.ai | 1 | 1 |
+| search.brave.com | 1 | 1 |
 | teams.public.onecdn.static.microsoft | 1 | 1 |
 
 ## Most-visited pages (rolling 14 days)
 
 | Path | Views | Uniques |
 |---|---:|---:|
-| `/sam3gp8/jarvis-aio` | 452 | 267 |
-| `/sam3gp8/jarvis-aio/issues` | 64 | 29 |
-| `/sam3gp8/jarvis-aio/blob/main/docs/media/residence-3d.png` | 19 | 17 |
-| `/sam3gp8/jarvis-aio/releases` | 18 | 15 |
-| `/sam3gp8/jarvis-aio/blob/main/docs/media/areas.png` | 17 | 17 |
-| `/sam3gp8/jarvis-aio/discussions` | 12 | 7 |
+| `/sam3gp8/jarvis-aio` | 439 | 259 |
+| `/sam3gp8/jarvis-aio/issues` | 59 | 29 |
+| `/sam3gp8/jarvis-aio/blob/main/docs/media/residence-3d.png` | 21 | 17 |
+| `/sam3gp8/jarvis-aio/releases` | 19 | 16 |
+| `/sam3gp8/jarvis-aio/blob/main/docs/media/areas.png` | 18 | 17 |
+| `/sam3gp8/jarvis-aio/discussions` | 13 | 8 |
+| `/sam3gp8/jarvis-aio/pulls` | 13 | 2 |
 | `/sam3gp8/jarvis-aio/tree/main` | 9 | 6 |
 | `/sam3gp8/jarvis-aio/tree/main/custom_components/jarvis` | 9 | 5 |
 | `/sam3gp8/jarvis-aio/blob/main/docs/SETTINGS.md` | 8 | 7 |
-| `/sam3gp8/jarvis-aio/releases/tag/9.159.0` | 8 | 6 |
 
 ## Daily views & clones (last 30 days)
 
 | Date | Views | Uniq | Clones | Uniq |
 |---|---:|---:|---:|---:|
+| 2026-12-05 | 77 | 29 | 177 | 76 |
 | 2026-12-04 | 101 | 27 | 388 | 119 |
 | 2026-12-03 | 182 | 55 | 275 | 53 |
 | 2026-12-02 | 95 | 32 | 142 | 38 |
@@ -91,4 +90,5 @@ _No new posts in the last 7 days._
 | 2026-11-09 | 51 | 27 | 79 | 59 |
 | 2026-11-08 | 63 | 33 | 145 | 67 |
 | 2026-11-07 | 66 | 29 | 263 | 71 |
-| 2026-11-06 | 72 | 20 | 71 | 38 |
+
+> Sources that failed today: forum
