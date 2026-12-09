@@ -90,6 +90,34 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "press_button",
+            "description": (
+                "Press a Home Assistant button entity (button.press) — a "
+                "momentary, one-shot trigger. Use this for button.* entities "
+                "(e.g. an Ambilight toggle, an HDMI-input select, a "
+                "'restart'/'identify' button). control_device's turn_on/turn_off "
+                "does NOT work on buttons; they support only 'press'. Use the "
+                "exact entity_id from the home context or search_entities — it "
+                "must start with 'button.'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity_id": {
+                        "type": "string",
+                        "description": (
+                            "The button entity_id (e.g. "
+                            "button.philips_sascha_ambilight)"
+                        ),
+                    },
+                },
+                "required": ["entity_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_entity_state",
             "description": (
                 "Get the current state and attributes of one or more HA entities. "
@@ -1935,6 +1963,63 @@ async def _exec_run_scene_script(hass: HomeAssistant, args: dict) -> str:
                            "action": "activated", "area": ctx["area"]})
     except Exception as exc:
         return json.dumps({"error": str(exc)})
+
+
+async def _exec_press_button(hass: HomeAssistant, args: dict) -> str:
+    """Press a button entity (``button.press``) — issue #678.
+
+    Button entities are momentary one-shot actuators (an Ambilight toggle, HDMI
+    input select, a 'restart'/'identify' button) that support ONLY ``press`` —
+    control_device's turn_on/turn_off can't trigger them, so without this tool the
+    model tries turn_on and fails. Routed through the **universal actuator seam**
+    (``actuation.execute_actuator``) — the same Execution-through-the-kernel-planner
+    → Event path control_device and run_scene_or_script use — not a bare service
+    call. A press has no deterministic end-state, so there is no verify-after-act /
+    outcome (``verify=None``)."""
+    entity_id = (args.get("entity_id") or "").strip()
+    if not entity_id:
+        return json.dumps({"error": "Missing entity_id"})
+    if not entity_id.startswith("button."):
+        return json.dumps({
+            "error": f"Entity '{entity_id}' is not a button — press_button only "
+                     f"presses button.* entities. Use control_device for other "
+                     f"domains."})
+
+    from . import actuation
+    ctx = actuation.context(hass, entity_id)
+    if not ctx["exists"]:
+        return json.dumps({"error": f"Entity '{entity_id}' not found"})
+    try:
+        capability = "button.press"
+        areq = actuation.request(capability, entity_id,
+                                 params={"entity_id": entity_id},
+                                 action="press", intent="press")
+        # Authority ENFORCE (MCU Phase G4b): the kernel engine's verdict gates the
+        # press, max-restriction — a button can trigger anything a confirm-gate
+        # would guard, so it runs only if the engine returns ALLOW. Fail-safe to
+        # the path's (no-gate) allow on any engine fault, exactly as run_scene does.
+        try:
+            from . import authority_bridge
+            eff_ok, _authz = authority_bridge.enforced_decision(
+                hass, "button", "press", legacy_ok=True, scope=entity_id,
+                intent="press")
+        except Exception:  # pragma: no cover - fail-safe to legacy allow
+            eff_ok = True
+        if not eff_ok:
+            return json.dumps({
+                "error": "held for confirmation by the authority engine",
+                "entity_id": entity_id, "needs_confirmation": True})
+        ok, detail = await actuation.execute_actuator(
+            hass, capability=capability, entity_id=entity_id, domain="button",
+            service="press", data={"entity_id": entity_id}, action="press",
+            areq=areq, area=ctx["area"], verify=None, blocking=True)
+        if not ok:
+            return json.dumps({"error": detail or "press failed",
+                               "entity_id": entity_id})
+        return json.dumps({"success": True, "entity_id": entity_id,
+                           "action": "pressed", "area": ctx["area"]})
+    except Exception as exc:
+        return json.dumps({"error": str(exc), "entity_id": entity_id})
 
 
 async def _exec_home_summary(hass: HomeAssistant, args: dict) -> str:
@@ -3799,6 +3884,7 @@ async def _exec_ingest_documents(hass: HomeAssistant, args: dict) -> str:
 
 _TOOL_MAP = {
     "control_device":      _exec_control_device,
+    "press_button":        _exec_press_button,
     "get_entity_state":    _exec_get_entity_state,
     "search_entities":     _exec_search_entities,
     "get_area_devices":    _exec_get_area_devices,
@@ -4726,7 +4812,7 @@ def _salvage_inline_tool_call(text: str, tools) -> tuple:
 # ("attempted to call tool 'web_research' which was not in request.tools"),
 # so a 413 retry for a web-search request could never actually succeed.
 _SLIM_TOOLS = {
-    "control_device", "get_entity_state", "search_entities",
+    "control_device", "press_button", "get_entity_state", "search_entities",
     "run_scene_or_script", "get_area_devices", "bulk_control",
     "get_home_summary", "web_research", "calendar_agenda", "calendar_lookup",
     "calendar_create_event", "play_music", "weather_forecast",
