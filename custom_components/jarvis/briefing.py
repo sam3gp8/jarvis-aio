@@ -63,24 +63,139 @@ def _greeting_instruction(hass, honorific: str) -> str:
     )
 
 
-def _gather_weather(hass: HomeAssistant) -> str:
-    """Return a single-line weather summary from the first weather.* entity."""
+def _pick_briefing_period(now: datetime | None = None) -> str:
+    """Classify the briefing time as morning/afternoon/evening/night, to choose
+    which forecast horizon to include (#679)."""
+    hour = (now or dt_util.now()).hour
+    if hour < 12:
+        return "morning"
+    if hour < 17:
+        return "afternoon"
+    if hour < 22:
+        return "evening"
+    return "night"
+
+
+def _fmt_forecast_day(entry: dict | None, label: str, unit: str) -> str | None:
+    """Format one daily forecast entry as a compact spoken fact (#679). Returns
+    None when there's nothing worth saying."""
+    if not entry:
+        return None
+    cond = entry.get("condition")
+    high = entry.get("temperature")
+    low = entry.get("templow")
+    precip = entry.get("precipitation")
+    parts = [label]
+    if cond:
+        parts.append(str(cond))
+    if high is not None and low is not None:
+        parts.append(f"high {high}{unit}, low {low}{unit}")
+    elif high is not None:
+        parts.append(f"high {high}{unit}")
+    if precip:
+        parts.append(f"precipitation {precip}")
+    # Only a bare label means no real content.
+    return " ".join(parts) if len(parts) > 1 else None
+
+
+def _overnight_low_from_hourly(hourly: list[dict], now: datetime) -> float | None:
+    """Lowest temperature over the next ~12 hours (the overnight window) from an
+    hourly forecast (#679)."""
+    lows: list[float] = []
+    for entry in hourly or []:
+        dt_raw = entry.get("datetime")
+        if not dt_raw:
+            continue
+        dt = dt_util.parse_datetime(str(dt_raw))
+        if dt is None:
+            continue
+        if now <= dt <= (now + timedelta(hours=12)):
+            temp = entry.get("temperature")
+            if isinstance(temp, (int, float)):
+                lows.append(float(temp))
+    return min(lows) if lows else None
+
+
+async def _async_weather_forecasts(
+        hass: HomeAssistant, entity_id: str) -> tuple[list[dict], list[dict]]:
+    """Fetch daily + hourly forecasts via the ``weather.get_forecasts`` service,
+    with a safe empty fallback (#679). ``get_forecasts`` is a read-only/meta
+    service (classified as such in kernel_bypass_check), so this does not actuate
+    the home."""
+    daily: list[dict] = []
+    hourly: list[dict] = []
+    for forecast_type in ("daily", "hourly"):
+        try:
+            response = await hass.services.async_call(
+                "weather", "get_forecasts",
+                {"entity_id": entity_id, "type": forecast_type},
+                blocking=True, return_response=True,
+            )
+        except Exception as exc:
+            _LOGGER.debug("JARVIS briefing: weather %s forecast unavailable for "
+                          "%s: %s", forecast_type, entity_id, exc)
+            continue
+        if isinstance(response, dict):
+            payload = response.get(entity_id) or {}
+            entries = payload.get("forecast") or []
+            if isinstance(entries, list):
+                parsed = [e for e in entries if isinstance(e, dict)]
+                if forecast_type == "daily":
+                    daily = parsed
+                else:
+                    hourly = parsed
+    return daily, hourly
+
+
+async def _gather_weather(hass: HomeAssistant) -> str:
+    """Return a weather summary with period-appropriate forecast detail (#679).
+
+    Morning/day briefings include today's forecast; evening/night briefings
+    include the overnight outlook (low) and tomorrow's forecast. Uses the
+    ``weather.get_forecasts`` service when available and falls back to the legacy
+    ``forecast`` state attribute so older weather entities still work. This is
+    what makes a taught "briefings must include the forecast" preference
+    actionable: the forecast is now present in the briefing context, so the
+    model may state it (the composer is instructed to state only facts in the
+    context, and before this there was no forecast there to state)."""
     for state in hass.states.async_all("weather"):
         attrs = state.attributes
         temp = attrs.get("temperature")
         cond = state.state
         unit = attrs.get("temperature_unit", "°")
-        forecast = attrs.get("forecast") or []
-        high = low = None
-        if forecast:
-            today = forecast[0]
-            high = today.get("temperature")
-            low  = today.get("templow")
+
+        daily, hourly = await _async_weather_forecasts(hass, state.entity_id)
+        if not daily:
+            # Legacy weather entities exposed the forecast as a state attribute.
+            legacy = attrs.get("forecast") or []
+            daily = [e for e in legacy if isinstance(e, dict)]
+
         parts = [f"{cond}"]
         if temp is not None:
             parts.append(f"currently {temp}{unit}")
-        if high is not None and low is not None:
-            parts.append(f"high {high}{unit}, low {low}{unit}")
+
+        now = dt_util.now()
+        period = _pick_briefing_period(now)
+        today = daily[0] if len(daily) > 0 else None
+        tomorrow = daily[1] if len(daily) > 1 else None
+
+        if period in ("morning", "afternoon"):
+            today_summary = _fmt_forecast_day(today, "today:", unit)
+            if today_summary:
+                parts.append(today_summary)
+        else:
+            overnight_low = _overnight_low_from_hourly(hourly, now)
+            if overnight_low is not None:
+                parts.append(f"overnight low about {overnight_low:g}{unit}")
+            elif today and today.get("templow") is not None:
+                parts.append(f"overnight low {today.get('templow')}{unit}")
+            tomorrow_summary = _fmt_forecast_day(tomorrow, "tomorrow:", unit)
+            if tomorrow_summary:
+                parts.append(tomorrow_summary)
+            elif today:
+                today_summary = _fmt_forecast_day(today, "today:", unit)
+                if today_summary:
+                    parts.append(today_summary)
         return ", ".join(parts)
     return ""
 
@@ -315,7 +430,7 @@ async def async_briefing(
     context_lines = [f"It is {datetime.now().strftime('%A %B %-d, %-I:%M %p')}."]
 
     if include_weather:
-        weather = _gather_weather(hass)
+        weather = await _gather_weather(hass)
         if weather:
             context_lines.append(f"Weather: {weather}.")
 

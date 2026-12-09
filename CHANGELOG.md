@@ -1,3 +1,24 @@
+## [9.216.0] — Briefings now carry the weather forecast, not just the current temperature (#679)
+
+Morning and night briefings only ever reported the current condition and
+temperature (plus, at most, a high/low from a legacy forecast attribute). A
+household could teach JARVIS "briefings must include the local forecast" in the
+knowledge store, but the briefing path never gathered a forecast — so there was
+nothing in context for the model to say, and the taught preference did nothing.
+
+- **`_gather_weather` now fetches daily + hourly forecasts** via the
+  `weather.get_forecasts` service (`return_response`), falling back to the legacy
+  `forecast` state attribute so older weather entities still work.
+- **Period-aware:** morning/day briefings include *today's* forecast (condition,
+  high/low, precipitation when present); evening/night briefings include the
+  **overnight low** (the minimum over the next ~12 h of hourly forecast, or
+  today's `templow` as a fallback) and **tomorrow's** forecast.
+- Because the forecast is now in the briefing context, a taught "include the
+  forecast" preference is finally honoured — the composer states only facts in
+  context, and now the forecast is one of them.
+- Safe fallbacks throughout: no weather entity, no forecast service, or an error
+  degrades to the current-condition summary rather than failing the briefing.
+
 ## [9.215.0] — JARVIS can press button entities now (#678)
 
 Button entities (an Ambilight toggle, an HDMI-input select, a `restart` /
