@@ -545,6 +545,187 @@ def _message_reasoning(message) -> str:
     return ""
 
 
+# ─── OpenAI Responses-API tool calling (#680) ────────────────────────────────
+# Newer OpenAI models (the gpt-5 / gpt-6 generation, e.g. gpt-6-luna) are served
+# through the Responses API and REJECT the Chat Completions ``tools`` parameter —
+# the request comes back with a 400 that names the ``tools``/``tool_choice``
+# parameter or points at the Responses endpoint. The old behaviour read that as
+# "this model can't call tools", silently dropped every tool, and answered in
+# prose ("0 tool(s) available") — so JARVIS could no longer control the home
+# (#680). These helpers let the provider re-issue the SAME tools-bearing turn on
+# the Responses API, which such models DO support, and translate the request and
+# reply back into the Chat-Completions shapes the agent loop already speaks, so
+# nothing above the provider has to change. Models proven to need this are cached
+# process-wide so later turns skip the doomed Chat Completions attempt.
+_RESPONSES_API_MODELS: set[str] = set()
+
+
+def _openai_wants_responses_api(exc: Exception) -> bool:
+    """True when a Chat Completions 400 means "use the Responses API / this model
+    doesn't accept the ``tools`` parameter here" — i.e. the model CAN call tools,
+    just via a different request shape. Distinct from a genuine no-tool-capability
+    model (:func:`agent._is_tool_unsupported_error`), which should answer in prose.
+
+    Matches either an explicit Responses-API pointer or a parameter-level rejection
+    that NAMES the ``tools`` / ``tool_choice`` parameter (quoted, as OpenAI formats
+    it), so an unquoted "tool calling is not supported with this model" from a
+    truly tool-less model does NOT route here (it would just fail on Responses too).
+    """
+    s = str(exc).lower()
+    if ("responses api" in s or "responses.create" in s or "/v1/responses" in s
+            or "use the responses" in s or "in the responses endpoint" in s
+            or "only supported in the responses" in s
+            or "supported in the responses api" in s):
+        return True
+    param_reject = ("unsupported parameter" in s or "unsupported_parameter" in s
+                    or "not supported with this model" in s
+                    or "is not supported in" in s)
+    names_tools = ("'tools'" in s or '"tools"' in s
+                   or "'tool_choice'" in s or '"tool_choice"' in s
+                   or "parameter: 'tools'" in s or "parameter `tools`" in s)
+    return bool(param_reject and names_tools)
+
+
+def _rget(obj: Any, key: str, default: Any = None) -> Any:
+    """Read ``key`` off an SDK object (attribute) or a plain dict (item). The
+    Responses SDK returns typed objects; fakes and raw JSON return dicts."""
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _stringify_content(content: Any) -> str:
+    """Flatten a Chat-Completions ``content`` (str, or a list of typed parts) to
+    plain text for a Responses ``input`` message. Tool-use turns are text; a
+    multimodal part with no text is dropped (the Responses path is only taken for
+    a tools rejection, an edge where text fidelity is what matters)."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, (list, tuple)):
+        parts = []
+        for p in content:
+            if isinstance(p, dict):
+                t = p.get("text")
+                if t:
+                    parts.append(str(t))
+            elif isinstance(p, str):
+                parts.append(p)
+        return "\n".join(parts)
+    return str(content)
+
+
+def _responses_tools_from_chat(tools: Optional[list]) -> list:
+    """Translate Chat-Completions tool schemas (``{"type":"function","function":
+    {name,description,parameters}}``) into the Responses API's FLAT function shape
+    (``{"type":"function","name",...}``). A tool already in the flat shape, or any
+    non-function tool, is passed through unchanged."""
+    out: list = []
+    for t in tools or []:
+        if not isinstance(t, dict):
+            continue
+        fn = t.get("function")
+        if t.get("type") == "function" and isinstance(fn, dict):
+            entry = {
+                "type": "function",
+                "name": fn.get("name"),
+                "description": fn.get("description") or "",
+                "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
+            }
+            if fn.get("strict") is not None:
+                entry["strict"] = fn["strict"]
+            out.append(entry)
+        else:
+            out.append(t)
+    return out
+
+
+def _responses_input_from_messages(messages: Optional[list]) -> list:
+    """Translate Chat-Completions ``messages`` into Responses API ``input`` items,
+    preserving the tool-call round-trip so a multi-step agentic loop keeps working:
+
+    * ``role: tool`` → ``function_call_output`` keyed by the originating ``call_id``;
+    * an assistant turn carrying ``tool_calls`` → one ``function_call`` item per
+      call (same ``call_id``), plus any assistant note as a message;
+    * every other turn → a plain ``{role, content}`` message with text content.
+    """
+    out: list = []
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        content = m.get("content")
+        tool_calls = m.get("tool_calls")
+        if role == "tool":
+            out.append({
+                "type": "function_call_output",
+                "call_id": m.get("tool_call_id") or m.get("id") or "",
+                "output": content if isinstance(content, str)
+                else (json.dumps(content) if content is not None else ""),
+            })
+            continue
+        if role == "assistant" and tool_calls:
+            note = content if isinstance(content, str) else _stringify_content(content)
+            if note and note.strip():
+                out.append({"role": "assistant", "content": note})
+            for tc in tool_calls:
+                fn = (tc.get("function") or {}) if isinstance(tc, dict) else {}
+                args = fn.get("arguments")
+                if not isinstance(args, str):
+                    args = json.dumps(args or {})
+                out.append({
+                    "type": "function_call",
+                    "call_id": (tc.get("id") if isinstance(tc, dict) else "") or "",
+                    "name": fn.get("name") or "",
+                    "arguments": args,
+                })
+            continue
+        out.append({"role": role or "user", "content": _stringify_content(content)})
+    return out
+
+
+def _parse_responses_result(resp: Any) -> dict:
+    """Turn a Responses API result into the same dict the Chat Completions path
+    returns (``text`` / ``tool_calls`` / ``raw`` / ``finish_reason`` / ``reasoning``),
+    reading the ``output`` item list defensively across SDK objects and dicts."""
+    text_parts: list[str] = []
+    tool_calls: list[dict] = []
+    for item in (_rget(resp, "output") or []):
+        itype = _rget(item, "type")
+        if itype == "function_call":
+            tool_calls.append({
+                "id": _rget(item, "call_id") or _rget(item, "id") or "",
+                "name": _rget(item, "name") or "",
+                "args": _safe_parse_tool_args(_rget(item, "arguments")),
+            })
+        elif itype in ("message", None):
+            content = _rget(item, "content")
+            if isinstance(content, str):
+                text_parts.append(content)
+            elif isinstance(content, (list, tuple)):
+                for c in content:
+                    if _rget(c, "type") in ("output_text", "text", "input_text", None):
+                        t = _rget(c, "text")
+                        if t:
+                            text_parts.append(str(t))
+    text = "".join(text_parts).strip()
+    if not text:
+        ot = _rget(resp, "output_text")
+        if isinstance(ot, str):
+            text = ot.strip()
+    status = _rget(resp, "status")
+    return {
+        "text": text,
+        "tool_calls": tool_calls,
+        "raw": resp,
+        "finish_reason": "stop" if status in (None, "completed") else str(status),
+        "reasoning": _message_reasoning(resp),
+    }
+
+
 class OpenAIProvider(LLMProvider):
     """OpenAI, Azure OpenAI, or any OpenAI-compatible endpoint (Ollama, vLLM, etc)."""
     name = "openai"
@@ -566,8 +747,14 @@ class OpenAIProvider(LLMProvider):
 
     def chat(self, messages, tools=None, max_tokens=512, temperature=0.7, model_override=None,
               thinking=None, run_state=None):
+        model = model_override or self.model
+        # #680: a model already proven to need the Responses API for tools skips
+        # the doomed Chat Completions attempt on every later turn.
+        if tools and model in _RESPONSES_API_MODELS:
+            return self._chat_via_responses(
+                messages, tools, max_tokens, temperature, model, thinking)
         kwargs: dict[str, Any] = {
-            "model": model_override or self.model,
+            "model": model,
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
@@ -596,6 +783,18 @@ class OpenAIProvider(LLMProvider):
                         and ("unsupported" in msg or "deprecated" in msg)):
                     kwargs.pop("temperature", None)
                     continue
+                if tools and _openai_wants_responses_api(exc):
+                    # #680: the model rejects the Chat Completions ``tools``
+                    # parameter — it's a Responses-API model (e.g. gpt-6-luna).
+                    # Re-issue the SAME tools-bearing turn on the Responses API
+                    # (which it DOES support) and remember it so later turns go
+                    # straight there instead of silently dropping every tool.
+                    _RESPONSES_API_MODELS.add(model)
+                    _LOGGER.info(
+                        "OpenAI model '%s' rejects Chat Completions tools — "
+                        "re-issuing on the Responses API", model)
+                    return self._chat_via_responses(
+                        messages, tools, max_tokens, temperature, model, thinking)
                 raise
         choice = resp.choices[0]
         if (not choice.message.tool_calls and not (choice.message.content or "").strip()
@@ -634,6 +833,66 @@ class OpenAIProvider(LLMProvider):
             "finish_reason": getattr(choice, "finish_reason", None),
             "reasoning": _message_reasoning(choice.message),
         }
+
+    def _chat_via_responses(self, messages, tools, max_tokens, temperature,
+                            model, thinking=None):
+        """Issue a tools-bearing turn on the OpenAI Responses API and return the
+        SAME dict shape :meth:`chat` returns, so the agent's tool loop is unchanged
+        (#680). Used for models that reject the Chat Completions ``tools`` param.
+
+        Raises an actionable error when the installed ``openai`` package predates
+        the Responses API (``client.responses``), so the failure is a clear
+        "update / pick a tool-capable model" message rather than a silent
+        tool-less degradation."""
+        responses = getattr(self._client, "responses", None)
+        if responses is None or not hasattr(responses, "create"):
+            raise RuntimeError(
+                f"model '{model}' requires the OpenAI Responses API for tool "
+                f"calling, but the installed openai package is too old (needs "
+                f">= 1.66). Update the integration's dependencies, or select a "
+                f"tool-capable Chat Completions model."
+            )
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "input": _responses_input_from_messages(messages),
+            "max_output_tokens": max_tokens,
+            "temperature": temperature,
+            "tools": _responses_tools_from_chat(tools),
+            "tool_choice": "auto",
+        }
+        extra = self._extra_body(thinking)
+        if extra:
+            kwargs["extra_body"] = extra
+        import time as _time
+        _t0 = _time.perf_counter()
+        for _attempt in range(3):
+            try:
+                resp = responses.create(**kwargs)
+                break
+            except Exception as exc:
+                # Mirror the Chat Completions path: adapt a rejected parameter once
+                # each rather than keeping a per-model list. A reasoning model may
+                # reject a non-default temperature or the tool_choice hint.
+                msg = str(exc).lower()
+                if ("temperature" in kwargs and "temperature" in msg
+                        and ("unsupported" in msg or "does not support" in msg
+                             or "deprecated" in msg)):
+                    kwargs.pop("temperature", None)
+                    continue
+                if ("tool_choice" in kwargs and "tool_choice" in msg
+                        and ("unsupported" in msg or "not supported" in msg)):
+                    kwargs.pop("tool_choice", None)
+                    continue
+                if ("max_output_tokens" in kwargs and "max_output_tokens" in msg
+                        and ("unsupported" in msg or "unknown" in msg
+                             or "unexpected" in msg)):
+                    kwargs.pop("max_output_tokens", None)
+                    continue
+                raise
+        result = _parse_responses_result(resp)
+        _log_call_latency(self.name, model, _time.perf_counter() - _t0, bool(tools))
+        _record_usage_shadow(resp, self.name, model, tier=getattr(self, "tier", ""))
+        return result
 
     def _extra_body(self, thinking: Optional[bool] = None) -> dict:
         """Provider-specific request extras. Empty for vanilla OpenAI."""

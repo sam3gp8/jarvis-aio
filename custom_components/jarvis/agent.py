@@ -4358,6 +4358,16 @@ def _is_tool_unsupported_error(exc: Exception) -> bool:
     supported'. Requires a tool/function keyword to co-occur with an
     unsupported/not-supported phrase, so it doesn't swallow unrelated 400s."""
     s = str(exc).lower()
+    # #680: a request-SHAPE rejection — a model that rejects the ``tools`` /
+    # ``tool_choice`` PARAMETER in this API, or points at the Responses API — can
+    # still call tools via a different request shape. That is NOT "no tool-calling
+    # capability", so it must not drop every tool and answer in prose. The OpenAI
+    # provider re-issues those on the Responses API; here we just refuse to
+    # misclassify them (any other provider then falls through to its own handling).
+    if ("unsupported parameter" in s or "unsupported_parameter" in s
+            or "responses api" in s or "use the responses" in s
+            or "/v1/responses" in s or "in the responses endpoint" in s):
+        return False
     mentions_tools = (
         "tool calling" in s or "tool call" in s or "tool use" in s
         or "tool-calling" in s or "tools" in s
@@ -4369,6 +4379,32 @@ def _is_tool_unsupported_error(exc: Exception) -> bool:
         or "no support for" in s or "not support" in s
     )
     return mentions_tools and unsupported
+
+
+def _is_responses_api_required(exc: Exception) -> bool:
+    """True when the provider signalled that the selected model needs the OpenAI
+    Responses API for tool calling but couldn't use it — the actionable error
+    :meth:`OpenAIProvider._chat_via_responses` raises when ``client.responses`` is
+    absent (openai package too old). Lets the agent give an honest, specific reply
+    instead of silently answering tool-less or dropping to the connectivity
+    sentinel (#680)."""
+    s = str(exc).lower()
+    return "requires the openai responses api" in s or (
+        "responses api" in s and ("tool calling" in s or "tool use" in s
+                                   or "tools" in s))
+
+
+def _responses_api_required_reply(config) -> str:
+    """Honest, in-character line for when the selected model can't be given tools
+    in this installation (needs the Responses API, which isn't reachable). Names
+    the cause and the remedy rather than pretending the action happened (#680)."""
+    hon = (config.get("honorific", "sir") if isinstance(config, dict) else "sir")
+    return (
+        f"I can't operate the home with the currently selected model, {hon} — it "
+        f"needs OpenAI's Responses API for tool use, which this installation can't "
+        f"reach. Please choose a tool-capable model, or update the integration's "
+        f"OpenAI dependency."
+    )
 
 
 def _strip_home_state(system_text: str) -> str:
@@ -5623,6 +5659,31 @@ async def run_agent(
             except Exception:
                 pass
         except Exception as exc:
+            if _is_responses_api_required(exc) and tools:
+                # #680: the selected model needs OpenAI's Responses API for tools
+                # and the provider couldn't use it (openai package too old, or the
+                # Responses call also failed). Don't silently answer tool-less and
+                # pretend to act — say plainly what's wrong and how to fix it, and
+                # raise a Repair so the maintainer sees the specific cause.
+                _LOGGER.warning(
+                    "Agent iter %d: model needs the Responses API for tools: %s",
+                    iteration, exc,
+                )
+                try:
+                    from .websocket import jarvis_log
+                    jarvis_log("ERROR",
+                               f"{_served_by}: model requires the OpenAI Responses "
+                               f"API for tool calling, which is unavailable — tools "
+                               f"disabled this turn. Pick a tool-capable model or "
+                               f"update the openai dependency.")
+                    from . import repair_notices
+                    repair_notices.note_llm_problem(
+                        hass,
+                        f"selected model '{model}' needs the OpenAI Responses API "
+                        f"for tool calling, which this install can't reach")
+                except Exception:
+                    pass
+                return _responses_api_required_reply(config)
             if _is_tool_unsupported_error(exc):
                 # The model doesn't support tool/function calling at all (a 400
                 # "tool calling is not supported with this model" from a tool-less
