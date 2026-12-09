@@ -1,3 +1,22 @@
+## [9.215.0] — JARVIS can press button entities now (#678)
+
+Button entities (an Ambilight toggle, an HDMI-input select, a `restart` /
+`identify` button) are momentary one-shot actuators that support **only**
+`button.press`. JARVIS had no tool for them, so when asked to "press the
+Ambilight button" the model reached for `control_device` with `turn_on`, which
+buttons don't support — the press failed and Home Assistant Assist ended up
+driving the TV instead of JARVIS.
+
+- **New `press_button` tool** calls `button.press` for a `button.*` entity. It's
+  in `JARVIS_TOOLS`, `_TOOL_MAP` and the slim tool set, so the model has it even
+  on the size-limited (413) retry.
+- **Runs through the same actuator seam** as `control_device` and
+  `run_scene_or_script` — kernel-planner execution, authority gate, and an
+  actuation event on the bus — not a bare service call. A press has no
+  deterministic end-state, so there's no verify/outcome step.
+- Rejects a non-`button.` entity with a clear message pointing back at
+  `control_device`, so a mistaken call fails loudly instead of silently.
+
 ## [9.214.0] — Newer OpenAI models that need the Responses API get their tools back (#680)
 
 Switching the provider to a newer OpenAI model (the gpt-5 / gpt-6 generation,

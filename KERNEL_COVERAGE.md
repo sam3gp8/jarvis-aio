@@ -41,6 +41,7 @@ grid) are kept underneath for continuity.
 | `bulk_control` | ● | ◑ | – | ● | ● | – | – |
 | `execute_plan` | ● | ◑ | – | ● | ● | – | – |
 | `run_scene_or_script` | ● | ◑ | – | ● | ● | – | – |
+| `press_button` | ● | ◑ | – | ● | ● | – | – |
 | `set_mode` | ◑ | – | – | ● | ● | – | – |
 | `intrusion` | ● | · | ● | – | – | – | – |
 | `hazard` | ● | · | ● | – | – | – | – |
@@ -50,9 +51,9 @@ grid) are kept underneath for continuity.
 | `friday` | · | · | – | ◑ | · | · | · |
 | `homer` | – | – | – | – | – | – | – |
 
-**Kernel coverage (applicable): 68.8%** — honest credit (observe-only shadow earns 0; only parity + full count) over the 48 cells that can actually be wired. The 36 N/A-by-design cells (`–`, listed below) are excluded, not scored as gaps. **This is the number to move.**
+**Kernel coverage (applicable): 70.5%** — honest credit (observe-only shadow earns 0; only parity + full count) over the 52 cells that can actually be wired. The 39 N/A-by-design cells (`–`, listed below) are excluded, not scored as gaps. **This is the number to move.**
 
-Across all 84 cells (N/A counted as un-wired): 39.3% weighted / 39.3% honest. Legend: `·` none  `◐` shadow  `◑` parity  `●` full  `–` n/a.
+Across all 91 cells (N/A counted as un-wired): 40.3% weighted / 40.3% honest. Legend: `·` none  `◐` shadow  `◑` parity  `●` full  `–` n/a.
 
 **N/A-by-design cells** — excluded from the applicable denominator because the contract is structurally meaningless for the path. Every exclusion is listed with its reason so a real gap can't hide here:
 
@@ -66,6 +67,9 @@ Across all 84 cells (N/A counted as un-wired): 39.3% weighted / 39.3% honest. Le
 - `run_scene_or_script` · **situation** — scene/script activation is imperative, not a situation lifecycle
 - `run_scene_or_script` · **verify** — a scene has no single deterministic end-state to read back
 - `run_scene_or_script` · **outcome** — no single expected end-state — no actuator outcome record
+- `press_button` · **situation** — a button press is imperative, not a situation lifecycle
+- `press_button` · **verify** — a button press has no single deterministic end-state to read back
+- `press_button` · **outcome** — no single expected end-state — no actuator outcome record
 - `set_mode` · **world_model** — the target is an abstract mode, not a single entity with pre/post state to snapshot
 - `set_mode` · **situation** — a mode directive is imperative, not a situation lifecycle
 - `set_mode` · **verify** — the mode's home effect is a scene — no single deterministic end-state to read back
