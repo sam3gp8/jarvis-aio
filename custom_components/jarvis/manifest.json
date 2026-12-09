@@ -30,10 +30,10 @@
   "issue_tracker": "https://github.com/sam3gp8/jarvis-aio/issues",
   "requirements": [
     "groq>=0.9.0",
-    "openai>=1.0.0",
+    "openai>=1.66.0",
     "google-genai>=2.3.0,<3.0.0",
     "anthropic>=0.39.0",
     "pypdf>=4.0.0"
   ],
-  "version": "9.213.0"
+  "version": "9.214.0"
 }

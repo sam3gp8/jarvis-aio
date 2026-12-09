@@ -1,3 +1,29 @@
+## [9.214.0] — Newer OpenAI models that need the Responses API get their tools back (#680)
+
+Switching the provider to a newer OpenAI model (the gpt-5 / gpt-6 generation,
+e.g. `gpt-6-luna`) made entity control and queries stop working — the agent
+answered without ever calling a tool, logging `0 tool(s) available`. Those
+models are served through the **Responses API** and reject the Chat Completions
+`tools` parameter; JARVIS misread that 400 as "this model can't call tools",
+silently dropped every tool, and answered in prose. So Home Assistant Assist
+kept controlling the home and JARVIS couldn't.
+
+- **The OpenAI provider now re-issues a rejected tools turn on the Responses
+  API** — the request (messages + tools, including the tool-call round-trip) and
+  the reply are translated to and from the Responses shapes, so the agent's tool
+  loop is unchanged and multi-step tool use keeps working. A model proven to need
+  this is remembered, so later turns skip the doomed Chat Completions attempt.
+- **A request-shape rejection is no longer mistaken for "no tool support."** A
+  400 that names the `tools` / `tool_choice` parameter, or points at the Responses
+  API, means the model *can* call tools another way — it no longer blinds the turn
+  by dropping every tool. A genuinely tool-less model (Groq/Gemini) still answers
+  in prose as before (#557).
+- **Honest failure instead of a silent one.** If the model needs the Responses
+  API but it can't be reached (the bundled `openai` is too old), JARVIS says so
+  plainly and raises a Repair, rather than pretending the action happened.
+- Bundled `openai` requirement raised to `>=1.66.0` (the floor that ships the
+  Responses API), so the path is available on a normal install.
+
 ## [9.213.0] — Camera talkback works through a Dahua/Lorex NVR now (#552)
 
 The talk half (9.167.0) speaks through a camera's go2rtc backchannel — but its
