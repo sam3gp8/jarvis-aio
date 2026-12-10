@@ -68,12 +68,15 @@ _LAST_ROOM: dict = {}            # person_lower -> {"room", "ts"}
 _ROOM_TXN_MAX = 32               # cap the tracker
 
 
-def room_transitions(loc: Optional[dict]) -> list:
+def room_transitions(loc: Optional[dict], store: Optional[dict] = None) -> list:
     """Diff a :func:`per_person_locations` result against the last call and return
     the per-person room CHANGES — ``[{"person", "from", "to"}]`` — updating the
     tracker in place. ``to`` is always a known room; ``from`` is the previous known
     room or ``None`` for a first placement ("arrived"). People with an unknown room
-    are left as-is (their last placement persists). Bounded; never raises."""
+    are left as-is (their last placement persists). ``store`` lets an independent
+    consumer (e.g. presence-follow) keep its OWN last-room snapshot, so two callers
+    don't race over one shared tracker. Bounded; never raises."""
+    st = _LAST_ROOM if store is None else store
     out: list = []
     try:
         now = time.time()
@@ -83,14 +86,14 @@ def room_transitions(loc: Optional[dict]) -> list:
             if not name or not room:
                 continue
             key = name.lower()
-            prev = _LAST_ROOM.get(key)
+            prev = st.get(key)
             prev_room = prev.get("room") if prev else None
             if room != prev_room:
                 out.append({"person": name, "from": prev_room, "to": room})
-            _LAST_ROOM[key] = {"room": room, "ts": now}
-        if len(_LAST_ROOM) > _ROOM_TXN_MAX:
-            oldest = min(_LAST_ROOM.items(), key=lambda kv: kv[1].get("ts", 0.0))
-            _LAST_ROOM.pop(oldest[0], None)
+            st[key] = {"room": room, "ts": now}
+        if len(st) > _ROOM_TXN_MAX:
+            oldest = min(st.items(), key=lambda kv: kv[1].get("ts", 0.0))
+            st.pop(oldest[0], None)
     except Exception:   # pragma: no cover - defensive
         pass
     return out

@@ -94,6 +94,19 @@ _REGISTRY: List[Switch] = [
             "snapshot, no speakers, or any error simply says nothing."),
     ),
     Switch(
+        key="presence_follow", module="presence_follow",
+        attr="PRESENCE_FOLLOW_ENFORCE", default=False,
+        category=CATEGORY_CAPABILITY, phase="AP-3",
+        name="The house follows you",
+        explanation=(
+            "As an identified resident moves between rooms, move the media they "
+            "were playing onto a speaker in the room they entered. OFF (default): "
+            "JARVIS only logs what it WOULD move (shadow), actuating nothing. ON: "
+            "it performs a one-step play_media on the target through the actuator "
+            "seam. Needs `person_whereabouts`. Fail-safe: nothing playing, no "
+            "target speaker, or any error simply does nothing."),
+    ),
+    Switch(
         key="agency_orchestration", module="agent",
         attr="AGENCY_ORCHESTRATION_ENFORCE", default=True,
         category=CATEGORY_CAPABILITY, phase="O",

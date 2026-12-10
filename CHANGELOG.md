@@ -1,3 +1,25 @@
+## [9.227.0] — Groundwork for "the house follows you" (shadow)
+
+The boldest Ambient Presence step, shipped **observe-only**: as an identified
+resident moves between rooms, JARVIS now works out what it would take to bring
+their media with them — and, for now, just **logs** it.
+
+- **Follow, in shadow.** On a resident's room change, JARVIS looks at what was
+  playing in the room they left and a speaker in the room they entered, and logs
+  the would-be move (*"would follow Sam to the Office — resume music from
+  media_player.kitchen on media_player.office"*) through the kernel actuator seam.
+  By default it **actuates nothing**.
+- **Owner-gated enforce.** A new **"The house follows you"** switch in the panel
+  Governance tab (`PRESENCE_FOLLOW_ENFORCE`, ships **OFF**) turns the logged plan
+  into a real one-step `play_media` on the target — performed through the universal
+  actuator seam, never a raw service call. Flip it only when you want the behaviour;
+  it's never enabled automatically.
+- **Conservative & fail-safe.** Only identified residents are followed, only when
+  something is actually playing and the destination has a speaker; it keeps its own
+  movement tracker (so it never disturbs the 9.226.0 context), honours
+  `person_whereabouts` and a `presence_follow` kill-switch, and any error simply
+  does nothing. All seven kernel governance gates stay green.
+
 ## [9.226.0] — JARVIS notices when you move between rooms
 
 Deepening Ambient Presence further: the proactive brain now sees **movement**, not

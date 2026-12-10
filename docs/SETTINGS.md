@@ -122,6 +122,13 @@ degrades what JARVIS sees.
   on *that room's* speakers instead of house‑wide. Falls back to your usual
   broadcast target whenever their room isn't known. Set `false` to always greet
   house‑wide. (Needs `person_whereabouts` on.)
+- **`presence_follow`** (shadow on by default) — "the house follows you": as an
+  identified resident moves between rooms, JARVIS considers moving the media they
+  were playing onto a speaker in the room they entered. It only **logs** what it
+  would move until you turn on the **"The house follows you"** switch in the panel
+  Governance tab (`PRESENCE_FOLLOW_ENFORCE`, ships OFF); with that on, it performs
+  the move through the actuator seam. Set `presence_follow` to `false` to disable
+  the shadow logging too. (Needs `person_whereabouts` on.)
 
 ### …proactive awareness (Observer)?
 Turn on **`observer_enabled`** and set the three model tiers (**Classifier**,
