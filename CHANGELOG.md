@@ -1,3 +1,24 @@
+## [9.226.0] — JARVIS notices when you move between rooms
+
+Deepening Ambient Presence further: the proactive brain now sees **movement**, not
+just a static snapshot of who's where. When it reasons about a home event, its
+context says who just **arrived in** a room or **moved between** rooms since the
+last check — so it can react to someone who just walked in, not only to who was
+already there.
+
+- **Movement in the reasoning context.** Building on 9.222.0 (who's in which room)
+  and 9.219.0–9.220.0 (the fused per-person model), a new room-transition tracker
+  notes each identified person's room changes and folds them into the observer's
+  presence context: *"Sam just moved from the Kitchen to the Office; Dana just
+  arrived in the Den."*
+- **Conservative tracking.** Only a known room updates a person's last position —
+  if their room briefly goes unknown, their last placement is kept, so re-appearing
+  elsewhere later reads as a real move rather than a false "arrival."
+- Additive context only — no new announcement, no actuation, no authority change.
+  Honours the existing `person_whereabouts` kill-switch; the detector is bounded
+  and fully fail-safe. (It feeds reasoning that already runs; it does not add a new
+  always-on trigger — acting *on* movement is a later, owner-gated step.)
+
 ## [9.225.0] — JARVIS greets you where you are
 
 Deepening Ambient Presence (building on 9.222.0's per-person room model): the

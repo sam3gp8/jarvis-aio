@@ -57,6 +57,44 @@ def _recent_speaker_rooms() -> dict:
         pass
     return out
 
+
+# ── Room-change detection (anticipate arrivals/moves) ─────────────────────────
+# Tracks each identified person's last-known room so the proactive brain learns
+# MOVEMENT, not just a static snapshot: who just arrived in a room, or moved
+# between rooms. Fed into the observer's reasoning context (9.226.0). Only a KNOWN
+# room updates the tracker — a person whose room goes unknown keeps their last
+# placement, so re-appearing elsewhere later reads as a real move, not a reset.
+_LAST_ROOM: dict = {}            # person_lower -> {"room", "ts"}
+_ROOM_TXN_MAX = 32               # cap the tracker
+
+
+def room_transitions(loc: Optional[dict]) -> list:
+    """Diff a :func:`per_person_locations` result against the last call and return
+    the per-person room CHANGES — ``[{"person", "from", "to"}]`` — updating the
+    tracker in place. ``to`` is always a known room; ``from`` is the previous known
+    room or ``None`` for a first placement ("arrived"). People with an unknown room
+    are left as-is (their last placement persists). Bounded; never raises."""
+    out: list = []
+    try:
+        now = time.time()
+        for e in (loc or {}).get("people") or []:
+            name = (e.get("name") or "").strip()
+            room = e.get("room")
+            if not name or not room:
+                continue
+            key = name.lower()
+            prev = _LAST_ROOM.get(key)
+            prev_room = prev.get("room") if prev else None
+            if room != prev_room:
+                out.append({"person": name, "from": prev_room, "to": room})
+            _LAST_ROOM[key] = {"room": room, "ts": now}
+        if len(_LAST_ROOM) > _ROOM_TXN_MAX:
+            oldest = min(_LAST_ROOM.items(), key=lambda kv: kv[1].get("ts", 0.0))
+            _LAST_ROOM.pop(oldest[0], None)
+    except Exception:   # pragma: no cover - defensive
+        pass
+    return out
+
 # SHADOW (#237, Epistemic Fabric — Conflict): get_presence_summary() also
 # adjudicates each person's own backing device_trackers through kernel.conflict —
 # one kernel.provenance.Provenance per tracker (value = its home/away/zone state,
