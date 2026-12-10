@@ -100,10 +100,46 @@ def follow_plan(hass, person: str, from_room: Optional[str], to_room: Optional[s
         return None
 
 
+def light_follow_plan(hass, to_room: Optional[str]) -> Optional[dict]:
+    """The light half of "the house follows you": the lights to turn on so the
+    room a resident just entered isn't dark. Returns ``{room, targets}`` for the
+    ``light.*`` entities in ``to_room`` that are currently OFF, or ``None`` (no
+    room, no lights there, or they're all already on). Reads state only; never
+    raises (9.228.0)."""
+    if not to_room:
+        return None
+    try:
+        from . import audio_routing
+        off = []
+        for e in audio_routing.lights_in_room(hass, to_room):
+            st = hass.states.get(e)
+            if st is not None and st.state == "off":
+                off.append(e)
+        if not off:
+            return None
+        return {"room": to_room, "targets": off}
+    except Exception:   # pragma: no cover - defensive
+        return None
+
+
+async def _shadow_or_execute(hass, *, capability, entity_id, domain, service,
+                             data, action, expected):
+    """SHADOW-log one follow step via the actuator seam, and execute it only under
+    the owner-gated enforce flip (through execute_actuator — the universal seam,
+    never a raw service call)."""
+    from . import actuation
+    actuation.plan_shadow(capability, entity_id, action, expected=expected)
+    if PRESENCE_FOLLOW_ENFORCE:
+        await actuation.execute_actuator(
+            hass, capability=capability, entity_id=entity_id, domain=domain,
+            service=service, data=dict(data), action=action)
+
+
 async def run(hass) -> int:
     """Per tick: detect resident room moves and, for each, SHADOW-log the would-be
-    media follow — executing it only under the owner-gated enforce flip. Returns
-    how many follow plans were found. Never raises into the scheduler."""
+    follow — media carried to the new room AND that room's dark lights turned on —
+    executing only under the owner-gated enforce flip. Returns how many follow
+    steps were found. Never raises into the scheduler."""
     if not _enabled():
         return 0
     found = 0
@@ -112,29 +148,36 @@ async def run(hass) -> int:
         loc = presence.per_person_locations(hass)
         for t in presence.room_transitions(loc, store=_FOLLOW_LAST_ROOM):
             person = t.get("person") or ""
+            to_room = t.get("to")
             if not presence._is_resident(person):
                 continue                      # only follow known residents
-            plan = follow_plan(hass, person, t.get("from"), t.get("to"))
-            if not plan:
-                continue
-            found += 1
-            from . import actuation
-            actuation.plan_shadow("media_player.play_media", plan["target"],
-                                  "follow_media", expected=("playing",))
-            _LOGGER.info(
-                "presence-follow(%s): would follow %s to the %s — resume %s from "
-                "%s on %s", "ENFORCE" if PRESENCE_FOLLOW_ENFORCE else "shadow",
-                person, t.get("to"), plan["media_content_type"], plan["source"],
-                plan["target"])
-            if PRESENCE_FOLLOW_ENFORCE:
-                await actuation.execute_actuator(
+            mode = "ENFORCE" if PRESENCE_FOLLOW_ENFORCE else "shadow"
+            plan = follow_plan(hass, person, t.get("from"), to_room)
+            if plan:
+                found += 1
+                _LOGGER.info(
+                    "presence-follow(%s): would follow %s to the %s — resume %s "
+                    "from %s on %s", mode, person, to_room,
+                    plan["media_content_type"], plan["source"], plan["target"])
+                await _shadow_or_execute(
                     hass, capability="media_player.play_media",
                     entity_id=plan["target"], domain="media_player",
                     service="play_media",
                     data={"entity_id": plan["target"],
                           "media_content_id": plan["media_content_id"],
                           "media_content_type": plan["media_content_type"]},
-                    action="follow_media")
+                    action="follow_media", expected=("playing",))
+            lplan = light_follow_plan(hass, to_room)
+            if lplan:
+                found += 1
+                _LOGGER.info(
+                    "presence-follow(%s): would turn on %d light(s) in the %s for "
+                    "%s", mode, len(lplan["targets"]), to_room, person)
+                await _shadow_or_execute(
+                    hass, capability="light.turn_on",
+                    entity_id=lplan["targets"][0], domain="light",
+                    service="turn_on", data={"entity_id": lplan["targets"]},
+                    action="follow_lights", expected=("on",))
     except Exception as exc:   # pragma: no cover - best-effort
         _LOGGER.debug("presence-follow run failed: %s", exc)
     return found

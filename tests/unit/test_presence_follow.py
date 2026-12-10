@@ -139,3 +139,42 @@ async def test_run_gated_off(pf, pres, monkeypatch):
     calls = _fakes(monkeypatch, pres, enabled=False,
                    txns=[{"person": "Sam", "from": "k", "to": "o"}], residents={"Sam"})
     assert await pf.run(_Hass()) == 0 and calls["shadow"] == []  # whereabouts master off
+
+
+# ── light-follow: turn on the dark room a resident just entered (9.228.0) ─────
+
+def test_light_follow_plan_targets_off_lights(pf, ar, monkeypatch):
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.office", "light.desk"] if room == "office" else [])
+    hass = _Hass({"light.office": _St("off"), "light.desk": _St("on")})
+    plan = pf.light_follow_plan(hass, "office")
+    assert plan == {"room": "office", "targets": ["light.office"]}   # only the off one
+
+
+def test_light_follow_plan_none_cases(pf, ar, monkeypatch):
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.office"] if room == "office" else [])
+    assert pf.light_follow_plan(_Hass(), None) is None                       # no room
+    assert pf.light_follow_plan(_Hass(), "den") is None                      # no lights there
+    all_on = _Hass({"light.office": _St("on")})
+    assert pf.light_follow_plan(all_on, "office") is None                    # all already on
+
+
+async def test_run_light_follow_shadow_and_enforce(pf, pres, monkeypatch):
+    calls = _fakes(monkeypatch, pres,
+                   txns=[{"person": "Sam", "from": "kitchen", "to": "office"}], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda *a: None)                   # no media
+    monkeypatch.setattr(pf, "light_follow_plan",
+                        lambda hass, room: {"room": room, "targets": ["light.office"]})
+    # shadow: logs the light step, executes nothing
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", False)
+    assert await pf.run(_Hass()) == 1
+    assert len(calls["shadow"]) == 1 and calls["exec"] == []
+    assert calls["shadow"][0][0][0] == "light.turn_on"                       # capability
+    # enforce: executes light.turn_on through the seam
+    calls["shadow"].clear()
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    assert await pf.run(_Hass()) == 1
+    assert len(calls["exec"]) == 1
+    assert calls["exec"][0]["service"] == "turn_on"
+    assert calls["exec"][0]["data"]["entity_id"] == ["light.office"]

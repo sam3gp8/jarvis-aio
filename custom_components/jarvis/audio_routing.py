@@ -178,29 +178,55 @@ def speakers_in_area(hass: HomeAssistant, area_id: str) -> list[str]:
     return out
 
 
+def _area_id_for_room(hass: HomeAssistant, room: str) -> Optional[str]:
+    """Resolve a whereabouts room (a human area name, as the per-person model
+    emits it — the area's lowercased name) to its area_id, matched
+    case-insensitively against the HA area registry. ``None`` when no area
+    matches. Never raises."""
+    name = (room or "").strip().lower()
+    if not name:
+        return None
+    try:
+        from homeassistant.helpers import area_registry as ar
+        for area in ar.async_get(hass).async_list_areas():
+            an = getattr(area, "name", None)
+            if an and an.strip().lower() == name:
+                return area.id
+    except Exception:
+        return None
+    return None
+
+
 def speakers_in_room(hass: HomeAssistant, room: str) -> list[str]:
     """Audio speakers in the room named ``room`` (a human area name, matched
     case-insensitively against the HA area registry) — the bridge from the
     per-person whereabouts model, whose room is the area's lowercased name, to
     routable speakers. ``[]`` when the name matches no area (so a caller falls
     back to its house-wide target). Never raises (9.225.0)."""
-    name = (room or "").strip().lower()
-    if not name:
+    area_id = _area_id_for_room(hass, room)
+    if not area_id:
         return []
     try:
-        from homeassistant.helpers import area_registry as ar
-        reg = ar.async_get(hass)
-        area_id = None
-        for area in reg.async_list_areas():
-            an = getattr(area, "name", None)
-            if an and an.strip().lower() == name:
-                area_id = area.id
-                break
-        if not area_id:
-            return []
         return speakers_in_area(hass, area_id)
     except Exception:
         return []
+
+
+def lights_in_room(hass: HomeAssistant, room: str) -> list[str]:
+    """``light.*`` entities in the room named ``room`` (same area-name resolution
+    as :func:`speakers_in_room`) — for presence-follow's light-follow. ``[]`` when
+    the name matches no area or the area has no lights. Never raises (9.228.0)."""
+    area_id = _area_id_for_room(hass, room)
+    if not area_id:
+        return []
+    out: list[str] = []
+    try:
+        for e in _entities_by_domain(hass, "light"):
+            if entity_area(hass, e) == area_id:
+                out.append(e)
+    except Exception:
+        return []
+    return out
 
 
 def speakers_for_person(hass: HomeAssistant, person: str) -> list[str]:

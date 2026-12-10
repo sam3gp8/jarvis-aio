@@ -124,10 +124,11 @@ degrades what JARVIS sees.
   house‑wide. (Needs `person_whereabouts` on.)
 - **`presence_follow`** (shadow on by default) — "the house follows you": as an
   identified resident moves between rooms, JARVIS considers moving the media they
-  were playing onto a speaker in the room they entered. It only **logs** what it
-  would move until you turn on the **"The house follows you"** switch in the panel
-  Governance tab (`PRESENCE_FOLLOW_ENFORCE`, ships OFF); with that on, it performs
-  the move through the actuator seam. Set `presence_follow` to `false` to disable
+  were playing onto a speaker in the room they entered **and turning on that room's
+  lights if they're off**. It only **logs** what it would do until you turn on the
+  **"The house follows you"** switch in the panel Governance tab
+  (`PRESENCE_FOLLOW_ENFORCE`, ships OFF); with that on, it performs the move and the
+  light‑on through the actuator seam. Set `presence_follow` to `false` to disable
   the shadow logging too. (Needs `person_whereabouts` on.)
 
 ### …proactive awareness (Observer)?
