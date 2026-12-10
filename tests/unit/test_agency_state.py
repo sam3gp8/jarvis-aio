@@ -127,6 +127,35 @@ def test_continuity_summary_empty_state(ag):
     assert "nothing in flight" in ag.continuity_summary(st, now=lambda: 0.0)
 
 
+# ── spoken resume summary (natural-language boot announce, Track 3) ────────────
+
+def test_spoken_resume_none_and_empty_are_silent(ag):
+    assert ag.spoken_resume_summary(None) == ""
+    st = ag.capture(now=lambda: 0.0)                 # nothing in flight
+    assert ag.spoken_resume_summary(st) == ""        # silent, not "nothing in flight"
+
+
+def test_spoken_resume_renders_cognitive_naturally(ag):
+    cog = ag.CognitiveContext(intent="prepping the house for guests",
+                              plan="turning on the porch light")
+    st = ag.capture(mode="home", goals=[{"id": "g1"}, {"id": "g2"}],
+                    situations=[{"id": "s1"}], cognitive=cog, now=lambda: 0.0)
+    out = ag.spoken_resume_summary(st)
+    assert out.startswith("I'm back online.")
+    assert "I was working on prepping the house for guests." in out
+    assert "My next step was turning on the porch light." in out
+    assert "I'm still tracking 2 goals and 1 open situation." in out
+    assert "=" not in out and "·" not in out        # never the key=value log form
+
+
+def test_spoken_resume_commitment_only_omits_cognitive(ag):
+    cog = ag.CognitiveContext(intent="prepping the house", plan="porch light")
+    st = ag.capture(goals=[{"id": "g1"}], cognitive=cog, now=lambda: 0.0)
+    out = ag.spoken_resume_summary(st, include_cognitive=False)
+    assert "I'm still tracking 1 goal." in out
+    assert "prepping the house" not in out and "porch light" not in out
+
+
 # ── reconcile ──────────────────────────────────────────────────────────────────
 def test_reconcile_splits_live_from_vanished(ag):
     st = ag.capture(

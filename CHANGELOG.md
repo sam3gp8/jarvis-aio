@@ -1,3 +1,26 @@
+## [9.224.0] — JARVIS can pick up its train of thought after a restart
+
+When Home Assistant restarts, JARVIS already captures a snapshot of what it was
+doing — its active goals, open situations, and (as of the Phase I-B work) what it
+was *thinking*: the intent it was pursuing and the plan it had chosen. The seam to
+**speak that aloud on the next boot** was wired but spoke the raw internal summary.
+This makes the spoken resume a real, natural line and gives you a switch for it.
+
+- **A spoken line fit to be heard.** The boot resume now says something human —
+  *"I'm back online. Before the restart, I was working on prepping the house for
+  guests. My next step was turning on the porch light. I'm still tracking 2 goals
+  and 1 open situation."* — instead of the `key=value` form that belongs in a log.
+  The log line is unchanged.
+- **An owner switch in Governance.** A new **"Speak the boot resume aloud"** switch
+  (`CONTINUITY_RESUME_ANNOUNCE`) sits alongside the existing cognitive-continuity
+  switch in the panel's Governance tab. Both ship **OFF**, so startup is silent and
+  behaviour-identical to today until you turn them on. With announce on, the
+  "Cognitive continuity resume" switch decides whether the spoken line is what
+  JARVIS was *thinking* or just what it had *committed to*.
+- Fail-safe throughout: no snapshot, no speakers, or any error simply says nothing
+  and never affects startup. Corrects the stale governance note that said the
+  resume announce wasn't wired yet. All seven kernel gates green.
+
 ## [9.223.0] — Groundwork: tell a recognised face apart from a proven identity
 
 An internal, observe-only step toward *"the most sensitive actions should need more

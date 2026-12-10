@@ -1,9 +1,10 @@
 """Phase I4 — the boot-continuity announce seam (continuity.announce_resume).
 
 Default OFF must be completely silent (behaviour-preserving); when the owner
-flips CONTINUITY_RESUME_ANNOUNCE on, it speaks resume_summary once through the
-output seam. The TTS/speaker helpers are lazily imported inside the function, so
-the enabled-path test injects lightweight stubs under the jc namespace.
+flips CONTINUITY_RESUME_ANNOUNCE on, it speaks resume_spoken_line (the natural
+spoken form, not the key=value log line) once through the output seam. The
+TTS/speaker helpers are lazily imported inside the function, so the enabled-path
+test injects lightweight stubs under the jc namespace.
 """
 import sys
 import types
@@ -24,13 +25,13 @@ async def test_default_off_is_silent(cont):
 
 async def test_enabled_but_empty_summary_says_nothing(cont, monkeypatch):
     monkeypatch.setattr(cont, "CONTINUITY_RESUME_ANNOUNCE", True)
-    monkeypatch.setattr(cont, "resume_summary", lambda hass=None: "")
+    monkeypatch.setattr(cont, "resume_spoken_line", lambda hass=None: "")
     assert await cont.announce_resume(hass=object(), entry=None) is False
 
 
 async def test_enabled_speaks_resume_line_through_seam(cont, monkeypatch):
     monkeypatch.setattr(cont, "CONTINUITY_RESUME_ANNOUNCE", True)
-    monkeypatch.setattr(cont, "resume_summary",
+    monkeypatch.setattr(cont, "resume_spoken_line",
                         lambda hass=None: "I was arming the alarm.")
 
     # jarvis_config.runtime_get → return configured TTS + speakers.
@@ -69,7 +70,7 @@ async def test_enabled_speaks_resume_line_through_seam(cont, monkeypatch):
 
 async def test_enabled_no_speakers_is_safe(cont, monkeypatch):
     monkeypatch.setattr(cont, "CONTINUITY_RESUME_ANNOUNCE", True)
-    monkeypatch.setattr(cont, "resume_summary", lambda hass=None: "something")
+    monkeypatch.setattr(cont, "resume_spoken_line", lambda hass=None: "something")
     jc_cfg = load_module(cont, "jarvis_config")
     monkeypatch.setattr(jc_cfg, "runtime_get",
                         lambda hass, entry, key, default=None: default)
@@ -83,6 +84,30 @@ async def test_enabled_no_speakers_is_safe(cont, monkeypatch):
     monkeypatch.setitem(sys.modules, "jc.audio_routing", ar_stub)
 
     assert await cont.announce_resume(hass=object(), entry=object()) is False
+
+
+def test_resume_spoken_line_respects_cognitive_gate(cont, monkeypatch):
+    # The spoken line is cognitive (what JARVIS was thinking) only when
+    # CONTINUITY_RESUME_ENFORCE is on; otherwise commitment-only. Natural
+    # language either way — never the key=value log form.
+    ag = cont.agency_state
+    cog = ag.CognitiveContext(intent="arming the alarm", plan="locking up")
+    state = ag.capture(goals=[{"id": "g1"}], cognitive=cog, now=lambda: 0.0)
+
+    class _FakeStore:
+        def load_latest(self):
+            return state
+
+    monkeypatch.setattr(cont, "_store", lambda hass=None: _FakeStore())
+
+    monkeypatch.setattr(cont, "CONTINUITY_RESUME_ENFORCE", False)
+    off = cont.resume_spoken_line(hass=object())
+    assert "I'm still tracking 1 goal." in off
+    assert "arming the alarm" not in off and "=" not in off
+
+    monkeypatch.setattr(cont, "CONTINUITY_RESUME_ENFORCE", True)
+    on = cont.resume_spoken_line(hass=object())
+    assert "arming the alarm" in on and "locking up" in on
 
 
 def load_module(cont, name):

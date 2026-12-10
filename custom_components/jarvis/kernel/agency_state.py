@@ -277,6 +277,43 @@ def continuity_summary(
     return f"continuity: {' · '.join(parts)} (captured {age}s ago)"
 
 
+def spoken_resume_summary(
+    state: Optional[AgencyState],
+    *,
+    include_cognitive: bool = True,
+) -> str:
+    """A natural-language, TTS-friendly rendering of a reloaded snapshot — the
+    line JARVIS *says aloud* on a boot resume, as opposed to the ``key=value``
+    :func:`continuity_summary` that belongs in a log.
+
+    Leads with what it was mid-thought on (intent / chosen plan) when
+    ``include_cognitive`` is set and present, then what it is still tracking
+    (goals / open situations). Returns ``''`` when there is nothing worth saying,
+    so the announce stays silent rather than speaking an empty or technical line.
+    Pure; never raises.
+    """
+    if state is None:
+        return ""
+    sentences: List[str] = []
+    cog = state.cognitive
+    if include_cognitive and cog is not None and not cog.is_empty():
+        if cog.intent:
+            sentences.append(f"Before the restart, I was working on {cog.intent}.")
+        if cog.plan:
+            sentences.append(f"My next step was {cog.plan}.")
+    ng, ns = len(state.goals), len(state.situations)
+    tracking: List[str] = []
+    if ng:
+        tracking.append(f"{ng} goal{'s' if ng != 1 else ''}")
+    if ns:
+        tracking.append(f"{ns} open situation{'s' if ns != 1 else ''}")
+    if tracking:
+        sentences.append("I'm still tracking " + " and ".join(tracking) + ".")
+    if not sentences:
+        return ""
+    return "I'm back online. " + " ".join(sentences)
+
+
 @dataclass(frozen=True)
 class ReconcileReport:
     """Which reloaded commitments are still live, and which vanished while down."""

@@ -49,8 +49,9 @@ CONTINUITY_RESUME_ENFORCE = False
 # restart instead of only logging it. When False (default) it is completely
 # silent — behaviour-identical to today — so this ships the seam ready for the
 # owner to flip, never flipped autonomously. The spoken line is sourced from
-# :func:`resume_summary` (cognitive when CONTINUITY_RESUME_ENFORCE is on, else
-# commitment-only). Fail-safe: any error is swallowed and the boot path proceeds.
+# :func:`resume_spoken_line` — a natural sentence (cognitive when
+# CONTINUITY_RESUME_ENFORCE is on, else commitment-only), not the key=value log
+# form. Fail-safe: any error is swallowed and the boot path proceeds.
 CONTINUITY_RESUME_ANNOUNCE = False
 
 # SHADOW (roadmap Phase V — Long-Horizon Agency). On each capture tick, model the
@@ -632,13 +633,33 @@ def resume_summary(hass=None) -> str:
         return ""
 
 
+def resume_spoken_line(hass=None) -> str:
+    """The natural-language line :func:`announce_resume` *speaks* on a boot resume
+    (I4) — the TTS-friendly form of :func:`resume_summary`, a human sentence
+    rather than the ``key=value`` log string. Cognitive (what JARVIS was thinking)
+    when :data:`CONTINUITY_RESUME_ENFORCE` is on, otherwise the commitment-only
+    fail-safe. ``''`` when there is nothing worth saying aloud, so the announce
+    stays silent. Returns the string (also useful for tests); never raises.
+    """
+    if not AGENCY_CAPTURE_ENABLED:
+        return ""
+    try:
+        state = _store(hass).load_latest()
+        return agency_state.spoken_resume_summary(
+            state, include_cognitive=CONTINUITY_RESUME_ENFORCE)
+    except Exception as exc:  # pragma: no cover - defensive
+        _LOGGER.debug("agency resume spoken line failed: %s", exc)
+        return ""
+
+
 async def announce_resume(hass=None, entry=None) -> bool:
     """I4 — speak the boot continuity line through the output seam, if enabled.
 
     Owner-gated and **default OFF** (:data:`CONTINUITY_RESUME_ANNOUNCE`): with the
     switch off this returns immediately and says nothing, so startup is unchanged.
     When on, it resolves JARVIS's TTS engine + announcement speakers the same way
-    Sentinel does and speaks :func:`resume_summary` once. Entirely best-effort —
+    Sentinel does and speaks :func:`resume_spoken_line` once (a natural sentence,
+    not the ``key=value`` log form). Entirely best-effort —
     any failure (no snapshot, no speakers, TTS error) is swallowed so it can never
     affect the boot path. Returns True only if a line was actually handed to a
     speaker.
@@ -646,7 +667,7 @@ async def announce_resume(hass=None, entry=None) -> bool:
     if not (CONTINUITY_RESUME_ANNOUNCE and AGENCY_CAPTURE_ENABLED):
         return False
     try:
-        line = resume_summary(hass)
+        line = resume_spoken_line(hass)
         if not line:
             return False
         from . import jarvis_config
