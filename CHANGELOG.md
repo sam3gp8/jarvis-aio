@@ -1,3 +1,28 @@
+## [9.219.0] — JARVIS knows who is in which room
+
+The next step on the Ambient Presence track: per-person *whereabouts*. JARVIS
+already knew **who was home** (`person.*` + device-tracker fusion) and **which
+rooms were occupied** (mmWave), but those were separate — the context said "Sam is
+home" next to an anonymous "Office occupied (1 person)." Now it fuses them into
+**who is in which room**.
+
+- **Per-person room fusion.** A new resolver combines `person.state`, recent face
+  recognition (who → which camera → which room), and mmWave room occupancy into a
+  best-known room per identified person, surfaced in the presence context JARVIS
+  sees — so it can answer "where's Dana?" and act with that knowledge.
+- **Conservative and honest.** A face sighting pins the room; otherwise a room is
+  attributed to a person **only** in the unambiguous sole-occupant case (one home
+  resident unlocated, one occupied room free, no guest seen, not a multi-occupant
+  room). Any occupied room it can't safely attribute stays *"occupied
+  (unidentified)"* — JARVIS never guesses that "Sam is in the kitchen" when it
+  might be a guest.
+- Additive context only — no new tool, no actuator change. On by default; set
+  `person_whereabouts: false` to drop the clause.
+
+Groundwork for voice-identifying the speaker next: once JARVIS knows who is where,
+attributing a spoken turn to a person (and their room, per the room-aware work in
+9.218.0) completes the "who is speaking, from where" picture.
+
 ## [9.218.0] — JARVIS knows which room you're speaking from (#675)
 
 Ask a voice satellite to "turn on the lights" or "play music" without naming a
