@@ -73,9 +73,25 @@ _REGISTRY: List[Switch] = [
         explanation=(
             "After a restart, resume from the cognitive snapshot — what JARVIS "
             "was thinking (intent, chosen plan, beliefs) — not just the goals it "
-            "had committed to. OFF (default): commitment-only continuity. Safe to "
-            "enable; today nothing announces the resume yet, so this is a no-op "
-            "until a resume-announce step is wired."),
+            "had committed to. OFF (default): commitment-only continuity. The boot "
+            "resume-announce seam is wired and speaks a natural spoken line; turn "
+            "it on with the separate 'cognitive_resume_announce' switch "
+            "(CONTINUITY_RESUME_ANNOUNCE). With announce off, enabling this is "
+            "silent — it only changes the resume line's source once spoken."),
+    ),
+    Switch(
+        key="cognitive_resume_announce", module="continuity",
+        attr="CONTINUITY_RESUME_ANNOUNCE", default=False,
+        category=CATEGORY_CAPABILITY, phase="I-A.4",
+        name="Speak the boot resume aloud",
+        explanation=(
+            "At startup, SPEAK the continuity resume line through your "
+            "announcement speakers — JARVIS says, as a natural sentence, what it "
+            "was in the middle of before the restart — instead of only logging "
+            "it. OFF (default): silent, behaviour-identical to today. Pairs with "
+            "'continuity_resume', which decides whether that spoken line is "
+            "cognitive (what it was thinking) or commitment-only. Fail-safe: no "
+            "snapshot, no speakers, or any error simply says nothing."),
     ),
     Switch(
         key="agency_orchestration", module="agent",
