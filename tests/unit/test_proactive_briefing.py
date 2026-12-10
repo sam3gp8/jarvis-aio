@@ -230,7 +230,11 @@ async def test_security_trigger_respects_briefing_cooldown(pb, fake_hass, monkey
 
 def _install_trigger_dependencies(pb, monkeypatch, *, provider=None, sleeping=False):
     briefing = types.ModuleType("jc.briefing")
-    briefing._gather_weather = lambda _hass: "clear"
+
+    async def _gather_weather(_hass):
+        return "clear"
+
+    briefing._gather_weather = _gather_weather
     briefing._gather_open_things = lambda _hass: ["garage"]
     briefing._gather_overnight_events = lambda _hass, _hours: ["door opened"]
     briefing._gather_calendar = lambda _hass: []

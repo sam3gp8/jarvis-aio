@@ -55,7 +55,7 @@ def test_greeting_instruction_non_english_asks_for_equivalent(b, monkeypatch):
     assert "continue in German" in out
 
 
-def test_gather_weather_open_things_calendar_and_energy(b, fake_hass):
+async def test_gather_weather_open_things_calendar_and_energy(b, fake_hass):
     hass = fake_hass
     hass.states.set("weather.home", "cloudy", temperature=19, temperature_unit="°C",
                    forecast=[{"temperature": 23, "templow": 15}])
@@ -71,7 +71,7 @@ def test_gather_weather_open_things_calendar_and_energy(b, fake_hass):
     hass.states.set("sensor.dryer", "120", device_class="power",
                    friendly_name="Dryer", unit_of_measurement="W")
 
-    assert "cloudy" in b._gather_weather(hass)
+    assert "cloudy" in await b._gather_weather(hass)
     # #247: sensor-only openings are tagged read-only so the briefing never
     # offers to close them — nor narrates that it can't (#247 follow-up); the
     # lock stays plainly actionable.

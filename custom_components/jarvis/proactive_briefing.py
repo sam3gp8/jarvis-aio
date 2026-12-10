@@ -292,7 +292,7 @@ async def _trigger_briefing(
 
         # Gather context
         context_lines = [f"It is {datetime.now().strftime('%A %B %-d, %-I:%M %p')}."]
-        weather = _gather_weather(hass)
+        weather = await _gather_weather(hass)
         if weather:
             context_lines.append(f"Weather: {weather}.")
         open_things = _gather_open_things(hass)
