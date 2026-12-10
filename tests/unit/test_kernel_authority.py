@@ -163,3 +163,36 @@ def test_parity_tracks_agreement(auth):
     s = p.summary()
     assert s["recent_mismatches"][0]["capability"] == "lock.unlock"
     assert s["by_capability"]["announce"] == [1, 0]
+
+
+# ── assertion ladder (MCU Tranche 1 — "never recognition alone") ──────────────
+
+def test_assertion_tier_mapping(auth):
+    # recognition (face/voice) outranks any presence-class signal in a mixed method
+    assert auth.assertion_tier("face") == auth.ASSERTION_RECOGNITION
+    assert auth.assertion_tier("voice+home_prior") == auth.ASSERTION_RECOGNITION
+    assert auth.assertion_tier("sole_occupant") == auth.ASSERTION_PRESENCE
+    assert auth.assertion_tier("room+proximity") == auth.ASSERTION_PRESENCE
+    assert auth.assertion_tier("") == auth.ASSERTION_NONE
+    assert auth.assertion_tier(None) == auth.ASSERTION_NONE
+
+
+def test_assertion_rank_order(auth):
+    assert (auth.assertion_rank(auth.ASSERTION_NONE)
+            < auth.assertion_rank(auth.ASSERTION_PRESENCE)
+            < auth.assertion_rank(auth.ASSERTION_RECOGNITION)
+            < auth.assertion_rank(auth.ASSERTION_AUTHENTICATION)
+            < auth.assertion_rank(auth.ASSERTION_TRUST))
+    assert auth.assertion_rank("bogus") == 0
+    # the keystone fact the shadow rests on: passive recognition is BELOW auth
+    assert (auth.assertion_rank(auth.ASSERTION_RECOGNITION)
+            < auth.assertion_rank(auth.ASSERTION_AUTHENTICATION))
+
+
+def test_assertion_field_is_additive_no_behaviour_change(auth):
+    # default_policy must not read req.assertion yet: a SECURITY cap decides the
+    # same with or without an assertion tier set (shadow-measured, not enforced).
+    base = auth.authorize(_req(auth, "lock.unlock", identity="sam"))
+    witht = auth.authorize(_req(auth, "lock.unlock", identity="sam",
+                                assertion=auth.ASSERTION_RECOGNITION))
+    assert base.decision == witht.decision

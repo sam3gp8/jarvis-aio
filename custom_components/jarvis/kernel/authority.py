@@ -80,6 +80,48 @@ def sensitivity(capability: str) -> str:
     return best_sev if best_sev is not None else SENSITIVE
 
 
+# ── Assertion ladder (MCU Tranche 1 — "never recognition alone") ────────────────
+# HOW strongly the requester's identity was established, weakest→strongest. The
+# request carries only an identity string + a confidence float today, so a
+# passively-recognised face and an explicitly-authenticated person are
+# indistinguishable to the policy. These tiers name that distinction so a SECURITY
+# action can eventually require MORE than a recognised face. Shadow-measured first
+# (authority_bridge), enforced later behind an owner-gated flip — default_policy
+# does NOT read req.assertion yet, so adding it changes no behaviour.
+ASSERTION_NONE = "none"                       # no identity established
+ASSERTION_PRESENCE = "presence"               # a body is home/here, but not WHO
+ASSERTION_RECOGNITION = "recognition"         # passive face/voiceprint — WHO, weakly
+ASSERTION_AUTHENTICATION = "authentication"   # an explicit, deliberate identity proof
+ASSERTION_TRUST = "trust"                      # authenticated + a standing trust grant
+_ASSERTION_ORDER = {
+    ASSERTION_NONE: 0, ASSERTION_PRESENCE: 1, ASSERTION_RECOGNITION: 2,
+    ASSERTION_AUTHENTICATION: 3, ASSERTION_TRUST: 4,
+}
+# identity.resolve()'s `method` tokens → the strongest tier they establish. Passive
+# face/voiceprint recognition tops out at RECOGNITION: authentication/trust require a
+# deliberate proof the passive tiers never produce on their own.
+_PRESENCE_METHODS = ("sole_occupant", "home_prior", "room", "proximity")
+_RECOGNITION_METHODS = ("face", "voice")
+
+
+def assertion_tier(method: Optional[str]) -> str:
+    """Map an ``identity.resolve`` method string (e.g. ``"face+home_prior"``) to the
+    strongest assertion tier it establishes. Recognition (face/voice) outranks any
+    presence-class signal; neither reaches AUTHENTICATION, which needs a deliberate
+    proof. Unknown/blank → ``ASSERTION_NONE``. Never raises."""
+    m = (method or "").lower()
+    if any(t in m for t in _RECOGNITION_METHODS):
+        return ASSERTION_RECOGNITION
+    if any(t in m for t in _PRESENCE_METHODS):
+        return ASSERTION_PRESENCE
+    return ASSERTION_NONE
+
+
+def assertion_rank(tier: Optional[str]) -> int:
+    """Numeric rank of an assertion tier for ``>=`` comparisons (unknown → 0)."""
+    return _ASSERTION_ORDER.get(tier or ASSERTION_NONE, 0)
+
+
 @dataclass(frozen=True)
 class CapabilityToken:
     """A grant a (sub-)agent carries. ``*`` means "all capabilities" (the root)."""
@@ -124,6 +166,9 @@ class CapabilityToken:
 class AuthorityRequest:
     capability: str
     identity: Optional[str] = None      # human on whose behalf / who is present
+    assertion: Optional[str] = None     # HOW that identity was established (ladder
+                                        # tier; None = unspecified). default_policy
+                                        # does not read it yet — shadow-measured.
     actor: str = "jarvis"               # agent making the request
     token: Optional[CapabilityToken] = None
     context: dict = field(default_factory=dict)

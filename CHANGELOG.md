@@ -1,3 +1,24 @@
+## [9.223.0] — Groundwork: tell a recognised face apart from a proven identity
+
+An internal, observe-only step toward *"the most sensitive actions should need more
+than a recognised face."* JARVIS's authority engine already knows **who** is asking
+and how confident it is, but not **how** that identity was established — a camera
+that recognises your face and an explicit identity proof looked identical to it.
+
+- **Assertion ladder.** The authority request can now carry an assertion *tier* —
+  presence → recognition → authentication → trust — naming how strongly identity was
+  established. Passive face/voiceprint recognition is **recognition**, which sits
+  *below* authentication on purpose.
+- **Shadow measurement (no behaviour change).** For every SECURITY action
+  (unlock, disarm, open the garage), JARVIS now logs and counts when it is backed
+  only by presence or a recognised face — exactly the cases a future "SECURITY
+  requires authentication" rule would hold. This is pure evidence-gathering: nothing
+  is blocked, the authority policy still ignores the tier, and the counts surface in
+  the authority parity diagnostics.
+- Observe-only and reversible (kill-switch `ASSERTION_TIER_SHADOW`); all seven kernel
+  governance gates stay green. The enforce step — actually requiring authentication —
+  is a separate, owner-approved flip, not in this release.
+
 ## [9.222.0] — The proactive brain now knows who is in which room
 
 JARVIS's Ambient Presence model (who is in which room — fused from `person.state`,
