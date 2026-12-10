@@ -787,7 +787,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if not text:
                 return
             tts = _get_tts(hass, entry, context="greeting")
+            # Deepen ambient presence (9.225.0 — "speak to where you are"): greet
+            # the arriver on the speakers in the room the whereabouts model places
+            # them in, instead of house-wide. Falls back to the usual broadcast
+            # target when their room is unknown or the owner opted out. Same text,
+            # same seam — this only chooses which existing speakers to use.
             spk = _get_speakers(hass, entry)
+            if jarvis_config.get("greeting_follow_presence", True):
+                try:
+                    from . import audio_routing as _ar
+                    _room_spk = _ar.speakers_for_person(hass, name)
+                    if _room_spk:
+                        spk = _room_spk
+                except Exception:
+                    pass
             from .tts_helper import async_announce
             await async_announce(hass, text, tts, spk, context="greeting")
             try:

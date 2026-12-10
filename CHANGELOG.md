@@ -1,3 +1,22 @@
+## [9.225.0] — JARVIS greets you where you are
+
+Deepening Ambient Presence (building on 9.222.0's per-person room model): the
+welcome‑home greeting now plays on the speakers in **the room you actually walked
+into**, instead of the whole house.
+
+- **Greeted at the door, not everywhere.** When you arrive and JARVIS's
+  whereabouts model has placed you in a room (e.g. a face sighting at the entry
+  camera), the greeting speaks there. If it can't tell which room yet, it falls
+  back to your usual house‑wide announcement target — exactly today's behaviour.
+- **Reusable foundation.** Two helpers make presence‑aware output routing general:
+  `audio_routing.speakers_in_room` (a whereabouts room → that area's speakers) and
+  `audio_routing.speakers_for_person` (an identified person → the speakers in the
+  room they're in). Future person‑directed lines can route the same way.
+- **Opt‑out + gated.** New `greeting_follow_presence` (on by default) turns the
+  room‑routing off for greetings; it also requires the `person_whereabouts` model.
+  Additive only — it chooses *which* existing speakers a greeting that already
+  happens uses, never a new announcement, and never actuates anything.
+
 ## [9.224.0] — JARVIS can pick up its train of thought after a restart
 
 When Home Assistant restarts, JARVIS already captures a snapshot of what it was
