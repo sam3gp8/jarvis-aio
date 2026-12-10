@@ -88,6 +88,12 @@ reviews. Key settings (panel → **AI Models → Vision**, and **Cameras**):
 - Local in‑process speaker ID (**Voices** tab, "Identify speakers in‑process",
   key `voice_recognition_local`) needs a backend + ONNX model installed; leave it
   off if you haven't set that up. See [voice‑recognition.md](voice-recognition.md).
+- **`person_whereabouts`** (on by default) — fuse `person.state`, recent face
+  recognition and mmWave room occupancy into *who is in which room*, surfaced in
+  JARVIS's context so it can answer "where's Dana?". Conservative: a face sighting
+  pins the room, a room is otherwise attributed only when one person is the
+  unambiguous sole occupant, and anything unclear stays "occupied (unidentified)" —
+  it never guesses a name onto an anonymous room. Set `false` to drop the clause.
 
 ### …proactive awareness (Observer)?
 Turn on **`observer_enabled`** and set the three model tiers (**Classifier**,
