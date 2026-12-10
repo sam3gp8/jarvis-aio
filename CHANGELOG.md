@@ -1,3 +1,31 @@
+## [9.218.0] — JARVIS knows which room you're speaking from (#675)
+
+Ask a voice satellite to "turn on the lights" or "play music" without naming a
+place and JARVIS now treats it the way a butler standing in the room would — it
+means *this* room. Until now the per-turn context told the model the time,
+presence, and weather, but never **which room the command came from**, so an
+unqualified command had no location signal: the model guessed, or reached for
+"all the lights." (Music was the one exception — `play_music` already routed to
+the caller's room.)
+
+- **Room-aware command resolution.** Every turn now carries the caller's room,
+  resolved from the voice satellite's Home Assistant area (device area, with the
+  satellite entity's area as a fallback — the same resolution music routing uses).
+  An unqualified command resolves to that room, and JARVIS prefers entities there
+  rather than acting house-wide.
+- **Confirms instead of blasting when the room is unknown.** On a chat/text turn,
+  or from a satellite with no area assigned, a locationless command that would
+  otherwise sweep the whole house (all lights, every speaker) makes JARVIS ask
+  *which* room or entities first — never turn on everything by default.
+- Pure context + guidance: it adds no tool and changes no actuator, so the
+  authority gate and confirmations are untouched. On by default; set
+  `room_aware_commands: false` to revert to the prior location-agnostic behavior.
+  Distinct from `room_routing`, which chooses *which speaker replies*.
+
+The first step on the Ambient Presence track (`docs/MCU_FIDELITY.md`): JARVIS
+knowing what room it's in is the foundation the rest of presence continuity builds
+on.
+
 ## [9.217.0] — Overlay device pins and camera coverage on the 3D Residence model (#676)
 
 The Residence tab renders the rotatable 3D house, but device state and camera
