@@ -578,12 +578,31 @@ def per_person_locations(hass: HomeAssistant, summary: Optional[dict] = None) ->
     return out
 
 
-def whereabouts_clause(hass: HomeAssistant, summary: Optional[dict] = None) -> str:
+def people_in_room(loc: dict, room: Optional[str]) -> list:
+    """Names of identified people that ``per_person_locations()`` placed in
+    ``room``. Empty when ``room`` is falsy or nobody is attributed there. Lets a
+    caller that already has the fused model (e.g. the proactive observer) ask
+    "who is in the room this event happened in?" without recomputing. Never
+    raises."""
+    if not room:
+        return []
+    try:
+        return [p["name"] for p in (loc.get("people") or [])
+                if p.get("name") and p.get("room") == room]
+    except Exception:
+        return []
+
+
+def whereabouts_clause(hass: HomeAssistant, summary: Optional[dict] = None,
+                       loc: Optional[dict] = None) -> str:
     """Compact "who is where" clause for the presence context — identified people
     by room (with freshness), plus occupied rooms that stay unidentified. ``''``
-    when there is nothing to add. Never raises."""
+    when there is nothing to add. ``loc`` may be a precomputed
+    ``per_person_locations()`` result to reuse (so a caller that already has one
+    does not recompute it); otherwise it is computed here. Never raises."""
     try:
-        loc = per_person_locations(hass, summary=summary)
+        if loc is None:
+            loc = per_person_locations(hass, summary=summary)
     except Exception:
         return ""
     bits: list[str] = []
