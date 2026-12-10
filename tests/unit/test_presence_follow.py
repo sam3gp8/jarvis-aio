@@ -1,0 +1,141 @@
+"""Presence-follow — "the house follows you" (Deepen Ambient Presence #3, 9.227.0).
+
+Shadow-first: a resident's room move logs the would-be media follow via the kernel
+actuator seam (plan_shadow) and executes NOTHING unless the owner-gated
+PRESENCE_FOLLOW_ENFORCE flip is on, in which case a one-step play_media goes
+through execute_actuator. These tests cover the follow-plan logic and the run
+orchestration (gating, resident filter, shadow vs enforce) with a faked actuation
+seam so the kernel isn't loaded.
+"""
+import sys
+import types
+
+import pytest
+
+
+class _St:
+    def __init__(self, state, attrs=None):
+        self.state = state
+        self.attributes = attrs or {}
+
+
+class _States:
+    def __init__(self, d):
+        self._d = d
+
+    def get(self, e):
+        return self._d.get(e)
+
+
+class _Hass:
+    def __init__(self, d=None):
+        self.states = _States(d or {})
+
+
+@pytest.fixture
+def pf(load):
+    return load("presence_follow")
+
+
+@pytest.fixture
+def ar(load):
+    return load("audio_routing")
+
+
+@pytest.fixture
+def pres(load):
+    return load("presence")
+
+
+# ── follow_plan: move what's playing in the old room to the new room ─────────
+
+def test_follow_plan_moves_playing_media(pf, ar, monkeypatch):
+    monkeypatch.setattr(ar, "speakers_in_room", lambda hass, room: {
+        "kitchen": ["media_player.kitchen"], "office": ["media_player.office"]}.get(room, []))
+    hass = _Hass({"media_player.kitchen": _St(
+        "playing", {"media_content_id": "song1", "media_content_type": "music"})})
+    assert pf.follow_plan(hass, "Sam", "kitchen", "office") == {
+        "person": "Sam", "source": "media_player.kitchen",
+        "target": "media_player.office",
+        "media_content_id": "song1", "media_content_type": "music"}
+
+
+def test_follow_plan_none_cases(pf, ar, monkeypatch):
+    monkeypatch.setattr(ar, "speakers_in_room", lambda hass, room: {
+        "kitchen": ["media_player.kitchen"], "office": ["media_player.office"]}.get(room, []))
+    playing = _Hass({"media_player.kitchen": _St(
+        "playing", {"media_content_id": "s", "media_content_type": "music"})})
+    assert pf.follow_plan(playing, "Sam", None, "office") is None      # no from-room
+    idle = _Hass({"media_player.kitchen": _St("idle", {})})
+    assert pf.follow_plan(idle, "Sam", "kitchen", "office") is None    # nothing playing
+    noattr = _Hass({"media_player.kitchen": _St("playing", {})})
+    assert pf.follow_plan(noattr, "Sam", "kitchen", "office") is None  # no content id
+    monkeypatch.setattr(ar, "speakers_in_room",
+                        lambda hass, room: ["media_player.kitchen"] if room == "kitchen" else [])
+    assert pf.follow_plan(playing, "Sam", "kitchen", "den") is None    # no target speaker
+
+
+# ── run: gating, resident filter, shadow vs enforce ──────────────────────────
+
+def _fakes(monkeypatch, pres, *, enabled=True, txns=None, residents=None):
+    import jc
+    monkeypatch.setattr(pres, "_whereabouts_enabled", lambda: enabled)
+    monkeypatch.setattr(pres, "per_person_locations",
+                        lambda hass: {"people": [], "unidentified_rooms": []})
+    monkeypatch.setattr(pres, "room_transitions", lambda loc, store=None: list(txns or []))
+    monkeypatch.setattr(pres, "_is_resident", lambda n: n in (residents or set()))
+    fcfg = types.ModuleType("jc.jarvis_config")
+    fcfg.get = lambda k, d=None: d                       # presence_follow → default True
+    monkeypatch.setitem(sys.modules, "jc.jarvis_config", fcfg)
+    monkeypatch.setattr(jc, "jarvis_config", fcfg, raising=False)
+    calls = {"shadow": [], "exec": []}
+    fact = types.ModuleType("jc.actuation")
+    fact.plan_shadow = lambda *a, **k: calls["shadow"].append((a, k))
+
+    async def _ex(hass, **k):
+        calls["exec"].append(k)
+        return (True, "ok")
+
+    fact.execute_actuator = _ex
+    monkeypatch.setitem(sys.modules, "jc.actuation", fact)
+    monkeypatch.setattr(jc, "actuation", fact, raising=False)
+    return calls
+
+
+_PLAN = {"person": "Sam", "source": "media_player.kitchen",
+         "target": "media_player.office",
+         "media_content_id": "s", "media_content_type": "music"}
+
+
+async def test_run_shadow_logs_but_does_not_execute(pf, pres, monkeypatch):
+    calls = _fakes(monkeypatch, pres,
+                   txns=[{"person": "Sam", "from": "kitchen", "to": "office"}], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda hass, p, f, t: dict(_PLAN, person=p))
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", False)
+    assert await pf.run(_Hass()) == 1
+    assert len(calls["shadow"]) == 1 and calls["exec"] == []     # shadow only, no actuation
+
+
+async def test_run_enforce_executes_via_seam(pf, pres, monkeypatch):
+    calls = _fakes(monkeypatch, pres,
+                   txns=[{"person": "Sam", "from": "kitchen", "to": "office"}], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda hass, p, f, t: dict(_PLAN, person=p))
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    assert await pf.run(_Hass()) == 1
+    assert len(calls["exec"]) == 1
+    assert calls["exec"][0]["entity_id"] == "media_player.office"
+    assert calls["exec"][0]["service"] == "play_media"
+    assert calls["exec"][0]["data"]["media_content_id"] == "s"
+
+
+async def test_run_skips_non_residents(pf, pres, monkeypatch):
+    calls = _fakes(monkeypatch, pres,
+                   txns=[{"person": "Guest", "from": "kitchen", "to": "office"}], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda hass, p, f, t: dict(_PLAN, person=p))
+    assert await pf.run(_Hass()) == 0 and calls["shadow"] == []  # only residents are followed
+
+
+async def test_run_gated_off(pf, pres, monkeypatch):
+    calls = _fakes(monkeypatch, pres, enabled=False,
+                   txns=[{"person": "Sam", "from": "k", "to": "o"}], residents={"Sam"})
+    assert await pf.run(_Hass()) == 0 and calls["shadow"] == []  # whereabouts master off

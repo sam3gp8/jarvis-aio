@@ -344,6 +344,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     sched.add("agency-capture", 300, _agency_capture)
     await _agency_capture()   # seed an initial snapshot so a quick restart resumes
 
+    # ── Presence-follow (Deepen Ambient Presence #3 — "the house follows you") ──
+    # As a resident moves between rooms, SHADOW-log what it would take to move the
+    # media they were playing onto a speaker in the room they entered. Observe-only
+    # by default (continuity.PRESENCE_FOLLOW_ENFORCE is off); actuates only under
+    # that owner-gated flip. Best-effort — never affects authoritative paths.
+    async def _presence_follow(now=None):
+        from . import presence_follow
+        await presence_follow.run(hass)
+
+    sched.add("presence-follow", 60, _presence_follow)
+
     # ── Durable token-telemetry store (MCU Tranche 1 — token cost accounting) ──
     # The session usage ring (llm_provider) resets on restart, so measured LLM
     # spend was only ever known for the current session. Fold its records into a
