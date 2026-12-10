@@ -733,6 +733,28 @@ class JarvisAgent(conversation.ConversationEntity):
         except Exception:
             return ""
 
+    def _note_speaker_whereabouts(self, user_input) -> None:
+        """Voice-ID the speaker and record their room for whereabouts fusion: who
+        just spoke, from which room (the satellite's area). Fires only when identity
+        is established by face or voice (not presence alone — that would be circular)
+        and the caller's room is known. Gated by the whereabouts kill-switch. Never
+        raises — purely a best-effort presence signal."""
+        try:
+            from . import presence
+            if not presence._whereabouts_enabled():
+                return
+            room = self._caller_area_name(user_input)
+            if not room:
+                return
+            from . import identity
+            ident = identity.resolve(
+                self.hass, device_id=getattr(user_input, "device_id", None))
+            method = getattr(ident, "method", "") or ""
+            if ident and ident.known and ("face" in method or "voice" in method):
+                presence.note_speaker_location(ident.person, room)
+        except Exception:
+            pass
+
     # ── Conversation history ──────────────────────────────────────────────────
 
     def _history(self, cid: str) -> list[dict]:
@@ -1094,6 +1116,10 @@ class JarvisAgent(conversation.ConversationEntity):
         _room_ctx = self._caller_area_context(user_input)
         if _room_ctx:
             turn_extra.append(_room_ctx)
+        # Voice-ID the speaker → whereabouts: when face/voice identifies who is
+        # speaking, record that they are in the room they spoke from (the
+        # satellite's area), the freshest per-person location fix.
+        self._note_speaker_whereabouts(user_input)
         history   = self._history(cid)
         await self._maybe_seed_history(cid, history)
 

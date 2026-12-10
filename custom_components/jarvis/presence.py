@@ -8,12 +8,54 @@ the conversation agent's context.
 from __future__ import annotations
 
 import logging
+import time
 from collections import deque
 from typing import Optional
 
 from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
+
+# ── Spoken-from-room signal (voice-ID the speaker → whereabouts) ──────────────
+# When an identified person speaks to a satellite, the satellite's HA area is a
+# strong, fresh location fix for THAT person: they are in that room right now. The
+# conversation path records it here (only when face/voice actually identified the
+# speaker — not presence alone) and per_person_locations consumes it as the
+# highest-priority whereabouts signal. Bounded, in-memory, best-effort.
+_SPEAKER_LOC: dict = {}            # person_lower -> {"person", "room", "ts"}
+_SPEAKER_LOC_WINDOW = 150.0        # seconds a spoken-from-room fix stays fresh
+_SPEAKER_LOC_MAX = 32             # cap the store
+
+
+def note_speaker_location(person: str, room: str) -> None:
+    """Record that an identified person just spoke from ``room`` (the satellite's
+    area). The strongest, freshest per-person location fix. Bounded; never raises."""
+    try:
+        name = (person or "").strip()
+        rm = (room or "").strip()
+        if not name or not rm:
+            return
+        _SPEAKER_LOC[name.lower()] = {"person": name, "room": rm, "ts": time.time()}
+        if len(_SPEAKER_LOC) > _SPEAKER_LOC_MAX:
+            oldest = min(_SPEAKER_LOC.items(), key=lambda kv: kv[1].get("ts", 0.0))
+            _SPEAKER_LOC.pop(oldest[0], None)
+    except Exception:   # pragma: no cover - defensive
+        pass
+
+
+def _recent_speaker_rooms() -> dict:
+    """``{person_lower: {"room", "age_s"}}`` for speakers who spoke within the fresh
+    window. Never raises."""
+    out: dict = {}
+    try:
+        now = time.time()
+        for key, v in list(_SPEAKER_LOC.items()):
+            age = now - float(v.get("ts", 0.0))
+            if age <= _SPEAKER_LOC_WINDOW and v.get("room"):
+                out[key] = {"room": v["room"], "age_s": int(age)}
+    except Exception:   # pragma: no cover - defensive
+        pass
+    return out
 
 # SHADOW (#237, Epistemic Fabric — Conflict): get_presence_summary() also
 # adjudicates each person's own backing device_trackers through kernel.conflict —
@@ -497,12 +539,23 @@ def per_person_locations(hass: HomeAssistant, summary: Optional[dict] = None) ->
     except Exception:
         pass
 
+    # A person who just SPOKE from a room (voice/face-identified) is the strongest,
+    # freshest fix — it wins over a camera sighting.
+    speaker_rooms = _recent_speaker_rooms()
+
     for p in people:
         name = p.get("name") or ""
+        key = name.strip().lower()
         entry = {"name": name, "state": p.get("state") or "", "room": None,
                  "basis": None, "age_s": None, "role": "resident"}
-        fr = face_room.get(name.strip().lower())
-        if fr:
+        sp = speaker_rooms.get(key)
+        fr = face_room.get(key)
+        if sp:
+            entry["room"] = sp["room"]
+            entry["basis"] = "spoke"
+            entry["age_s"] = sp.get("age_s")
+            claimed_rooms.add(sp["room"])
+        elif fr:
             entry["room"] = fr["room"]
             entry["basis"] = "face"
             entry["age_s"] = fr.get("age_s")
@@ -539,7 +592,7 @@ def whereabouts_clause(hass: HomeAssistant, summary: Optional[dict] = None) -> s
         if not room:
             continue
         tail = ""
-        if e.get("basis") == "face":
+        if e.get("basis") in ("face", "spoke"):
             age = e.get("age_s")
             if isinstance(age, int):
                 tail = (" (just now)" if age < 60
