@@ -1588,6 +1588,36 @@ const JARVIS3D = (function () {
       body += '<circle class="lamp-hit" data-room="' + esc(lp.room) + '" cx="' + lq[0].toFixed(1) + '" cy="' + lq[1].toFixed(1) + '" r="9" fill="transparent" pointer-events="all" style="cursor:help">'
             + '<title>' + esc((lp.names.length ? lp.names.length + (lp.names.length > 1 ? ' lights on' : ' light on') + ':\n• ' + lp.names.join('\n• ') : 'Lights on') + '\n(click for controls)') + '</title></circle>';
     }
+    // #676: Residence overlay — floor-plan camera coverage cones and device pins
+    // projected onto each item's storey floor plane, so they rotate WITH the model
+    // (fixed leader lines were retired because they can't anchor on a rotatable
+    // model). Coords arrive in feet; z comes from the storey's FLOOR_Z via _planZ.
+    var ov, k2, oz, opoly;
+    if (opts.cameraCones && opts.cameraCones.length) {
+      for (k2 = 0; k2 < opts.cameraCones.length; k2++) {
+        ov = opts.cameraCones[k2];
+        if (!ov.pts || ov.pts.length < 2) continue;
+        oz = _planZ(ov.floor)[0] + 0.4;
+        opoly = ov.pts.map(function (p) { return [p[0], p[1], oz]; });
+        body += '<polygon class="iso-cam-cone" points="' + pp(opoly) + '" fill="rgba(0,242,254,0.10)" stroke="rgba(0,242,254,0.55)" stroke-width="0.7" stroke-linejoin="round" pointer-events="none"/>';
+      }
+    }
+    if (opts.devicePins && opts.devicePins.length) {
+      for (k2 = 0; k2 < opts.devicePins.length; k2++) {
+        ov = opts.devicePins[k2];
+        if (ov.x == null || ov.y == null) continue;
+        oz = _planZ(ov.floor)[0] + 0.6;
+        var osp = project([ov.x, ov.y, oz], theta);
+        var ocol = ov.color || '#7af0ff';
+        var oval = (ov.val == null) ? '' : String(ov.val);
+        body += '<circle class="iso-dev-pin" cx="' + osp[0].toFixed(1) + '" cy="' + osp[1].toFixed(1) + '" r="2.6" fill="' + ocol + '" stroke="#04080c" stroke-width="0.6" style="cursor:help"><title>' + esc(ov.name + (oval && oval !== '—' ? ' — ' + oval : '')) + '</title></circle>';
+        if (oval && oval !== '—') {
+          body += '<text x="' + osp[0].toFixed(1) + '" y="' + (osp[1] - 4.4).toFixed(1) + '" text-anchor="middle" dominant-baseline="middle"'
+                + ' font-family="JetBrains Mono, ui-monospace, monospace" font-size="6" font-weight="600" letter-spacing="0.4"'
+                + ' paint-order="stroke" stroke="#04080c" stroke-width="0.9" stroke-linejoin="round" fill="' + ocol + '" pointer-events="none">' + esc(oval) + '</text>';
+        }
+      }
+    }
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(0) + '" height="' + H.toFixed(0) + '" viewBox="' + vb + '">' + body + '</svg>';
   }
 
@@ -1649,6 +1679,8 @@ class JarvisPanel extends HTMLElement {
     this._editorTheta = 22;        // editor 3D-preview azimuth (deg), rotatable + presets
     this._house3dBox = null;       // cached fixed viewBox for the current floor+spec
     this._house3dBoxKey = null;    // cache key (floor + spec signature)
+    this._house3dShowDevices = false; // #676: overlay floor-plan device pins on the 3D model
+    this._house3dShowCameras = false; // #676: overlay camera coverage cones on the 3D model
     this._rot3dX = -18;            // 3D house rotation X (gentle, so the gable reads as a mass)
     this._zoom3d = 1;              // 3D house zoom level
     this._zoomAuto = true;         // auto-fit house to column until user zooms
@@ -4665,7 +4697,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }
     mount.innerHTML = JARVIS3D.renderSVG({
       theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
-      openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights()
+      openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(),
+      devicePins: this._house3dShowDevices ? this._house3dDevicePins(floor) : null,
+      cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null
     });
     this._applyZoom(mount, (this._zoom || {}).residence || 1);
     this._drawViewCube('residence');
@@ -4674,6 +4708,80 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const tot = (d.areasGrid || []).length || 14;
     const occEl = this.shadowRoot.getElementById('res-occ');
     if (occEl) occEl.textContent = occ + ' / ' + tot;
+  }
+
+  // #676: device pins for the 3D overlay — floor_plan_entities converted to feet
+  // (editor units × 0.2, the same transform _planToFeet uses for rooms) with live
+  // colour + short value from _entMarkerStyle. `floor` is the model floor key
+  // ('all' or a storey); filter to the selected storey (basement key 'bsmt'→'b').
+  _house3dDevicePins(floor) {
+    const FT = 0.2, ents = this._getFloorEntities(), out = [];
+    Object.keys(ents || {}).forEach(fk => {
+      const mk = fk === 'bsmt' ? 'b' : fk;
+      if (floor && floor !== 'all' && mk !== floor) return;
+      (ents[fk] || []).forEach(e => {
+        if (!e || e.x == null || e.y == null || !e.e) return;
+        const st = this._entMarkerStyle(e.e);
+        out.push({ x: e.x * FT, y: e.y * FT, floor: fk, color: st.color, name: st.name, val: st.val });
+      });
+    });
+    return out.length ? out : null;
+  }
+
+  // #676: camera coverage cones for the 3D overlay — each floor_plan_cameras entry
+  // ray-cast against the SAVED floor geometry (so the cone is clipped by walls the
+  // same way the 2D editor clips it), then converted to feet and placed on the
+  // storey floor plane by renderSVG.
+  _house3dCameraCones(floor) {
+    const FT = 0.2, cams = this._getFloorCameras(), out = [];
+    Object.keys(cams || {}).forEach(fk => {
+      const mk = fk === 'bsmt' ? 'b' : fk;
+      if (floor && floor !== 'all' && mk !== floor) return;
+      const geo = this._planGeometrySaved(fk);
+      (cams[fk] || []).forEach(cam => {
+        if (!cam || cam.x == null || cam.y == null) return;
+        const pts = this._conePointsEditor(cam, geo).map(p => [p[0] * FT, p[1] * FT]);
+        if (pts.length >= 2) out.push({ pts, floor: fk });
+      });
+    });
+    return out.length ? out : null;
+  }
+
+  // Cone as an explicit point fan (apex + arc), clipped by walls via _rayCast —
+  // the point form of _clippedCone, so the 3D overlay can project each vertex.
+  _conePointsEditor(cam, geo) {
+    const cx = cam.x, cy = cam.y, ang = cam.angle != null ? cam.angle : 270,
+          fov = cam.fov != null ? cam.fov : 90, rng = Math.max(cam.range != null ? cam.range : 55, 5);
+    const N = Math.max(24, Math.round(fov / 3)), a0 = (ang - fov / 2) * Math.PI / 180, step = (fov * Math.PI / 180) / N;
+    const hasWalls = geo && geo.walls && geo.walls.length;
+    const pts = [[cx, cy]];
+    for (let i = 0; i <= N; i++) {
+      const a = a0 + i * step, dist = hasWalls ? this._rayCast(cx, cy, a, rng, geo) : rng;
+      pts.push([cx + dist * Math.cos(a), cy + dist * Math.sin(a)]);
+    }
+    return pts;
+  }
+
+  // Line-of-sight geometry (walls + opening gaps) from the SAVED plan, mirroring
+  // _planGeometry but without touching the editor working copy — so the dashboard
+  // overlay clips against what's actually saved, matching the rendered model.
+  _planGeometrySaved(floor) {
+    const plan = (this._getFloorPlan() || {})[floor];
+    const rooms = (plan && plan.rooms) || [];
+    const walls = [], gaps = [];
+    rooms.forEach(r => {
+      if (r.type === 'stairs' || r.type === 'door' || r.type === 'outdoor') return;
+      const rp = this._zonePoints(r);
+      for (let i = 0; i < rp.length; i++) { const a = rp[i], b = rp[(i + 1) % rp.length]; walls.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1] }); }
+    });
+    ((this._getFloorElements() || {})[floor] || []).forEach(e => {
+      if (e.type !== 'door' && e.type !== 'window') return;
+      const a = this._openingAnchorRooms(rooms, e);
+      if (!a) return;
+      const ow = e.w || 20;
+      gaps.push({ x0: a.x - a.ux * ow / 2, y0: a.y - a.uy * ow / 2, x1: a.x + a.ux * ow / 2, y1: a.y + a.uy * ow / 2 });
+    });
+    return { walls, gaps };
   }
 
   _buildResidenceAnnotations() {
@@ -4765,6 +4873,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
 
   _wireResidenceControls() {
+    // #676: Devices / Cameras overlay toggles — flip the flag and re-render the
+    // 3D model so the projected pins/cones appear (and rotate with it).
+    this.shadowRoot.querySelectorAll('.res-overlay-tog').forEach(btn => {
+      if (btn._wired) return;
+      btn._wired = true;
+      btn.addEventListener('click', () => {
+        const which = btn.getAttribute('data-overlay');
+        if (which === 'devices') this._house3dShowDevices = !this._house3dShowDevices;
+        else if (which === 'cameras') this._house3dShowCameras = !this._house3dShowCameras;
+        else return;
+        const on = which === 'devices' ? this._house3dShowDevices : this._house3dShowCameras;
+        btn.classList.toggle('active', on);
+        this._renderHouse3d();
+      });
+    });
     const sel = this.shadowRoot.getElementById('res-style-sel');
     if (sel && !sel._wired) {
       sel._wired = true;
@@ -5854,6 +5977,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           ${String(d.config?.home_stories ?? '1.5') !== '1' ? `<button class="floor-tab ${this._currentFloor === '2f' ? 'active' : ''}" data-floor="2f">2nd Floor</button>` : ''}
           ${(d.config?.has_basement !== false) ? `<button class="floor-tab ${this._currentFloor === 'bsmt' ? 'active' : ''}" data-floor="bsmt">Basement</button>` : ''}
           ${(((this._getFloorPlan() || {}).attic || {}).rooms || []).length ? `<button class="floor-tab ${this._currentFloor === 'attic' ? 'active' : ''}" data-floor="attic">Attic</button>` : ''}
+        </div>
+        <div class="res-overlays" title="Overlay live floor-plan layers on the 3D model">
+          <button class="res-overlay-tog ${this._house3dShowDevices ? 'active' : ''}" data-overlay="devices" title="Show device pins (live state) on the model">◉ Devices</button>
+          <button class="res-overlay-tog ${this._house3dShowCameras ? 'active' : ''}" data-overlay="cameras" title="Show camera coverage cones on the model">▲ Cameras</button>
         </div>
       </div>
 
@@ -12527,6 +12654,28 @@ ${this._renderExcludedEntities(d)}
     color: var(--text);
   }
   .floor-tab.active {
+    border-color: var(--cyan);
+    color: var(--cyan);
+    background: rgba(0, 242, 254, 0.08);
+    box-shadow: 0 0 10px rgba(0, 242, 254, 0.15);
+  }
+  /* #676: Residence 3D overlay toggles (Devices / Cameras) */
+  .res-overlays { display: flex; gap: 4px; }
+  .res-overlay-tog {
+    padding: 5px 14px;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: transparent;
+    color: var(--text-dim);
+    font-family: var(--font-display);
+    font-size: 9px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all 0.25s;
+  }
+  .res-overlay-tog:hover { border-color: var(--cyan-dim); color: var(--text); }
+  .res-overlay-tog.active {
     border-color: var(--cyan);
     color: var(--cyan);
     background: rgba(0, 242, 254, 0.08);

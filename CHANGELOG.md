@@ -1,3 +1,25 @@
+## [9.217.0] — Overlay device pins and camera coverage on the 3D Residence model (#676)
+
+The Residence tab renders the rotatable 3D house, but device state and camera
+coverage lived only in the Settings → Floor Plan editor — an editing context, not
+a monitoring one. Two new toggles put those layers on the live model:
+
+- **Devices** overlays `floor_plan_entities` as pins at their real place on the
+  model, each coloured by live state with a short value (a light's `ON`, a
+  sensor's reading, a door's `OPEN`/`SHUT`) via the same `_entMarkerStyle` the
+  editor uses — so the Residence tab shows at a glance which lights are on and
+  which rooms are occupied.
+- **Cameras** overlays `floor_plan_cameras` as FOV coverage cones, ray-cast
+  against the saved walls (clipped the same way the 2D editor clips them, bleeding
+  through door/window openings) so you can see which camera confirms which area.
+- Both layers are **projected onto each item's storey floor plane and rotate with
+  the model** — they're drawn through the model's own projection, not as fixed
+  leader lines (those were retired in v7.94.x because they can't anchor on a
+  rotatable model). Rotating, tilting, zooming, or isolating a floor all keep the
+  pins and cones in place.
+- Off by default; each toggle re-renders instantly and respects the floor
+  selector (All, or a single storey).
+
 ## [9.216.0] — Briefings now carry the weather forecast, not just the current temperature (#679)
 
 Morning and night briefings only ever reported the current condition and
