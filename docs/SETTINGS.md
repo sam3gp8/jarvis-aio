@@ -117,6 +117,11 @@ degrades what JARVIS sees.
   sighting pins the room, a room is otherwise attributed only when one person is the
   unambiguous sole occupant, and anything unclear stays "occupied (unidentified)" —
   it never guesses a name onto an anonymous room. Set `false` to drop the clause.
+- **`greeting_follow_presence`** (on by default) — when the welcome‑home greeting
+  fires and `person_whereabouts` knows which room the arriver walked into, speak it
+  on *that room's* speakers instead of house‑wide. Falls back to your usual
+  broadcast target whenever their room isn't known. Set `false` to always greet
+  house‑wide. (Needs `person_whereabouts` on.)
 
 ### …proactive awareness (Observer)?
 Turn on **`observer_enabled`** and set the three model tiers (**Classifier**,
@@ -237,6 +242,7 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `departure_lead_minutes` | How far ahead to warn. |
 | `departure_origin_entity`, `departure_travel_sensor`, `departure_osrm_url` | Home location + travel‑time source. |
 | `arrival_greeting_enabled`, `arrival_min_away_minutes`, `arrival_greeting_start/end` | Welcome‑home greeting on arrival + its window. |
+| `greeting_follow_presence` | Greet the arriver on the speakers in the room they walked into (via `person_whereabouts`), not house‑wide; falls back to broadcast when their room is unknown. On by default. |
 | `arrival_push_enabled` | Also push the "heading home" anticipation alert to phones. |
 | `driving_mode_enabled`, `driving_car_sensor` | Route proactive alerts to the car (Android Auto) screen. |
 | `driving_notify_briefings/travel/security`, `driving_suppress_home_audio` | What routes to the car, and whether to mute home audio for it. |

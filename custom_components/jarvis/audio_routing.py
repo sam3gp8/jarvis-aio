@@ -178,6 +178,60 @@ def speakers_in_area(hass: HomeAssistant, area_id: str) -> list[str]:
     return out
 
 
+def speakers_in_room(hass: HomeAssistant, room: str) -> list[str]:
+    """Audio speakers in the room named ``room`` (a human area name, matched
+    case-insensitively against the HA area registry) — the bridge from the
+    per-person whereabouts model, whose room is the area's lowercased name, to
+    routable speakers. ``[]`` when the name matches no area (so a caller falls
+    back to its house-wide target). Never raises (9.225.0)."""
+    name = (room or "").strip().lower()
+    if not name:
+        return []
+    try:
+        from homeassistant.helpers import area_registry as ar
+        reg = ar.async_get(hass)
+        area_id = None
+        for area in reg.async_list_areas():
+            an = getattr(area, "name", None)
+            if an and an.strip().lower() == name:
+                area_id = area.id
+                break
+        if not area_id:
+            return []
+        return speakers_in_area(hass, area_id)
+    except Exception:
+        return []
+
+
+def speakers_for_person(hass: HomeAssistant, person: str) -> list[str]:
+    """Audio speakers in the room an identified ``person`` is currently in, per
+    the fused per-person whereabouts model (face + mmWave + who-just-spoke) — for
+    routing a person-directed proactive line to *where they actually are* instead
+    of house-wide. ``[]`` when the ``person_whereabouts`` model is off, the person
+    isn't placed in a known room, or that room has no speakers; callers then fall
+    back to their usual broadcast target. Additive — it only chooses among
+    speakers an announcement would already use, never actuates. Never raises
+    (9.225.0 — "speak to where you are")."""
+    key = (person or "").strip().lower()
+    if not key:
+        return []
+    try:
+        from . import presence
+        if not presence._whereabouts_enabled():
+            return []
+        loc = presence.per_person_locations(hass)
+        room = None
+        for e in (loc.get("people") or []):
+            if (e.get("name") or "").strip().lower() == key and e.get("room"):
+                room = e["room"]
+                break
+        if not room:
+            return []
+        return speakers_in_room(hass, room)
+    except Exception:
+        return []
+
+
 def _is_display_target(hass: HomeAssistant, entity_id: str, movie: str) -> bool:
     """True if this media_player is a screen (a TV or the designated movie
     player) and must never be a TTS/announcement target."""
