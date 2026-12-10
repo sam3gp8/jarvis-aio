@@ -72,6 +72,9 @@ def _patch_presence(load, monkeypatch, *, enabled=True, loc=None, room_for=None,
     monkeypatch.setattr(pres, "_area_room_name", lambda hass, aid: (room_for or {}).get(aid))
     monkeypatch.setattr(pres, "whereabouts_clause",
                         lambda hass, loc=None: (clause if (loc and loc.get("people")) else ""))
+    # Default: no room transitions (isolate the 9.222.0 tests from the 9.226.0
+    # global tracker); a dedicated test below patches this to a real transition.
+    monkeypatch.setattr(pres, "room_transitions", lambda loc=None: [])
     return pres
 
 
@@ -107,3 +110,52 @@ def test_observer_whereabouts_empty_when_nothing_known(load, monkeypatch):
     _patch_presence(load, monkeypatch, enabled=True, loc={"people": [], "unidentified_rooms": []},
                     room_for={}, clause="")
     assert obs._presence_whereabouts_context(None, None) == ""
+
+
+def test_observer_surfaces_room_transitions(load, monkeypatch):
+    # Movement (arrive / move-between) is surfaced into the reasoning context so
+    # the brain can anticipate someone who just walked in (9.226.0).
+    obs = load("observer")
+    loc = {"people": [{"name": "Sam", "room": "Office"}], "unidentified_rooms": []}
+    pres = _patch_presence(load, monkeypatch, enabled=True, loc=loc, room_for={"a_office": "Office"})
+    monkeypatch.setattr(pres, "room_transitions", lambda loc=None: [
+        {"person": "Sam", "from": "Kitchen", "to": "Office"},
+        {"person": "Dana", "from": None, "to": "Den"}])
+    ctx = obs._presence_whereabouts_context(None, "a_office")
+    assert "Sam just moved from the Kitchen to the Office" in ctx
+    assert "Dana just arrived in the Den" in ctx
+
+
+# ── room_transitions: pure diff over successive snapshots ─────────────────────
+
+def _loc(**people):
+    return {"people": [{"name": n, "room": r} for n, r in people.items()],
+            "unidentified_rooms": []}
+
+
+def test_room_transitions_detects_arrival_then_move(p):
+    p._LAST_ROOM.clear()
+    # First placement → "arrived" (from is None).
+    t1 = p.room_transitions(_loc(Sam="office"))
+    assert t1 == [{"person": "Sam", "from": None, "to": "office"}]
+    # Same room again → no transition.
+    assert p.room_transitions(_loc(Sam="office")) == []
+    # Moved rooms → from/to transition.
+    t3 = p.room_transitions(_loc(Sam="kitchen"))
+    assert t3 == [{"person": "Sam", "from": "office", "to": "kitchen"}]
+
+
+def test_room_transitions_unknown_room_preserves_last(p):
+    p._LAST_ROOM.clear()
+    p.room_transitions(_loc(Sam="office"))
+    # Room goes unknown (None) → not a transition, last placement kept.
+    assert p.room_transitions({"people": [{"name": "Sam", "room": None}], "unidentified_rooms": []}) == []
+    # Re-appears elsewhere → a real move from the preserved last room.
+    assert p.room_transitions(_loc(Sam="den")) == [{"person": "Sam", "from": "office", "to": "den"}]
+
+
+def test_room_transitions_defensive(p):
+    p._LAST_ROOM.clear()
+    assert p.room_transitions(None) == []
+    assert p.room_transitions({}) == []
+    assert p.room_transitions({"people": [{"name": "", "room": "office"}]}) == []   # no name → skipped

@@ -635,8 +635,10 @@ def _presence_whereabouts_context(hass, event_area_id: Optional[str]) -> str:
     crucially, *who is in the room this event happened in*. That lets the brain
     weigh an event against who is actually present: motion in a room someone is
     already in is unremarkable; the same motion in a room everyone has left is
-    not. Additive context only — no actuation, no new authority. Gated by the
-    ``person_whereabouts`` kill-switch; returns '' when off or nothing to add.
+    not. 9.226.0 adds MOVEMENT: who just arrived in or moved between rooms since
+    the last event, so the brain can anticipate (e.g. react to someone who just
+    walked in). Additive context only — no actuation, no new authority. Gated by
+    the ``person_whereabouts`` kill-switch; returns '' when off or nothing to add.
     Never raises — proactive context must never break event processing."""
     try:
         from . import presence
@@ -644,6 +646,12 @@ def _presence_whereabouts_context(hass, event_area_id: Optional[str]) -> str:
             return ""
         loc = presence.per_person_locations(hass)
         bits: list[str] = []
+        # Movement first — it's the freshest, most anticipatory signal.
+        for t in presence.room_transitions(loc):
+            if t.get("from"):
+                bits.append(f"{t['person']} just moved from the {t['from']} to the {t['to']}")
+            else:
+                bits.append(f"{t['person']} just arrived in the {t['to']}")
         room = presence._area_room_name(hass, event_area_id)
         here = presence.people_in_room(loc, room)
         if here and room:
