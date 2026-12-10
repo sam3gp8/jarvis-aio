@@ -1,4 +1,4 @@
-# JARVIS traction report — 2026-12-09
+# JARVIS traction report — 2026-12-10
 
 Generated daily by `.github/workflows/traffic.yml`. What to do with these
 numbers lives in `docs/GROWTH.md` on the default branch. Clone counts
@@ -17,10 +17,10 @@ include CI checkouts, so treat views and referrers as the audience signal.
 
 | Metric | Now | 7d change | 30d change |
 |---|---:|---:|---:|
-| Stars | 49 | +3 | +13 |
-| Forks | 20 | +0 | +7 |
+| Stars | 49 | +3 | +12 |
+| Forks | 20 | +0 | +6 |
 | Watchers | 1 | +0 | +0 |
-| HA analytics installs | 239 | +20 | +81 |
+| HA analytics installs | 236 | +17 | +77 |
 | Release asset downloads | 0 | +0 | +0 |
 
 ## HA forum thread
@@ -87,6 +87,5 @@ _Forum thread not reachable today._
 | 2026-11-13 | 89 | 32 | 178 | 53 |
 | 2026-11-12 | 119 | 38 | 241 | 77 |
 | 2026-11-11 | 126 | 34 | 115 | 59 |
-| 2026-11-10 | 145 | 39 | 80 | 69 |
 
 > Sources that failed today: forum
