@@ -89,9 +89,11 @@ reviews. Key settings (panel → **AI Models → Vision**, and **Cameras**):
   key `voice_recognition_local`) needs a backend + ONNX model installed; leave it
   off if you haven't set that up. See [voice‑recognition.md](voice-recognition.md).
 - **`person_whereabouts`** (on by default) — fuse `person.state`, recent face
-  recognition and mmWave room occupancy into *who is in which room*, surfaced in
-  JARVIS's context so it can answer "where's Dana?". Conservative: a face sighting
-  pins the room, a room is otherwise attributed only when one person is the
+  recognition, mmWave room occupancy, and **who just spoke from which room** into
+  *who is in which room*, surfaced in JARVIS's context so it can answer "where's
+  Dana?". When a turn is face/voice‑identified, the speaker is placed in the room
+  they spoke from (the satellite's area) — the freshest fix. Conservative: a face
+  sighting pins the room, a room is otherwise attributed only when one person is the
   unambiguous sole occupant, and anything unclear stays "occupied (unidentified)" —
   it never guesses a name onto an anonymous room. Set `false` to drop the clause.
 

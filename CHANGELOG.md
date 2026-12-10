@@ -1,3 +1,24 @@
+## [9.220.0] — The person who speaks to JARVIS is placed in the room they spoke from
+
+The next Ambient Presence step: voice-identify the speaker and feed it into
+whereabouts. JARVIS already identifies who's speaking (`identity.resolve` fuses a
+face recognition and, when a speaker-ID backend is configured, a **voiceprint**
+tier) — this threads that into the per-person room model (9.219.0).
+
+- **Speak and you're placed.** When a turn comes from a voice satellite and
+  face/voice actually identifies the speaker, JARVIS records that person as being in
+  **the room they spoke from** (the satellite's HA area, per the room-aware work in
+  9.218.0). That's the strongest, freshest location fix there is — it wins over a
+  camera sighting and frees the sole-occupant inference to place everyone else.
+- **Only when truly identified.** The fix is recorded *only* when identity is
+  established by face or voice — never on presence alone (which would be circular),
+  and never for an unidentified speaker. "When possible": with a voice-ID backend
+  or face recognition it fires; otherwise it simply contributes nothing.
+- Surfaces in the same "Who's where" context line — *"Sam in the Office (just
+  now)"* — so JARVIS knows who it's talking to and where they are. Additive, no
+  tool or actuator change; honours the `person_whereabouts` kill-switch; the fix
+  ages out after a couple of minutes.
+
 ## [9.219.0] — JARVIS knows who is in which room
 
 The next step on the Ambient Presence track: per-person *whereabouts*. JARVIS
