@@ -665,6 +665,40 @@ setTimeout(async () => {
   delete el._liveData.config.camera_overrides;
   el._lastCamKey = ""; el._renderCameraFeed();   // restore for anything downstream
 
+  // ── camera_streams: live HD/SD quality selector (9.221.0) ──
+  el._liveData.config.camera_streams = { "camera.front": [
+    { label: "HD", src: "camera.front" },
+    { label: "SD", src: "camera.front_sub" },
+  ] };
+  el._camStreamPick = {};
+  el._activeCam = "camera.front";
+  el._lastCamKey = "";
+  el._renderCamQuality();
+  const qrow = el.shadowRoot.getElementById("cam-quality");
+  const hdActive = qrow && qrow.querySelector(".qualchip.on");
+  checks.push(
+    ["stream selector renders a chip per declared stream (2)",
+      !!qrow && qrow.querySelectorAll(".qualchip[data-src]").length === 2],
+    ["default source is the first (HD) stream", el._camSource("camera.front") === "camera.front"],
+    ["HD chip is active by default", !!hdActive && hdActive.getAttribute("data-src") === "camera.front"],
+  );
+  el._selectStream("camera.front", "camera.front_sub");
+  const sdImg = el.shadowRoot.querySelector("#cam-feed img");
+  checks.push(
+    ["selecting SD swaps _camSource to the sub-stream", el._camSource("camera.front") === "camera.front_sub"],
+    ["SD pick rewires the live stream URL to the sub-source",
+      /camera_proxy_stream\/camera\.front_sub/.test(sdImg?.src || "")],
+    ["quality row collapses for a camera with no declared streams", (() => {
+      el._activeCam = "camera.back"; el._renderCamQuality();
+      return (el.shadowRoot.getElementById("cam-quality").innerHTML || "") === "";
+    })()],
+    ["camera settings expose the HD/SD stream-source editor",
+      /data-cfg-key="camera_streams"/.test(el._renderCameraSettings(el._data()))],
+  );
+  delete el._liveData.config.camera_streams;
+  el._camStreamPick = {}; el._activeCam = "camera.front";
+  el._lastCamKey = ""; el._renderCamQuality(); el._renderCameraFeed();   // restore
+
   // ── Settings tab: camera names + location designation (v6.50.0 home) ──
   el._currentTab = "settings";
   el._render();

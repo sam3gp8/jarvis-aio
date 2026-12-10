@@ -1698,6 +1698,7 @@ class JarvisPanel extends HTMLElement {
     this._lastCamKey = "";         // entity|token of the attached stream
     this._camMode = "stream";      // stream → still → jarvis (v7.94.0 fallback chain)
     this._camModeByEntity = {};    // remembered resolved mode, skips re-escalation
+    this._camStreamPick = {};      // entity → chosen stream src (HD/SD selector, 9.221.0)
     this._camWatchdog = null;      // no-frame watchdog: hangs don't fire error events
     this._camWsTimer = null;       // WS-snapshot poll for cams both proxies fail on
     // Real-time entity subscriptions (v7.94.0) — a native state_changed feed
@@ -5900,6 +5901,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <span class="side" id="cam-state">◉ LIVE</span>
       </div>
       <div class="cam-sel" id="cam-sel"></div>
+      <div class="cam-quality" id="cam-quality"></div>
       <div class="cam-feed" id="cam-feed">
         <div class="cam-none">NO CAMERA SELECTED</div>
         <div class="cam-tag" id="cam-tag"></div>
@@ -9824,8 +9826,14 @@ ${this._renderExcludedEntities(d)}
       this._activeCam = remembered ? stored : this._cams[0].entity_id;
       this._manualCam = this._activeCam;
     }
+    // Restore remembered HD/SD stream picks (per-browser; 9.221.0). Safe to fail.
+    try {
+      const store = JSON.parse(window.localStorage.getItem("jarvis_cam_streams") || "{}");
+      if (store && typeof store === "object") this._camStreamPick = store;
+    } catch (_) {}
     this._lastCamKey = "";  // a full render replaced the feed node — force re-attach
     this._renderCamSelector();
+    this._renderCamQuality();
     this._renderCameraFeed();
   }
 
@@ -9843,15 +9851,70 @@ ${this._renderExcludedEntities(d)}
       chip.addEventListener("click", () => this._selectCam(chip.getAttribute("data-cam"))));
   }
 
+  // HD/SD stream selector (9.221.0): a chip row for the active camera's
+  // declared streams. Shown only when a camera offers ≥2 — a single stream (or
+  // none) needs no switch, so the row collapses. The active chip reflects the
+  // current _camSource; clicking swaps it live.
+  _renderCamQuality() {
+    const row = this.shadowRoot?.getElementById("cam-quality");
+    if (!row) return;
+    const entity = this._activeCam;
+    const streams = entity ? this._camStreamsFor(entity) : [];
+    if (!entity || streams.length < 2) { row.innerHTML = ""; return; }
+    const cur = this._camSource(entity);
+    row.innerHTML = streams.map(s =>
+      `<span class="qualchip ${s.src === cur ? 'on' : ''}" data-src="${this._esc(s.src)}" title="${this._esc(s.src)}">${this._esc(String(s.label).toUpperCase().slice(0, 10))}</span>`
+    ).join("");
+    row.querySelectorAll(".qualchip[data-src]").forEach(chip =>
+      chip.addEventListener("click", () => this._selectStream(entity, chip.getAttribute("data-src"))));
+  }
+
+  // Pick a stream (quality) for a camera. Per-browser preference, remembered
+  // across tab navigation / panel re-creation like the active-camera pick;
+  // safe to fail. Re-attaches the feed to the chosen source at once.
+  _selectStream(entity, src) {
+    if (!entity || !src) return;
+    const streams = this._camStreamsFor(entity);
+    if (!streams.some(s => s.src === src)) return;   // ignore stale/unknown
+    this._camStreamPick[entity] = src;
+    try {
+      const store = JSON.parse(window.localStorage.getItem("jarvis_cam_streams") || "{}");
+      store[entity] = src;
+      window.localStorage.setItem("jarvis_cam_streams", JSON.stringify(store));
+    } catch (_) {}
+    this._renderCamQuality();
+    this._renderCameraFeed();
+  }
+
   _camToken(entity) {
     const st = this._hass && this._hass.states && this._hass.states[entity];
     return st && st.attributes ? st.attributes.access_token : null;
+  }
+
+  // Configured selectable streams for a camera (HD/SD selector, 9.221.0):
+  // [{label, src}, …] from config.camera_streams, or [] when none. Malformed
+  // entries are dropped so the UI never renders a broken chip.
+  _camStreamsFor(entity) {
+    const map = (this._liveData && this._liveData.config && this._liveData.config.camera_streams) || {};
+    const list = map[entity];
+    if (!Array.isArray(list)) return [];
+    return list.filter(s => s && typeof s === "object" && s.src)
+               .map(s => ({ label: String(s.label || String(s.src).split(".").pop()), src: String(s.src) }));
   }
 
   _camSource(entity) {
     // Mirrors server-side resolve_camera_source: camera_overrides maps a
     // camera to its frame source (e.g. a go2rtc/Frigate restream of a Nest
     // cam). Chip identity stays the original; pixels come from the source.
+    // HD/SD selector (9.221.0): when a camera declares selectable streams, the
+    // viewer's live pick (or the first/HD entry) wins — a pure viewer-side
+    // preference. A camera with no camera_streams behaves exactly as before.
+    const streams = this._camStreamsFor(entity);
+    if (streams.length) {
+      const pick = this._camStreamPick && this._camStreamPick[entity];
+      if (pick && streams.some(s => s.src === pick)) return pick;
+      return streams[0].src;
+    }
     const ov = (this._liveData && this._liveData.config && this._liveData.config.camera_overrides) || {};
     return ov[entity] || entity;
   }
@@ -9967,7 +10030,16 @@ ${this._renderExcludedEntities(d)}
         <button class="cam-diag-btn" id="cam-disable-all">Disable all</button>
       </span>
     </div>`;
-    return head + cams.map(c => {
+    // HD/SD stream selector config (9.221.0): a camera → [{label,src}] map that
+    // gives the live camera tile a quality switch. First entry is the default
+    // (HD); saved via the generic cfg-field JSON handler. Blank = no selector.
+    const streams = (d.config && d.config.camera_streams && typeof d.config.camera_streams === "object")
+      ? d.config.camera_streams : {};
+    const streamsEditor = `<div class="cfg-row camset-streams">
+      <label>HD/SD stream sources <span class="mode-bind-sub">JSON: camera → [{"label","src"}] — the live tile gets a quality switch; first entry is the default (HD)</span></label>
+      <textarea class="cfg-field cfg-text" data-cfg-key="camera_streams" data-cfg-parse="json" rows="3" placeholder='{"camera.front": [{"label":"HD","src":"camera.front"},{"label":"SD","src":"camera.front_sub"}]}'>${this._esc(JSON.stringify(streams, null, 2))}</textarea>
+    </div>`;
+    return head + streamsEditor + cams.map(c => {
       const enabled = c.enabled !== false;
       const custom = names[c.entity_id] || "";
       const mode = c.location_mode || "auto";
@@ -11971,6 +12043,7 @@ ${this._renderExcludedEntities(d)}
     // re-creation (#231). Per-browser preference; safe to fail.
     try { window.localStorage.setItem("jarvis_active_cam", entity); } catch (_) {}
     this._renderCamSelector();
+    this._renderCamQuality();
     this._renderCameraFeed();
   }
 
@@ -13245,6 +13318,8 @@ ${this._renderExcludedEntities(d)}
   .camset-id { font-family: var(--font-mono); font-size: 9px; color: var(--text-dim); letter-spacing: 0.04em; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
   .camset-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); letter-spacing: 0.04em; }
   .camset-bulk { display: flex; gap: 6px; }
+  .camset-streams { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px dashed var(--line); }
+  .camset-streams textarea { width: 100%; box-sizing: border-box; }
   .cam-enable-toggle { flex-shrink: 0; min-width: 34px; padding: 2px 8px; border-radius: var(--radius); font-family: var(--font-mono); font-size: 9px; font-weight: 600; letter-spacing: 0.08em; cursor: pointer; }
   .cam-enable-toggle.on { background: var(--cyan-faint); color: var(--cyan); border: 1px solid var(--cyan-dim); }
   .cam-enable-toggle.off { background: rgba(120,140,160,0.08); color: var(--text-faint); border: 1px solid var(--line); }
@@ -14374,6 +14449,17 @@ ${this._renderExcludedEntities(d)}
   .camchip:hover { border-color: var(--line-hot); color: var(--cyan); }
   .camchip.on { color: var(--cyan); border-color: var(--line-hot); background: rgba(0,242,254,0.08); }
   .camchip.evt { color: var(--red); border-color: rgba(255,77,109,0.5); background: rgba(255,77,109,0.08); }
+  /* HD/SD stream selector (9.221.0): a compact quality-chip row under the
+     camera picker. Empty (one/no stream) ⇒ collapsed, no stray gap. */
+  .cam-quality { display: flex; gap: 5px; flex-wrap: wrap; }
+  .cam-quality:not(:empty) { margin-bottom: 10px; }
+  .qualchip {
+    font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em; color: var(--text-dim);
+    border: 1px solid var(--line); border-radius: 3px; padding: 2px 8px; cursor: pointer;
+    transition: all 0.2s; white-space: nowrap;
+  }
+  .qualchip:hover { border-color: var(--line-hot); color: var(--cyan); }
+  .qualchip.on { color: var(--cyan); border-color: var(--line-hot); background: rgba(0,242,254,0.08); }
   .cam-feed {
     position: relative; width: 100%; min-height: 220px; overflow: hidden;
     border: 1px solid var(--line); background: #05090f; border-radius: 4px;

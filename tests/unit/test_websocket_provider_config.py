@@ -1496,7 +1496,56 @@ def test_camera_onboarding_and_provider_status_helpers(fake_hass, monkeypatch):
         get=lambda key, default=None: True if key == "onboarding_dismissed" else default,
     ))
     del dismissed_config
-    assert websocket._get_onboarding_state(fake_hass, None, "notify.mobile") ["show"] is False
+    assert websocket._get_onboarding_state(fake_hass, None, "notify.mobile")["show"] is False
+
+
+def test_get_camera_streams_sanitizes_and_defaults_labels(monkeypatch):
+    """camera_streams (HD/SD selector, 9.221.0) is surfaced to the panel as a
+    clean {entity: [{label, src}]} map: str-coerced, blanks/malformed dropped,
+    a missing label falls back to the source's entity tail, and an entity whose
+    streams are all junk is omitted entirely."""
+    websocket = _load_websocket_module()
+    cfg = {
+        "camera_streams": {
+            # full, well-formed entry
+            "camera.front": [
+                {"label": "HD", "src": "camera.front"},
+                {"label": "SD", "src": "camera.front_sub"},
+            ],
+            # label missing → falls back to src tail; src coerced to str;
+            # a non-dict item and a blank-src item are dropped
+            "camera.back": [
+                {"src": "camera.back_hd"},
+                {"label": "junk", "src": "   "},
+                "not-a-dict",
+                {"label": "n", "src": 1234},
+            ],
+            # value is not a list → the whole entity is skipped
+            "camera.bad": "camera.whatever",
+            # all entries malformed → entity omitted (empty clean list)
+            "camera.empty": [{"label": "x"}, {}],
+        },
+    }
+    _install_jc_module(monkeypatch, "jarvis_config", types.SimpleNamespace(
+        get=lambda key, default=None: cfg.get(key, default)))
+    out = websocket._get_camera_streams()
+    assert out["camera.front"] == [
+        {"label": "HD", "src": "camera.front"},
+        {"label": "SD", "src": "camera.front_sub"},
+    ]
+    assert out["camera.back"] == [
+        {"label": "back_hd", "src": "camera.back_hd"},   # label from src tail
+        {"label": "n", "src": "1234"},                    # src coerced to str
+    ]
+    assert "camera.bad" not in out
+    assert "camera.empty" not in out
+
+
+def test_get_camera_streams_non_dict_is_empty(monkeypatch):
+    websocket = _load_websocket_module()
+    _install_jc_module(monkeypatch, "jarvis_config", types.SimpleNamespace(
+        get=lambda key, default=None: {"camera_streams": ["not", "a", "dict"]}.get(key, default)))
+    assert websocket._get_camera_streams() == {}
 
 
 def test_appliance_reasoning_and_registry_fallback_helpers(monkeypatch, fake_hass):

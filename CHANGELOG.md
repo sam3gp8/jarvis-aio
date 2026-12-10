@@ -1,3 +1,26 @@
+## [9.221.0] — Switch a camera between HD and SD in the live view
+
+A camera that publishes more than one stream — a full-resolution main feed and a
+lighter sub-stream — can now be switched between them right in the Camera Watch
+tile, no digging through Home Assistant. A community request from the forum.
+
+- **Live HD/SD chips.** Give a camera a `camera_streams` entry (panel →
+  **Cameras → HD/SD stream sources**) and the live tile grows a small
+  quality-chip row. Click a chip and the feed re-attaches to that source on the
+  spot — handy on a slow phone connection. The chips only appear when a camera
+  lists two or more streams, so nothing changes for single-stream cameras.
+- **Your pick sticks.** The chosen quality is remembered per browser (like the
+  active-camera pick), and the first entry is the default — make it your HD /
+  primary source.
+- **Viewer-side only, never degrades JARVIS.** This is purely which stream *you*
+  watch. JARVIS's own vision keeps sourcing frames from the camera (or its
+  `camera_overrides` restream), so switching the tile to SD never lowers the
+  quality of what JARVIS actually sees or reasons over.
+- Config is a JSON map `camera → [{label, src}]` surfaced to the panel like
+  `camera_overrides`/`camera_names`; sanitized server-side (blanks and malformed
+  entries dropped, a missing label falls back to the source's entity tail). No
+  new tool, no actuator surface, no kernel change.
+
 ## [9.220.0] — The person who speaks to JARVIS is placed in the room they spoke from
 
 The next Ambient Presence step: voice-identify the speaker and feed it into
