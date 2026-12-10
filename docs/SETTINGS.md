@@ -76,6 +76,27 @@ reviews. Key settings (panel → **AI Models → Vision**, and **Cameras**):
 - **`disabled_cameras`** — cameras JARVIS must never use.
 - **`package_detection`** — watch porch cameras for packages and mail.
 
+### …switch a camera between HD and SD in the live view?
+Many cameras publish more than one stream — a full‑resolution main feed and a
+lighter sub‑stream. Give a camera a **`camera_streams`** entry (panel →
+**Cameras → HD/SD stream sources**) and the live Camera Watch tile grows a small
+quality‑chip row so you can switch on the fly — handy on a slow phone connection.
+It's a JSON map of camera → ordered list of `{label, src}`, where `src` is the
+camera entity that backs that quality:
+```json
+{
+  "camera.front": [
+    {"label": "HD", "src": "camera.front"},
+    {"label": "SD", "src": "camera.front_sub"}
+  ]
+}
+```
+The **first entry is the default** (make it your HD/primary), your pick is
+remembered per browser, and the chips only appear when a camera lists two or
+more streams. This is purely a viewer preference — JARVIS's own vision keeps
+using the camera (or its `camera_overrides` source), so switching to SD never
+degrades what JARVIS sees.
+
 ### …who's‑speaking / face recognition?
 - **`identity_enabled`** — recognise who's home + recent camera face recognition.
   No special hardware.
@@ -253,6 +274,7 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `camera_property_scope_only` | Auto reviews consider only on‑property activity. |
 | `vision_min_interval` | Min seconds between automatic analyses (token‑budget guard; `0` = off). |
 | `package_detection` | Watch porch cameras for packages/mail. |
+| `camera_streams` | JSON map camera → `[{label, src}]`; adds a live HD/SD quality switch to the camera tile (first entry = default; viewer‑side only). |
 | `visitor_learning` | Silent vision learning from person events. |
 | `opening_watch_enabled`, `opening_watch_interval_min` | Vision‑check sensor‑less doors/windows in camera sightlines (owner‑gated, off by default). |
 

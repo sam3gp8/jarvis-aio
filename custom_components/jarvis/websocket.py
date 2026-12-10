@@ -496,6 +496,42 @@ def _get_camera_names() -> dict:
         return {}
 
 
+def _get_camera_streams() -> dict:
+    """The camera_streams runtime map (entity_id → ordered list of selectable
+    frame sources), for the panel's live HD/SD stream selector (9.221.0). Each
+    entry is ``{"label": str, "src": str}`` where ``src`` is the camera entity
+    whose frames back that quality (e.g. an HD camera.front and an SD
+    camera.front_sub). The panel defaults to the first entry (HD) and lets the
+    viewer switch live; JARVIS's own vision keeps using the camera / its
+    camera_overrides source, so this is a pure viewer-side preference.
+
+    Sanitized to str label/src with blanks and malformed entries dropped, and a
+    missing label falls back to the source's entity tail. Never raises."""
+    try:
+        from . import jarvis_config
+        raw = jarvis_config.get("camera_streams", {}) or {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict = {}
+        for ent, streams in raw.items():
+            if not isinstance(streams, list):
+                continue
+            clean = []
+            for s in streams:
+                if not isinstance(s, dict):
+                    continue
+                src = str(s.get("src") or "").strip()
+                if not src:
+                    continue
+                label = str(s.get("label") or "").strip() or src.split(".")[-1]
+                clean.append({"label": label, "src": src})
+            if clean:
+                out[str(ent)] = clean
+        return out
+    except Exception:
+        return {}
+
+
 def _get_onboarding_state(hass: HomeAssistant, entry, current_notify: str) -> dict:
     """Compute the first-run onboarding checklist (v6.70.0). Reports which
     high-value setup steps are done so the panel can show a welcome card to new
@@ -680,6 +716,7 @@ async def ws_get_panel_data(
             memory_stats,
             camera_overrides,
             camera_names,
+            camera_streams,
         ) = await asyncio.gather(
             hass.async_add_executor_job(_get_announcements_today),
             hass.async_add_executor_job(_get_doorbell_training),
@@ -690,6 +727,7 @@ async def ws_get_panel_data(
             hass.async_add_executor_job(_get_memory_stats),
             hass.async_add_executor_job(_get_camera_overrides),
             hass.async_add_executor_job(_get_camera_names),
+            hass.async_add_executor_job(_get_camera_streams),
         )
         broadcast_group = _entry_opt(entry, CONF_BROADCAST_GROUP, "") or ""
         notify_service = _entry_opt(entry, CONF_NOTIFY_SERVICE, "") or ""
@@ -962,6 +1000,7 @@ async def ws_get_panel_data(
                 "cameras": _get_cameras(hass),
                 "camera_overrides": camera_overrides,
                 "camera_names": camera_names,
+                "camera_streams": camera_streams,
                 "satellite_pairings": _get_runtime_json(hass, entry, "satellite_pairings", {}),
                 "announcement_speakers": _get_runtime_json(hass, entry, "announcement_speakers", []),
                 "floor_plan_rooms": _get_runtime_json(hass, entry, "floor_plan_rooms", {}),
@@ -1866,6 +1905,7 @@ PANEL_WRITABLE_KEYS = {
     "camera_listen_enabled",        # bool: master gate — JARVIS may listen to a camera's audio (ships off, #552)
     "camera_listen_source",         # dict: camera entity/name -> explicit RTSP audio URL (override the native stream)
     "camera_listen_stt",            # str: STT entity to transcribe camera audio (default: the voice delegate / any stt.*)
+    "camera_streams",               # dict: camera entity -> [{label, src}] selectable HD/SD streams (9.221.0 live quality selector)
 }
 
 # ── Debug log ring buffer ────────────────────────────────────────────────────
