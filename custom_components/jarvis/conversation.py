@@ -309,6 +309,45 @@ async def async_setup_entry(
     async_add_entities([JarvisAgent(hass, config_entry, client)])
 
 
+# ── Room-aware command resolution (#675) ──────────────────────────────────────
+# A voice command often omits the place: "turn on the lights", "is it warm in
+# here", "play music". A butler standing in the room knows "here" means this room;
+# JARVIS should too. The per-turn context now tells the model which room it is
+# being addressed from (derived from the satellite's HA area), so an unqualified
+# command resolves to the CALLER'S room rather than guessing or sweeping the whole
+# house. When the room is unknown (a text/chat turn, or a satellite with no area
+# assigned), JARVIS is told to CONFIRM which room/entities before acting on a
+# command that would otherwise go house-wide — never to blast every light or
+# speaker by default. Pure context/guidance: it adds no tool and changes no
+# actuator; the model still chooses and the authority gate still applies.
+def _room_aware_context(area_name: str) -> str:
+    """The per-turn room-awareness guidance (#675). ``area_name`` non-empty →
+    "resolve an unqualified request to <room>"; empty → "room unknown, confirm
+    before acting house-wide". Pure; never raises."""
+    room = (area_name or "").strip()
+    if room:
+        return (
+            "## Where you're being addressed from\n"
+            f"You are being spoken to from the {room}. When a request names no "
+            f"place — \"turn on the lights\", \"is it warm in here\", \"play "
+            f"music\", \"lock up\" — it means the {room}: act there, and prefer "
+            f"entities in the {room} when resolving an unqualified device. Do not "
+            f"act house-wide for such a request unless the user names another area "
+            f"or clearly means the whole home (\"all the lights\", \"every room\", "
+            f"\"the whole house\")."
+        )
+    return (
+        "## Where you're being addressed from\n"
+        "The room this request came from is unknown (a text/chat turn, or a voice "
+        "satellite with no Home Assistant area assigned). If a command names no "
+        "place and would otherwise affect many entities house-wide — all the "
+        "lights, every speaker — do NOT act house-wide by default: briefly ask "
+        "which room or which entities to use, then act once answered. A request "
+        "that already names a place, targets one specific entity, or clearly means "
+        "the whole home proceeds normally."
+    )
+
+
 class JarvisAgent(conversation.ConversationEntity):
     """
     JARVIS conversation agent — Groq-powered, HA home control.
@@ -641,6 +680,58 @@ class JarvisAgent(conversation.ConversationEntity):
 
         context_block = "\n\n## Current context (live data)\n" + "\n".join(ctx_parts)
         return context_block.replace("{honorific}", self._honorific())
+
+    # ── Room-aware command resolution (#675) ──────────────────────────────────
+    def _caller_area_name(self, user_input) -> str:
+        """Friendly name of the HA area the addressing voice device is in, or ''.
+        Resolves the satellite's room the same way music routing does: the HA
+        device's ``area_id`` first, then the satellite entity's area as a fallback.
+        Never raises."""
+        hass = self.hass
+        device_id = getattr(user_input, "device_id", None)
+        if device_id:
+            try:
+                from homeassistant.helpers import device_registry as dr, area_registry as ar
+                dev = dr.async_get(hass).async_get(device_id)
+                aid = getattr(dev, "area_id", None) if dev else None
+                if aid:
+                    area = ar.async_get(hass).async_get_area(aid)
+                    nm = (getattr(area, "name", None) or "").strip()
+                    if nm:
+                        return nm
+            except Exception:
+                pass
+        sat = getattr(user_input, "satellite_id", None)
+        if sat:
+            try:
+                from . import music
+                aid = music._area_of(hass, sat)
+                if aid:
+                    nm = (music._area_name(hass, aid) or "").strip()
+                    if nm:
+                        return nm
+            except Exception:
+                pass
+        return ""
+
+    def _caller_area_context(self, user_input) -> str:
+        """Per-turn room-awareness block (#675): tell the model which room it is
+        being addressed from so an unqualified command resolves there, and — when
+        the room is unknown — to confirm rather than act house-wide. Default on;
+        the ``room_aware_commands`` config key set false reverts to the prior
+        location-agnostic behavior (returns ''). Never raises."""
+        try:
+            from . import jarvis_config
+            v = jarvis_config.get("room_aware_commands", True)
+            if v is False or (isinstance(v, str)
+                              and v.strip().lower() in ("false", "0", "off", "no")):
+                return ""
+        except Exception:
+            pass
+        try:
+            return _room_aware_context(self._caller_area_name(user_input))
+        except Exception:
+            return ""
 
     # ── Conversation history ──────────────────────────────────────────────────
 
@@ -996,6 +1087,13 @@ class JarvisAgent(conversation.ConversationEntity):
         # KV-cache-stable across turns.
         live_context = self._live_context()
         turn_extra: list[str] = []
+        # #675: which room this command came from, so an unqualified request
+        # ("turn on the lights") resolves to the caller's room — or, when the room
+        # is unknown, is confirmed rather than acted on house-wide. First in the
+        # tail so it leads the live context.
+        _room_ctx = self._caller_area_context(user_input)
+        if _room_ctx:
+            turn_extra.append(_room_ctx)
         history   = self._history(cid)
         await self._maybe_seed_history(cid, history)
 

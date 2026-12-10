@@ -140,6 +140,16 @@ This is deliberately gated:
 devices. For sensitive actions, **`voice_confirm_enabled`** asks for spoken
 confirmation (`voice_confirm_mode`: native | gated | auto).
 
+**Room‑aware commands** (`room_aware_commands`, on by default): when you speak to
+a voice satellite and leave out the place — "turn on the lights", "is it warm in
+here", "play music" — JARVIS resolves it to *that satellite's room* (its Home
+Assistant area) instead of guessing or sweeping the whole house. If the room can't
+be determined (a chat/text turn, or a satellite with no area assigned) and the
+command would otherwise go house‑wide, JARVIS asks which room rather than acting
+on everything. Set `room_aware_commands: false` to go back to location‑agnostic
+resolution. (This is about *what a command targets*; `room_routing` is the separate
+setting for *which speaker replies*.)
+
 ---
 
 ## 3. Settings reference
