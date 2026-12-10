@@ -628,6 +628,34 @@ def _on_state_changed(event: Event) -> None:
     _STATE.hass.async_create_task(_process_event(event))
 
 
+def _presence_whereabouts_context(hass, event_area_id: Optional[str]) -> str:
+    """Presence-driven proactivity (9.222.0): fold the per-person room model
+    (person.state + face + mmWave + who-just-spoke, 9.219.0–9.220.0) into the
+    reasoning tier's presence context — both the house-wide "who's where" and,
+    crucially, *who is in the room this event happened in*. That lets the brain
+    weigh an event against who is actually present: motion in a room someone is
+    already in is unremarkable; the same motion in a room everyone has left is
+    not. Additive context only — no actuation, no new authority. Gated by the
+    ``person_whereabouts`` kill-switch; returns '' when off or nothing to add.
+    Never raises — proactive context must never break event processing."""
+    try:
+        from . import presence
+        if not presence._whereabouts_enabled():
+            return ""
+        loc = presence.per_person_locations(hass)
+        bits: list[str] = []
+        room = presence._area_room_name(hass, event_area_id)
+        here = presence.people_in_room(loc, room)
+        if here and room:
+            bits.append(f"in this room ({room}): {', '.join(here)}")
+        clause = presence.whereabouts_clause(hass, loc=loc)
+        if clause:
+            bits.append(clause)
+        return "; ".join(bits)
+    except Exception:
+        return ""
+
+
 async def _process_event(event: Event) -> None:
     """Full async pipeline for one flagged state change."""
     try:
@@ -731,6 +759,13 @@ async def _process_event(event: Event) -> None:
             if sleeping else
             f"awake; occupied areas: {occupied_areas or 'none detected'}"
         )
+        # Presence-driven proactivity (9.222.0): enrich with the per-person room
+        # model so the reasoning tier knows WHO is where — and who is in the room
+        # this event happened in. The sleep phrase stays the prefix so the "user
+        # is sleeping ⇒ higher bar" guidance still keys on it.
+        _whereabouts = _presence_whereabouts_context(_STATE.hass, entity_area_id)
+        if _whereabouts:
+            presence_context = f"{presence_context}. {_whereabouts}"
 
         # Whether a registered user is home — open windows / unlocked doors are
         # normal household state when someone's in, only notable when away.

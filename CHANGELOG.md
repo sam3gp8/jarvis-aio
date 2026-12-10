@@ -1,3 +1,25 @@
+## [9.222.0] — The proactive brain now knows who is in which room
+
+JARVIS's Ambient Presence model (who is in which room — fused from `person.state`,
+face recognition, mmWave occupancy and who just spoke, built across 9.219.0–9.220.0)
+was, until now, only used when you talked to JARVIS. This threads it into the
+**proactive Observer** too, so JARVIS reasons about events with presence in mind.
+
+- **Events are weighed against who's actually there.** When the Observer reasons
+  about a state change, its context now carries the per-person room model *and*
+  specifically who is in the room the event happened in. Motion in a room someone
+  is already sitting in is unremarkable; the same motion in a room everyone has
+  left is worth a second look — the brain can now tell the difference.
+- **"Who's where" reaches the reasoning tier.** The same `Who's where: …` summary
+  you'd get in conversation now enriches proactive decisions — e.g. *"in this room
+  (Office): Sam; Who's where: Sam in the Office (just now), Dana home (room
+  unknown)."*
+- Additive context only — no new tool, no actuation, no authority change. Honours
+  the existing `person_whereabouts` kill-switch (off ⇒ the Observer's presence
+  context is exactly as before), and the fusion runs **once** per event. The
+  `whereabouts_clause` helper gained an optional precomputed-model argument so the
+  Observer never computes the model twice.
+
 ## [9.221.0] — Switch a camera between HD and SD in the live view
 
 A camera that publishes more than one stream — a full-resolution main feed and a

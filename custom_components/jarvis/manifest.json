@@ -35,5 +35,5 @@
     "anthropic>=0.39.0",
     "pypdf>=4.0.0"
   ],
-  "version": "9.221.0"
+  "version": "9.222.0"
 }
