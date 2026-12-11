@@ -129,7 +129,10 @@ degrades what JARVIS sees.
   **"The house follows you"** switch in the panel Governance tab
   (`PRESENCE_FOLLOW_ENFORCE`, ships OFF); with that on, it performs the move and the
   light‑on through the actuator seam. Set `presence_follow` to `false` to disable
-  the shadow logging too. (Needs `person_whereabouts` on.)
+  the shadow logging too. (Needs `person_whereabouts` on.) The Governance tab shows a
+  read‑only **shadow‑evidence** readout beside the switch — how often a follow would
+  have fired (media / lights, by person and room) — so you can judge it before
+  flipping; the same tally is in **Download Diagnostics** under `presence_follow`.
 
 ### …proactive awareness (Observer)?
 Turn on **`observer_enabled`** and set the three model tiers (**Classifier**,

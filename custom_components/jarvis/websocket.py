@@ -97,6 +97,7 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_biometrics)
         websocket_api.async_register_command(hass, ws_get_enforcement)
         websocket_api.async_register_command(hass, ws_set_enforcement)
+        websocket_api.async_register_command(hass, ws_get_shadow_evidence)
         websocket_api.async_register_command(hass, ws_floorplan_sources)
         websocket_api.async_register_command(hass, ws_import_floorplan)
         websocket_api.async_register_command(hass, ws_segment_floorplan_rooms)
@@ -2411,6 +2412,42 @@ async def ws_get_enforcement(
     except Exception as exc:
         _LOGGER.warning("ws_get_enforcement failed: %s", exc)
         connection.send_error(msg["id"], "enforcement_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/get_shadow_evidence",
+})
+@websocket_api.async_response
+async def ws_get_shadow_evidence(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return the running governance shadows' accrued evidence for the panel's
+    Governance tab: the assertion-tier shadow tally (SECURITY actions backed below
+    authentication, by capability) and the presence-follow shadow tally ("the house
+    follows you" — media/light follows by person and room, plus enforce/shadow/
+    enabled state). Read-only diagnostics; it changes and flips nothing."""
+    def _collect() -> dict:
+        out: dict = {}
+        try:
+            from . import authority_bridge
+            out["assertion_tier"] = authority_bridge.parity_summary(hass).get(
+                "assertion_tier_shadow")
+        except Exception as exc:
+            out["assertion_tier_error"] = str(exc)[:200]
+        try:
+            from . import presence_follow
+            out["presence_follow"] = presence_follow.follow_summary(hass)
+        except Exception as exc:
+            out["presence_follow_error"] = str(exc)[:200]
+        return out
+    try:
+        evidence = await hass.async_add_executor_job(_collect)
+        connection.send_result(msg["id"], evidence)
+    except Exception as exc:
+        _LOGGER.warning("ws_get_shadow_evidence failed: %s", exc)
+        connection.send_error(msg["id"], "shadow_evidence_failed", str(exc))
 
 
 @websocket_api.require_admin

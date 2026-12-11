@@ -1,3 +1,26 @@
+## [9.229.0] — See what the observe-only guards have seen
+
+The two running safety shadows now show their work. Until now they tallied in the
+background — one surfaced only in a diagnostics download, the other kept no count at
+all — so there was no way to judge, from the panel, whether either is ready to turn
+on. This adds a read-only **evidence readout** in the Governance tab, beside the
+switches, for both. It flips nothing.
+
+- **Presence-follow now keeps a tally.** "The house follows you" previously left no
+  trace beyond log lines (its per-tick count was discarded). It now records how
+  often a follow *would* have fired — **media vs lights, by person and by room**,
+  with the most recent plan as a sample — in `hass.data`, exposed via a new
+  `follow_summary()` and included in **Download Diagnostics** under `presence_follow`.
+- **Both shadows in the Governance tab.** A new `jarvis/get_shadow_evidence`
+  websocket command feeds a readout under the switches: the **assertion-tier** shadow
+  (SECURITY actions backed below authentication, by capability) and the
+  **presence-follow** shadow (follows by person/room, with enforce/shadow/enabled
+  state). The assertion-tier evidence was previously diagnostics-only.
+- **Why it matters.** You can't earn a flip against evidence you can't see. This is
+  the prerequisite for ever defensibly turning on either guard — it adds visibility
+  only, changes no default, and actuates nothing. The tally is in-memory and resets
+  on restart; all seven kernel governance gates stay green.
+
 ## [9.228.0] — "The house follows you" now reaches the lights (shadow)
 
 Widening the 9.227.0 follow step beyond media: when an identified resident moves
