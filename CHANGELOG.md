@@ -1,3 +1,26 @@
+## [9.232.0] — The autonomy ladder comes to the Governance tab
+
+The kernel's graduated-autonomy rungs were owner opt-ins, but scattered: one lived in a
+settings toggle, the other two were config-key only with no UI. This brings all three
+into the Governance tab as proper switches — and unifies them so there's a single
+source of truth, no matter which surface you use.
+
+- **Three rungs, surfaced.** **Graduated autonomy** (`autonomy_enforce` — approved
+  automations auto-execute, SECURITY never does), **Contextual autonomy**
+  (`contextual_autonomy_enforce` — a restrictive context tightens back to ask-first),
+  and **Earned autonomy** (`autonomy_earned_enforce` — a capability must earn the top
+  rung from its track record) now appear as owner opt-in capability switches. All ship
+  **OFF**; each is *downward-only* (it can only make JARVIS more cautious, never free
+  it) and fail-safe.
+- **One source of truth.** The registry gained an optional `config_alias`, so a
+  Governance switch and a legacy config key / existing settings toggle for the same
+  rung always agree: the switch reflects the *effective* state (module flag **or** the
+  legacy key), flipping it writes the legacy key too (and syncs the live runtime config
+  so a pre-existing toggle updates at once), and boot-time override application reads
+  either. No divergence, no behaviour change to existing opt-ins.
+- Additive and behaviour-preserving — nothing ships on, no consumer's own read changes,
+  and all seven kernel governance gates stay green.
+
 ## [9.231.0] — SECURITY can now require step-up authentication (owner opt-in)
 
 The 9.230.0 step-up mechanism produced an AUTHENTICATION proof but nothing acted on

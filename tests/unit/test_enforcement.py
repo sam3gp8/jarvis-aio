@@ -107,3 +107,57 @@ def test_apply_overrides_is_defensive(enf, monkeypatch):
     enf.store[sw["continuity_resume"].config_key] = True
     # Module unresolvable → applied count 0, no raise.
     assert enf.mod.apply_overrides() == 0
+
+
+# ── config_alias: a flag also read from a legacy config key (the autonomy rungs) ──
+
+def test_autonomy_switches_registered_with_aliases(enf):
+    by_key = {s.key: s for s in enf.mod.all_switches()}
+    expected = {
+        "graduated_autonomy": "autonomy_enforce",
+        "contextual_autonomy": "contextual_autonomy_enforce",
+        "autonomy_earned": "autonomy_earned_enforce",
+    }
+    for key, alias in expected.items():
+        sw = by_key[key]
+        assert sw.config_alias == alias
+        assert sw.category == enf.mod.CATEGORY_CAPABILITY   # owner opt-in
+        assert sw.default is False                          # ship OFF (behaviour-preserving)
+
+
+def test_live_value_reflects_legacy_alias_key(enf):
+    sw = {s.key: s for s in enf.mod.all_switches()}["graduated_autonomy"]
+    # module attr is False (seeded default); setting ONLY the legacy key reads as ON
+    enf.store[sw.config_alias] = True
+    entry = {e["key"]: e for e in enf.mod.current()}[sw.key]
+    assert entry["enabled"] is True            # the EFFECTIVE state, not just the module attr
+    assert entry["overridden"] is True         # the legacy key counts as an override
+
+
+def test_set_switch_writes_both_keys_for_alias(enf):
+    sw = {s.key: s for s in enf.mod.all_switches()}["graduated_autonomy"]
+    enf.mod.set_switch("graduated_autonomy", True)
+    assert enf.store[sw.config_key] is True            # the registry override key
+    assert enf.store[sw.config_alias] is True          # AND the legacy key — kept in sync
+    assert getattr(enf.fakes["cognitive_core"], "GRADUATED_AUTONOMY_ENFORCE") is True
+
+
+def test_apply_overrides_sources_from_alias(enf):
+    sw = {s.key: s for s in enf.mod.all_switches()}["autonomy_earned"]
+    enf.store[sw.config_alias] = True          # only the legacy key is set (no registry key)
+    assert enf.mod.apply_overrides() == 1
+    assert getattr(enf.fakes["cognitive_core"], "AUTONOMY_EARNED_ENFORCE") is True
+
+
+def test_alias_switch_off_with_nothing_set(enf):
+    # the common case: no key set → off, not overridden (no regression)
+    entry = {e["key"]: e for e in enf.mod.current()}["contextual_autonomy"]
+    assert entry["enabled"] is False and entry["overridden"] is False
+
+
+def test_current_entry_exposes_config_alias(enf):
+    # the panel's set-enforcement handler reads entry["config_alias"] to sync the
+    # legacy runtime_config key, so current() must carry it.
+    by_key = {e["key"]: e for e in enf.mod.current()}
+    assert by_key["graduated_autonomy"]["config_alias"] == "autonomy_enforce"
+    assert by_key["continuity_resume"]["config_alias"] is None   # non-alias switch

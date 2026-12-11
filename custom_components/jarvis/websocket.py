@@ -2575,6 +2575,20 @@ async def ws_set_enforcement(
                 f"Unknown enforcement switch '{key}'")
             return
         _LOGGER.info("JARVIS panel: enforcement %s set to %s", key, enabled)
+        # If this switch mirrors a legacy config key (config_alias), sync the live
+        # runtime_config too, so a pre-existing panel control that reads that key via
+        # runtime_config reflects the change at once (set_switch persists it to
+        # jarvis_config; runtime_config is checked first on reads). Best-effort.
+        alias = entry.get("config_alias")
+        if alias:
+            try:
+                entry_obj = _get_entry(hass)
+                data = hass.data.get(DOMAIN, {}).get(
+                    entry_obj.entry_id, {}) if entry_obj is not None else None
+                if isinstance(data, dict):
+                    data.setdefault("runtime_config", {})[alias] = enabled
+            except Exception as exc:
+                _LOGGER.debug("enforcement alias runtime sync note: %s", exc)
         connection.send_result(msg["id"], {"switch": entry})
     except Exception as exc:
         _LOGGER.warning("ws_set_enforcement failed: %s", exc)
