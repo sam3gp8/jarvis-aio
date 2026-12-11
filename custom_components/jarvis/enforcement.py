@@ -174,6 +174,23 @@ _REGISTRY: List[Switch] = [
         config_alias="autonomy_earned_enforce",
     ),
     Switch(
+        key="space_time", module="cognitive_core",
+        attr="SPACE_TIME_ENFORCE", default=False,
+        category=CATEGORY_CAPABILITY, phase="Q",
+        name="Spatial model owns breach-depth",
+        explanation=(
+            "Let the kernel's spatial model (areas, adjacency, floor plan) be the "
+            "authoritative source of the intrusion investigation's breach-depth map "
+            "— how far inward a motion is from the entry point — instead of the legacy "
+            "residence graph. OFF (default): the legacy map is used. ON: the kernel "
+            "map is used, but ONLY when it reproduces the legacy map exactly, so the "
+            "safety behaviour is unchanged; any divergence or error falls back to the "
+            "legacy map. It makes the kernel the authoritative producer without "
+            "changing what the intrusion logic does — the first live path to read the "
+            "space/time model. Fail-safe."),
+        config_alias="space_time_enforce",
+    ),
+    Switch(
         key="agency_orchestration", module="agent",
         attr="AGENCY_ORCHESTRATION_ENFORCE", default=True,
         category=CATEGORY_CAPABILITY, phase="O",

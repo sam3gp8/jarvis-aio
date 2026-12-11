@@ -415,6 +415,16 @@ opt‑ins in the Governance tab (all ship **OFF**, behaviour‑preserving). Each
 
 All three are fail‑safe (any error acts as today) and reversible at any time.
 
+### Spatial model (space/time)
+
+- **`space_time_enforce`** (Governance switch, ships **OFF**) — let the kernel's
+  spatial model (areas, adjacency, floor plan) be the authoritative source of the
+  intrusion investigation's **breach‑depth** map (how far inward a motion is from the
+  entry point), instead of the legacy residence graph. It only takes over when the
+  kernel map **exactly reproduces** the legacy one, so the safety behaviour is
+  unchanged; any divergence or error falls back to the legacy map. The first live path
+  to read the space/time model authoritatively; fail‑safe and reversible.
+
 ## 5. Secrets & privacy
 
 - Provider **API keys** are entered in the config flow and stored by Home
