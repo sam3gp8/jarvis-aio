@@ -6,9 +6,11 @@ because scoping the action to your room was left to the model, which doesn't rel
 Room-aware resolution already knew which room you were speaking from; this makes it a hard
 rule for bulk commands, not just a hint to the model.
 
-- **Deterministic room scoping.** An unqualified bulk command for lights, switches or fans,
-  from a satellite whose Home Assistant **device** is assigned to an area, now scopes to THAT
-  room automatically — no longer dependent on the model passing the area.
+- **Deterministic room scoping, on both paths.** An unqualified bulk command for lights,
+  switches or fans, from a satellite whose Home Assistant **device** is assigned to an area,
+  now scopes to THAT room automatically — in JARVIS's local fast-path (which handles most such
+  commands deterministically, before any model) *and* in the model-driven agent path. No
+  longer dependent on the model passing the area.
 - **"All the lights" still means all.** Explicit whole-home phrasing ("all the lights",
   "every light", "the whole house") stays house-wide, and naming another room targets that
   room.
