@@ -727,7 +727,8 @@ or safety threshold. Done: a decision's inputs shift from a prior structured
 outcome, reversibly.
 **Status:** pure + shadow + parity shipped (`kernel/learning.py`; `actuation`
 emits `learning(shadow)`/`learning(parity)` per verified outcome). Enforce
-owner-gated (held); its real per-capability trust store is a Phase N concern.
+**shipped** (`LEARNING_ENFORCE`, owner-authorized): the closed loop persists
+per-capability trust, consumed by the Phase N autonomy rungs.
 
 **Phase N — Graduated Autonomy (per-capability trust).** Replace the single
 autonomy flag with per-capability trust that earns up (suggest → confirm → act)
@@ -792,7 +793,9 @@ token so the narrowing bites; a kernel Agency lifecycle bracket (spawn→settled
 for attribution/verification; and peer coordination (`kernel/coordination.py`).
 
 **Phase P — Proactive Household Intelligence.** Household-level anticipation
-(routines, comfort) — suggest, don't act. **Reordering (audit): delayed.**
+(routines, comfort) — suggest, don't act. **Status: shipped at enforce**
+(`HOUSEHOLD_PROACTIVE_ENFORCE`); the reorder described below (it lands after
+world-model / situation / prediction / autonomy) is why it came late, not a stall.
 Proactivity is an *application* of the cognitive architecture, not another
 cognitive subsystem; running it early makes an old heuristic, an LLM inference, a
 routine detector and a household model all compete to decide what's useful. It
@@ -814,7 +817,9 @@ Done: ≥1 live presence/coverage path is model-authoritative.
 **Status:** pure + shadow + parity shipped (`kernel/space_time.py` SpatialGraph
 + TemporalFrame; `cognitive_core` emits `space_time(shadow)` and
 `space_time(parity)` incl. breach-depth and camera+sensor coverage parity).
-Enforce owner-gated (held).
+Enforce **shipped, owner-gated**: the `space_time` Governance switch
+(`SPACE_TIME_ENFORCE`, ships off) makes the kernel spatial model own the intrusion
+breach-depth map when flipped on (9.233.0).
 
 **Phase R — Integration Gate (one closed loop).** *(Audit: R is a GATE, not a
 capability phase.)* It proves the architecture *can operate as one* — cognition
