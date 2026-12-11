@@ -362,6 +362,31 @@ anticipation, …) that can each be in *observe‑only* or *enforce*. The
 explanation, so you can turn any one off if you'd rather it only observe.
 Safety‑critical paths never auto‑act regardless.
 
+Below the switches, the tab also shows a read‑only **shadow‑evidence** readout — what
+the observe‑only guards have seen (the presence‑follow tally and the assertion‑tier
+tally) — and a **step‑up authentication** card.
+
+### Step‑up authentication
+
+Passive face/voice recognition answers *who, weakly* (the RECOGNITION tier); a
+SECURITY action (unlock, disarm) may one day warrant a *deliberate* proof — the
+**AUTHENTICATION** tier. A resident provides that proof by entering a **PIN** in the
+Governance tab; for a bounded window they then count as authenticated, which the
+assertion‑tier evidence readout reflects. **Shadow‑only today — it gates nothing yet;**
+it proves the mechanism and feeds the readout, ahead of a future owner‑gated
+"SECURITY requires authentication" rule.
+
+- **`step_up_pin`** — a household PIN any resident can use. Set it (write‑only) from
+  the Governance tab's step‑up card; it is never shown back or logged, and it is
+  redacted from diagnostics.
+- **`step_up_pins`** — optional per‑person PINs, a `{person: pin}` map (a person's own
+  PIN takes precedence over the household one). Settable per‑person from the same card.
+- **`step_up_ttl`** — how long a successful step‑up stays valid, in seconds
+  (default `300`). Also redaction‑safe.
+
+Repeated wrong PINs lock that person out briefly. PINs travel only over Home
+Assistant's already‑authenticated websocket and are never returned to the panel.
+
 ## 5. Secrets & privacy
 
 - Provider **API keys** are entered in the config flow and stored by Home

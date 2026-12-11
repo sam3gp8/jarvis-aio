@@ -121,3 +121,45 @@ def test_identify_failure_never_disrupts(ab, idmod, monkeypatch):
 
 def test_none_baseline_is_noop(ab):
     ab._emit_assertion_tier_parity(FakeHass(), "lock.unlock", None)   # never raises
+
+
+# ── step-up auth lifts RECOGNITION → AUTHENTICATION in the shadow (9.230.0) ────
+
+@pytest.fixture
+def su(load):
+    return load("step_up_auth")
+
+
+def test_step_up_lifts_security_to_authentication(ab, idmod, su, monkeypatch, caplog):
+    # alice is recognised by face on every turn.
+    monkeypatch.setattr(idmod, "quick_identify",
+                        lambda h, area_id=None: _ident(idmod, "alice", 0.95, method="face"))
+    hass = FakeHass()
+    # 1) recognition only → the shadow flags it as below authentication
+    with caplog.at_level(logging.DEBUG):
+        ab.record_control_parity(hass, "lock", "unlock", allowed=False)
+    ats = ab.parity_summary(hass)["assertion_tier_shadow"]
+    assert ats["by_tier"].get("recognition") == 1
+    assert ats["security_under_authentication"] == 1
+    # 2) alice steps up with her PIN → effective_tier reads AUTHENTICATION, so the
+    #    next SECURITY action is NOT flagged, and the authentication tier is counted
+    su.authenticate(hass, "alice")
+    with caplog.at_level(logging.DEBUG):
+        ab.record_control_parity(hass, "lock", "unlock", allowed=False)
+    ats = ab.parity_summary(hass)["assertion_tier_shadow"]
+    assert ats["security_total"] == 2
+    assert ats["by_tier"].get("authentication") == 1          # the lift shows up
+    assert ats["security_under_authentication"] == 1          # unchanged — authed one not flagged
+
+
+def test_shadow_falls_back_when_step_up_unavailable(ab, idmod, su, monkeypatch):
+    # if effective_tier raises, the shadow still records the passive tier (fail-safe)
+    monkeypatch.setattr(idmod, "quick_identify",
+                        lambda h, area_id=None: _ident(idmod, "alice", 0.95, method="face"))
+    monkeypatch.setattr(su, "effective_tier",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    hass = FakeHass()
+    d = ab.record_control_parity(hass, "lock", "unlock", allowed=False)
+    assert d is not None and d.decision == "deny"             # never disrupted
+    ats = ab.parity_summary(hass)["assertion_tier_shadow"]
+    assert ats["by_tier"].get("recognition") == 1             # fell back to passive tier

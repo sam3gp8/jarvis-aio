@@ -1,3 +1,28 @@
+## [9.230.0] — Step-up authentication: the AUTHENTICATION tier (shadow)
+
+The assertion ladder has always had the tiers — `presence → recognition →
+authentication → trust` — but nothing **produced** an authentication proof: passive
+face/voice recognition tops out at RECOGNITION. This adds the missing mechanism: a
+resident can deliberately **prove** their identity with a PIN, lifting them to the
+AUTHENTICATION tier. **Shadow-only** — it gates nothing yet; it proves the mechanism
+and feeds the assertion-tier evidence readout, ahead of a future owner-gated
+"SECURITY requires authentication" rule.
+
+- **Step-up with a PIN.** A new `step_up_auth` module records a resident as
+  authenticated for a bounded window (`step_up_ttl`, default 5 min) once they enter
+  their PIN. `effective_tier()` then lifts them from RECOGNITION to AUTHENTICATION
+  while the proof is live — which the 9.229.0 assertion-tier readout now shows.
+- **Panel card.** The Governance tab gains a **Step-up authentication** card: set a
+  household or per-person PIN (write-only — never shown back), authenticate a resident,
+  and see who currently holds a live proof. Backed by read-only
+  `jarvis/step_up_status` and the `jarvis/step_up_authenticate` / `jarvis/step_up_set_pin`
+  commands.
+- **Security hygiene.** PINs are compared in constant time, never logged or echoed,
+  and redacted from diagnostics; repeated wrong PINs trigger a short lockout. PINs
+  travel only over Home Assistant's already-authenticated websocket.
+- **Still observe-only.** No enforce flip, no default change — the assertion-tier guard
+  stays a shadow. All seven kernel governance gates stay green.
+
 ## [9.229.0] — See what the observe-only guards have seen
 
 The two running safety shadows now show their work. Until now they tallied in the

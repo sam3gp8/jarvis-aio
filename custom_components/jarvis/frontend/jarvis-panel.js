@@ -3284,6 +3284,90 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return html;
   }
 
+  // ── Governance tab: step-up authentication (the AUTHENTICATION tier) ─────────
+  // Set a PIN (household or per-person), authenticate a recognised resident, and
+  // see who currently holds a live proof. Shadow-only: it feeds the assertion-tier
+  // readout above and gates nothing yet. PINs are write-only — never read back.
+  async _fetchStepUp() {
+    const box = this.shadowRoot && this.shadowRoot.getElementById("gov-stepup");
+    if (!box || !this._hass) return;
+    try {
+      const st = await this._hass.callWS({ type: "jarvis/step_up_status" });
+      box.innerHTML = this._renderStepUp(st || {});
+      this._wireStepUp(box);
+    } catch (err) {
+      box.innerHTML = `<div class="mem-sub">Couldn't load step-up status — ${this._esc(err?.message || String(err))}</div>`;
+    }
+  }
+
+  _renderStepUp(st) {
+    const esc = (x) => this._esc(String(x));
+    const authed = st.authenticated || {};
+    const who = Object.keys(authed);
+    const authLine = who.length
+      ? `Authenticated now — ${who.map(k => `${esc(k)} (${esc(authed[k])}s)`).join(" · ")}`
+      : "No one is currently authenticated.";
+    const inp = "flex:1;min-width:90px;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.04);color:inherit;";
+    return `
+      <div class="mem-sub" style="margin:16px 0 4px;font-weight:600;">Step-up authentication</div>
+      <div class="mem-sub" style="margin-bottom:6px;">A deliberate PIN lifts a recognised resident to the <b>AUTHENTICATION</b> tier (feeds the assertion-tier evidence above). Shadow-only today — it gates nothing yet.</div>
+      <div style="font-size:12px;opacity:.85;margin-bottom:8px;">PIN configured: <b>${st.configured ? "yes" : "no"}</b> · proof lasts ${esc(st.ttl || 0)}s · ${authLine}</div>
+      <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap;align-items:center;">
+        <input id="su-set-person" type="text" autocomplete="off" placeholder="person (blank = household)" style="${inp}">
+        <input id="su-set-pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="new PIN (blank clears)" style="${inp}">
+        <button id="su-set-btn" class="toggle-btn off" style="flex:0 0 auto;">Set PIN</button>
+      </div>
+      <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap;align-items:center;">
+        <input id="su-auth-person" type="text" autocomplete="off" placeholder="person" style="${inp}">
+        <input id="su-auth-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" style="${inp}">
+        <button id="su-auth-btn" class="toggle-btn on" style="flex:0 0 auto;">Authenticate</button>
+      </div>`;
+  }
+
+  _stepUpReason(r) {
+    return ({ bad_pin: "Wrong PIN", locked_out: "Locked out — too many tries",
+      no_pin_set: "No PIN configured", no_person: "No person given" }[r]) || "Not authenticated";
+  }
+
+  _wireStepUp(root) {
+    if (!root || !this._hass) return;
+    const setBtn = root.querySelector("#su-set-btn");
+    if (setBtn && !setBtn._wired) {
+      setBtn._wired = true;
+      setBtn.addEventListener("click", async () => {
+        const person = (root.querySelector("#su-set-person")?.value || "").trim();
+        const pin = root.querySelector("#su-set-pin")?.value || "";
+        try {
+          await this._hass.callWS({ type: "jarvis/step_up_set_pin", person, pin });
+          this._toast(pin ? "✓ Step-up PIN set" : "✓ Step-up PIN cleared", "ok");
+          const p = root.querySelector("#su-set-pin"); if (p) p.value = "";
+          this._fetchStepUp();
+        } catch (err) {
+          this._toast(`✗ ${err?.message || err}`, "err");
+        }
+      });
+    }
+    const authBtn = root.querySelector("#su-auth-btn");
+    if (authBtn && !authBtn._wired) {
+      authBtn._wired = true;
+      authBtn.addEventListener("click", async () => {
+        const person = (root.querySelector("#su-auth-person")?.value || "").trim();
+        const pin = root.querySelector("#su-auth-pin")?.value || "";
+        if (!person) { this._toast("Enter who's authenticating", "err"); return; }
+        try {
+          const res = await this._hass.callWS({ type: "jarvis/step_up_authenticate", person, pin });
+          if (res && res.ok) this._toast(`✓ ${person} authenticated`, "ok");
+          else this._toast(`✗ ${this._stepUpReason(res && res.reason)}`, "err");
+          const p = root.querySelector("#su-auth-pin"); if (p) p.value = "";
+          this._fetchStepUp();
+          this._fetchShadowEvidence();   // the assertion-tier readout may now show AUTHENTICATION
+        } catch (err) {
+          this._toast(`✗ ${err?.message || err}`, "err");
+        }
+      });
+    }
+  }
+
   _applianceTypes() {
     return ['washer', 'dryer', 'dishwasher', 'oven', 'microwave', 'appliance'];
   }
@@ -7144,6 +7228,7 @@ ${this._renderExcludedEntities(d)}
       <div class="mem-sub">JARVIS's kernel brings each capability online along a shadow → parity → enforce ladder, each behind a kill-switch. Here you control those switches: the opt-in capabilities ship OFF (enable when you're ready), and the live safety guards ship ON (leave them on). Changes take effect immediately and survive a restart.</div>
       <div class="gov-body" id="gov-body"><div class="mem-sub">Loading governance switches…</div></div>
       <div class="gov-evidence" id="gov-evidence"></div>
+      <div class="gov-stepup" id="gov-stepup"></div>
     </div>
 
   </div>
@@ -7852,7 +7937,7 @@ ${this._renderExcludedEntities(d)}
         if (sec && sec !== this._settingsSection) {
           this._settingsSection = sec;
           this._applySettingsSections();
-          if (sec === "governance") { this._fetchEnforcement(); this._fetchShadowEvidence(); }
+          if (sec === "governance") { this._fetchEnforcement(); this._fetchShadowEvidence(); this._fetchStepUp(); }
         }
       });
     });
@@ -7861,6 +7946,7 @@ ${this._renderExcludedEntities(d)}
       this._applySettingsSections();
       this._fetchEnforcement();   // populate the Governance tab's switches
       this._fetchShadowEvidence();   // + the observe-only shadows' accrued evidence
+      this._fetchStepUp();           // + the step-up authentication card
     }
 
     // Global search (issue #209) — header box over entities + sections.
