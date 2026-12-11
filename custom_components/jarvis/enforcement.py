@@ -100,11 +100,12 @@ _REGISTRY: List[Switch] = [
         name="The house follows you",
         explanation=(
             "As an identified resident moves between rooms, move the media they "
-            "were playing onto a speaker in the room they entered. OFF (default): "
-            "JARVIS only logs what it WOULD move (shadow), actuating nothing. ON: "
-            "it performs a one-step play_media on the target through the actuator "
-            "seam. Needs `person_whereabouts`. Fail-safe: nothing playing, no "
-            "target speaker, or any error simply does nothing."),
+            "were playing onto a speaker in the room they entered AND turn on that "
+            "room's lights if they're off. OFF (default): JARVIS only logs what it "
+            "WOULD do (shadow), actuating nothing. ON: it performs those steps "
+            "through the actuator seam (play_media / light.turn_on). Needs "
+            "`person_whereabouts`. Fail-safe: nothing playing, no target, or any "
+            "error simply does nothing."),
     ),
     Switch(
         key="agency_orchestration", module="agent",

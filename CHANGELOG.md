@@ -1,3 +1,23 @@
+## [9.228.0] — "The house follows you" now reaches the lights (shadow)
+
+Widening the 9.227.0 follow step beyond media: when an identified resident moves
+between rooms, JARVIS now also considers **turning on the lights** in the room they
+entered — still **observe-only** by default.
+
+- **Lights join the follow.** On a resident's room change, alongside the would-be
+  media move, JARVIS looks at the lights in the room they entered and, if any are
+  off, logs the would-be `light.turn_on` (*"would turn on 2 light(s) in the
+  Office"*) through the kernel actuator seam. By default it still **actuates
+  nothing**.
+- **Same owner-gated switch.** The existing **"The house follows you"** switch
+  (`PRESENCE_FOLLOW_ENFORCE`, ships **OFF**) now governs both the media move and the
+  light-on; flip it only when you want the behaviour. Both run through the universal
+  actuator seam, never a raw service call.
+- **Conservative & fail-safe.** Lights are only turned on (never off), only for a
+  room the resident actually entered, and only those currently off; it reuses the
+  same movement tracker and `person_whereabouts` / `presence_follow` kill-switches,
+  and any error simply does nothing. All seven kernel governance gates stay green.
+
 ## [9.227.0] — Groundwork for "the house follows you" (shadow)
 
 The boldest Ambient Presence step, shipped **observe-only**: as an identified
