@@ -1,3 +1,21 @@
+## [9.237.0] — "Turn on the lights" now means the room you're in (#675)
+
+When you spoke an unqualified command like "turn on the lights" to a voice satellite,
+JARVIS could act house-wide — turning on every light instead of just the room you were in —
+because scoping the action to your room was left to the model, which doesn't reliably do it.
+Room-aware resolution already knew which room you were speaking from; this makes it a hard
+rule for bulk commands, not just a hint to the model.
+
+- **Deterministic room scoping.** An unqualified bulk command for lights, switches or fans,
+  from a satellite whose Home Assistant **device** is assigned to an area, now scopes to THAT
+  room automatically — no longer dependent on the model passing the area.
+- **"All the lights" still means all.** Explicit whole-home phrasing ("all the lights",
+  "every light", "the whole house") stays house-wide, and naming another room targets that
+  room.
+- **Security stays house-wide.** Locks and covers are deliberately excluded — an unqualified
+  "lock up" still secures the whole home, never just one room.
+- Follows the existing `room_aware_commands` toggle (default on). Fixes #675.
+
 ## [9.236.0] — Custom / local model names stay put across a reload (#704)
 
 If you pointed a model tier at a custom or local OpenAI-compatible endpoint (llama.cpp,
