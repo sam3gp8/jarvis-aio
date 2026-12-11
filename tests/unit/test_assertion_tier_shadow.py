@@ -163,3 +163,97 @@ def test_shadow_falls_back_when_step_up_unavailable(ab, idmod, su, monkeypatch):
     assert d is not None and d.decision == "deny"             # never disrupted
     ats = ab.parity_summary(hass)["assertion_tier_shadow"]
     assert ats["by_tier"].get("recognition") == 1             # fell back to passive tier
+
+
+# ── SECURITY ⇒ authentication ENFORCE — step-up Increment 2 ───────────────────
+
+def _recognized(idmod, monkeypatch, person="alice", method="face"):
+    monkeypatch.setattr(idmod, "quick_identify",
+                        lambda h, area_id=None: _ident(idmod, person, 0.95, method=method))
+
+
+def _cfg_pin(monkeypatch, load, *, household="2468", pins=None):
+    cfg = load("jarvis_config")
+    data = {}
+    if household is not None:
+        data["step_up_pin"] = household
+    if pins is not None:
+        data["step_up_pins"] = pins
+    monkeypatch.setattr(cfg, "get", lambda k, d=None: data.get(k, d))
+
+
+def test_require_auth_off_is_noop(ab, idmod, monkeypatch, load):
+    _recognized(idmod, monkeypatch)
+    _cfg_pin(monkeypatch, load)
+    monkeypatch.setattr(ab, "ASSERTION_AUTHENTICATION_ENFORCE", False)
+    assert ab._require_authentication(FakeHass(), "lock.unlock", True) is True
+
+
+def test_require_auth_holds_recognition_only_with_pin(ab, idmod, su, monkeypatch, load):
+    _recognized(idmod, monkeypatch)
+    _cfg_pin(monkeypatch, load, household="2468")
+    monkeypatch.setattr(ab, "ASSERTION_AUTHENTICATION_ENFORCE", True)
+    assert ab._require_authentication(FakeHass(), "lock.unlock", True) is False
+
+
+def test_require_auth_fails_open_without_pin(ab, idmod, monkeypatch, load):
+    _recognized(idmod, monkeypatch)
+    _cfg_pin(monkeypatch, load, household=None)       # no PIN anywhere
+    monkeypatch.setattr(ab, "ASSERTION_AUTHENTICATION_ENFORCE", True)
+    assert ab._require_authentication(FakeHass(), "lock.unlock", True) is True
+
+
+def test_require_auth_passes_after_step_up(ab, idmod, su, monkeypatch, load):
+    _recognized(idmod, monkeypatch)
+    _cfg_pin(monkeypatch, load, household="2468")
+    monkeypatch.setattr(ab, "ASSERTION_AUTHENTICATION_ENFORCE", True)
+    hass = FakeHass()
+    su.authenticate(hass, "alice")                    # stepped up → AUTHENTICATION
+    assert ab._require_authentication(hass, "lock.unlock", True) is True
+
+
+def test_require_auth_ignores_non_security(ab, idmod, monkeypatch, load):
+    _recognized(idmod, monkeypatch)
+    _cfg_pin(monkeypatch, load, household="2468")
+    monkeypatch.setattr(ab, "ASSERTION_AUTHENTICATION_ENFORCE", True)
+    assert ab._require_authentication(FakeHass(), "light.turn_on", True) is True  # SENSITIVE
+
+
+def test_require_auth_scoped_to_identity_blind(ab, idmod, monkeypatch, load):
+    _recognized(idmod, monkeypatch)
+    _cfg_pin(monkeypatch, load, household="2468")
+    monkeypatch.setattr(ab, "ASSERTION_AUTHENTICATION_ENFORCE", True)
+    # a caller-supplied identity → the requirement does not apply (matches the shadow)
+    assert ab._require_authentication(FakeHass(), "lock.unlock", True, identity="bob") is True
+
+
+def test_require_auth_never_loosens(ab, idmod, monkeypatch, load):
+    _recognized(idmod, monkeypatch)
+    _cfg_pin(monkeypatch, load, household="2468")
+    monkeypatch.setattr(ab, "ASSERTION_AUTHENTICATION_ENFORCE", True)
+    assert ab._require_authentication(FakeHass(), "lock.unlock", False) is False  # stays held
+
+
+def test_require_auth_unidentified_passes(ab, idmod, monkeypatch, load):
+    monkeypatch.setattr(idmod, "quick_identify",
+                        lambda h, area_id=None: idmod.Identification(person=idmod.UNKNOWN))
+    _cfg_pin(monkeypatch, load, household="2468")
+    monkeypatch.setattr(ab, "ASSERTION_AUTHENTICATION_ENFORCE", True)
+    assert ab._require_authentication(FakeHass(), "lock.unlock", True) is True
+
+
+def test_enforced_decision_routes_through_the_requirement(ab, idmod, monkeypatch):
+    # The enforce entry point must run its final outcome through _require_authentication
+    # (that's the wiring). Stub it so the test is independent of the authority belt /
+    # engine policy for the chosen capability.
+    _recognized(idmod, monkeypatch)
+    seen = {}
+
+    def _fake_req(hass, cap, ok, identity=None):
+        seen["cap"] = cap
+        seen["ok_in"] = ok
+        return False                                  # force a hold
+    monkeypatch.setattr(ab, "_require_authentication", _fake_req)
+    out, _ = ab.enforced_decision(FakeHass(), "lock", "unlock", legacy_ok=True)
+    assert seen.get("cap") == "lock.unlock"           # called with the right capability
+    assert out is False                               # the returned outcome flows through it

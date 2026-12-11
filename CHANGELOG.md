@@ -1,3 +1,23 @@
+## [9.231.0] — SECURITY can now require step-up authentication (owner opt-in)
+
+The 9.230.0 step-up mechanism produced an AUTHENTICATION proof but nothing acted on
+it — the assertion-tier shadow only logged which SECURITY actions *would* be held. This
+adds the enforce rule the shadow has been proving, behind an owner-flipped switch that
+**ships OFF** (behaviour-identical to the shadow until you turn it on).
+
+- **The rule.** With **"SECURITY needs step-up authentication"**
+  (`ASSERTION_AUTHENTICATION_ENFORCE`) on, a SECURITY action (unlock, disarm) by a
+  resident who is only passively recognised (face/voice) is **held** until they step up
+  with their PIN. It runs through the same authority enforce belt as the other rungs.
+- **Only ever tightens, and fails open.** It can only turn an allow into a hold, only
+  for SECURITY capabilities, only on the identity-blind path the shadow measured, and
+  **only when a PIN is actually configured for that person** — so it can never lock
+  anyone out of a home that never set one up. Any fault leaves the action's prior
+  outcome unchanged.
+- **Owner-gated, default OFF.** Ships behaviour-identical to today; flip it from the
+  Governance tab when you want it (pairs with the step-up card and the assertion-tier
+  evidence readout). All seven kernel governance gates stay green.
+
 ## [9.230.0] — Step-up authentication: the AUTHENTICATION tier (shadow)
 
 The assertion ladder has always had the tiers — `presence → recognition →

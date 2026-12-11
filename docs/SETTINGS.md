@@ -387,6 +387,14 @@ it proves the mechanism and feeds the readout, ahead of a future owner‑gated
 Repeated wrong PINs lock that person out briefly. PINs travel only over Home
 Assistant's already‑authenticated websocket and are never returned to the panel.
 
+Turning the **"SECURITY needs step‑up authentication"** switch on in the Governance tab
+(`ASSERTION_AUTHENTICATION_ENFORCE`, ships **OFF**) makes this bite: a SECURITY action
+(unlock, disarm) by a resident who is only passively recognised is then **held** until
+they step up. It only ever *tightens*, only for SECURITY capabilities, and only when a
+PIN is actually configured for that person — so it can never lock anyone out of a home
+that never set one up. Left OFF, the assertion‑tier shadow simply keeps logging which
+actions it *would* have held.
+
 ## 5. Secrets & privacy
 
 - Provider **API keys** are entered in the config flow and stored by Home
