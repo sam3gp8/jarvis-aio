@@ -729,7 +729,17 @@ class JarvisAgent(conversation.ConversationEntity):
         except Exception:
             pass
         try:
-            return _room_aware_context(self._caller_area_name(user_input))
+            area = self._caller_area_name(user_input)
+            # Diagnostic (#675 follow-up): make the resolved caller room — and the
+            # device_id / satellite_id it was resolved from — visible, so an owner can
+            # confirm whether the satellite's area is actually reaching JARVIS. Enable
+            # with `logger: custom_components.jarvis: debug`.
+            _LOGGER.debug(
+                "room-aware: addressed from %s (device_id=%s, satellite_id=%s)",
+                repr(area) if area else "<unknown room>",
+                getattr(user_input, "device_id", None),
+                getattr(user_input, "satellite_id", None))
+            return _room_aware_context(area)
         except Exception:
             return ""
 

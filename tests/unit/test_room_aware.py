@@ -129,6 +129,31 @@ def test_caller_area_context_killswitch_off(conv, monkeypatch):
     assert agent._caller_area_context(types.SimpleNamespace()) == ""
 
 
+# ── diagnostic logging (#675 follow-up): make the resolved room visible ───────
+
+def test_caller_area_context_logs_resolved_room(conv, monkeypatch, caplog):
+    import logging
+    agent = _agent(conv)
+    monkeypatch.setattr(agent, "_caller_area_name", lambda ui: "Living Room")
+    ui = types.SimpleNamespace(device_id="dev9", satellite_id="assist_satellite.lr")
+    with caplog.at_level(logging.DEBUG):
+        agent._caller_area_context(ui)
+    msgs = [r.getMessage() for r in caplog.records if "room-aware: addressed from" in r.getMessage()]
+    assert msgs, "no room-aware diagnostic log emitted"
+    assert "Living Room" in msgs[0] and "dev9" in msgs[0]   # resolved room + the device_id it saw
+
+
+def test_caller_area_context_logs_unknown_room(conv, monkeypatch, caplog):
+    import logging
+    agent = _agent(conv)
+    monkeypatch.setattr(agent, "_caller_area_name", lambda ui: "")
+    ui = types.SimpleNamespace(device_id=None, satellite_id=None)
+    with caplog.at_level(logging.DEBUG):
+        agent._caller_area_context(ui)
+    msgs = [r.getMessage() for r in caplog.records if "room-aware: addressed from" in r.getMessage()]
+    assert msgs and "<unknown room>" in msgs[0]             # so an empty resolution is visible, not silent
+
+
 # ── turn assembly actually consults the room block ────────────────────────────
 
 def test_turn_assembly_wires_caller_area(conv):
