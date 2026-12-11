@@ -1,3 +1,20 @@
+## [9.238.0] — Room scoping now covers JARVIS's local fast-path too (#675)
+
+9.237.0 made an unqualified "turn on the lights" scope to the caller's room in the
+model-driven path. But JARVIS answers most such commands in its deterministic local
+fast-path (`local_engine`), *before* any model — and that path wasn't being handed the
+caller's device, so it still turned on every light. This closes that gap, which is the
+path most "turn on the lights" commands actually take.
+
+- **The deterministic fast-path now scopes to your room.** The caller's device id is
+  threaded into the local engine, and an unqualified bulk command for lights, switches or
+  fans scopes to the room that device is in — the same behaviour 9.237.0 added to the model
+  path, now where most commands are handled. Follow-up commands ("also turn on the lights")
+  scope too.
+- **Same guards.** "All the lights / every light / the whole house" stays house-wide; locks
+  and covers are never scoped (house-wide is the safer default for security); honours the
+  `room_aware_commands` toggle (default on). Fixes the remaining half of #675.
+
 ## [9.237.0] — "Turn on the lights" now means the room you're in (#675)
 
 When you spoke an unqualified command like "turn on the lights" to a voice satellite,
