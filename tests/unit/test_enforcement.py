@@ -161,3 +161,11 @@ def test_current_entry_exposes_config_alias(enf):
     by_key = {e["key"]: e for e in enf.mod.current()}
     assert by_key["graduated_autonomy"]["config_alias"] == "autonomy_enforce"
     assert by_key["continuity_resume"]["config_alias"] is None   # non-alias switch
+
+
+def test_space_time_switch_registered(enf):
+    # Phase Q space/time is owner-gated with the same legacy-key unification.
+    sw = {s.key: s for s in enf.mod.all_switches()}.get("space_time")
+    assert sw is not None, "space_time governance switch must be registered"
+    assert sw.config_alias == "space_time_enforce"
+    assert sw.category == enf.mod.CATEGORY_CAPABILITY and sw.default is False

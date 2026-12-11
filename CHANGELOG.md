@@ -1,3 +1,19 @@
+## [9.233.0] — Phase Q: the spatial model, owner-gated into the Governance tab
+
+The kernel's space/time model has been computing its own view of the home at parity for
+a while; this surfaces the **owner opt-in** that lets it become *authoritative* for the
+first live path — the intrusion investigation's breach-depth map.
+
+- **`space_time_enforce`** joins the Governance tab (capability switch, ships **OFF**,
+  unified via the 9.232 `config_alias` so it agrees with the legacy
+  `space_time_enforce` config key). Turn it on and the kernel spatial model (areas,
+  adjacency, floor plan) produces the breach-depth map — **but only when it reproduces
+  the legacy residence-graph map exactly**, so the safety behaviour is unchanged; any
+  divergence or error falls back to the legacy map.
+- The honest point of the flip: it makes the kernel the *authoritative producer* of a
+  real presence/coverage path without changing what the intrusion logic does — Phase Q's
+  owner-gated enforce step. Fail-safe and reversible; all seven kernel gates stay green.
+
 ## [9.232.0] — The autonomy ladder comes to the Governance tab
 
 The kernel's graduated-autonomy rungs were owner opt-ins, but scattered: one lived in a
