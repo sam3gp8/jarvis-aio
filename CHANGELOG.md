@@ -1,3 +1,18 @@
+## [9.234.0] — See which room a voice command resolves to (#675 follow-up)
+
+A follow-up on #675: when room-aware resolution doesn't scope a command to the right
+room, there was no way to tell whether the satellite's area even reached JARVIS. This
+adds the diagnostic so you can.
+
+- **Room-aware diagnostic log.** Each unqualified voice turn now logs, at DEBUG, the
+  room JARVIS resolved you to and the `device_id` / `satellite_id` it resolved from —
+  e.g. `room-aware: addressed from 'Living Room' (device_id=…, satellite_id=…)`, or
+  `<unknown room>` when the satellite's area didn't reach it. Enable with
+  `logger: custom_components.jarvis: debug`. If it reads `<unknown room>`, the voice
+  satellite's **device** (not just its entities) needs an Area assigned in Home
+  Assistant — that device area is what carries the room to JARVIS.
+- Observability only — no behaviour change; room-aware resolution itself is unchanged.
+
 ## [9.233.0] — Phase Q: the spatial model, owner-gated into the Governance tab
 
 The kernel's space/time model has been computing its own view of the home at parity for
