@@ -1710,6 +1710,47 @@ setTimeout(async () => {
     })()],
   );
 
+  // ── #704: a custom/local model id must survive a reload. _loadModelsFor's
+  // self-heal (swap a retired model for an available one) is right for cloud
+  // providers but must NOT fire for custom/Ollama/llama.cpp, whose /v1/models is
+  // incomplete — so a user-set model id absent from it is valid, not retired, and
+  // must never be silently overwritten.
+  {
+    const _cw704 = el._hass.callWS;
+    const _save704 = el._saveConfig;
+    const _toast704 = el._toast;
+    let saved = [];
+    el._saveConfig = async (k, v) => { saved.push([k, v]); };
+    el._toast = () => {};
+    // The endpoint reports a different model than the one the user configured.
+    el._hass.callWS = async (m) =>
+      (m && m.type === "jarvis/list_models") ? { models: ["server-loaded-model"] } : _cw704(m);
+    const mkSel = (cur) => {
+      const s = window.document.createElement("select");
+      s.setAttribute("data-cfg-key", "model");
+      s.setAttribute("data-current", cur);
+      return s;
+    };
+    // Custom/local: the configured id isn't in the reported list, but must be
+    // preserved (no _saveConfig) and stay selected.
+    const selCustom = mkSel("my-llamacpp-model");
+    await el._loadModelsFor("custom", selCustom);
+    const customOverwritten = saved.some(([k]) => k === "model");
+    // Cloud provider: a retired id SHOULD be healed to an available model.
+    saved = [];
+    const selGroq = mkSel("retired-groq-model");
+    await el._loadModelsFor("groq", selGroq);
+    const groqHealed = saved.some(([k, v]) => k === "model" && v === "server-loaded-model");
+    checks.push(
+      ["#704 custom model id preserved, not healed away",
+        !customOverwritten && /value="my-llamacpp-model" selected/.test(selCustom.innerHTML)],
+      ["#704 custom row still lists the endpoint's reported model too",
+        /value="server-loaded-model"/.test(selCustom.innerHTML)],
+      ["#704 cloud providers still self-heal a retired model", groqHealed],
+    );
+    el._hass.callWS = _cw704; el._saveConfig = _save704; el._toast = _toast704;
+  }
+
   let ok = true;
   for (const [n, p] of checks) { console.log((p ? "  PASS  " : "  FAIL  ") + n); if (!p) ok = false; }
   if (typeof el._stopIntervals === "function") el._stopIntervals();
