@@ -129,6 +129,31 @@ def _caller_area(hass, *, satellite_id: Optional[str],
     return None
 
 
+def caller_area_name(hass, *, device_id: Optional[str] = None,
+                     satellite_id: Optional[str] = None) -> Optional[str]:
+    """Friendly NAME of the area a voice command came from — the device's area
+    first (most reliable), then the satellite's — or None. The shared "which room
+    am I in" anchor: room-aware context (conversation.py) and room-scoped bulk
+    control (#675) resolve the same room this way. Never raises."""
+    if device_id:
+        try:
+            dev = _device_registry(hass).async_get(device_id)
+            aid = getattr(dev, "area_id", None) if dev else None
+            nm = _area_name(hass, aid)
+            if nm:
+                return nm
+        except Exception:
+            pass
+    if satellite_id:
+        try:
+            nm = _area_name(hass, _area_of(hass, satellite_id))
+            if nm:
+                return nm
+        except Exception:
+            pass
+    return None
+
+
 def _rank(hass, ent) -> int:
     """Prefer a real speaker over a TV when a room has several MA players."""
     st = hass.states.get(ent.entity_id)

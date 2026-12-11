@@ -225,8 +225,11 @@ JARVIS_TOOLS = [
         "function": {
             "name": "bulk_control",
             "description": (
-                "Control multiple devices at once. Turn off all lights in an area, "
-                "lock all doors, etc."
+                "Control multiple devices at once (e.g. all lights in an area, "
+                "lock all doors). For lights/switches/fans, leaving area_name "
+                "empty scopes to the room the user is speaking from; set area_name "
+                "to target another area, or when the user clearly means the whole "
+                "home (\"all the lights\")."
             ),
             "parameters": {
                 "type": "object",
@@ -2105,11 +2108,73 @@ async def _exec_home_summary(hass: HomeAssistant, args: dict) -> str:
     return json.dumps(summary)
 
 
-async def _exec_bulk_control(hass: HomeAssistant, args: dict) -> str:
-    """Control multiple devices in a domain/area."""
+# #675: domains where an unqualified bulk command ("turn on the lights") means
+# "here — the room I'm speaking from", not the whole house. Security domains
+# (lock/cover) are deliberately excluded — there, house-wide is the safer default
+# (scoping a "lock up" down to one room could leave the rest unlocked).
+_BULK_ROOM_SCOPED_DOMAINS = {"light", "switch", "fan", "input_boolean"}
+
+# Phrasing that explicitly means the whole home — never scope these to a room.
+_BULK_HOUSEWIDE_PATTERN = (
+    r"\b(all|every|everywhere|everything|throughout|house[-\s]?wide|"
+    r"whole\s+house|entire\s+house|the\s+whole\s+home|whole\s+home)\b")
+
+
+def _room_aware_commands_on() -> bool:
+    """Whether room-aware command resolution is enabled (default on). Mirrors the
+    gate conversation.py uses for the room-aware guidance, so the deterministic
+    scoping and the model guidance turn on and off together."""
+    try:
+        from . import jarvis_config
+        v = jarvis_config.get("room_aware_commands", True)
+        return not (v is False or (isinstance(v, str)
+                    and v.strip().lower() in ("false", "0", "off", "no")))
+    except Exception:
+        return True
+
+
+def _bulk_default_area(hass, domain: str, user_input) -> Optional[str]:
+    """#675: the caller's room to scope an unqualified room-scoped bulk command
+    to, or None to leave it house-wide. Returns None for a security domain,
+    whole-home phrasing ("all the lights"), room-aware turned off, no caller
+    context, or an unknown room. Never raises."""
+    if user_input is None or domain not in _BULK_ROOM_SCOPED_DOMAINS:
+        return None
+    try:
+        import re
+        text = getattr(user_input, "text", "") or ""
+        if re.search(_BULK_HOUSEWIDE_PATTERN, text, re.I):
+            return None
+        if not _room_aware_commands_on():
+            return None
+        from . import music
+        return music.caller_area_name(
+            hass,
+            device_id=getattr(user_input, "device_id", None),
+            satellite_id=getattr(user_input, "satellite_id", None)) or None
+    except Exception:
+        return None
+
+
+async def _exec_bulk_control(hass: HomeAssistant, args: dict,
+                             user_input: Optional[Any] = None) -> str:
+    """Control multiple devices in a domain/area.
+
+    #675: when the model issues an unqualified room-scoped bulk command (e.g.
+    "turn on the lights") with no ``area_name`` and the caller's room is known,
+    scope it to that room instead of the whole house. ``user_input`` is handed in
+    by the tool dispatcher (``_tool_wants_user_input``)."""
     domain = args.get("domain", "")
     action = args.get("action", "")
     area_name = args.get("area_name")
+    if not area_name:
+        # Deterministic room scoping (#675): fall back to the caller's room for an
+        # unqualified command, so "turn on the lights" acts where you're standing.
+        scoped = _bulk_default_area(hass, domain, user_input)
+        if scoped:
+            area_name = scoped
+            _LOGGER.debug("bulk_control: scoped unqualified %s/%s to caller room %r (#675)",
+                          domain, action, area_name)
 
     entities = []
     if area_name:
