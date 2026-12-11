@@ -1136,17 +1136,29 @@ class JarvisAgent(conversation.ConversationEntity):
         history.append({"role": "user", "content": user_input.text})
         save_message("user", user_input.text, device_id=cid)
 
+        # v9.235.0 (audit §5C): resolve the speaker's subject once so each turn is
+        # STORED under its owner AND RECALLED scoped to that owner — one resident's
+        # recall no longer surfaces another identified resident's transcripts.
+        _mem_subject = ""
+        try:
+            from . import identity as _identity
+            _mem_subject = _identity.subject_for(_identity.resolve(
+                self.hass, device_id=getattr(user_input, "device_id", None)))
+        except Exception:
+            _mem_subject = ""
+
         # v5.6.1: Store user message in long-term memory
         try:
             from .memory import store_memory, get_conversation_context
             await self.hass.async_add_executor_job(
                 lambda: store_memory(user_input.text, role="user",
-                    device_id=user_input.device_id or "", conversation_id=cid)
+                    device_id=user_input.device_id or "", conversation_id=cid,
+                    person=_mem_subject)
             )
             # Retrieve relevant past context and carry it in the per-turn tail
             # (not the system prompt) so the cache-stable prefix is preserved.
             mem_context = await self.hass.async_add_executor_job(
-                get_conversation_context, user_input.text, 3,
+                get_conversation_context, user_input.text, 3, _mem_subject,
             )
             if mem_context:
                 turn_extra.append(mem_context)
@@ -1575,11 +1587,13 @@ class JarvisAgent(conversation.ConversationEntity):
                 pass
             _LOGGER.debug("JARVIS → %s", response_text[:120])
 
-            # Store assistant response in long-term memory
+            # Store assistant response in long-term memory (same owner as the turn
+            # it answers, so scoped recall keeps the pair together — audit §5C).
             try:
                 await self.hass.async_add_executor_job(
                     lambda: store_memory(response_text, role="assistant",
-                        device_id=user_input.device_id or "", conversation_id=cid)
+                        device_id=user_input.device_id or "", conversation_id=cid,
+                        person=_mem_subject)
                 )
             except Exception:
                 pass

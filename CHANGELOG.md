@@ -1,3 +1,25 @@
+## [9.235.0] — Private memory recall: one resident can't retrieve another's conversations
+
+JARVIS stores every conversation turn in long-term memory and recalls the most
+relevant ones into context on later turns. Until now that recall was household-wide:
+it returned the globally-nearest past conversations regardless of who had said them,
+so one resident asking a broad question could surface another resident's stored
+conversation. This scopes recall to the person speaking.
+
+- **Requester-scoped recall.** Each turn is now stored under the resolved speaker
+  (JARVIS's existing identity resolution — presence / room / face / voice), and recall
+  returns only that person's own memories plus shared and legacy ones. Another
+  *identified* resident's private transcripts are never surfaced. Filters retrieval
+  only — nothing is ever deleted.
+- **No recall regression.** Memories with no resolved owner (anything stored before
+  this release, or any turn where the speaker wasn't identified) stay shared and
+  recallable by everyone, so single-user and shared-household setups behave exactly as
+  before. The memory panel's search is unscoped (owner/admin view).
+- **Owner kill-switch.** Ships ON as a safety default; a new *Private memory recall*
+  switch in the Governance tab reverts to the prior household-wide recall if you want
+  it. Applies across all memory backends (ChromaDB, SQLite FTS5, pgvector — the
+  pgvector table migrates its owner column in place).
+
 ## [9.234.0] — See which room a voice command resolves to (#675 follow-up)
 
 A follow-up on #675: when room-aware resolution doesn't scope a command to the right

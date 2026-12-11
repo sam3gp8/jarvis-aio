@@ -50,7 +50,8 @@ def test_known_defaults(enf):
         assert by_key[k].category == enf.mod.CATEGORY_CAPABILITY
     # Live safety rungs ship ON.
     for k in ("authority", "agency_budget", "loop_detect", "safety_seam",
-              "hazard_situation", "intrusion_gate", "delivery_situation"):
+              "hazard_situation", "intrusion_gate", "delivery_situation",
+              "memory_requester_scope"):
         assert by_key[k].default is True
         assert by_key[k].category == enf.mod.CATEGORY_SAFETY
 

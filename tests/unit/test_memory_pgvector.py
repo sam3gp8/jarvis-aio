@@ -87,6 +87,8 @@ def test_init_creates_extension_and_table(mp, monkeypatch):
     sql_joined = " ".join(s for s, _ in conn.cur.executed)
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql_joined
     assert "vector(4)" in sql_joined
+    # audit §5C: owner column is migrated in idempotently for existing tables.
+    assert "ADD COLUMN IF NOT EXISTS person" in sql_joined
 
 
 def test_init_noop_when_not_configured(mp, monkeypatch):
@@ -157,6 +159,33 @@ def test_search_adds_time_window(mp, monkeypatch):
     mp.search("q", k=3, hours=24)
     sql, _ = conn.cur.executed[-1]
     assert "WHERE ts >= %s" in sql
+
+
+def test_search_scopes_to_requester(mp, monkeypatch):
+    # audit §5C: requester scoping filters to own + legacy/NULL + shared bucket.
+    conn = _FakeConn(rows=[])
+    _ready(mp, monkeypatch, conn, dim=3)
+    mp.search("q", k=3, requester="sam")
+    sql, params = conn.cur.executed[-1]
+    assert "person IS NULL OR person = '' OR person = %s OR person = %s" in sql
+    assert "sam" in params and "primary" in params
+
+
+def test_search_no_requester_is_unscoped(mp, monkeypatch):
+    conn = _FakeConn(rows=[])
+    _ready(mp, monkeypatch, conn, dim=3)
+    mp.search("q", k=3)
+    sql, _ = conn.cur.executed[-1]
+    assert "person" not in sql           # no scoping clause when requester is empty
+
+
+def test_store_includes_person_column(mp, monkeypatch):
+    conn = _FakeConn()
+    _ready(mp, monkeypatch, conn, dim=3)
+    mp.store("id1", "hello world here",
+             {"role": "user", "person": "sam", "timestamp": "2026-10-22T00:00:00"})
+    sql, params = conn.cur.executed[-1]
+    assert "person" in sql and "sam" in params
 
 
 def test_search_empty_when_not_ready(mp):
