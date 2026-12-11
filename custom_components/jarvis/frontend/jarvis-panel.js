@@ -3450,18 +3450,34 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // so a stale/deprecated default can't silently break the connection.
         if (cur && !models.includes(cur)) {
           const cfgKey = selectEl.getAttribute('data-cfg-key');
-          const heal = this._pickHealModel(models, cfgKey);
+          // #704: only cloud providers publish an authoritative, complete catalog,
+          // so "saved model not in the live list" reliably means it was retired —
+          // heal it. Custom / Ollama / other OpenAI-compatible local endpoints do
+          // NOT: a llama.cpp server reports only its one loaded model, and a routing
+          // proxy in front of several reports only one backend's list, so a model
+          // the user deliberately set can be absent yet perfectly valid. Healing it
+          // there silently overwrote the saved model on every settings-tab load.
+          const authoritativeCatalog =
+            ["groq", "openai", "gemini", "anthropic"].includes(provider);
+          const heal = authoritativeCatalog ? this._pickHealModel(models, cfgKey) : null;
           if (heal && cfgKey) {
             this._saveConfig(cfgKey, heal);
             selectEl.setAttribute('data-current', heal);
             this._toast(`Model set to ${heal} \u2014 the previous one is no longer offered by ${provider}`, 'ok');
             opts += models.map(m =>
               `<option value="${this._esc(m)}"${m === heal ? ' selected' : ''}>${this._esc(m)}</option>`).join('');
-          } else {
+          } else if (authoritativeCatalog) {
             // no suitable replacement (e.g. no multimodal model available) — keep
             // the current value but flag it so the user picks one.
             opts += `<option value="${this._esc(cur)}" selected>${this._esc(cur)} \u2014 unavailable, pick one</option>`;
             opts += models.map(m =>
+              `<option value="${this._esc(m)}">${this._esc(m)}</option>`).join('');
+          } else {
+            // #704: custom / local endpoint — preserve the configured model exactly
+            // (never overwrite it) and still list the endpoint's reported models so
+            // switching stays one click.
+            opts += `<option value="${this._esc(cur)}" selected>${this._esc(cur)}</option>`;
+            opts += models.filter(m => m !== cur).map(m =>
               `<option value="${this._esc(m)}">${this._esc(m)}</option>`).join('');
           }
         } else {

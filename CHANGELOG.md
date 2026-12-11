@@ -1,3 +1,21 @@
+## [9.236.0] — Custom / local model names stay put across a reload (#704)
+
+If you pointed a model tier at a custom or local OpenAI-compatible endpoint (llama.cpp,
+Ollama, or a routing proxy) and set a model id the endpoint doesn't enumerate, the panel
+could silently overwrite your choice on the next settings-tab load — so the model looked
+"erased" after a page reload, an HA restart, or a JARVIS update. The cause: the self-heal
+that swaps out a model a *cloud* provider has retired was also firing for local endpoints,
+whose `/v1/models` is often just the one model currently loaded.
+
+- **Self-heal now applies only to cloud providers** (Groq, OpenAI, Gemini, Anthropic),
+  which publish an authoritative, complete catalog. For custom / Ollama / local endpoints,
+  a configured model id that isn't in the endpoint's reported list is kept exactly as set
+  — never overwritten — and shown selected, with the endpoint's reported models listed
+  alongside so switching stays one click.
+- Fixes #704. (Note: JARVIS still has a single custom endpoint URL per provider; routing
+  several local models through one proxy, as the reporter does, now works reliably because
+  the per-tier model id persists.)
+
 ## [9.235.0] — Private memory recall: one resident can't retrieve another's conversations
 
 JARVIS stores every conversation turn in long-term memory and recalls the most
