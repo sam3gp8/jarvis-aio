@@ -98,6 +98,9 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_get_enforcement)
         websocket_api.async_register_command(hass, ws_set_enforcement)
         websocket_api.async_register_command(hass, ws_get_shadow_evidence)
+        websocket_api.async_register_command(hass, ws_step_up_authenticate)
+        websocket_api.async_register_command(hass, ws_step_up_status)
+        websocket_api.async_register_command(hass, ws_step_up_set_pin)
         websocket_api.async_register_command(hass, ws_floorplan_sources)
         websocket_api.async_register_command(hass, ws_import_floorplan)
         websocket_api.async_register_command(hass, ws_segment_floorplan_rooms)
@@ -2448,6 +2451,100 @@ async def ws_get_shadow_evidence(
     except Exception as exc:
         _LOGGER.warning("ws_get_shadow_evidence failed: %s", exc)
         connection.send_error(msg["id"], "shadow_evidence_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/step_up_authenticate",
+    vol.Required("person"): str,
+    vol.Required("pin"): str,
+})
+@websocket_api.async_response
+async def ws_step_up_authenticate(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Verify a step-up PIN for a resident and, on success, mark them authenticated
+    for a bounded window — the AUTHENTICATION tier of the assertion ladder. Returns
+    ``{ok, reason}`` (never the PIN). Shadow-only: this gates nothing yet; it only
+    makes the assertion-tier shadow show real AUTHENTICATION-tier actions."""
+    person = msg.get("person") or ""
+    pin = msg.get("pin") or ""
+    def _verify():
+        from . import step_up_auth
+        ok, reason = step_up_auth.verify_pin(hass, person, pin)
+        now = step_up_auth.authenticated_now(hass) if ok else {}
+        return ok, reason, now
+    try:
+        ok, reason, now = await hass.async_add_executor_job(_verify)
+        result: dict = {"ok": bool(ok), "reason": reason}
+        if ok:
+            result["authenticated"] = now
+        connection.send_result(msg["id"], result)
+    except Exception as exc:
+        _LOGGER.warning("ws_step_up_authenticate failed: %s", exc)
+        connection.send_error(msg["id"], "step_up_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/step_up_status",
+})
+@websocket_api.async_response
+async def ws_step_up_status(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Step-up status for the panel: whether a PIN is configured, the proof TTL, and
+    who is currently authenticated (subject → seconds remaining). No PINs."""
+    def _status():
+        from . import step_up_auth
+        return step_up_auth.status(hass)
+    try:
+        connection.send_result(msg["id"], await hass.async_add_executor_job(_status))
+    except Exception as exc:
+        _LOGGER.warning("ws_step_up_status failed: %s", exc)
+        connection.send_error(msg["id"], "step_up_status_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/step_up_set_pin",
+    vol.Optional("person"): str,
+    vol.Required("pin"): str,
+})
+@websocket_api.async_response
+async def ws_step_up_set_pin(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Set (or clear, with an empty value) the step-up PIN — the household PIN by
+    default, or a per-person PIN when ``person`` is given. The value is persisted
+    but NEVER logged or echoed back (unlike the generic config setter). Returns the
+    step-up status so the panel can reflect 'configured'."""
+    person = (msg.get("person") or "").strip()
+    pin = msg.get("pin") or ""
+    def _save():
+        from . import jarvis_config, identity as _id, step_up_auth
+        if person:
+            pins = dict(jarvis_config.get("step_up_pins", {}) or {})
+            key = _id.normalize(person)
+            if pin:
+                pins[key] = str(pin)
+            else:
+                pins.pop(key, None)
+            jarvis_config.set_many({"step_up_pins": pins})
+        else:
+            jarvis_config.set_many({"step_up_pin": str(pin) if pin else ""})
+        return step_up_auth.status(hass)
+    try:
+        status = await hass.async_add_executor_job(_save)
+        _LOGGER.info("JARVIS panel: step-up PIN %s for %s",
+                     "set" if pin else "cleared", person or "household")
+        connection.send_result(msg["id"], {"ok": True, "status": status})
+    except Exception as exc:
+        _LOGGER.warning("ws_step_up_set_pin failed: %s", exc)
+        connection.send_error(msg["id"], "step_up_set_pin_failed", str(exc))
 
 
 @websocket_api.require_admin

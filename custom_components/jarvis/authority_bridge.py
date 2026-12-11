@@ -239,7 +239,14 @@ def _emit_assertion_tier_parity(hass, cap, baseline, *, area_id=None):
         if not (ident and ident.known):
             return    # unidentified — the identity-blind gate already handles it
         who = _identity.normalize(ident.person)
-        tier = A.assertion_tier(getattr(ident, "method", "") or "")
+        method = getattr(ident, "method", "") or ""
+        # Fold in any live step-up proof: a deliberate PIN lifts a recognised
+        # principal from RECOGNITION to AUTHENTICATION (step_up_auth, 9.230.0).
+        try:
+            from . import step_up_auth
+            tier = step_up_auth.effective_tier(hass, who, method)
+        except Exception:
+            tier = A.assertion_tier(method)
         store = _assertion_shadow_store(hass)
         store["security_total"] += 1
         store["by_tier"][tier] = store["by_tier"].get(tier, 0) + 1
