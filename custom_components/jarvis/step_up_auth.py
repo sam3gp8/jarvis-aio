@@ -170,6 +170,16 @@ def _pin_for(person: str) -> Optional[str]:
         return None
 
 
+def can_authenticate(person: str) -> bool:
+    """Whether ``person`` has a way to step up — a per-person or household PIN is
+    configured. The SECURITY⇒authentication enforce rule only bites when this is true
+    (you can't require a proof no one can provide). Never raises."""
+    try:
+        return _pin_for(person) is not None
+    except Exception:   # pragma: no cover - defensive
+        return False
+
+
 def _locked_out(hass, key: str) -> bool:
     """Whether ``key`` has had :data:`_MAX_FAILS` failures within the window (prunes
     old failures). Never raises."""

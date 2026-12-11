@@ -354,6 +354,49 @@ def record_control_parity(hass, domain: str, service: str, *, allowed: bool,
         return None
 
 
+# SECURITY ⇒ authentication ENFORCE (step-up Increment 2). The assertion-tier SHADOW
+# has shown, log-only, which SECURITY actions clear the gate on passive recognition
+# alone. This rung makes that bite — but only ever to TIGHTEN, only for SECURITY
+# capabilities, only on the identity-blind path the shadow measured, and only when the
+# live principal COULD have stepped up (a PIN is configured) and hasn't. DEFAULT OFF:
+# ships behaviour-identical to the shadow; the owner flips it from the panel Governance
+# tab when they want it. Fail-safe everywhere — a fault never blocks a legitimate action.
+ASSERTION_AUTHENTICATION_ENFORCE = False
+
+
+def _require_authentication(hass, cap, ok, identity=None):
+    """Tighten a SECURITY capability's outcome to a hold when the live principal is
+    below the AUTHENTICATION tier and a step-up PIN is configured for them. Returns the
+    (possibly tightened) ``ok`` — only ever True→False, never loosens, never raises.
+    No-op unless :data:`ASSERTION_AUTHENTICATION_ENFORCE` is on. Scoped to the
+    identity-blind path (``identity is None``) so it enforces exactly what the shadow
+    measures. Fails OPEN when no PIN is configured, so it can never lock anyone out of a
+    home that never set one up."""
+    if not ASSERTION_AUTHENTICATION_ENFORCE or not ok or identity is not None:
+        return ok
+    try:
+        from .kernel import authority as A
+        if A.sensitivity(cap) != A.SECURITY:
+            return ok
+        from . import identity as _identity, step_up_auth
+        ident = _identity.quick_identify(hass)
+        if not (ident and ident.known):
+            return ok                       # unidentified — identity-blind gate stands
+        who = _identity.normalize(ident.person)
+        method = getattr(ident, "method", "") or ""
+        if A.assertion_rank(step_up_auth.effective_tier(hass, who, method)) >= \
+                A.assertion_rank(A.ASSERTION_AUTHENTICATION):
+            return ok                       # already authenticated — passes
+        if not step_up_auth.can_authenticate(who):
+            return ok                       # no PIN to require — fail open
+        _LOGGER.warning(
+            "assertion-auth ENFORCE: %s held — %s is backed only by passive "
+            "recognition; a step-up PIN is required", cap, who or "<unknown>")
+        return False
+    except Exception:   # pragma: no cover - fail-safe, never blocks on a fault
+        return ok
+
+
 def enforced_decision(hass, domain: str, service: str, *, legacy_ok: bool,
                       identity=None, confidence: float = 1.0, situation=None,
                       scope=None, intent=None, token=None, context=None):
@@ -379,14 +422,14 @@ def enforced_decision(hass, domain: str, service: str, *, legacy_ok: bool,
     enforce_this = AUTHORITY_ENFORCE and (
         AUTHORITY_ENFORCE_ALL or cap in AUTHORITY_ENFORCE_CAPABILITIES)
     if not enforce_this:
-        return legacy_ok, decision
+        return _require_authentication(hass, cap, legacy_ok, identity), decision
     if decision is None:
-        return legacy_ok, decision          # fail-safe: never block on a fault
+        return _require_authentication(hass, cap, legacy_ok, identity), decision   # fail-safe
     try:
         from .kernel import authority as A
         engine_allows = (decision.decision == A.ALLOW)
     except Exception:   # pragma: no cover - defensive, fail-safe
-        return legacy_ok, decision
+        return _require_authentication(hass, cap, legacy_ok, identity), decision
     effective_ok = bool(legacy_ok) and engine_allows
     # identity -> authz ENFORCE (Tranche 1): when the caller resolved no requester,
     # also tighten by the live principal. Only runs when the identity-blind gate
@@ -411,7 +454,7 @@ def enforced_decision(hass, domain: str, service: str, *, legacy_ok: bool,
             "authority ENFORCE: %s held for confirmation by the kernel engine "
             "(decision=%s, reason=%s) — the legacy gate would have allowed it",
             cap, decision.decision, getattr(decision, "reason", ""))
-    return effective_ok, decision
+    return _require_authentication(hass, cap, effective_ok, identity), decision
 
 
 def parity_summary(hass) -> dict:

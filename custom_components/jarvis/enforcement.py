@@ -108,6 +108,21 @@ _REGISTRY: List[Switch] = [
             "error simply does nothing."),
     ),
     Switch(
+        key="assertion_authentication", module="authority_bridge",
+        attr="ASSERTION_AUTHENTICATION_ENFORCE", default=False,
+        category=CATEGORY_CAPABILITY, phase="Trust-2",
+        name="SECURITY needs step-up authentication",
+        explanation=(
+            "Require a deliberate step-up proof (a PIN — see the Step-up "
+            "authentication card) before a SECURITY action (unlock, disarm) by a "
+            "resident who is only passively recognised by face/voice. OFF (default): "
+            "observe-only — the assertion-tier shadow just logs which actions WOULD "
+            "be held. ON: such an action is held until that person authenticates. "
+            "Only ever tightens, only SECURITY capabilities, and only when a PIN is "
+            "actually configured for them — so it can never lock anyone out of a home "
+            "that never set one up. Pairs with `step_up_pin`."),
+    ),
+    Switch(
         key="agency_orchestration", module="agent",
         attr="AGENCY_ORCHESTRATION_ENFORCE", default=True,
         category=CATEGORY_CAPABILITY, phase="O",
