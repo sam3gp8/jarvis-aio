@@ -119,6 +119,11 @@ def init() -> bool:
                     "  ts timestamptz,"
                     f"  embedding vector({dim})"
                     ")")
+                # Owner column for requester-scoped recall (audit §5C) — additive
+                # and idempotent so existing deployments migrate in place. Legacy
+                # rows get NULL → treated as shared (recallable by anyone).
+                cur.execute(
+                    f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS person text")
             conn.commit()
         finally:
             conn.close()
@@ -152,11 +157,12 @@ def store(doc_id: str, text: str, metadata: dict) -> bool:
             with conn.cursor() as cur:
                 cur.execute(
                     f"INSERT INTO {_TABLE} "
-                    "(id, content, role, device_id, conversation_id, ts, embedding) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s::vector) "
+                    "(id, content, role, device_id, conversation_id, person, ts, embedding) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector) "
                     "ON CONFLICT (id) DO NOTHING",
                     (doc_id, text, metadata.get("role", ""),
                      metadata.get("device_id", ""), metadata.get("conversation_id", ""),
+                     metadata.get("person", ""),
                      metadata.get("timestamp") or None, _vec_literal(vec)))
             conn.commit()
         finally:
@@ -167,8 +173,12 @@ def store(doc_id: str, text: str, metadata: dict) -> bool:
         return False
 
 
-def search(query: str, k: int = 5, hours: Optional[int] = None) -> list[dict]:
-    """Nearest-neighbour search by cosine distance. [] on any failure."""
+def search(query: str, k: int = 5, hours: Optional[int] = None,
+           requester: str = "") -> list[dict]:
+    """Nearest-neighbour search by cosine distance. [] on any failure.
+
+    ``requester`` (the resolved speaker subject) scopes recall to that person plus
+    shared/legacy rows (audit §5C); empty keeps the prior household-wide search."""
     if not _ready:
         return []
     try:
@@ -176,11 +186,22 @@ def search(query: str, k: int = 5, hours: Optional[int] = None) -> list[dict]:
         if not vec:
             return []
         params: list = [_vec_literal(vec)]
-        where = ""
+        conds: list[str] = []
         if hours:
             cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-            where = "WHERE ts >= %s"
+            conds.append("ts >= %s")
             params.append(cutoff)
+        if requester:
+            try:
+                from .identity import DEFAULT_PERSONAL_SUBJECT as _shared
+            except Exception:
+                _shared = "primary"
+            # Own + legacy/NULL (unattributed → shared) + the shared bucket; never
+            # another identified resident's rows.
+            conds.append("(person IS NULL OR person = '' OR person = %s OR person = %s)")
+            params.append(requester)
+            params.append(_shared)
+        where = ("WHERE " + " AND ".join(conds)) if conds else ""
         params.append(_vec_literal(vec))
         params.append(int(k))
         sql = (f"SELECT content, role, ts, 1 - (embedding <=> %s::vector) AS score "

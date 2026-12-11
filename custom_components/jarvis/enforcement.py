@@ -329,6 +329,21 @@ _REGISTRY: List[Switch] = [
             "Let the kernel own per-camera delivery presence. ON (default) is the "
             "current behaviour; OFF reverts to the legacy per-camera flag."),
     ),
+    Switch(
+        key="memory_requester_scope", module="memory",
+        attr="MEMORY_REQUESTER_SCOPE_ENFORCE", default=True,
+        category=CATEGORY_SAFETY, phase="Privacy-1",
+        name="Private memory recall",
+        explanation=(
+            "Scope transcript-memory recall to the person speaking: a resident's "
+            "query surfaces only their own past conversations plus shared/untagged "
+            "ones, never another identified resident's private transcripts. ON "
+            "(default) is the safe state. OFF reverts to household-wide recall, "
+            "where any speaker can retrieve anyone's stored conversation. Filters "
+            "RETRIEVAL only — nothing is ever deleted — and memories with no "
+            "resolved owner (legacy, or an unidentified speaker) stay shared, so "
+            "single-user and shared-household setups see no change."),
+    ),
 ]
 
 _BY_KEY = {s.key: s for s in _REGISTRY}
