@@ -6,6 +6,16 @@
 > with real work, and what is out of reach inside Home Assistant — and ends with a
 > value-first shortlist of what to build next. It changes no behaviour and flips no
 > matrix cell. Every "we already have X" below names the module that backs it.
+>
+> **Refreshed 2026-12 (post-9.233.0).** The first cut of this document was written
+> while the reflex-fluency levers were still climbing the ladder. They have since
+> largely landed: prediction (L), learning (M), autonomy (N/AC/Earned) and
+> household proactivity (P) are all at **enforce**, the identity→authentication
+> ladder shipped, ambient presence was deepened across a dozen releases, and every
+> owner-gated rung now has a switch in the panel's Governance tab. This refresh
+> moves those items from "reachable" to "shipped" and re-points the shortlist at
+> what is *actually* left. The honest shape of the gap did not change — only how
+> much of the reachable half is now behind us.
 
 The companion documents look **inward** at the architecture: `KERNEL_PLAN.md` is
 the migration spine (shadow → parity → enforce, phases H→Ω) and `AUDIT_2026-10.md`
@@ -17,13 +27,15 @@ answers *"does it feel like JARVIS, and how much closer can it honestly get?"*
 The one-line answer, stated up front so the rest can be read as evidence for it:
 
 > **The gap to MCU JARVIS is not intelligence and not architecture. It is
-> embodiment (a body, fabrication, holograms — out of reach, and correctly so) and
-> reflex fluency (ambient presence, anticipation, earned autonomy — reachable, and
-> already on the ladder). Within Home Assistant, "as close as possible" is a
-> fluent, anticipating, always-present butler that controls the whole home,
-> delegates safely, remembers across restarts, and has real character — most of the
-> *experience* of JARVIS minus the sci-fi hardware. In one dimension JARVIS-AIO is
-> already ahead of the films: principled, auditable governance.**
+> embodiment (a body, fabrication, holograms — out of reach, and correctly so).
+> Reflex fluency — ambient presence, anticipation, earned autonomy — was the
+> reachable half, and most of it is now shipped and owner-gated; what remains there
+> is local reflex *speed* and open-ended polish, not new capability. Within Home
+> Assistant, "as close as possible" is a fluent, anticipating, always-present
+> butler that controls the whole home, delegates safely, remembers across restarts,
+> and has real character — most of the *experience* of JARVIS minus the sci-fi
+> hardware. In one dimension JARVIS-AIO is already ahead of the films: principled,
+> auditable governance, now surfaced as a single owner control panel.**
 
 ---
 
@@ -59,32 +71,33 @@ Those are the eight axes the rest of this document grades against.
 
 Each MCU axis, mapped to the module(s) that actually implement it. This is the
 "so we wrap, don't rebuild" census from `KERNEL_PLAN.md`, re-cut by *felt
-capability* instead of by kernel primitive.
+capability* instead of by kernel primitive. Stages below reflect the code as of
+9.233.0.
 
 | MCU axis | Backing code today | Honest stage |
 | --- | --- | --- |
-| Conversational presence | `conversation.py` (HA Assist agent; provider-agnostic agentic tool loop, `MAX_ITERS=8`; multi-wake dedup across satellites; presence- and recognition-aware context) | Real, per-turn (wake-word bound) |
-| Personality | `persona.py` (registers `light/neutral/urgent/grave`; banter levels `0/1/2` where 2 = "Stark's JARVIS"; honorific "sir"; *"does not quip during a smoke alarm"*) | **Genuinely close** |
-| Whole-environment control | 43 agent tools in `agent.py` (`control_device`, `bulk_control`, `run_scene_script`, `create_automation`, `set_mode`, `manage_autonomy`, …), all converging on the authority-gated actuator seam | Close, within HA's entity graph |
-| Perception | `vision/` (scene memory, camera analysis), `recognition.py` (who-is-where / faces), `presence.py` (multi-source fusion), `cognition.py` (sees every state change, per-entity rhythm model) | Partial, HA-sensor bound |
-| Proactive anticipation | `cognition.py` (salience + anomaly scoring, "this usually happens by now"), `pattern_analyzer.py`, `proactive_audio.py`, `proactive_briefing.py` (arrival / security / briefing / scheduled); `kernel/causal.py` prediction | Partial (heuristic; prediction at parity) |
+| Conversational presence | `conversation.py` (HA Assist agent; provider-agnostic agentic tool loop; multi-wake dedup across satellites; presence-, recognition- and **room-aware** context — an unqualified command resolves to the satellite's room); `continued_conversation.py` (follow-up mic **follows you to another room's satellite**) | Real, per-turn; now room-aware + cross-surface |
+| Personality | `persona.py` (registers `light/neutral/urgent/grave`; banter levels `0/1/2` where 2 = "Stark's JARVIS"; per-person presence-aware honorific; *"does not quip during a smoke alarm"*) | **Genuinely close** |
+| Whole-environment control | the agent tools in `agent.py` (`control_device`, `bulk_control`, `run_scene_script`, `create_automation`, `press_button`, `set_mode`, …), all converging on the authority-gated actuator seam | Close, within HA's entity graph |
+| Perception | `vision/` (scene memory, camera analysis, HD/SD stream selection), `recognition.py` + `llm_recognition.py` (who-is-where / faces / voice-id), `presence.py` (**per-person** multi-source room fusion + movement/transitions), `cognition.py` (sees every state change) | Partial, HA-sensor bound; per-person + movement-aware |
+| Proactive anticipation | `cognition.py` (salience + anomaly), `pattern_analyzer.py`, `proactive_audio.py`, `proactive_briefing.py`; `kernel/causal.py` prediction (**enforce** — gates learned-sequence suggestions on the ΔP verdict); `kernel/household.py` (**enforce** — occupancy rhythm + routine graph drive advisory suggestions) | **Model-driven, enforce (advisory)** |
 | Autonomous multi-step + delegation | `goals.py` + `execute_plan` (planner → executor → verifier), `agent.py` FRIDAY/HOMER delegation via `kernel/agency.py` (children can only *narrow* capability — **enforce**), `kernel/budget.py` | **Real, governed** |
-| Memory | `knowledge.py` (facts + typed relations graph — **enforce**), `continuity.py` + `kernel/agency_state.py` (resume-after-restart seam), reasoning cache | Memory close |
-| Learning | `kernel/learning.py` (structured `Outcome` → bounded, reversible belief updates) | Deliberately held at **parity** |
-| Judgment / governance | `docs/JARVIS_CONSTITUTION.md` precedence ladder (life-safety > security > property > household > convenience > personality), `kernel/authority.py` (**enforce**), the *"more capability never means less governance"* invariant | **Ahead of the films** |
-| Resilience (offline) | `local_mind.py` (offline reasoning brain), `local_engine.py`, connectivity breaker | A story the films never needed |
+| Memory | `knowledge.py` (facts + typed relations graph — **enforce**), `continuity.py` + `kernel/agency_state.py` (resume-after-restart; speaks a natural resume line), reasoning cache | Memory close |
+| Learning | `kernel/learning.py` (structured `Outcome` → bounded, reversible belief updates — **enforce**, owner-gated, may never relax a safety threshold) | **Closed loop, enforce** |
+| Identity → authorization | `kernel/authority.py` assertion ladder (presence → recognition → **authentication** → trust); `authority_bridge.py` (identity→authz **enforce**; assertion-tier shadow); `step_up_auth.py` (a PIN lifts a resident to AUTHENTICATION; `SECURITY ⇒ authentication` enforce, owner-gated) | **Real, laddered, owner-gated** |
+| Judgment / governance | `docs/JARVIS_CONSTITUTION.md` precedence ladder, `kernel/authority.py` (**enforce**), the *"more capability never means less governance"* invariant, and a single **Governance tab** surfacing every enforce rung + the observe-only shadows' evidence | **Ahead of the films** |
+| Resilience (offline) | `local_mind.py` (offline reasoning brain), `local_engine.py`, connectivity breaker; local models first-class via `tool_driver` | A story the films never needed |
 
 Two things stand out from this census:
 
-- The **cognitive spine is already here and already coherent.** Per
-  `AUDIT_2026-10.md`, 18 of 47 kernel primitives are at **enforce** (authority,
-  agency, actuator, situation, world-model, graph, learning-path, autonomy-path,
-  …). The architecture is not a sketch; it runs.
+- The **cognitive spine is here, coherent, and now largely at enforce.** Prediction,
+  learning, autonomy and household proactivity have each walked shadow → parity →
+  enforce behind their own kill-switch; the architecture is not a sketch, it runs,
+  and the owner can see and reverse every rung from one tab.
 - The **character is real, not a skin.** `persona.py` is a register machine with a
   moral rule baked in (plainer speech as the situation grows graver; no wit during
-  an alarm). That is closer to the films' JARVIS than most assistants ever get,
-  and it is fifteen minutes of config away from full Stark-register wit
-  (`banter_level: 2`).
+  an alarm), and the honorific is now per-person and presence-aware. That is closer
+  to the films' JARVIS than most assistants ever get.
 
 ---
 
@@ -95,77 +108,68 @@ Two things stand out from this census:
 These need polish and fluency, not invention.
 
 - **Conversational voice presence with genuine character.** `conversation.py` +
-  `persona.py` deliver a deferential, dry, context-aware JARVIS today. The
-  remaining inches are *fluency*, not capability (see Bucket B: ambient presence,
-  reflex latency).
-- **Whole-home control within the HA entity graph.** 43 tools, authority-gated,
-  verify-after-act. Everything HA can represent, JARVIS can drive.
+  `persona.py` deliver a deferential, dry, context-aware JARVIS today — now
+  room-aware (an unqualified command means *this* room) and cross-surface (the
+  follow-up follows you). The remaining inches are *fluency* and *latency*, not
+  capability.
+- **Whole-home control within the HA entity graph.** A broad tool surface,
+  authority-gated, verify-after-act. Everything HA can represent, JARVIS can drive.
 - **Multi-agent delegation that provably cannot self-escalate.** `kernel/agency.py`
   derives a strictly *narrower* child token; the no-escalation rule is the same one
-  `authority.py` enforces. This is the films' "spin up helpers" — safely.
+  `authority.py` enforces.
 - **Durable memory and continuity-of-self across restarts.** `knowledge.py`
-  (graph, enforce) + `continuity.py` / `agency_state.py` mean JARVIS resumes rather
-  than waking blank.
-- **Executable governance — arguably *beyond* the films.** The MCU JARVIS has no
-  visible constitution; he simply obeys Tony. JARVIS-AIO has a written precedence
-  ladder, an authority engine, and four CI gates that forbid an actuator from
-  bypassing authority. For a system that lives in a real house, that is not a
-  shortfall — it is the feature that makes the rest *trustworthy*.
+  (graph, enforce) + `continuity.py` / `agency_state.py` mean JARVIS resumes — and
+  now *says* what it was in the middle of, when the owner enables the spoken line.
+- **Ambient presence and model-driven proactivity.** Per-person room fusion,
+  movement awareness, speak-to-where-you-are, and "the house follows you" (media +
+  lights, owner-gated) are shipped; anticipation is now sourced from the kernel
+  household and causal models at enforce, not raw heuristics. *(Moved up from
+  Bucket B — this was the reachable half, and it landed.)*
+- **Executable, visible governance — arguably *beyond* the films.** A written
+  precedence ladder, an authority engine, CI gates that forbid an actuator from
+  bypassing authority, **and** a single Governance tab where the owner sees every
+  enforce rung, flips the opt-ins, and reads the observe-only shadows' accrued
+  evidence before deciding. For a system that lives in a real house, that is the
+  feature that makes the rest *trustworthy*.
 
-### Bucket B — Reachable with real work (on the ladder, honestly staged)
+### Bucket B — Reachable with real work (what's genuinely left)
 
-Each of these already has kernel substrate at pure/shadow/parity in
-`KERNEL_PLAN.md`; the open work is *authoritative dependence*, not building.
+Most of what this bucket used to list has shipped (see Bucket A). What honestly
+remains:
 
-- **Ambient presence (lowest wake-word friction, cross-surface continuity).** The
-  single biggest lever on *felt* MCU-ness. `conversation.py` already dedups
-  simultaneous wakes; Phase AA (`kernel/surfaces.py`, staged-ahead) carries the
-  `interaction_id` design for "the same conversation follows you room to room."
-  Making presence feel *ambient* rather than *summoned* is mostly product + latency
-  work on an existing base.
-- **Proactive fluency (model-driven, not heuristic).** Today anticipation is
-  salience heuristics (`cognition.py`) plus prediction at **parity** (`kernel/causal.py`,
-  Phase L). Walking L → enforce and landing Phase P (household intelligence) turns
-  "it noticed an anomaly" into "it had the answer ready" — the films' signature.
-- **Graduated / contextual autonomy (earned per-capability trust).** Phase N/AC,
-  owner-gated. The substrate is shipped at parity (`kernel/autonomy.py`: a trust
-  level that is a pure function of verified-outcome rate × risk class, security
-  pinned at confirm). This is the biggest *honest* "acts on its own like the films"
-  lever: JARVIS does the safe, proven things without asking and confirms the rest.
-- **Deeper world/space-time reasoning.** Knowledge graph is already **enforce**
-  (Phase T); space/time is at parity (Phase Q). More of the home's structure
-  becomes first-class as these climb.
-- **A closed learning loop.** `kernel/learning.py` is deliberately parked at
-  parity: it reads structured `Outcome`s, never raw logs, and — by invariant — may
-  never relax a safety threshold. Closing it (Phase M, owner-gated) is reachable;
-  holding it until the Outcome model is solid is the correct call, not a gap.
-- **Faster local reflex.** The README names this as *the* frontier: "where the
-  frontier is reflex speed, not intelligence." `cognition.py` and `local_mind.py`
-  are explicitly built to swap a local GPU/Ollama model behind `decide()` with no
-  pipeline change. This is the clearest "same JARVIS, feels faster" win.
-  Local models are treated as **first-class**, not a degraded fallback: when a
-  local model lacks a capability a feature needs — chiefly function/tool calling,
-  which Gemma and many others don't have — JARVIS provides it over a tools-free
-  JSON-action protocol through the shared `tool_driver`, so a Gemma user gets the
-  same agentic composer, device control, and delegation a cloud user does. The
-  policy and its current coverage are documented in `LOCAL_PARITY.md`.
+- **Faster local reflex — the real open frontier.** The README names this as *the*
+  frontier: "where the frontier is reflex speed, not intelligence." `cognition.py`
+  and `local_mind.py` are explicitly built to swap a local GPU/Ollama model behind
+  `decide()` with no pipeline change, and local models are first-class (function
+  calling supplied over a tools-free JSON protocol via `tool_driver`; see
+  `LOCAL_PARITY.md`). This is less a *build* than a deployment choice — a user plugs
+  in a capable local model — plus latency polish on an existing seam. It is the
+  clearest "same JARVIS, feels faster" win left.
+- **Deeper world/space-time authority.** Knowledge graph is **enforce** (T); space/
+  time (Q) is at parity with its enforce path wired and **owner-gated in the
+  Governance tab** as of 9.233.0 (`space_time_enforce` — the kernel spatial model
+  owns the intrusion breach-depth map when it reproduces the legacy map exactly).
+  Widening which presence/coverage/routing paths read the model is incremental work
+  on shipped substrate.
+- **Open-ended fluency polish.** Richer household suggestions, better anticipation
+  copy, more occupancy/routine signal — quality improvements on enforced systems,
+  not discrete capability flips. These are judged by *felt* relevance, not matrix
+  coverage, and are owner-steered.
 
 ### Bucket C — Genuinely out of reach inside Home Assistant (and why)
 
 Named plainly so the roadmap stays honest. None of these is a failure; most are
-correct scope decisions.
+correct scope decisions. This bucket has not moved.
 
 - **A physical body / robotics / fabrication.** The MCU JARVIS builds suits, pilots
   the Iron Legion, and becomes Vision. Home Assistant controls *entities*, not
-  actuated robotics at that fidelity. This is the README's "deliberately
-  HA-bounded body," and it is the hard ceiling.
+  actuated robotics at that fidelity. This is the hard ceiling.
 - **Holographic / AR workshop UI.** No equivalent surface exists; HA offers
   dashboards, voice, and a panel. The *interaction* can be excellent; the
   *hologram* cannot.
 - **Stark-grade compute and open-ended AGI judgment.** The films' JARVIS reasons
   about novel physics and invents. JARVIS-AIO's judgment is frontier-LLM-bounded
-  online and, by its own honest admission (`local_mind.py`), heuristic offline — it
-  "does not replicate open-ended understanding of genuinely novel situations."
+  online and, by its own honest admission (`local_mind.py`), heuristic offline.
 - **Film-fidelity perception.** Reading a blueprint or analysing an alloy from a
   glance is beyond HA's camera/sensor reality. Perception is real but bounded.
 - **World-affecting agency beyond the home.** Piloting vehicles, commandeering
@@ -176,46 +180,50 @@ correct scope decisions.
 
 ## 4. The reframe
 
-Put the three buckets together and the shape is clear. Popular intuition says the
-distance to JARVIS is *intelligence* — a smarter brain. The code says otherwise.
-The brain (a coherent kernel, a real character, governed autonomy, durable memory)
-is substantially here. What separates JARVIS-AIO from the *felt* experience of the
-films is two different things:
+Put the three buckets together and the shape is clearer than ever. Popular
+intuition says the distance to JARVIS is *intelligence* — a smarter brain. The code
+says otherwise. The brain (a coherent kernel, a real character, governed autonomy,
+durable memory, model-driven anticipation) is substantially here *and now largely
+enforced*. What separates JARVIS-AIO from the *felt* experience of the films is two
+different things:
 
 1. **Embodiment** — the body, the fabrication, the holograms. Out of reach inside
    HA, and the system is honest and correct about that.
-2. **Reflex fluency** — ambient always-there presence, anticipation that arrives
-   before the question, and autonomy that acts on the proven-safe without asking.
-   *This* is reachable, and it is exactly what the post-H roadmap is walking up the
-   shadow → parity → enforce ladder.
+2. **Reflex fluency** — which was the reachable half. Ambient always-there presence,
+   anticipation that arrives before the question, and autonomy that acts on the
+   proven-safe without asking have now walked the shadow → parity → enforce ladder
+   and sit behind owner switches. What's left here is *reflex speed* (a local model
+   behind `decide()`) and *polish*, not new capability.
 
 So "as close as possible within Home Assistant" is not a smaller JARVIS. It is a
 butler who happens not to have a body: present, anticipating, controlling the whole
-home, delegating safely, remembering, and genuinely characterful — governed by an
-auditable constitution the films never bothered to write.
+home, delegating safely, remembering, genuinely characterful — and governed by an
+auditable constitution the films never bothered to write, now surfaced as one
+owner-facing control panel.
 
 ---
 
 ## 5. Value-first shortlist (what to actually do next)
 
-Ranked by *felt MCU-ness per unit of honest work*, not by matrix coverage. Each
-rides an existing seam; none invents a parallel system; all keep governance ahead
-of capability.
+Ranked by *felt MCU-ness per unit of honest work*, not by matrix coverage. Status
+reflects the code as of 9.233.0.
 
-| # | Move | Why it's the highest-leverage honest win | Seam it rides |
+| # | Move | Status | Seam it rides |
 | --- | --- | --- | --- |
-| 1 | **Ambient presence** — cut wake-word/turn-taking friction; carry one conversation across surfaces | The single biggest change in how *present* JARVIS feels; base already dedups wakes | `conversation.py` + Phase AA `surfaces` |
-| 2 | **Graduated autonomy** — per-capability earned trust, owner-gated, safety pinned | The most honest "acts like the films" lever: act on proven-safe, confirm the rest | `kernel/autonomy.py` (parity → enforce, Phase N) |
-| 3 | **Proactive fluency** — model-driven anticipation, answer-ready | Turns "noticed" into "anticipated" — the films' signature | `kernel/causal.py` (L) + Phase P |
-| 4 | **Reflex speed** — local GPU/Ollama behind `decide()` | README's stated frontier; same JARVIS, faster; no pipeline change | `cognition.py` / `local_mind.py` |
-| 5 | **Keep governance ahead of capability** | The invariant that makes a house-resident JARVIS *trustworthy* — do not trade it for any of 1–4 | Constitution + 4 CI gates |
+| 1 | **Ambient presence** — cut wake-word/turn-taking friction; carry one conversation across surfaces | **Largely shipped** — room-aware resolution, per-person rooms, movement, speak-to-where-you-are, house-follows-you (media+lights), cross-surface follow-up mic | `conversation.py` + `continued_conversation.py` + `kernel/surfaces.py` |
+| 2 | **Graduated autonomy** — per-capability earned trust, owner-gated, safety pinned | **Shipped & surfaced** — graduated / contextual / earned rungs enforce-*ready* and now owner opt-ins in Governance (ship **off**, safety-directional); identity→authentication ladder shipped | `kernel/autonomy.py`, `enforcement.py`, `step_up_auth.py` |
+| 3 | **Proactive fluency** — model-driven anticipation, answer-ready | **Shipped** — causal prediction (L) and household model (P) both at enforce, advisory; polish is open-ended | `kernel/causal.py` + `kernel/household.py` |
+| 4 | **Reflex speed** — local GPU/Ollama behind `decide()` | **Open — the main remaining lever** (deployment + latency, not new capability) | `cognition.py` / `local_mind.py` / `tool_driver.py` |
+| 5 | **Keep governance ahead of capability** | **Held, and now visible** — every rung has a Governance switch; shadows surface their evidence | Constitution + CI gates + the Governance tab |
 
-A sensible first increment, if one is wanted, is **#1 or #2** — both are mostly
-wiring on substrate that already exists at parity/shadow, both are owner-gated, and
-both move the *experience* far more than another enforce-flip on the coverage
-matrix would. Neither should be started without the owner choosing it: #2 in
-particular **PAUSES for owner before enforce** by the roadmap's own rule, because
-it changes who/what may act without asking.
+The honest read as of this refresh: of the five felt-capability levers, **four
+(1, 2, 3, 5) are substantially done**, and **#4 reflex speed is the one genuinely
+open frontier** — and it is more a matter of the owner deploying a capable local
+model behind the existing `decide()` seam than of building a new subsystem. Beyond
+that, the valuable work is *fluency polish* on already-enforced systems (judged by
+felt relevance, owner-steered) — not another enforce-flip on the coverage matrix.
+Nothing in this list should be forced just to "finish the roadmap"; capability
+without a felt gap to close is the inflation the Constitution forbids.
 
 ---
 
@@ -223,7 +231,6 @@ it changes who/what may act without asking.
 
 - It does not claim a coverage number. Felt capability and matrix coverage are
   different axes; conflating them is exactly the inflation the Constitution forbids.
-- It does not propose flipping any cell. Every item in Bucket B is already staged in
-  `KERNEL_PLAN.md` with its own kill-switch and owner gate; this document only ranks
-  them by experienced value.
+- It does not propose flipping any cell. Every shipped item above landed behind its
+  own kill-switch and owner gate; this document only ranks them by experienced value.
 - It does not promise the body. Bucket C is the ceiling, stated once, honestly.
