@@ -230,6 +230,16 @@ async def async_get_config_entry_diagnostics(hass, entry) -> dict:
     except Exception as exc:
         diag["authority_parity_error"] = str(exc)[:200]
 
+    # Presence-follow shadow ("the house follows you"). The tally that gates a later
+    # PRESENCE_FOLLOW_ENFORCE flip: how often a follow would have fired (media /
+    # lights), by person and room, plus the enforce/shadow/enabled state so an empty
+    # tally reads as "no moves yet" vs "the shadow is off". Read-only.
+    try:
+        from .. import presence_follow as _pf
+        diag["presence_follow"] = _redact(_pf.follow_summary(hass))
+    except Exception as exc:
+        diag["presence_follow_error"] = str(exc)[:200]
+
     # Token-usage breakdown — session totals plus a per-tier and per-model split
     # of the measured LLM usage (TC4 + Tranche 1 tier attribution), so "how much
     # is each cognitive tier spending" is answerable from the dump. Session-scoped

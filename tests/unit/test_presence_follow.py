@@ -30,6 +30,7 @@ class _States:
 class _Hass:
     def __init__(self, d=None):
         self.states = _States(d or {})
+        self.data = {}
 
 
 @pytest.fixture
@@ -178,3 +179,69 @@ async def test_run_light_follow_shadow_and_enforce(pf, pres, monkeypatch):
     assert len(calls["exec"]) == 1
     assert calls["exec"][0]["service"] == "turn_on"
     assert calls["exec"][0]["data"]["entity_id"] == ["light.office"]
+
+
+# ── shadow tally + follow_summary: the flip-readiness evidence (9.229.0) ──────
+
+async def test_run_tally_counts_media_and_light(pf, pres, monkeypatch):
+    _fakes(monkeypatch, pres,
+           txns=[{"person": "Sam", "from": "kitchen", "to": "office"}], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda hass, p, f, t: dict(_PLAN, person=p))
+    monkeypatch.setattr(pf, "light_follow_plan",
+                        lambda hass, room: {"room": room, "targets": ["light.office", "light.desk"]})
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", False)
+    hass = _Hass()
+    assert await pf.run(hass) == 2                     # one media + one light step
+    s = pf.follow_summary(hass)
+    assert s["ticks"] == 1 and s["transitions"] == 1
+    assert s["media_follows"] == 1 and s["light_follows"] == 1
+    assert s["by_person"]["Sam"] == {"media": 1, "light": 1}
+    assert s["by_room"]["office"] == {"media": 1, "light": 1}
+    assert s["last"]["person"] == "Sam" and s["last"]["to"] == "office"
+    assert s["enforce"] is False and s["shadow"] is True
+
+
+async def test_run_tally_accumulates_over_ticks(pf, pres, monkeypatch):
+    _fakes(monkeypatch, pres,
+           txns=[{"person": "Sam", "from": "kitchen", "to": "office"}], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda hass, p, f, t: dict(_PLAN, person=p))
+    monkeypatch.setattr(pf, "light_follow_plan", lambda hass, room: None)     # media only
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", False)
+    hass = _Hass()
+    await pf.run(hass)
+    await pf.run(hass)
+    s = pf.follow_summary(hass)
+    assert s["ticks"] == 2 and s["media_follows"] == 2
+    assert s["by_person"]["Sam"]["media"] == 2 and s["light_follows"] == 0
+
+
+async def test_run_tally_skips_non_residents(pf, pres, monkeypatch):
+    # A non-resident move advances nothing in the tally (not even transitions).
+    _fakes(monkeypatch, pres,
+           txns=[{"person": "Guest", "from": "kitchen", "to": "office"}], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda hass, p, f, t: dict(_PLAN, person=p))
+    hass = _Hass()
+    await pf.run(hass)
+    s = pf.follow_summary(hass)
+    assert s["ticks"] == 1 and s["transitions"] == 0
+    assert s["media_follows"] == 0 and s["by_person"] == {}
+
+
+def test_follow_summary_empty_is_safe(pf):
+    # No run yet → state flags present, no counts, no crash.
+    s = pf.follow_summary(_Hass())
+    assert "enforce" in s and "shadow" in s and "enabled" in s
+    assert s.get("media_follows", 0) == 0 and s.get("light_follows", 0) == 0
+
+
+async def test_follow_summary_json_serializable(pf, pres, monkeypatch):
+    # Diagnostics + the panel transport the summary as JSON — the `last` sample
+    # (with a float timestamp) must round-trip.
+    import json
+    _fakes(monkeypatch, pres,
+           txns=[{"person": "Sam", "from": "kitchen", "to": "office"}], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda hass, p, f, t: dict(_PLAN, person=p))
+    monkeypatch.setattr(pf, "light_follow_plan", lambda hass, room: None)
+    hass = _Hass()
+    await pf.run(hass)
+    json.dumps(pf.follow_summary(hass))              # must not raise

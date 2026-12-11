@@ -217,3 +217,21 @@ async def test_diagnostics_surfaces_authority_parity(diag, load):
     assert "lock.unlock" in ap["enforced_capabilities"]  # the allowlist is surfaced
     # the per-capability tally (what gates widening) is present
     assert "by_capability" in ap["tally"] and "agreement_rate" in ap["tally"]
+
+
+async def test_diagnostics_surfaces_presence_follow(diag, load):
+    # the presence-follow shadow tally must surface for flip-readiness review
+    # (9.229.0). Even with no moves yet, the enforce/shadow state is reported so an
+    # empty tally reads as "no traffic" rather than being absent.
+    load("presence_follow")             # registers jc.presence_follow for the diag import
+    hass = _AuthHass()
+
+    class _Entry:
+        version = 1
+        data = {}
+        options = {}
+
+    out = await diag.async_get_config_entry_diagnostics(hass, _Entry())
+    pf = out.get("presence_follow")
+    assert pf is not None, out.get("presence_follow_error")
+    assert "enforce" in pf and "shadow" in pf           # state always reported

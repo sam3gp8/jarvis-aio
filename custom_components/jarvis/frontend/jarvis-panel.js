@@ -3201,12 +3201,87 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           await this._hass.callWS({ type: "jarvis/set_enforcement", key, enabled: next });
           this._toast(`✓ ${name} → ${next ? 'ON' : 'OFF'}`, "ok");
           await this._fetchEnforcement();
+          this._fetchShadowEvidence();   // the mode label tracks the switch
         } catch (err) {
           this._toast(`✗ ${name} — ${err?.message || err}`, "err");
           t.disabled = false;
         }
       });
     });
+  }
+
+  // ── Governance tab: accrued evidence from the observe-only shadows ──────────
+  // Fetches jarvis/get_shadow_evidence and renders the assertion-tier and
+  // presence-follow tallies into #gov-evidence, so the record a flip above would
+  // be earned against sits next to the switches. Read-only; safe to call often.
+  async _fetchShadowEvidence() {
+    const box = this.shadowRoot && this.shadowRoot.getElementById("gov-evidence");
+    if (!box || !this._hass) return;
+    try {
+      const ev = await this._hass.callWS({ type: "jarvis/get_shadow_evidence" });
+      box.innerHTML = this._renderShadowEvidence(ev || {});
+    } catch (err) {
+      box.innerHTML = `<div class="mem-sub">Couldn't load shadow evidence — ${this._esc(err?.message || String(err))}</div>`;
+    }
+  }
+
+  _renderShadowEvidence(ev) {
+    const esc = (x) => this._esc(String(x));
+    const ago = (ts) => {
+      if (!ts) return "";
+      const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+      if (s < 60) return s + "s ago";
+      if (s < 3600) return Math.floor(s / 60) + "m ago";
+      if (s < 86400) return Math.floor(s / 3600) + "h ago";
+      return Math.floor(s / 86400) + "d ago";
+    };
+    const top = (obj, fmt, n = 4) => {
+      const ks = Object.keys(obj || {});
+      return ks.length ? ks.slice(0, n).map(k => fmt(k, obj[k])).join(" · ") : "";
+    };
+    let html = `<div class="mem-sub" style="margin:16px 0 4px;font-weight:600;">Shadow evidence — what the observe-only guards have seen</div>`;
+    html += `<div class="mem-sub" style="margin-bottom:6px;">Read-only. This is the record a later flip above would be earned against; it resets when Home Assistant restarts.</div>`;
+
+    // "The house follows you" (presence-follow)
+    const pf = ev.presence_follow || {};
+    const pfState = pf.enforce ? "Enforcing — actuating"
+      : (pf.enabled ? "Shadow — observing only" : "Off");
+    let pfBody = `<div style="font-size:12px;opacity:.85;">${esc(pf.transitions || 0)} resident room-changes · ${esc(pf.media_follows || 0)} media follows · ${esc(pf.light_follows || 0)} light follows <span style="opacity:.6;">(${esc(pf.ticks || 0)} checks)</span></div>`;
+    const byP = top(pf.by_person, (k, v) => `${esc(k)}: ${esc(v.media || 0)}m/${esc(v.light || 0)}l`);
+    if (byP) pfBody += `<div style="font-size:12px;opacity:.8;margin-top:3px;">By person — ${byP}</div>`;
+    const byR = top(pf.by_room, (k, v) => `${esc(k)}: ${esc(v.media || 0)}m/${esc(v.light || 0)}l`);
+    if (byR) pfBody += `<div style="font-size:12px;opacity:.8;margin-top:3px;">By room — ${byR}</div>`;
+    if (pf.last) {
+      const L = pf.last;
+      const det = L.kind === "light" ? `lights ×${esc(L.detail)}` : `media (${esc(L.detail)})`;
+      pfBody += `<div style="font-size:12px;opacity:.7;margin-top:3px;">Last — ${esc(L.person)} → ${esc(L.to)} · ${det} · ${esc(L.mode)} · ${esc(ago(L.ts))}</div>`;
+    }
+    if (!pf.transitions && !pf.media_follows && !pf.light_follows) {
+      pfBody += `<div style="font-size:12px;opacity:.6;margin-top:3px;">No follows recorded yet${pf.enabled === false ? " — shadow is off (needs person whereabouts + presence_follow)" : ""}.</div>`;
+    }
+    html += `<div style="padding:8px 0;border-bottom:1px solid rgba(255,255,255,.07);">
+      <div style="font-weight:600;">The house follows you <span style="opacity:.6;font-size:11px;margin-left:6px;">${esc(pfState)}</span></div>
+      ${pfBody}
+    </div>`;
+
+    // Assertion tier (SECURITY ⇒ authentication)
+    const at = ev.assertion_tier;
+    let atBody;
+    if (at && (at.security_total || at.security_under_authentication)) {
+      atBody = `<div style="font-size:12px;opacity:.85;">${esc(at.security_total || 0)} SECURITY actions by a recognised person · <b>${esc(at.security_under_authentication || 0)}</b> backed below authentication</div>`;
+      const byCap = top(at.by_capability, (k, v) => `${esc(k)}: ${esc(v)}`);
+      if (byCap) atBody += `<div style="font-size:12px;opacity:.8;margin-top:3px;">Would hold — ${byCap}</div>`;
+      const byTier = top(at.by_tier, (k, v) => `${esc(k)}: ${esc(v)}`);
+      if (byTier) atBody += `<div style="font-size:12px;opacity:.8;margin-top:3px;">By assertion tier — ${byTier}</div>`;
+    } else {
+      atBody = `<div style="font-size:12px;opacity:.6;">No SECURITY actions by a recognised person recorded yet.</div>`;
+    }
+    html += `<div style="padding:8px 0;">
+      <div style="font-weight:600;">Assertion tier <span style="opacity:.6;font-size:11px;margin-left:6px;">SECURITY ⇒ authentication (observe-only)</span></div>
+      ${atBody}
+    </div>`;
+
+    return html;
   }
 
   _applianceTypes() {
@@ -7068,6 +7143,7 @@ ${this._renderExcludedEntities(d)}
       </div>
       <div class="mem-sub">JARVIS's kernel brings each capability online along a shadow → parity → enforce ladder, each behind a kill-switch. Here you control those switches: the opt-in capabilities ship OFF (enable when you're ready), and the live safety guards ship ON (leave them on). Changes take effect immediately and survive a restart.</div>
       <div class="gov-body" id="gov-body"><div class="mem-sub">Loading governance switches…</div></div>
+      <div class="gov-evidence" id="gov-evidence"></div>
     </div>
 
   </div>
@@ -7776,7 +7852,7 @@ ${this._renderExcludedEntities(d)}
         if (sec && sec !== this._settingsSection) {
           this._settingsSection = sec;
           this._applySettingsSections();
-          if (sec === "governance") this._fetchEnforcement();
+          if (sec === "governance") { this._fetchEnforcement(); this._fetchShadowEvidence(); }
         }
       });
     });
@@ -7784,6 +7860,7 @@ ${this._renderExcludedEntities(d)}
     if (this._currentTab === "settings") {
       this._applySettingsSections();
       this._fetchEnforcement();   // populate the Governance tab's switches
+      this._fetchShadowEvidence();   // + the observe-only shadows' accrued evidence
     }
 
     // Global search (issue #209) — header box over entities + sections.

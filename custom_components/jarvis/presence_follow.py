@@ -15,7 +15,10 @@ keeps its OWN last-room tracker so it never races the observer's movement contex
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional
+
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,6 +35,68 @@ PRESENCE_FOLLOW_SHADOW = True
 # Presence-follow's OWN last-room snapshot — independent of presence._LAST_ROOM so
 # the two movement consumers never consume each other's transitions.
 _FOLLOW_LAST_ROOM: dict = {}
+
+# In-memory shadow tally (resets on restart) — the evidence a later owner-gated
+# PRESENCE_FOLLOW_ENFORCE flip is earned against: how often "the house would follow
+# you" has fired (media + lights), broken down by person and room, with a sample of
+# the most recent plan. Surfaced via :func:`follow_summary` (diagnostics + the panel
+# Governance tab). Observe-only bookkeeping; never affects whether a follow happens.
+_FOLLOW_SHADOW_KEY = "_presence_follow_shadow"
+
+
+def _fresh_tally() -> dict:
+    return {"ticks": 0, "transitions": 0, "media_follows": 0, "light_follows": 0,
+            "by_person": {}, "by_room": {}, "last": None}
+
+
+def _follow_store(hass) -> dict:
+    """The presence-follow shadow tally dict in ``hass.data`` (created on first
+    use). Never raises — returns a throwaway tally if ``hass.data`` is unavailable,
+    so tally bookkeeping can never break the follow itself."""
+    try:
+        return hass.data.setdefault(DOMAIN, {}).setdefault(
+            _FOLLOW_SHADOW_KEY, _fresh_tally())
+    except Exception:   # pragma: no cover - defensive
+        return _fresh_tally()
+
+
+def _bump(store: dict, person: Optional[str], room: Optional[str], kind: str):
+    """Count one follow step of ``kind`` ('media'/'light') against ``person`` and
+    ``room`` in the tally. Defensive — unknowns bucket under '?'."""
+    bp = store["by_person"].setdefault(person or "?", {"media": 0, "light": 0})
+    bp[kind] = bp.get(kind, 0) + 1
+    br = store["by_room"].setdefault(room or "?", {"media": 0, "light": 0})
+    br[kind] = br.get(kind, 0) + 1
+
+
+def follow_summary(hass) -> dict:
+    """The presence-follow shadow tally for diagnostics / the panel Governance tab:
+    the current enforce + shadow + enabled state, plus how often a follow would have
+    fired (media / lights), by person and room, and the most recent plan sample.
+    Mirrors :func:`authority_bridge.parity_summary`. Never raises (9.229.0)."""
+    out = {
+        "enforce": bool(PRESENCE_FOLLOW_ENFORCE),
+        "shadow": bool(PRESENCE_FOLLOW_SHADOW),
+    }
+    try:
+        out["enabled"] = bool(_enabled())
+    except Exception:   # pragma: no cover - defensive
+        out["enabled"] = None
+    try:
+        store = (hass.data.get(DOMAIN) or {}).get(_FOLLOW_SHADOW_KEY)
+        if store:
+            out.update({
+                "ticks": store.get("ticks", 0),
+                "transitions": store.get("transitions", 0),
+                "media_follows": store.get("media_follows", 0),
+                "light_follows": store.get("light_follows", 0),
+                "by_person": dict(store.get("by_person", {})),
+                "by_room": dict(store.get("by_room", {})),
+                "last": store.get("last"),
+            })
+    except Exception:   # pragma: no cover - defensive
+        pass
+    return out
 
 
 def _enabled() -> bool:
@@ -145,16 +210,25 @@ async def run(hass) -> int:
     found = 0
     try:
         from . import presence
+        store = _follow_store(hass)
+        store["ticks"] += 1
         loc = presence.per_person_locations(hass)
         for t in presence.room_transitions(loc, store=_FOLLOW_LAST_ROOM):
             person = t.get("person") or ""
             to_room = t.get("to")
             if not presence._is_resident(person):
                 continue                      # only follow known residents
+            store["transitions"] += 1
             mode = "ENFORCE" if PRESENCE_FOLLOW_ENFORCE else "shadow"
             plan = follow_plan(hass, person, t.get("from"), to_room)
             if plan:
                 found += 1
+                store["media_follows"] += 1
+                _bump(store, person, to_room, "media")
+                store["last"] = {
+                    "person": person, "from": t.get("from"), "to": to_room,
+                    "kind": "media", "mode": mode,
+                    "detail": plan["media_content_type"], "ts": time.time()}
                 _LOGGER.info(
                     "presence-follow(%s): would follow %s to the %s — resume %s "
                     "from %s on %s", mode, person, to_room,
@@ -170,6 +244,12 @@ async def run(hass) -> int:
             lplan = light_follow_plan(hass, to_room)
             if lplan:
                 found += 1
+                store["light_follows"] += 1
+                _bump(store, person, to_room, "light")
+                store["last"] = {
+                    "person": person, "from": t.get("from"), "to": to_room,
+                    "kind": "light", "mode": mode,
+                    "detail": len(lplan["targets"]), "ts": time.time()}
                 _LOGGER.info(
                     "presence-follow(%s): would turn on %d light(s) in the %s for "
                     "%s", mode, len(lplan["targets"]), to_room, person)
