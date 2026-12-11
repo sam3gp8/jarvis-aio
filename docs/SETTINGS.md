@@ -395,6 +395,26 @@ PIN is actually configured for that person — so it can never lock anyone out o
 that never set one up. Left OFF, the assertion‑tier shadow simply keeps logging which
 actions it *would* have held.
 
+### Autonomy rungs
+
+The kernel's graduated‑autonomy ladder lets JARVIS carry out automations you've
+already approved often enough *without* asking each time — always keeping SECURITY
+actions (unlock, disarm, lockdown off) ask‑first. Its three rungs are now owner
+opt‑ins in the Governance tab (all ship **OFF**, behaviour‑preserving). Each is a
+*safety‑directional* tightening — it can only make JARVIS **more** cautious:
+
+- **`autonomy_enforce`** — *Graduated autonomy*: enables kernel‑governed auto‑execute
+  with the hard SECURITY ceiling (security never auto‑acts). Same opt‑in as the
+  autonomy toggle in the main settings — the two stay in sync.
+- **`contextual_autonomy_enforce`** — *Contextual autonomy*: a restrictive context
+  (e.g. a non‑resident present) tightens an otherwise‑autonomous convenience action
+  back to ask‑first. Downward‑only; never loosens the ceiling.
+- **`autonomy_earned_enforce`** — *Earned autonomy*: each capability must earn the
+  top rung from its verified track record; an unproven one falls back to asking until
+  it does. Recovery is automatic as clean outcomes accrue.
+
+All three are fail‑safe (any error acts as today) and reversible at any time.
+
 ## 5. Secrets & privacy
 
 - Provider **API keys** are entered in the config flow and stored by Home
