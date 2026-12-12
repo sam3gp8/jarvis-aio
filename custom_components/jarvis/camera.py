@@ -36,7 +36,8 @@ from .directive_helper import build_system_prompt
 from .tts_helper import async_announce
 
 try:
-    from .recognition import last_seen_at, recognition_context_string, resident_present
+    from .recognition import (last_seen_at, recognition_context_string,
+                              resident_present, corroborated_identity)
     _RECOGNITION_AVAILABLE = True
 except ImportError:
     _RECOGNITION_AVAILABLE = False
@@ -1949,6 +1950,36 @@ def _recognition_hint(hass: HomeAssistant, entity_id: str) -> str:
                 f"describe them as 'unidentified' or flag a stranger unless the image "
                 f"clearly shows someone who is not a resident of this home."
             )
+        # ── Tier 2: Frigate + LLM corroboration (false-stranger fix) ────────────
+        # Frigate detected a person on THIS camera but couldn't name them, while the
+        # best-effort LLM matcher does name a resident here: two independent signals
+        # agree, so steer the model off a false stranger call. Narration only — it
+        # never stands an intrusion alert down (resident_present ignores the guess
+        # cache). Gated on the opt-in llm_face_recognition flag.
+        try:
+            if _cfg_opt(hass, "llm_face_recognition", False):
+                live_person = None
+                try:
+                    dets = _frigate_detections(hass, entity_id)
+                    if dets is not None:
+                        live_person = bool(dets.get("person"))
+                except Exception:
+                    live_person = None
+                corro = corroborated_identity(hass, entity_id,
+                                              live_frigate_person=live_person)
+                if corro and corro.get("name"):
+                    return (
+                        f"\n\nCONTEXT: Frigate detected a person on this camera and "
+                        f"JARVIS's face matcher identifies them as household resident "
+                        f"'{corro['name']}' "
+                        f"(~{float(corro.get('confidence', 0) or 0):.0f}%). Two "
+                        f"independent signals agree, so a person here is most likely "
+                        f"'{corro['name']}', not a stranger. Do NOT describe them as "
+                        f"'unidentified' or flag a stranger unless the image clearly "
+                        f"shows someone who is not a resident of this home."
+                    )
+        except Exception:
+            pass
         # ── Tier 3: presence guard (no face match anywhere) ─────────────────────
         if _armed_away(hass):
             return ""   # declared-empty home: never soften a stranger call
@@ -2181,7 +2212,22 @@ async def async_analyze_camera(
                             and _a is not None and _a <= 60)
                 except Exception:
                     _has_tier1 = False
-                if not _has_tier1 and _rec2.has_graduated_llm_residents():
+                # Run the matcher inline (tight timeout, fail-open) when Tier 1 has
+                # no match here AND either a resident has graduated OR Frigate has a
+                # recent person sighting on this camera — the latter lets a FRESH
+                # guess corroborate Frigate on this very frame and steer the
+                # reasoning step off a false stranger call, before graduation. When
+                # neither holds, keep the background path so the Faces tab trains.
+                _frig_person = None
+                try:
+                    if isinstance(frigate_dets, dict):
+                        _frig_person = bool(frigate_dets.get("person"))
+                except Exception:
+                    _frig_person = None
+                _run_inline = (not _has_tier1) and (
+                    _rec2.has_graduated_llm_residents()
+                    or _rec2.frigate_person_recent(hass, entity_id, live_hint=_frig_person))
+                if _run_inline:
                     try:
                         _tier2_match = await asyncio.wait_for(
                             llm_recognition.identify_and_store(
@@ -2277,15 +2323,30 @@ async def async_analyze_camera(
         _recog_line = recognition_context_string(hass) if _RECOGNITION_AVAILABLE else ""
     except Exception:
         _recog_line = ""
-    # A graduated Tier-2 LLM match on this frame (≥75%) is handed to the reasoning
-    # step as a soft, clearly-labelled identity so it classifies a known resident
-    # as routine rather than a stranger (#41 §8A). Never an intrusion signal.
+    # A soft, clearly-labelled LLM identity for the reasoning step so a known
+    # resident is triaged as routine rather than a stranger (#41 §8A). Prefer a
+    # GRADUATED Tier-2 match (≥75%); otherwise a Frigate + LLM CORROBORATED guess
+    # (Frigate saw a person here and the matcher names a resident). Never an
+    # intrusion signal — both read only the guess cache, never the trusted one.
     try:
-        if _tier2_match and float(_tier2_match.get("confidence", 0) or 0) >= 75.0:
-            _t2 = (f"LLM face matcher (graduated) identifies household resident "
-                   f"'{_tier2_match.get('name', '')}' "
-                   f"(~{float(_tier2_match.get('confidence', 0) or 0):.0f}%)")
-            _recog_line = (f"{_recog_line} {_t2}".strip() if _recog_line else _t2)
+        from . import recognition as _rec3
+        _soft = None
+        if _tier2_match:
+            _mc = float(_tier2_match.get("confidence", 0) or 0)
+            if _mc >= 75.0 and _rec3.is_llm_graduated(_tier2_match.get("name", "")):
+                _soft = (f"LLM face matcher (graduated) identifies household resident "
+                         f"'{_tier2_match.get('name', '')}' (~{_mc:.0f}%)")
+        if _soft is None:
+            _live = (bool(frigate_dets.get("person"))
+                     if isinstance(frigate_dets, dict) else None)
+            _corro = _rec3.corroborated_identity(hass, entity_id,
+                                                 live_frigate_person=_live)
+            if _corro and _corro.get("name"):
+                _soft = (f"Frigate and the LLM face matcher agree this is household "
+                         f"resident '{_corro['name']}' "
+                         f"(~{float(_corro.get('confidence', 0) or 0):.0f}%)")
+        if _soft:
+            _recog_line = (f"{_recog_line} {_soft}".strip() if _recog_line else _soft)
     except Exception:
         pass
     judgment = await _reason_about_scene(
