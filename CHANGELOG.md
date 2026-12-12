@@ -1,3 +1,24 @@
+## [9.240.0] — JARVIS now presses buttons instead of hunting for a media player (#709)
+
+Follow-up to 9.239.0, which stopped the local fast-path from mis-handling button
+commands. The model-driven path had the matching blind spot: a button named like
+a media control (`button.philips_tv_mute`, `button.*_volume_up`) wasn't listed in
+the home context the model sees, so the model never learned the button existed
+and guessed a `media_player` with the same name — then reported
+"media_player.philips_tv_mute not found".
+
+- **Buttons are now in the home context.** The `button` domain is listed
+  alongside lights, media players and the rest, so the model knows a button
+  entity exists and reaches for `press_button` instead of inventing a media
+  player.
+- **control_device redirects buttons.** If the model still aims a
+  `control_device` action at a `button.*` entity, the tool now returns a clear
+  pointer to `press_button` in the same turn — buttons support only `press`,
+  never turn_on/off or volume services — instead of attempting a bogus call.
+- **Clearer tool guidance.** The `press_button` description now spells out that a
+  button named `*_mute` / `*_volume_up` is still a button to press, not a media
+  player to control. Finishes #709.
+
 ## [9.239.0] — Button entities no longer get muted by mistake (#709)
 
 Saying something that named a button entity — for example "drück
