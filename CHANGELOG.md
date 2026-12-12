@@ -1,3 +1,27 @@
+## [9.241.0] — Friday now turns the lights off behind you, not just on ahead of you
+
+Presence-follow ("the house follows you") only ever lit the room you walked
+*into* — it turned a dark room's lights on as you entered, moved your media with
+you, but never darkened the room you *left* or the house when you walked out the
+door. So Friday would light your way forward and leave every room behind you
+burning. This adds the missing "let go" half, under the **same** owner-gated
+`PRESENCE_FOLLOW_ENFORCE` flip as the existing follow — nothing new to enable if
+presence-follow is already enforcing.
+
+- **The room you leave goes dark once it's empty.** When an identified resident
+  moves out of a room, presence-follow now turns off that room's lights — but
+  only after confirming the room is actually empty: no one placed there by the
+  fused whereabouts model *and* no occupancy/presence sensor still seeing it.
+  Fail-closed, so a housemate or guest left behind keeps their lights on.
+- **The house goes dark when everyone leaves.** When the residence goes empty
+  (everyone confidently away), every light still on across the home is turned
+  off. Edge-triggered — it fires once on the home→empty transition, not
+  repeatedly while you're gone.
+- **Still shadow-first.** Both new steps log their would-be action through the
+  kernel actuator seam and actuate only under the owner-gated enforce flip,
+  exactly like the light-on and media follow. The shadow tally / Governance panel
+  now also counts `light_offs` (rooms vacated) and `home_offs` (house darkened).
+
 ## [9.240.0] — JARVIS now presses buttons instead of hunting for a media player (#709)
 
 Follow-up to 9.239.0, which stopped the local fast-path from mis-handling button
