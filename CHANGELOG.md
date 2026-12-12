@@ -1,4 +1,4 @@
-## [9.242.0] — Frigate and the LLM face matcher now confirm identity together
+## [9.243.0] — Frigate and the LLM face matcher now confirm identity together
 
 JARVIS kept raising "unidentified person" alerts for a resident it sees all the
 time. Per-camera face recognition is incomplete by nature: Frigate keeps
