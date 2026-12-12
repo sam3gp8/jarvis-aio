@@ -46,7 +46,16 @@ _FOLLOW_SHADOW_KEY = "_presence_follow_shadow"
 
 def _fresh_tally() -> dict:
     return {"ticks": 0, "transitions": 0, "media_follows": 0, "light_follows": 0,
+            "light_offs": 0, "home_offs": 0,
             "by_person": {}, "by_room": {}, "last": None}
+
+
+# Leave-home edge tracker: the home's occupancy as of the LAST tick, so the
+# all-lights-off step fires only on the home→empty transition — not every tick
+# while the house stays empty. None (never observed) and True (someone was home)
+# both mean "may fire this tick"; False means we already darkened the house on a
+# previous tick. Independent of presence._LAST_ROOM.
+_HOME_OCCUPIED: dict = {"v": None}
 
 
 def _follow_store(hass) -> dict:
@@ -90,6 +99,8 @@ def follow_summary(hass) -> dict:
                 "transitions": store.get("transitions", 0),
                 "media_follows": store.get("media_follows", 0),
                 "light_follows": store.get("light_follows", 0),
+                "light_offs": store.get("light_offs", 0),
+                "home_offs": store.get("home_offs", 0),
                 "by_person": dict(store.get("by_person", {})),
                 "by_room": dict(store.get("by_room", {})),
                 "last": store.get("last"),
@@ -187,6 +198,95 @@ def light_follow_plan(hass, to_room: Optional[str]) -> Optional[dict]:
         return None
 
 
+def _room_is_vacant(hass, loc: dict, room: Optional[str]) -> bool:
+    """Whether ``room`` holds nobody NOW — the safety gate before darkening a room
+    a resident just left. True only when no identified person is placed there by
+    the fused whereabouts model AND no occupancy/presence sensor reports the room
+    occupied (so a still-present housemate or guest keeps the lights on). Fail
+    CLOSED — any uncertainty returns False, so a room is never darkened on doubt.
+    Never raises."""
+    if not room:
+        return False
+    try:
+        from . import presence
+        if presence.people_in_room(loc, room):
+            return False                       # someone identified is still here
+        summ = presence.get_presence_summary(hass)
+        if room in (summ.get("rooms") or {}):
+            return False                       # a presence sensor still sees someone
+        return True
+    except Exception:   # pragma: no cover - defensive
+        return False
+
+
+def vacate_plan(hass, loc: dict, from_room: Optional[str]) -> Optional[dict]:
+    """The light half of "the house lets go of you": the lights to turn OFF in a
+    room a resident just LEFT, once that room is empty. Returns ``{room, targets}``
+    for the ``light.*`` entities in ``from_room`` that are currently ON, or ``None``
+    (no from_room, the room is still occupied, no lights there, or they're all
+    already off). Reads state only; never raises."""
+    if not from_room:
+        return None
+    try:
+        if not _room_is_vacant(hass, loc, from_room):
+            return None
+        from . import audio_routing
+        on = []
+        for e in audio_routing.lights_in_room(hass, from_room):
+            st = hass.states.get(e)
+            if st is not None and st.state == "on":
+                on.append(e)
+        if not on:
+            return None
+        return {"room": from_room, "targets": on}
+    except Exception:   # pragma: no cover - defensive
+        return None
+
+
+def _all_lights_on(hass) -> list:
+    """Every ``light.*`` entity that is currently ON, skipping user-excluded ones
+    — the targets of the leave-home all-off step. Never raises."""
+    try:
+        from .entity_filter import is_excluded as _excl
+    except Exception:   # pragma: no cover - defensive
+        _excl = lambda _h, _e: False
+    on = []
+    try:
+        for st in hass.states.async_all("light"):
+            if st.state != "on":
+                continue
+            if _excl(hass, st.entity_id):
+                continue
+            on.append(st.entity_id)
+    except Exception:   # pragma: no cover - defensive
+        return []
+    return on
+
+
+def home_off_plan(hass) -> Optional[dict]:
+    """The leave-the-residence step: when the home has JUST gone empty (everyone
+    confidently away), every ``light.*`` still ON across the house — so the lights
+    go out behind you when you leave. Edge-triggered via :data:`_HOME_OCCUPIED`:
+    fires only on the home→empty transition, never again while the house stays
+    empty. Returns ``{targets}`` or ``None`` (someone home, presence uncertain,
+    already darkened, or all lights already off). Never raises."""
+    try:
+        from . import presence
+        away = presence.everyone_confidently_away(hass)
+    except Exception:   # pragma: no cover - defensive
+        return None
+    prev = _HOME_OCCUPIED.get("v")
+    _HOME_OCCUPIED["v"] = (not away)           # record this tick's occupancy
+    if not away:
+        return None                            # someone home (or presence unsure)
+    if prev is False:
+        return None                            # already darkened on a prior tick
+    on = _all_lights_on(hass)
+    if not on:
+        return None
+    return {"targets": on}
+
+
 async def _shadow_or_execute(hass, *, capability, entity_id, domain, service,
                              data, action, expected):
     """SHADOW-log one follow step via the actuator seam, and execute it only under
@@ -202,9 +302,11 @@ async def _shadow_or_execute(hass, *, capability, entity_id, domain, service,
 
 async def run(hass) -> int:
     """Per tick: detect resident room moves and, for each, SHADOW-log the would-be
-    follow — media carried to the new room AND that room's dark lights turned on —
-    executing only under the owner-gated enforce flip. Returns how many follow
-    steps were found. Never raises into the scheduler."""
+    follow — media carried to the new room, that room's dark lights turned on, AND
+    the room just LEFT darkened once it's empty — plus, when the whole house goes
+    empty, every light turned off. Executes only under the owner-gated enforce
+    flip. Returns how many follow steps were found. Never raises into the
+    scheduler."""
     if not _enabled():
         return 0
     found = 0
@@ -258,6 +360,43 @@ async def run(hass) -> int:
                     entity_id=lplan["targets"][0], domain="light",
                     service="turn_on", data={"entity_id": lplan["targets"]},
                     action="follow_lights", expected=("on",))
+            # Depart half: darken the room this resident just LEFT, once empty.
+            vplan = vacate_plan(hass, loc, t.get("from"))
+            if vplan:
+                found += 1
+                store["light_offs"] += 1
+                _bump(store, person, vplan["room"], "light_off")
+                store["last"] = {
+                    "person": person, "from": t.get("from"), "to": to_room,
+                    "kind": "light_off", "mode": mode,
+                    "detail": len(vplan["targets"]), "ts": time.time()}
+                _LOGGER.info(
+                    "presence-follow(%s): would turn off %d light(s) in the %s "
+                    "%s left (now empty)", mode, len(vplan["targets"]),
+                    vplan["room"], person)
+                await _shadow_or_execute(
+                    hass, capability="light.turn_off",
+                    entity_id=vplan["targets"][0], domain="light",
+                    service="turn_off", data={"entity_id": vplan["targets"]},
+                    action="vacate_lights", expected=("off",))
+        # Leave-the-residence: when the house has just gone empty, all lights off.
+        hplan = home_off_plan(hass)
+        if hplan:
+            found += 1
+            store["home_offs"] += 1
+            mode = "ENFORCE" if PRESENCE_FOLLOW_ENFORCE else "shadow"
+            store["last"] = {
+                "person": None, "from": "home", "to": None,
+                "kind": "home_off", "mode": mode,
+                "detail": len(hplan["targets"]), "ts": time.time()}
+            _LOGGER.info(
+                "presence-follow(%s): would turn off %d light(s) across the home "
+                "— everyone is away", mode, len(hplan["targets"]))
+            await _shadow_or_execute(
+                hass, capability="light.turn_off",
+                entity_id=hplan["targets"][0], domain="light",
+                service="turn_off", data={"entity_id": hplan["targets"]},
+                action="home_lights_off", expected=("off",))
     except Exception as exc:   # pragma: no cover - best-effort
         _LOGGER.debug("presence-follow run failed: %s", exc)
     return found
