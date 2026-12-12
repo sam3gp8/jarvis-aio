@@ -198,6 +198,55 @@ def test_tier3_outdoor_recent_arrival_softens(cam, monkeypatch):
     assert "Sam" in hint and "arrived or left moments ago" in hint
 
 
+# ── Tier 2: Frigate + LLM corroboration (false-stranger fix) ─────────────────
+def test_tier2_corroboration_softens_stranger(cam, monkeypatch):
+    # No Tier-1/Tier-1b face match, but Frigate detected a person here and the LLM
+    # matcher names a resident → the two together steer off a false stranger call.
+    _set(cam, monkeypatch, last=None, resident=None)
+    monkeypatch.setattr(cam, "_cfg_opt", lambda h, k, d=None: True, raising=False)
+    monkeypatch.setattr(cam, "_frigate_detections",
+                        lambda h, e: {"person": True}, raising=False)
+    monkeypatch.setattr(
+        cam, "corroborated_identity",
+        lambda h, e, live_frigate_person=None: {"name": "Sam", "confidence": 78,
+                                                "corroborated": True},
+        raising=False)
+    hint = cam._recognition_hint(None, "camera.driveway")
+    assert "Frigate detected a person" in hint
+    assert "'Sam'" in hint
+    assert "not a stranger" in hint
+
+
+def test_tier2_gated_by_llm_flag_off(cam, monkeypatch):
+    # With llm_face_recognition OFF, corroboration is never consulted; with no
+    # presence signal either, the hint falls through to empty.
+    _set(cam, monkeypatch, last=None, resident=None)
+    monkeypatch.setattr(cam, "_cfg_opt", lambda h, k, d=None: False, raising=False)
+
+    def _boom(*a, **k):
+        raise AssertionError("corroboration consulted though the flag is off")
+    monkeypatch.setattr(cam, "corroborated_identity", _boom, raising=False)
+    monkeypatch.setattr(cam, "_camera_is_indoor", lambda h, e: None, raising=False)
+    monkeypatch.setattr(cam, "_armed_away", lambda h: False, raising=False)
+    monkeypatch.setattr(cam, "_recent_person_change", lambda h, s=120.0: None,
+                        raising=False)
+    _inject_presence(cam, monkeypatch, home_count=0, home_names=())
+    assert cam._recognition_hint(None, "camera.driveway") == ""
+
+
+def test_tier1b_leads_over_tier2(cam, monkeypatch):
+    # A resident recognised elsewhere (Tier 1b) is named before corroboration is
+    # ever reached.
+    _set(cam, monkeypatch, last=None, resident="Sam")
+
+    def _boom(*a, **k):
+        raise AssertionError("Tier 2 reached though Tier 1b matched")
+    monkeypatch.setattr(cam, "corroborated_identity", _boom, raising=False)
+    hint = cam._recognition_hint(None, "camera.kitchen")
+    assert "household resident 'Sam'" in hint
+    assert "another camera" in hint
+
+
 def test_tier1_wins_over_tier3(cam, monkeypatch):
     # A live confident on-camera match is named directly; the presence guard and
     # its helpers are never consulted.

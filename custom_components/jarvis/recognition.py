@@ -377,6 +377,12 @@ def who_do_you_see(hass) -> dict:
     try:
         for cam in list(_LLM_GUESS_CACHE.keys()):
             g = _graduated_llm_guess(hass, cam)
+            src = "llm_match"
+            if not g:
+                # Frigate + LLM corroboration — not yet graduated, but Frigate
+                # independently confirms a person on this camera.
+                g = corroborated_identity(hass, cam)
+                src = "frigate+llm"
             if not g:
                 continue
             nm = g.get("name", "")
@@ -386,7 +392,7 @@ def who_do_you_see(hass) -> dict:
             detail.append({
                 "camera_entity": cam, "name": nm,
                 "confidence": g.get("confidence", 0.0),
-                "source": "llm_match", "llm_match": True,
+                "source": src, "llm_match": True,
             })
     except Exception:
         pass
@@ -1266,6 +1272,124 @@ def _graduated_llm_guess(hass, camera_entity: str) -> Optional[dict]:
         return None
 
 
+# ── Frigate + LLM corroboration (false "unrecognised person" alerts) ────────────
+# Setups like Sam's run Frigate face recognition AND the best-effort LLM matcher.
+# Per-camera face recognition is incomplete by nature: a resident whose back is to
+# one camera, or who is caught in a poorly-lit frame, keeps getting detected as a
+# *person* by Frigate while Frigate can't attach a face sub_label — so that camera
+# narrates an "unidentified person" and, at the 'important'/'urgent' alert level,
+# announces a resident as a stranger.
+#
+# The LLM guess for that same camera can CORROBORATE: when Frigate independently
+# confirms a person was there at the same time the LLM matcher names a resident,
+# two independent signals agree, and the pair is reliable enough to keep the
+# narration/alert path from calling a known resident a "stranger". This closes the
+# gap where a lone LLM guess did nothing until it had "graduated" — a process that
+# itself needs Frigate to keep naming the person, the very thing failing here.
+#
+# SAFETY: corroboration feeds NARRATION ONLY. It is never an intrusion signal —
+# ``resident_present`` never calls this and never reads ``_LLM_GUESS_CACHE`` — so a
+# corroborated guess can narrate a resident yet can never stand an intrusion alert
+# down. Face recognition alone still grants no authorisation (authority parity is
+# unchanged). Best-effort throughout; never raises.
+_CORROBORATION_SECS = 180.0
+_CORROBORATION_DEFAULT_MIN_CONF = 55.0   # overridden by identity_min_confidence
+
+
+def frigate_person_recent(hass, camera_entity: str,
+                          within_secs: float = _CORROBORATION_SECS,
+                          live_hint: Optional[bool] = None) -> bool:
+    """True when a PERSON was seen on ``camera_entity`` within ``within_secs`` — a
+    named match, an 'unknown' face, or a bare Frigate person detection all count,
+    because this asks only 'was a person physically there?', not 'who?'. Reads only
+    JARVIS's own sighting caches (never the sensors directly). ``live_hint`` lets a
+    caller pass Frigate's current person-occupancy reading (camera.py has it) as an
+    extra positive signal; a falsey ``live_hint`` never suppresses a cache hit.
+    Best-effort; never raises."""
+    try:
+        if live_hint:
+            return True
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+
+        def _fresh_utc(ts) -> bool:
+            try:
+                return bool(ts) and (now_utc - ts).total_seconds() <= within_secs
+            except Exception:
+                return False
+
+        rec = _RECOGNITION_CACHE.get(camera_entity)
+        if rec and _fresh_utc(rec.get("ts")):
+            return True   # any sighting here (named OR unknown) means a person was seen
+        unk = _UNKNOWN_FACE_CACHE.get(camera_entity)
+        if unk and _fresh_utc(unk.get("ts")):
+            return True
+        ev = _RECENT_EVENTS.get(camera_entity)
+        if ev and ev.get("ts"):
+            try:
+                ts = ev["ts"]
+                # _RECENT_EVENTS stores a naive LOCAL datetime.now(); compare in kind.
+                if getattr(ts, "tzinfo", None) is not None:
+                    ts = ts.astimezone().replace(tzinfo=None)
+                if (datetime.now() - ts).total_seconds() <= within_secs:
+                    return True
+            except Exception:
+                pass
+        return False
+    except Exception:
+        return False
+
+
+def corroborated_identity(hass, camera_entity: str,
+                          within_secs: float = _CORROBORATION_SECS,
+                          live_frigate_person: Optional[bool] = None,
+                          min_conf: Optional[float] = None) -> Optional[dict]:
+    """A resident identity CONFIRMED by Frigate + the LLM matcher TOGETHER for
+    ``camera_entity``: a fresh LLM guess naming a flagged resident here AND a recent
+    Frigate person sighting on the same camera. Returns
+    ``{name, confidence, source: 'frigate+llm', corroborated: True, age_seconds}``
+    or None.
+
+    The confidence floor defaults to the household's ``identity_min_confidence``
+    (so it tracks the user's own face-match threshold). Returns None when Tier 1
+    already has a fresh named match here — Tier 1 always leads. NARRATION ONLY:
+    never consulted by ``resident_present`` and never reads the trusted cache, so a
+    corroborated guess can steer narration off a false stranger call but can never
+    disable an intrusion alert. Never raises."""
+    try:
+        if _has_fresh_tier1_identity(camera_entity):
+            return None
+        if min_conf is None:
+            try:
+                from . import jarvis_config
+                frac = float(jarvis_config.get("identity_min_confidence",
+                                               _CORROBORATION_DEFAULT_MIN_CONF / 100.0)
+                             or _CORROBORATION_DEFAULT_MIN_CONF / 100.0)
+            except Exception:
+                frac = _CORROBORATION_DEFAULT_MIN_CONF / 100.0
+            min_conf = frac * 100.0 if frac <= 1.0 else frac
+        g = last_llm_guess_at(hass, camera_entity, graduated_only=False,
+                              max_age_secs=int(within_secs))
+        if not g:
+            return None
+        name = g.get("name", "")
+        conf = float(g.get("confidence", 0.0) or 0.0)
+        if not name or _is_unknown(name) or conf < float(min_conf or 0.0):
+            return None
+        try:
+            from . import face_roster
+            if not face_roster.is_resident(name):
+                return None
+        except Exception:
+            return None
+        if not frigate_person_recent(hass, camera_entity, within_secs,
+                                     live_hint=live_frigate_person):
+            return None
+        return {"name": name, "confidence": conf, "source": "frigate+llm",
+                "corroborated": True, "age_seconds": g.get("age_seconds")}
+    except Exception:
+        return None
+
+
 def remember_llm_guess(camera_name: str, name: str, confidence: float) -> None:
     """Record a BEST-EFFORT LLM resident guess (#140 Phase 3) in a cache kept
     strictly separate from the trusted recognition cache. This is deliberately
@@ -1763,6 +1887,12 @@ def recognition_context_string(hass: HomeAssistant) -> str:
     try:
         for cam in list(_LLM_GUESS_CACHE.keys()):
             g = _graduated_llm_guess(hass, cam)
+            tag = "LLM match"
+            if not g:
+                # Frigate + LLM corroboration — not yet graduated, but Frigate
+                # independently confirms a person on this camera.
+                g = corroborated_identity(hass, cam)
+                tag = "Frigate + LLM"
             if not g:
                 continue
             nm = g.get("name", "")
@@ -1770,7 +1900,7 @@ def recognition_context_string(hass: HomeAssistant) -> str:
                 continue
             friendly_cam = cam.replace("camera.", "").replace("_", " ")
             conf = float(g.get("confidence", 0.0) or 0.0)
-            bits.append(f"{nm} ({_roster_role(nm)}, LLM match ~{conf:.0f}%) "
+            bits.append(f"{nm} ({_roster_role(nm)}, {tag} ~{conf:.0f}%) "
                         f"seen at {friendly_cam}")
             seen_names.add(nm.lower())
             recognized_display.setdefault(nm.lower(), nm)
