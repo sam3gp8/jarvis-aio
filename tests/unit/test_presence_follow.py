@@ -41,6 +41,20 @@ class _Hass:
         self.data = {}
 
 
+@pytest.fixture(autouse=True)
+def _clean_cfg(load, monkeypatch):
+    """Isolate jc.jarvis_config per test — a bare store whose get() returns the
+    caller's default (so no follow_lights/follow_speakers allowlist by default).
+    Keeps presence-follow tests independent of global config state another test
+    file may have written. Tests needing an allowlist override via _set_cfg."""
+    load("presence_follow")                     # ensure the jc package is set up
+    import jc
+    fcfg = types.ModuleType("jc.jarvis_config")
+    fcfg.get = lambda k, d=None: d
+    monkeypatch.setitem(sys.modules, "jc.jarvis_config", fcfg)
+    monkeypatch.setattr(jc, "jarvis_config", fcfg, raising=False)
+
+
 @pytest.fixture
 def pf(load):
     return load("presence_follow")
@@ -360,6 +374,77 @@ async def test_run_vacate_shadow_and_enforce(pf, pres, monkeypatch):
     assert len(calls["exec"]) == 1
     assert calls["exec"][0]["service"] == "turn_off"
     assert calls["exec"][0]["data"]["entity_id"] == ["light.kitchen"]
+
+
+# ── follow-you entity pickers: scope lights/speakers to the owner's allowlist ─
+
+def _set_cfg(monkeypatch, mapping):
+    """Fake jc.jarvis_config.get so _follow_allowlist reads `mapping`."""
+    import jc
+    fcfg = types.ModuleType("jc.jarvis_config")
+    fcfg.get = lambda k, d=None: mapping.get(k, d)
+    monkeypatch.setitem(sys.modules, "jc.jarvis_config", fcfg)
+    monkeypatch.setattr(jc, "jarvis_config", fcfg, raising=False)
+
+
+def test_follow_allowlist_and_restrict(pf, monkeypatch):
+    _set_cfg(monkeypatch, {"follow_lights": ["light.a", "light.b"],
+                           "follow_speakers": "media_player.one"})
+    assert pf._follow_allowlist("follow_lights") == {"light.a", "light.b"}
+    assert pf._follow_allowlist("follow_speakers") == {"media_player.one"}   # bare str
+    assert pf._follow_allowlist("missing") == set()                          # empty = all
+    # _restrict: empty allowlist passes everything; a set keeps only members, in order.
+    assert pf._restrict(["x", "y"], set()) == ["x", "y"]
+    assert pf._restrict(["light.a", "light.z", "light.b"], {"light.b", "light.a"}) \
+        == ["light.a", "light.b"]
+
+
+def test_light_follow_plan_respects_light_allowlist(pf, ar, monkeypatch):
+    _set_cfg(monkeypatch, {"follow_lights": ["light.office"]})
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.office", "light.desk"] if room == "office" else [])
+    hass = _Hass({"light.office": _St("off"), "light.desk": _St("off")})
+    # Only the allowed light is a target, even though both are off.
+    assert pf.light_follow_plan(hass, "office") == {"room": "office", "targets": ["light.office"]}
+
+
+def test_vacate_plan_respects_light_allowlist(pf, ar, monkeypatch):
+    _set_cfg(monkeypatch, {"follow_lights": ["light.office"]})
+    monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: True)
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.office", "light.desk"])
+    hass = _Hass({"light.office": _St("on"), "light.desk": _St("on")})
+    assert pf.vacate_plan(hass, {}, "office") == {"room": "office", "targets": ["light.office"]}
+
+
+def test_follow_plan_respects_speaker_allowlist(pf, ar, monkeypatch):
+    # The target room's only allowed speaker is media_player.office; the disallowed
+    # one in the same room must not be chosen.
+    _set_cfg(monkeypatch, {"follow_speakers": ["media_player.kitchen", "media_player.office"]})
+    monkeypatch.setattr(ar, "speakers_in_room", lambda hass, room: {
+        "kitchen": ["media_player.kitchen"],
+        "office": ["media_player.other", "media_player.office"]}.get(room, []))
+    hass = _Hass({"media_player.kitchen": _St(
+        "playing", {"media_content_id": "s", "media_content_type": "music"})})
+    plan = pf.follow_plan(hass, "Sam", "kitchen", "office")
+    assert plan["target"] == "media_player.office"           # the allowed one, not .other
+
+
+def test_all_lights_on_respects_light_allowlist(pf, monkeypatch):
+    import jc
+    _set_cfg(monkeypatch, {"follow_lights": ["light.a"]})
+    ef = types.ModuleType("jc.entity_filter")
+    ef.is_excluded = lambda hass, e: False
+    monkeypatch.setitem(sys.modules, "jc.entity_filter", ef)
+    monkeypatch.setattr(jc, "entity_filter", ef, raising=False)
+
+    class _AllStates:
+        def async_all(self, domain):
+            return [_St2("light.a", "on"), _St2("light.b", "on")]
+
+    hass = _Hass()
+    hass.states = _AllStates()
+    assert pf._all_lights_on(hass) == ["light.a"]             # .b excluded by allowlist
 
 
 async def test_run_home_off_shadow_and_enforce(pf, pres, monkeypatch):
