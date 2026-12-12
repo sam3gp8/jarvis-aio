@@ -126,13 +126,59 @@ def _enabled() -> bool:
         return True
 
 
+def _follow_allowlist(key: str) -> set:
+    """The owner's chosen entity_ids for one follow channel (``follow_lights`` /
+    ``follow_speakers``), as a set. An EMPTY set means "no restriction — use every
+    entity in the room" (the default and backward-compatible behaviour). Accepts a
+    bare string or a list from the config store. Never raises."""
+    try:
+        from . import jarvis_config
+        v = jarvis_config.get(key, None)
+    except Exception:   # pragma: no cover - defensive
+        return set()
+    if not v:
+        return set()
+    if isinstance(v, str):
+        v = [v]
+    try:
+        return {str(e) for e in v if e}
+    except Exception:   # pragma: no cover - defensive
+        return set()
+
+
+def _restrict(entities, allow: set) -> list:
+    """``entities`` filtered to the owner's allowlist, or unchanged when the
+    allowlist is empty (opt-in restriction). Order preserved. Never raises."""
+    try:
+        if not allow:
+            return list(entities)
+        return [e for e in entities if e in allow]
+    except Exception:   # pragma: no cover - defensive
+        return list(entities)
+
+
+def _follow_lights_in_room(hass, room) -> list:
+    """``light.*`` in ``room`` the owner has allowed for follow-you (all of them
+    when no light allowlist is set)."""
+    from . import audio_routing
+    return _restrict(audio_routing.lights_in_room(hass, room),
+                     _follow_allowlist("follow_lights"))
+
+
+def _follow_speakers_in_room(hass, room) -> list:
+    """Speakers in ``room`` the owner has allowed for follow-you (all of them when
+    no speaker allowlist is set)."""
+    from . import audio_routing
+    return _restrict(audio_routing.speakers_in_room(hass, room),
+                     _follow_allowlist("follow_speakers"))
+
+
 def _playing_source(hass, room: str):
     """An actively-playing media_player in ``room`` with a resumable content id —
     the source of a follow. Returns ``(entity_id, content_id, content_type)`` or
     ``None``. Never raises."""
     try:
-        from . import audio_routing
-        for mp in audio_routing.speakers_in_room(hass, room):
+        for mp in _follow_speakers_in_room(hass, room):
             st = hass.states.get(mp)
             if st is None or st.state != "playing":
                 continue
@@ -146,10 +192,10 @@ def _playing_source(hass, room: str):
 
 
 def _target_player(hass, room: str) -> Optional[str]:
-    """A speaker in the room the person entered, to receive the follow, or None."""
+    """A speaker in the room the person entered, to receive the follow, or None —
+    restricted to the owner's follow-you speaker allowlist when one is set."""
     try:
-        from . import audio_routing
-        spk = audio_routing.speakers_in_room(hass, room)
+        spk = _follow_speakers_in_room(hass, room)
         return spk[0] if spk else None
     except Exception:   # pragma: no cover - defensive
         return None
@@ -185,9 +231,8 @@ def light_follow_plan(hass, to_room: Optional[str]) -> Optional[dict]:
     if not to_room:
         return None
     try:
-        from . import audio_routing
         off = []
-        for e in audio_routing.lights_in_room(hass, to_room):
+        for e in _follow_lights_in_room(hass, to_room):
             st = hass.states.get(e)
             if st is not None and st.state == "off":
                 off.append(e)
@@ -230,9 +275,8 @@ def vacate_plan(hass, loc: dict, from_room: Optional[str]) -> Optional[dict]:
     try:
         if not _room_is_vacant(hass, loc, from_room):
             return None
-        from . import audio_routing
         on = []
-        for e in audio_routing.lights_in_room(hass, from_room):
+        for e in _follow_lights_in_room(hass, from_room):
             st = hass.states.get(e)
             if st is not None and st.state == "on":
                 on.append(e)
@@ -245,17 +289,23 @@ def vacate_plan(hass, loc: dict, from_room: Optional[str]) -> Optional[dict]:
 
 def _all_lights_on(hass) -> list:
     """Every ``light.*`` entity that is currently ON, skipping user-excluded ones
-    — the targets of the leave-home all-off step. Never raises."""
+    — the targets of the leave-home all-off step. Honours the owner's
+    ``follow_lights`` allowlist when one is set (so leaving home turns off only the
+    lights chosen for follow-you); otherwise every light in the house. Never
+    raises."""
     try:
         from .entity_filter import is_excluded as _excl
     except Exception:   # pragma: no cover - defensive
         _excl = lambda _h, _e: False
+    allow = _follow_allowlist("follow_lights")
     on = []
     try:
         for st in hass.states.async_all("light"):
             if st.state != "on":
                 continue
             if _excl(hass, st.entity_id):
+                continue
+            if allow and st.entity_id not in allow:
                 continue
             on.append(st.entity_id)
     except Exception:   # pragma: no cover - defensive
