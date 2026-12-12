@@ -1297,7 +1297,8 @@ class JarvisAgent(conversation.ConversationEntity):
             # when JARVIS's output_language is Auto and the system is English.
             _req_lang = getattr(user_input, "language", None)
             local_result = None if _direct else await try_local(
-                self.hass, user_input.text, honorific, lang=_req_lang)
+                self.hass, user_input.text, honorific, lang=_req_lang,
+                device_id=getattr(user_input, "device_id", None))
 
             if local_result and local_result.handled:
                 response_text = local_result.text
