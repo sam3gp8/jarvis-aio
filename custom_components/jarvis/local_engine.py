@@ -92,6 +92,16 @@ def _normalize(text: str) -> str:
     return text
 
 
+# An explicit button.* entity id anywhere in the command (#709). button entities
+# are momentary one-shot actuators that only the agent's press_button tool can
+# fire — the local fast-path has no press capability. Worse, the media patterns
+# are END-anchored, so `re.search("mute$", …)` matches the trailing "mute" of
+# `button.philips_tv_mute` and the fast-path would wrongly mute a media_player
+# ("Stummgeschaltet, …" on nothing). Detecting the id lets try_local defer the
+# whole command to the LLM/press_button instead of mis-handling it locally.
+_EXPLICIT_BUTTON_RE = re.compile(r"\bbutton\.[a-z0-9_]+")
+
+
 # ── Intent patterns ─────────────────────────────────────────────────────────
 
 _INTENT_PATTERNS = [
@@ -941,6 +951,17 @@ async def try_local(hass, text, honorific="sir", force=False, lang=None, device_
     # output language exactly as before (output_language → ui_language → system).
     lang = _output_lang(hass, lang)
     normalized = _normalize(text)
+
+    # #709: a command that names a button.* entity goes straight to the agent's
+    # press_button tool — the local fast-path can't press a button, and its
+    # end-anchored media patterns would otherwise mis-match ids like
+    # `button.philips_tv_mute` and actuate a media_player instead. Defer even in
+    # force/offline mode: there is no correct local action for a button press.
+    if _EXPLICIT_BUTTON_RE.search(normalized):
+        _LOGGER.debug("Local: '%s' names a button.* entity — deferring to "
+                      "press_button (#709)", text[:60])
+        return None
+
     complexity = score_complexity(text)
 
     # High complexity → immediate LLM (skipped in force/offline mode)
