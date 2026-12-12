@@ -19,6 +19,14 @@ class _St:
         self.attributes = attrs or {}
 
 
+class _St2:
+    """A state carrying its own entity_id — for enumerations over async_all()."""
+    def __init__(self, entity_id, state, attrs=None):
+        self.entity_id = entity_id
+        self.state = state
+        self.attributes = attrs or {}
+
+
 class _States:
     def __init__(self, d):
         self._d = d
@@ -245,3 +253,129 @@ async def test_follow_summary_json_serializable(pf, pres, monkeypatch):
     hass = _Hass()
     await pf.run(hass)
     json.dumps(pf.follow_summary(hass))              # must not raise
+
+
+# ── depart half: darken the room a resident just LEFT, once empty ─────────────
+
+def test_room_is_vacant(pf, pres, monkeypatch):
+    # Empty: nobody identified there AND no presence sensor sees the room.
+    monkeypatch.setattr(pres, "people_in_room", lambda loc, room: [])
+    monkeypatch.setattr(pres, "get_presence_summary",
+                        lambda hass: {"rooms": {"office": []}})
+    assert pf._room_is_vacant(_Hass(), {}, "kitchen") is True     # not in occupied rooms
+    assert pf._room_is_vacant(_Hass(), {}, "office") is False     # sensor still sees it
+    # A housemate still placed in the room keeps it occupied.
+    monkeypatch.setattr(pres, "people_in_room", lambda loc, room: ["Alex"])
+    assert pf._room_is_vacant(_Hass(), {}, "kitchen") is False
+    assert pf._room_is_vacant(_Hass(), {}, None) is False         # no room
+
+
+def test_vacate_plan_targets_on_lights(pf, ar, monkeypatch):
+    monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: True)
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.kitchen", "light.counter"] if room == "kitchen" else [])
+    hass = _Hass({"light.kitchen": _St("on"), "light.counter": _St("off")})
+    assert pf.vacate_plan(hass, {}, "kitchen") == {
+        "room": "kitchen", "targets": ["light.kitchen"]}          # only the on one
+
+
+def test_vacate_plan_none_cases(pf, ar, monkeypatch):
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.kitchen"] if room == "kitchen" else [])
+    assert pf.vacate_plan(_Hass(), {}, None) is None              # no from-room
+    # Room still occupied → never darken.
+    monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: False)
+    assert pf.vacate_plan(_Hass({"light.kitchen": _St("on")}), {}, "kitchen") is None
+    # Vacant, but the lights are already off.
+    monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: True)
+    assert pf.vacate_plan(_Hass({"light.kitchen": _St("off")}), {}, "kitchen") is None
+
+
+# ── leave the residence: all lights off when the house goes empty ─────────────
+
+def test_home_off_plan_edge_triggered(pf, pres, monkeypatch):
+    monkeypatch.setattr(pf, "_all_lights_on", lambda hass: ["light.a", "light.b"])
+    # Was occupied last tick, now everyone away → fire once.
+    monkeypatch.setattr(pf, "_HOME_OCCUPIED", {"v": True})
+    monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
+    assert pf.home_off_plan(_Hass()) == {"targets": ["light.a", "light.b"]}
+    # Still empty on the next tick → no re-fire (prev recorded as empty).
+    assert pf.home_off_plan(_Hass()) is None
+    # Someone home → never fire, and the edge resets for next departure.
+    monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: False)
+    assert pf.home_off_plan(_Hass()) is None
+    monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
+    assert pf.home_off_plan(_Hass()) == {"targets": ["light.a", "light.b"]}
+
+
+def test_home_off_plan_none_when_no_lights(pf, pres, monkeypatch):
+    monkeypatch.setattr(pf, "_HOME_OCCUPIED", {"v": True})
+    monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
+    monkeypatch.setattr(pf, "_all_lights_on", lambda hass: [])
+    assert pf.home_off_plan(_Hass()) is None
+
+
+def test_all_lights_on_skips_off_and_excluded(pf, monkeypatch):
+    import jc
+    ef = types.ModuleType("jc.entity_filter")
+    ef.is_excluded = lambda hass, e: e == "light.hidden"
+    monkeypatch.setitem(sys.modules, "jc.entity_filter", ef)
+    monkeypatch.setattr(jc, "entity_filter", ef, raising=False)
+
+    class _AllStates:
+        def __init__(self, items):
+            self._items = items
+
+        def async_all(self, domain):
+            return self._items
+
+    hass = _Hass()
+    hass.states = _AllStates([
+        _St2("light.on1", "on"), _St2("light.off1", "off"),
+        _St2("light.hidden", "on"), _St2("light.on2", "on")])
+    assert pf._all_lights_on(hass) == ["light.on1", "light.on2"]
+
+
+async def test_run_vacate_shadow_and_enforce(pf, pres, monkeypatch):
+    calls = _fakes(monkeypatch, pres,
+                   txns=[{"person": "Sam", "from": "kitchen", "to": "office"}], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda *a: None)                   # no media
+    monkeypatch.setattr(pf, "light_follow_plan", lambda hass, room: None)     # no light-on
+    monkeypatch.setattr(pf, "home_off_plan", lambda hass: None)               # no leave-home
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]})
+    # shadow: logs the off step, executes nothing
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", False)
+    hass = _Hass()
+    assert await pf.run(hass) == 1
+    assert len(calls["shadow"]) == 1 and calls["exec"] == []
+    assert calls["shadow"][0][0][0] == "light.turn_off"                       # capability
+    s = pf.follow_summary(hass)
+    assert s["light_offs"] == 1 and s["by_person"]["Sam"]["light_off"] == 1
+    assert s["last"]["kind"] == "light_off"
+    # enforce: turns the lights off through the seam
+    calls["shadow"].clear()
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    assert await pf.run(_Hass()) == 1
+    assert len(calls["exec"]) == 1
+    assert calls["exec"][0]["service"] == "turn_off"
+    assert calls["exec"][0]["data"]["entity_id"] == ["light.kitchen"]
+
+
+async def test_run_home_off_shadow_and_enforce(pf, pres, monkeypatch):
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})             # no transitions
+    monkeypatch.setattr(pf, "home_off_plan",
+                        lambda hass: {"targets": ["light.a", "light.b", "light.c"]})
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", False)
+    hass = _Hass()
+    assert await pf.run(hass) == 1
+    assert len(calls["shadow"]) == 1 and calls["exec"] == []
+    assert calls["shadow"][0][0][0] == "light.turn_off"
+    s = pf.follow_summary(hass)
+    assert s["home_offs"] == 1 and s["last"]["kind"] == "home_off"
+    assert s["last"]["from"] == "home"
+    # enforce: house-wide turn_off through the seam
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    assert await pf.run(_Hass()) == 1
+    assert calls["exec"][0]["service"] == "turn_off"
+    assert calls["exec"][0]["data"]["entity_id"] == ["light.a", "light.b", "light.c"]
