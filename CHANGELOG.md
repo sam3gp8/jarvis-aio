@@ -28,6 +28,34 @@ configs load straight into the new controls and keep round-tripping both ways.
   old `csv` / `json` text fields produced, so nothing about your saved config
   changes and the backend reads it identically.
 
+## [9.243.0] — Frigate and the LLM face matcher now confirm identity together
+
+JARVIS kept raising "unidentified person" alerts for a resident it sees all the
+time. Per-camera face recognition is incomplete by nature: Frigate keeps
+*detecting* a person whose back is to a camera, or who is caught in a dim frame,
+but can't always attach a face to that frame — so the camera narrated an
+"unidentified person" and, at the `important`/`urgent` alert level, announced a
+known resident as a stranger. The best-effort LLM vision matcher could usually
+name them, but it did nothing until it had "graduated" — a slow process that
+itself needs Frigate to keep naming the person, the very thing failing here.
+
+- **Frigate + LLM corroboration.** When Frigate detects a person on a camera but
+  can't name them, and the LLM matcher names a resident on that same camera, the
+  two independent signals now confirm identity *together* and steer the narration
+  off a false stranger call. The confidence floor tracks the household's own
+  `identity_min_confidence` setting.
+- **Local-first, unchanged offline.** Frigate still works entirely on its own:
+  Tier-1 recognition and every alert path are untouched when the LLM matcher is
+  off or unreachable. Corroboration only *adds* confidence, and only when
+  `llm_face_recognition` is enabled and the vision model answered.
+- **Guardrail intact.** Corroboration feeds narration/alerts only. It is never an
+  intrusion signal — `resident_present` still reads only the trusted backend
+  cache and never the LLM guess cache, so a guess (corroborated or not) can never
+  stand an intrusion alert down, and face recognition still grants no
+  authorization.
+- Chat ("can you see me?") and the camera reasoning step surface a corroborated
+  identity the same way, clearly tagged as a Frigate + LLM match.
+
 ## [9.242.0] — Choose which lights and speakers follow-you may use
 
 Follow-you ("the house follows you") acted on *every* light and speaker in each
