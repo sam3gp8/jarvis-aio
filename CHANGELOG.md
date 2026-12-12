@@ -1,3 +1,33 @@
+## [9.244.0] — The settings panel picks entities for you instead of asking you to type ids and JSON
+
+Every Settings field that took a raw entity id, a fixed choice, a comma list, or
+a hand-written JSON map is now a dropdown or a type-to-search picker. No more
+typing `tts.elevenlabs` from memory, pasting `{"camera.garage": "Garage_2"}`, or
+guessing which context strings are valid — the panel offers your actual entities
+and the real choices, and still stores exactly what it stored before, so existing
+configs load straight into the new controls and keep round-tripping both ways.
+
+- **Single-choice fields became dropdowns.** TTS engine and premium TTS engine
+  now list your installed `tts.*` engines (plus Auto / none); the camera listen
+  STT engine lists your `stt.*` engines. Form of address is a type-to-search box
+  with common honorifics as suggestions, still free-text for a custom name.
+- **List fields became multi-select pickers.** Voice-confirm entities and the
+  indoor / outdoor / presence-only entity lists are type-to-search with removable
+  chips; premium TTS contexts, outdoor areas and energy mode-bump are tap-to-
+  toggle chips of the real options.
+- **JSON maps became rows of pickers.** Per-person address (person → form of
+  address), satellite audio-out (satellite → speaker), satellite start action
+  (satellite → service), the camera backchannel stream map / groups / listen
+  source (camera → value), and appliance / biometric sensors (name → sensor) are
+  now add-a-row editors with the key and value chosen from dropdowns.
+- **HD/SD stream sources got a structured editor.** The camera → `[{label, src}]`
+  map is now a per-camera editor with add-a-quality rows (label + a source-camera
+  dropdown), replacing the raw JSON textarea.
+- **Storage is unchanged.** Single pickers still save a string, multi-selects
+  still save a list, and map editors still save an object — the same shapes the
+  old `csv` / `json` text fields produced, so nothing about your saved config
+  changes and the backend reads it identically.
+
 ## [9.243.0] — Frigate and the LLM face matcher now confirm identity together
 
 JARVIS kept raising "unidentified person" alerts for a resident it sees all the

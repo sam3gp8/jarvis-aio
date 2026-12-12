@@ -692,8 +692,11 @@ setTimeout(async () => {
       el._activeCam = "camera.back"; el._renderCamQuality();
       return (el.shadowRoot.getElementById("cam-quality").innerHTML || "") === "";
     })()],
-    ["camera settings expose the HD/SD stream-source editor",
-      /data-cfg-key="camera_streams"/.test(el._renderCameraSettings(el._data()))],
+    ["camera settings expose the HD/SD stream-source editor (picker rows)", (() => {
+      const h = el._renderCameraSettings(el._data());
+      return /class="jx-streams[^"]*" data-mkey="camera_streams"/.test(h)
+        && /jx-stream-key/.test(h) && /jx-stream-src/.test(h);
+    })()],
   );
   delete el._liveData.config.camera_streams;
   el._camStreamPick = {}; el._activeCam = "camera.front";

@@ -66,7 +66,18 @@ def _config_keys() -> list[str]:
 
 
 def _panel_cfg_keys() -> set[str]:
-    return set(re.findall(r"data-cfg-key=['\"]([a-z0-9_]+)['\"]", _js()))
+    # A key is "controlled" if the panel has either a classic cfg-field control
+    # (data-cfg-key) OR one of the 9.244.0 pickers. The pickers carry their key
+    # as the first argument of a render helper (data-mkey is built dynamically
+    # from it), so match the call sites: _renderEntityMulti / _renderEnumMulti /
+    # _renderKvMap / _renderStreamsMap('<key>', ...).
+    js = _js()
+    return (
+        set(re.findall(r"data-cfg-key=['\"]([a-z0-9_]+)['\"]", js))
+        | set(re.findall(
+            r"_render(?:EntityMulti|EnumMulti|KvMap|StreamsMap)\(\s*['\"]([a-z0-9_]+)['\"]",
+            js))
+    )
 
 
 def test_all_audit_keys_are_writable():
