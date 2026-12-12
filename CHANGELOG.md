@@ -1,3 +1,21 @@
+## [9.239.0] — Button entities no longer get muted by mistake (#709)
+
+Saying something that named a button entity — for example "drück
+button.philips_tv_mute" — could make JARVIS mute a speaker and reply with a
+nonsense confirmation, instead of pressing the button. The deterministic local
+fast-path was matching the trailing "mute" in the entity id against its
+media-volume patterns (which are end-anchored) and acting on a `media_player`
+that was never meant. The fast-path also has no way to press a button at all.
+
+- **Button commands now go to the right place.** Any command that names a
+  `button.*` entity is handed straight to the `press_button` tool — the only
+  path that can press a button — instead of being mis-handled by the local
+  fast-path. This holds even offline, where there is no correct local action for
+  a momentary button press.
+- **Ordinary media commands are unchanged.** "Mute the TV", volume and playback
+  commands with no button id still run on the fast-path exactly as before.
+  Fixes the local-interception half of #709.
+
 ## [9.238.0] — Room scoping now covers JARVIS's local fast-path too (#675)
 
 9.237.0 made an unqualified "turn on the lights" scope to the caller's room in the
