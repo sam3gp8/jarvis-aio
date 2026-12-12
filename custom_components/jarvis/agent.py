@@ -96,9 +96,12 @@ JARVIS_TOOLS = [
                 "momentary, one-shot trigger. Use this for button.* entities "
                 "(e.g. an Ambilight toggle, an HDMI-input select, a "
                 "'restart'/'identify' button). control_device's turn_on/turn_off "
-                "does NOT work on buttons; they support only 'press'. Use the "
-                "exact entity_id from the home context or search_entities — it "
-                "must start with 'button.'."
+                "does NOT work on buttons; they support only 'press'. A button "
+                "whose name contains 'mute', 'volume_up', 'volume_down', etc. "
+                "(e.g. button.philips_tv_mute) is STILL a button — press it here, "
+                "do NOT treat it as a media_player. Use the exact entity_id from "
+                "the home context or search_entities — it must start with "
+                "'button.'."
             ),
             "parameters": {
                 "type": "object",
@@ -1632,6 +1635,20 @@ async def _exec_control_device(hass: HomeAssistant, args: dict) -> str:
 
     state = ctx["raw"]
     domain = entity_id.split(".")[0]
+
+    # #709 (part 2): a button.* entity is a momentary one-shot actuator — it
+    # supports only button.press, never turn_on/off/toggle or any media/volume
+    # service. The model sometimes reaches here for a button named like a media
+    # control (button.*_mute, button.*_volume_up). Redirect it to press_button
+    # rather than attempting a bogus service call, so the model self-corrects in
+    # the same turn instead of reporting a phantom "media_player not found".
+    if domain == "button":
+        return json.dumps({
+            "error": f"'{entity_id}' is a button entity — buttons only support "
+                     f"'press', not control_device actions. Use the press_button "
+                     f"tool with this exact entity_id.",
+            "entity_id": entity_id, "use_tool": "press_button"})
+
     prev_state = ctx["prev_state"]
     wm_area = ctx["area"]
     svc_data = {"entity_id": entity_id}
@@ -4114,7 +4131,8 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
         ("light", "Lights"), ("switch", "Switches"),
         ("input_boolean", "Helper toggles"), ("lock", "Locks"),
         ("cover", "Covers"), ("climate", "Thermostats"), ("fan", "Fans"),
-        ("media_player", "Media players"), ("person", "People"),
+        ("media_player", "Media players"), ("button", "Buttons"),
+        ("person", "People"),
         ("scene", "Scenes"), ("script", "Scripts"),
     ]:
         entities = list(hass.states.async_all(domain))
