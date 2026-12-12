@@ -90,7 +90,8 @@
           "observer": "Observer — proactive awareness (uses configured LLM providers)",
           "identity": "Identity — per-person recognition",
           "email": "Email — read-only inbox (password via secrets.yaml)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles"
+          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "follow": "Follow-you — which lights & speakers the house follows you with"
         }
       },
       "llm": {
@@ -268,6 +269,18 @@
           "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
           "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
           "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+        }
+      },
+      "follow": {
+        "title": "JARVIS — Follow-you",
+        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "data": {
+          "follow_lights": "Lights follow-you may control",
+          "follow_speakers": "Speakers follow-you may use"
+        },
+        "data_description": {
+          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
+          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
         }
       }
     },

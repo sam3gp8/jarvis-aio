@@ -28,6 +28,25 @@ configs load straight into the new controls and keep round-tripping both ways.
   old `csv` / `json` text fields produced, so nothing about your saved config
   changes and the backend reads it identically.
 
+## [9.242.0] — Choose which lights and speakers follow-you may use
+
+Follow-you ("the house follows you") acted on *every* light and speaker in each
+room. This adds an opt-in allowlist so you can tell JARVIS exactly which lights
+and speakers it may touch — handy when a room has an accent lamp you want left
+alone, or a speaker you never want media to jump to.
+
+- **New "Follow-you" options section.** Settings → Devices & Services → JARVIS →
+  Configure → *Follow-you* now offers two multi-select dropdowns: the lights
+  follow-you may turn on/off, and the speakers it may move your media to. Leaving
+  a field empty keeps today's behavior (every light / speaker in the room), so
+  nothing changes until you pick.
+- **The whole follow behavior honors the picks.** The chosen entities scope all
+  four follow-you actions: lighting a room as you enter, moving your media with
+  you, darkening a room once you leave it, and turning the lights off when
+  everyone leaves home. A light or speaker you didn't pick is never actuated.
+- Saved as `follow_lights` / `follow_speakers`; clearing a field restores the
+  "use everything" default rather than leaving a stale list.
+
 ## [9.241.0] — Friday now turns the lights off behind you, not just on ahead of you
 
 Presence-follow ("the house follows you") only ever lit the room you walked
