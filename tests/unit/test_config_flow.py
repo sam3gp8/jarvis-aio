@@ -336,7 +336,7 @@ async def test_step_init_renders_menu(config_flow, fake_hass):
     res = await _flow(config_flow, fake_hass).async_step_init(None)
     assert res["type"] == "menu" and res["step_id"] == "init"
     assert set(res["menu_options"]) == {
-        "llm", "core", "routing", "observer", "identity", "email", "agents"}
+        "llm", "core", "routing", "observer", "identity", "email", "agents", "follow"}
 
 
 async def test_step_agents_renders_fields(config_flow, fake_hass):
@@ -365,6 +365,22 @@ async def test_step_agents_disabling_friday_needs_no_confirm(config_flow, fake_h
     flow = _flow(config_flow, fake_hass)
     res = await flow.async_step_agents({"friday_automator": False, "proximity_volume": True})
     assert res["type"] == "create_entry"
+
+
+async def test_step_follow_renders_fields(config_flow, fake_hass):
+    res = await _flow(config_flow, fake_hass).async_step_follow(None)
+    assert res["type"] == "form" and res["step_id"] == "follow"
+    assert len(res["data_schema"].schema) == 2    # follow_lights, follow_speakers
+
+
+async def test_step_follow_saves_and_defaults_cleared_fields(config_flow, fake_hass):
+    flow = _flow(config_flow, fake_hass)
+    # Only lights submitted; the emptied speakers field defaults to [] so a cleared
+    # allowlist means "use every speaker" rather than keeping a stale list.
+    res = await flow.async_step_follow({"follow_lights": ["light.kitchen"]})
+    assert res["type"] == "create_entry"
+    assert flow._data["follow_lights"] == ["light.kitchen"]
+    assert flow._data["follow_speakers"] == []
 
 
 async def test_step_core_renders_fields(config_flow, fake_hass):

@@ -878,6 +878,10 @@ async def ws_get_panel_data(
                 "observer_quiet_end": quiet_end,
                 "bedroom_areas": list(bedroom_areas or []),
                 "broadcast_group": broadcast_group,
+                # Follow-you entity allowlists (empty = every light/speaker in the
+                # room). Surfaced so the panel control reflects the owner's picks.
+                "follow_lights": list(_runtime_opt(hass, entry, "follow_lights", []) or []),
+                "follow_speakers": list(_runtime_opt(hass, entry, "follow_speakers", []) or []),
                 # ── Issue #400 settings ──
                 # (arrival_greeting_enabled is surfaced once, with its canonical
                 # opt-in default False, below — the earlier duplicate here that
@@ -1861,6 +1865,8 @@ PANEL_WRITABLE_KEYS = {
     "observer_quiet_end",           # str "HH:MM": quiet-hours end
     "bedroom_areas",                # list[area_id]: rooms whose presence triggers sleep during quiet hours
     "broadcast_group",              # str: media_player entity used as the announcement broadcast group
+    "follow_lights",                # list[entity_id]: lights follow-you may control (empty = all in room)
+    "follow_speakers",              # list[entity_id]: speakers follow-you may use (empty = all in room)
     "honorific",                    # str: form of address (e.g. "sir")
     "honorific_by_person",          # dict: person entity -> honorific (#597)
     "honorific_require_sole_occupant",  # bool: only map a person when sole occupant (#597)

@@ -502,7 +502,7 @@ class JarvisOptionsFlow(OptionsFlow):
         """Landing menu — jump to any section directly."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["llm", "core", "routing", "observer", "identity", "email", "agents"],
+            menu_options=["llm", "core", "routing", "observer", "identity", "email", "agents", "follow"],
         )
 
     async def async_step_agents(self, user_input: dict[str, Any] | None = None) -> dict:
@@ -541,6 +541,29 @@ class JarvisOptionsFlow(OptionsFlow):
                          description=self._sv("host_telemetry", True)):
                 selector.BooleanSelector(),
         })
+
+    async def async_step_follow(self, user_input: dict[str, Any] | None = None) -> dict:
+        """Follow-you — pick exactly which lights and speakers "the house follows
+        you" may use. Leave a field empty to let it use every light / speaker in
+        each room (the default). The chosen entity_ids are saved to
+        ``follow_lights`` / ``follow_speakers`` and presence-follow restricts its
+        light and media actions — including the leave-home all-off — to them."""
+        if user_input is not None:
+            # An emptied multi-select is dropped from user_input; default both to []
+            # so clearing a field restores "use every entity" instead of leaving the
+            # previous allowlist stuck.
+            user_input.setdefault("follow_lights", [])
+            user_input.setdefault("follow_speakers", [])
+            return await self._save_section(user_input)
+        schema = vol.Schema({
+            vol.Optional("follow_lights", description=self._sv("follow_lights", [])):
+                selector.EntitySelector(selector.EntitySelectorConfig(
+                    domain="light", multiple=True)),
+            vol.Optional("follow_speakers", description=self._sv("follow_speakers", [])):
+                selector.EntitySelector(selector.EntitySelectorConfig(
+                    domain="media_player", multiple=True)),
+        })
+        return self.async_show_form(step_id="follow", data_schema=schema)
 
     async def async_step_llm(self, user_input: dict[str, Any] | None = None) -> dict:
         """LLM — submenu for adding or rotating provider keys."""
