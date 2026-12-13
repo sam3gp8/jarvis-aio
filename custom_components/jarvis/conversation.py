@@ -43,7 +43,7 @@ from .audio_routing import reply_targets
 from .database import save_message
 from .llm_provider import create_provider
 from .presence import presence_context_string
-from .tts_helper import resolve_tts_entity, async_announce
+from .tts_helper import resolve_tts_entity, async_announce, reply_tts_for_language
 
 
 # ── Multi-wake dedup ────────────────────────────────────────────────────────
@@ -1513,8 +1513,13 @@ class JarvisAgent(conversation.ConversationEntity):
                                 speaker = cand
                                 break
                     if speaker and not speaker.startswith("assist_satellite."):
-                        tts_ent = resolve_tts_entity(
+                        # #718: a non-English turn speaks with the engine +
+                        # voice of the pipeline for its language, not with the
+                        # English Jarvis voice of the preferred pipeline.
+                        tts_ent, reply_voice, reply_lang = reply_tts_for_language(
                             self.hass, self._opt("tts_engine", "auto"),
+                            getattr(user_input, "language", None),
+                            getattr(self, "entity_id", None),
                         )
                         sp = self.hass.states.get(speaker)
                         sp_reachable = sp is not None and sp.state not in (
@@ -1536,6 +1541,8 @@ class JarvisAgent(conversation.ConversationEntity):
                                     self.hass, response_text,
                                     tts_ent, [speaker],
                                     context="reply",
+                                    voice=reply_voice,
+                                    language=reply_lang,
                                 )
                             )
                             cast_routed = True
