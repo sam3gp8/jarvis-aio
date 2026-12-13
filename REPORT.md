@@ -1,4 +1,4 @@
-# JARVIS traction report — 2026-12-12
+# JARVIS traction report — 2026-12-13
 
 Generated daily by `.github/workflows/traffic.yml`. What to do with these
 numbers lives in `docs/GROWTH.md` on the default branch. Clone counts
@@ -17,15 +17,15 @@ include CI checkouts, so treat views and referrers as the audience signal.
 
 | Metric | Now | 7d change | 30d change |
 |---|---:|---:|---:|
-| Stars | 50 | +2 | +12 |
-| Forks | 20 | +0 | +5 |
+| Stars | 50 | +1 | +12 |
+| Forks | 20 | +1 | +5 |
 | Watchers | 1 | +0 | +0 |
-| HA analytics installs | 243 | +15 | +74 |
+| HA analytics installs | 249 | +20 | +80 |
 | Release asset downloads | 0 | +0 | +0 |
 
 ## HA forum thread
 
-[Jarvis-AIO](https://community.home-assistant.io/t/jarvis-aio/1027117): **3682** views (+355 this week), **13** replies (+0 this week).
+[Jarvis-AIO](https://community.home-assistant.io/t/jarvis-aio/1027117): **3729** views, **13** replies.
 
 > **Waiting on a reply:** the newest post is from @wmorran-ship-it (2026-11-21).
 
@@ -92,4 +92,3 @@ _No new posts in the last 7 days._
 | 2026-11-16 | 65 | 33 | 373 | 84 |
 | 2026-11-15 | 88 | 38 | 331 | 66 |
 | 2026-11-14 | 88 | 40 | 287 | 86 |
-| 2026-11-13 | 89 | 32 | 178 | 53 |
