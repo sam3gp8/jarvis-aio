@@ -3750,7 +3750,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       return `<div class="sug" data-sug-id="${s.id}">
         <div class="sug-head">
           <span class="sug-type sug-type-${this._esc(s.pattern_type || 'x')}">${label}</span>
-          <span class="sug-pct-txt ${conf}">${pct}% confident</span>
+          <span class="sug-pct-txt ${conf}">${pct}% <span>confident</span></span>
         </div>
         ${s.why_headline ? `<div class="sug-why">${this._esc(s.why_headline)}</div>` : ''}
         <div class="sug-desc">${this._esc(s.description)}</div>
@@ -3759,7 +3759,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         ${entities}
         <div class="sug-conf-row">
           <span class="sug-conf ${conf}"><i style="width:${pct}%"></i></span>
-          <span class="sug-seen">seen ${s.count || '?'}× in 30 days</span>
+          <span class="sug-seen"><span>seen</span> ${s.count || '?'}× <span>in 30 days</span></span>
         </div>
         <div class="sug-actions">
           <button class="sug-btn sug-approve">✓ Create automation</button>
@@ -3773,7 +3773,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="meta sug-wrap" style="margin-top:8px;border-top:1px solid var(--line);padding-top:10px;">
         <div class="sug-header">
           <span class="sug-header-title">WHAT JARVIS HAS LEARNED</span>
-          <span class="sug-header-sub">${sugs.length} suggestion${sugs.length === 1 ? '' : 's'} to review</span>
+          <span class="sug-header-sub">${sugs.length} <span>${sugs.length === 1 ? 'suggestion to review' : 'suggestions to review'}</span></span>
         </div>
         <div class="sug-list">${rows}</div>
       </div>`;
