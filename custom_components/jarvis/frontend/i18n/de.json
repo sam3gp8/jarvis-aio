@@ -1280,5 +1280,9 @@
   "mute shush silence": "stummschalten ruhe stille",
   "model provider llm": "modell anbieter llm ki",
   "sentinel rule": "wächter regel",
-  "camera cameras feed": "kamera kameras bild"
+  "camera cameras feed": "kamera kameras bild",
+  "HOUSEHOLD": "HAUSHALT",
+  "ABOUT ME": "ÜBER MICH",
+  "Forget this": "Vergessen",
+  "expires": "läuft ab"
 }
