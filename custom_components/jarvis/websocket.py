@@ -1120,6 +1120,9 @@ async def ws_get_panel_data(
                 "briefing_evening_enabled": bool(_runtime_opt(hass, entry, "briefing_evening_enabled", False)),
                 "briefing_morning_time": _runtime_opt(hass, entry, "briefing_morning_time", "07:30"),
                 "briefing_evening_time": _runtime_opt(hass, entry, "briefing_evening_time", "19:30"),
+                "briefing_weekend_separate": bool(_runtime_opt(hass, entry, "briefing_weekend_separate", False)),
+                "briefing_morning_time_weekend": str(_runtime_opt(hass, entry, "briefing_morning_time_weekend", "") or ""),
+                "briefing_evening_time_weekend": str(_runtime_opt(hass, entry, "briefing_evening_time_weekend", "") or ""),
                 "briefing_require_home": bool(_runtime_opt(hass, entry, "briefing_require_home", True)),
                 "briefing_include_weather": bool(_runtime_opt(hass, entry, "briefing_include_weather", True)),
                 "briefing_include_calendar": bool(_runtime_opt(hass, entry, "briefing_include_calendar", True)),
@@ -1786,6 +1789,9 @@ PANEL_WRITABLE_KEYS = {
     "briefing_evening_enabled",   # bool: deliver an evening briefing
     "briefing_morning_time",      # str "HH:MM"
     "briefing_evening_time",      # str "HH:MM"
+    "briefing_weekend_separate",  # bool: own times on Saturday/Sunday (#124)
+    "briefing_morning_time_weekend",  # str "HH:MM"; blank = weekday time
+    "briefing_evening_time_weekend",  # str "HH:MM"; blank = weekday time
     "briefing_require_home",      # bool: skip when nobody is home
     "briefing_include_weather",
     "briefing_include_calendar",

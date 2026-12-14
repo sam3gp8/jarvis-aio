@@ -7201,15 +7201,30 @@ ${this._renderExcludedEntities(d)}
         </div>
         <div class="mem-sub">JARVIS speaks a summary at the times you set — weather and the day's forecast, your calendar, what happened overnight, power draw, and any active hazards nearby.</div>
         <div class="haz-row">
-          <span class="haz-label">Morning</span>
+          <span class="haz-label">${d.config?.briefing_weekend_separate ? 'Morning · Mon–Fri' : 'Morning'}</span>
           <input class="cfg-field cfg-text haz-in" type="text" data-cfg-key="briefing_morning_time" value="${this._esc(d.config?.briefing_morning_time || '07:30')}" placeholder="07:30">
           <button class="toggle-btn ${d.config?.briefing_morning_enabled ? 'on' : 'off'}" data-cfg-key="briefing_morning_enabled" data-cfg-val="${d.config?.briefing_morning_enabled ? 'false' : 'true'}">${d.config?.briefing_morning_enabled ? 'ON' : 'OFF'}</button>
         </div>
         <div class="haz-row">
-          <span class="haz-label">Evening</span>
+          <span class="haz-label">${d.config?.briefing_weekend_separate ? 'Evening · Mon–Fri' : 'Evening'}</span>
           <input class="cfg-field cfg-text haz-in" type="text" data-cfg-key="briefing_evening_time" value="${this._esc(d.config?.briefing_evening_time || '19:30')}" placeholder="19:30">
           <button class="toggle-btn ${d.config?.briefing_evening_enabled ? 'on' : 'off'}" data-cfg-key="briefing_evening_enabled" data-cfg-val="${d.config?.briefing_evening_enabled ? 'false' : 'true'}">${d.config?.briefing_evening_enabled ? 'ON' : 'OFF'}</button>
         </div>
+        <!-- weekend times (#124): Sat & Sun get their own clock times; blank = weekday time -->
+        <div class="haz-row">
+          <span class="haz-label">Different times on weekends</span>
+          <button class="toggle-btn ${d.config?.briefing_weekend_separate ? 'on' : 'off'}" data-cfg-key="briefing_weekend_separate" data-cfg-val="${d.config?.briefing_weekend_separate ? 'false' : 'true'}">${d.config?.briefing_weekend_separate ? 'ON' : 'OFF'}</button>
+        </div>
+        ${d.config?.briefing_weekend_separate ? `
+        <div class="haz-row">
+          <span class="haz-label">Morning · Sat &amp; Sun</span>
+          <input class="cfg-field cfg-text haz-in" type="text" data-cfg-key="briefing_morning_time_weekend" value="${this._esc(d.config?.briefing_morning_time_weekend || '')}" placeholder="${this._esc(d.config?.briefing_morning_time || '07:30')}">
+        </div>
+        <div class="haz-row">
+          <span class="haz-label">Evening · Sat &amp; Sun</span>
+          <input class="cfg-field cfg-text haz-in" type="text" data-cfg-key="briefing_evening_time_weekend" value="${this._esc(d.config?.briefing_evening_time_weekend || '')}" placeholder="${this._esc(d.config?.briefing_evening_time || '19:30')}">
+        </div>
+        <div class="mem-sub">Blank = same time as on weekdays. On/off above applies to every day.</div>` : ''}
         <div class="haz-row">
           <span class="haz-label">Only when someone's home</span>
           <button class="toggle-btn ${d.config?.briefing_require_home !== false ? 'on' : 'off'}" data-cfg-key="briefing_require_home" data-cfg-val="${d.config?.briefing_require_home !== false ? 'false' : 'true'}">${d.config?.briefing_require_home !== false ? 'YES' : 'NO'}</button>

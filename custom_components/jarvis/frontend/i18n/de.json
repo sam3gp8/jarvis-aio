@@ -335,5 +335,11 @@
   "— no entity (use watts) —": "— keine Entität (Watt verwenden) —",
   "— none —": "— keine —",
   "— room —": "— Raum —",
-  "✎ Custom…": "✎ Benutzerdefiniert…"
+  "✎ Custom…": "✎ Benutzerdefiniert…",
+  "Morning · Mon–Fri": "Morgen · Mo–Fr",
+  "Evening · Mon–Fri": "Abend · Mo–Fr",
+  "Morning · Sat & Sun": "Morgen · Sa & So",
+  "Evening · Sat & Sun": "Abend · Sa & So",
+  "Different times on weekends": "Andere Zeiten am Wochenende",
+  "Blank = same time as on weekdays. On/off above applies to every day.": "Leer = gleiche Zeit wie unter der Woche. An/Aus oben gilt für alle Tage."
 }
