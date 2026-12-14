@@ -1855,20 +1855,21 @@ class JarvisPanel extends HTMLElement {
             let laLine;
             if (la.ts) {
               const agoMin = Math.max(0, Math.round((Date.now() / 1000 - la.ts) / 60));
-              const agoStr = agoMin < 60 ? `${agoMin}m ago`
-                : agoMin < 1440 ? `${Math.round(agoMin / 60)}h ago`
-                : `${Math.round(agoMin / 1440)}d ago`;
-              laLine = `Last analysis: <span>${agoStr}</span> · ` +
-                `${la.patterns_found ?? 0} found, ${la.new_suggestions ?? 0} stored`;
+              const agoStr = agoMin < 60 ? this._t("{n}m ago", { n: agoMin })
+                : agoMin < 1440 ? this._t("{n}h ago", { n: Math.round(agoMin / 60) })
+                : this._t("{n}d ago", { n: Math.round(agoMin / 1440) });
+              laLine = `${this._t("Last analysis:")} <span>${agoStr}</span> · ` +
+                this._t("{found} found, {stored} stored",
+                  { found: la.patterns_found ?? 0, stored: la.new_suggestions ?? 0 });
             } else {
-              laLine = `Last analysis: <span>not yet this session</span>`;
+              laLine = `${this._t("Last analysis:")} <span>${this._t("not yet this session")}</span>`;
             }
             cogEl.innerHTML =
-              `Data: <span>${days}d</span> · ` +
-              `States: <span>${changes}</span> · ` +
-              `Cmds: <span>${cmds}</span><br>` +
-              `Suggestions: <span>${pending}</span> · ` +
-              `Ignores: <span>${ignores}</span><br>` +
+              `${this._t("Data:")} <span>${this._t("{n}d", { n: days })}</span> · ` +
+              `${this._t("States:")} <span>${changes}</span> · ` +
+              `${this._t("Cmds:")} <span>${cmds}</span><br>` +
+              `${this._t("Suggestions:")} <span>${pending}</span> · ` +
+              `${this._t("Ignores:")} <span>${ignores}</span><br>` +
               laLine;
           }
         }
@@ -2331,7 +2332,7 @@ class JarvisPanel extends HTMLElement {
       { label: "Settings · Governance", tab: "settings", section: "governance", kw: "governance enforce enforcement kernel kill-switch autonomy safety continuity authority intrusion hazard" },
       { label: "Excluded Entities", tab: "settings", section: "learning", kw: "exclude ignore entity hide noise" },
       { label: "Floor Plan Editor", tab: "settings", section: "floorplan", kw: "floorplan map rooms floor plan" },
-      { label: "Cameras", tab: "settings", section: "cameras", kw: "camera" },
+      { label: "Cameras", tab: "settings", section: "cameras", kw: "camera cameras feed" },
       { label: "Notifications", tab: "settings", section: "safety", kw: "notify phone push" },
       { label: "Muted Announcements", tab: "settings", section: "safety", kw: "mute shush silence" },
       { label: "AI Models", tab: "settings", section: "voice", kw: "model provider llm" },
@@ -2359,8 +2360,11 @@ class JarvisPanel extends HTMLElement {
     if (!box) return;
     const query = String(q || "").trim().toLowerCase();
     if (!query) { box.hidden = true; box.innerHTML = ""; return; }
-    const secs = this._searchIndex().filter(s =>
-      s.label.toLowerCase().includes(query) || (s.kw || "").includes(query)).slice(0, 6);
+    // Match the translated label and keywords too, so a German (or any other)
+    // UI finds its sections by the words it shows; English still matches.
+    const hay = (s) => [s.label, this._t(s.label), s.kw || "", s.kw ? this._t(s.kw) : ""]
+      .join(" ").toLowerCase();
+    const secs = this._searchIndex().filter(s => hay(s).includes(query)).slice(0, 6);
     const states = this._hass?.states || {};
     const ents = [];
     for (const eid of Object.keys(states).sort()) {
@@ -2373,7 +2377,7 @@ class JarvisPanel extends HTMLElement {
     let html = "";
     if (secs.length) {
       html += `<div class="gs-group">Sections</div>` + secs.map(s =>
-        `<button class="gs-item" data-kind="section" data-tab="${this._esc(s.tab)}" data-section="${this._esc(s.section || '')}">${this._esc(s.label)}</button>`).join('');
+        `<button class="gs-item" data-kind="section" data-tab="${this._esc(s.tab)}" data-section="${this._esc(s.section || '')}">${this._esc(this._t(s.label))}</button>`).join('');
     }
     if (ents.length) {
       html += `<div class="gs-group">Entities</div>` + ents.map(eid =>
@@ -2694,6 +2698,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         });
       });
     } catch (_) {}
+  }
+
+  // Translate a string that has numbers fused into it. _localizeDOM only swaps
+  // whole text nodes, so "Areas · 17 Registered" never matched a key; such
+  // strings are keyed with {placeholders} ("Areas · {n} Registered") and filled
+  // here. Falls back to the English template when there is no entry.
+  _t(s, vars) {
+    let out = (this._uiStrings && this._uiStrings[s]) || s;
+    if (vars) for (const k of Object.keys(vars)) out = out.split("{" + k + "}").join(String(vars[k]));
+    return out;
   }
 
   // Sections that load their data after the main render (Faces, mutes, briefings,
@@ -6312,8 +6326,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   <!-- AREAS -->
   <div class="panel">
     <div class="head">
-      <span>Areas · ${d.areas} Registered</span>
-      <span class="side">◉ ${d.areasGrid.filter(a => a.active).length} Occupied</span>
+      <span>${this._t("Areas · {n} Registered", { n: d.areas })}</span>
+      <span class="side">◉ ${this._t("{n} Occupied", { n: d.areasGrid.filter(a => a.active).length })}</span>
     </div>
     <div class="areas">
       ${d.areasGrid.map(areaTile).join("")}
