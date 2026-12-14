@@ -723,7 +723,7 @@
   "about it": "darüber",
   "add a device, then drag its pin on the plan · tap a pin to open its controls": "füge ein Gerät hinzu und ziehe dann seine Markierung im Grundriss · tippe auf eine Markierung, um die Steuerung zu öffnen",
   "all": "alle",
-  "and an": "und ein",
+  "and an": "und eine",
   "and is separately gated below.": "und wird unten separat freigeschaltet.",
   "and never overwrite one you set yourself; this feeds only the guess path above and never affects intrusion alerts.": "und überschreiben nie eines, das du selbst festgelegt hast; das speist nur den Vermutungsweg oben und beeinflusst nie Einbruchwarnungen.",
   "announce when one is open at an unusual time — they stay monitored for security either way": "ansagen, wenn eines zu einer ungewöhnlichen Zeit offen ist — für die Sicherheit werden sie so oder so überwacht",
@@ -760,7 +760,7 @@
   "has no key yet — add one in Settings → Devices & Services → JARVIS → Configure, then it appears here ready to use.": "hat noch keinen Schlüssel — füge einen hinzu unter Einstellungen → Geräte & Dienste → JARVIS → Konfigurieren, dann erscheint er hier einsatzbereit.",
   "hold the local model in VRAM": "das lokale Modell im VRAM halten",
   "host the JARVIS .db files on another volume or network share (absolute path). Blank = default <config>/jarvis. Existing DBs are copied over on first use; applies after a restart.": "die JARVIS-.db-Dateien auf einem anderen Volume oder Netzwerkfreigabe ablegen (absoluter Pfad). Leer = Standard <config>/jarvis. Vorhandene DBs werden bei der ersten Nutzung kopiert; wirkt nach einem Neustart.",
-  "is": "wann",
+  "is": "Antwort",
   "km from home (EONET)": "km vom Zuhause (EONET)",
   "learned routines live on once learned, so the raw state-changes that fed them can go sooner than chat/activity. 0 = use the retention above. Keep ≥ 30 so the miner isn't starved.": "gelernte Routinen bleiben bestehen, daher können die Roh-Zustandsänderungen, aus denen sie entstanden sind, früher gelöscht werden als Chat/Aktivität. 0 = obige Aufbewahrung verwenden. Mindestens 30 lassen, damit der Lerner genug Daten hat.",
   "leaves them alone (locks still auto-lock). Excluded entities are never touched in any mode.": "lässt sie in Ruhe (Schlösser verriegeln weiterhin automatisch). Ausgeschlossene Entitäten werden in keinem Modus angefasst.",
@@ -1122,8 +1122,8 @@
   "Download the current system-log view as a .txt file": "Die aktuelle Systemprotokoll-Ansicht als .txt-Datei herunterladen",
   "what": "was",
   "what  (e.g. trash day)": "was  (z. B. Mülltag)",
-  "is  (e.g. Tuesday)": "wann  (z. B. Dienstag)",
-  "Fill in both the “what” and the “is” fields": "Fülle beide Felder „was“ und „wann“ aus",
+  "is  (e.g. Tuesday)": "Antwort  (z. B. Dienstag)",
+  "Fill in both the “what” and the “is” fields": "Fülle beide Felder „was“ und „Antwort“ aus",
   "· No activity yet. Enable announcements or observer to see events here.": "· Noch keine Aktivität. Aktiviere Ansagen oder den Beobachter, um hier Ereignisse zu sehen.",
   "Same brain as voice & the HA Assist box — it can answer questions and control the home. History clears on reload.": "Dasselbe Gehirn wie bei Sprache & der HA-Assist-Box — es beantwortet Fragen und steuert das Zuhause. Der Verlauf wird beim Neuladen gelöscht.",
   "Type a message for JARVIS to speak on the selected speaker(s)…": "Nachricht eingeben, die JARVIS auf den gewählten Lautsprechern sprechen soll…",
@@ -1242,5 +1242,5 @@
   "A temperature preference": "Eine Temperatur-Vorliebe",
   "A presence-linked pattern": "Ein anwesenheitsbezogenes Muster",
   "A learned pattern": "Ein gelerntes Muster",
-  "Enter both fields — a “what” and an “is” (e.g. “trash day” / “Tuesday”).": "Fülle beide Felder aus — ein „was“ und ein „wann“ (z. B. „Mülltag“ / „Dienstag“)."
+  "Enter both fields — a “what” and an “is” (e.g. “trash day” / “Tuesday”).": "Fülle beide Felder aus — ein „was“ und eine „Antwort“ (z. B. „Mülltag“ / „Dienstag“)."
 }
