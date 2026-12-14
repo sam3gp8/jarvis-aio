@@ -3181,7 +3181,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // before it can be switched ON (e.g. FRIDAY, which can actuate the home).
         // Only enabling (value === true) prompts; turning it back off never does.
         const confirmMsg = e.currentTarget.getAttribute("data-confirm");
-        if (confirmMsg && value === true && !window.confirm(confirmMsg)) return;
+        if (confirmMsg && value === true && !window.confirm(this._t(confirmMsg))) return;
         try {
           await this._hass.callWS({ type: "jarvis/update_config", key, value });
           this._toast(`✓ ${key} → ${value}`, "ok");
@@ -3259,9 +3259,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // Turning OFF a safety kill-switch, or turning ON an opt-in capability,
         // both change autonomous behaviour — confirm before either.
         if (cat === "safety" && next === false &&
-            !window.confirm(`Turn OFF the safety enforcement “${name}”?\n\nThis reverts that guard to observe-only (log-only) until you turn it back on. Only do this for debugging.`)) return;
+            !window.confirm(this._t("Turn OFF the safety enforcement “{t}”?\n\nThis reverts that guard to observe-only (log-only) until you turn it back on. Only do this for debugging.", { t: this._t(name) }))) return;
         if (cat === "capability" && next === true &&
-            !window.confirm(`Enable “${name}”?\n\nThis makes the kernel authoritative for that capability.`)) return;
+            !window.confirm(this._t("Enable “{t}”?\n\nThis makes the kernel authoritative for that capability.", { t: this._t(name) }))) return;
         t.disabled = true;
         try {
           await this._hass.callWS({ type: "jarvis/set_enforcement", key, enabled: next });
@@ -9529,7 +9529,7 @@ ${this._renderExcludedEntities(d)}
       fpProp.addEventListener("click", () => {
         const cur = this._propertyPts();
         if (cur.length >= 3) {
-          if (confirm("Remove the property boundary?")) { this._setProperty([]); this._rerenderFloorEditor(); this._toast("Property boundary cleared", "ok"); }
+          if (confirm(this._t("Remove the property boundary?"))) { this._setProperty([]); this._rerenderFloorEditor(); this._toast("Property boundary cleared", "ok"); }
           return;
         }
         const floor = this._editorFloor || '1f';
@@ -10020,7 +10020,7 @@ ${this._renderExcludedEntities(d)}
         const idx = parseInt(g.getAttribute("data-idx"));
         const rm = rooms[idx];
         if (!rm) return;
-        if (confirm("Delete '" + rm.name + "' from floor plan?")) {
+        if (confirm(self._t("Delete '{t}' from floor plan?", { t: rm.name }))) {
           rooms.splice(idx, 1);
           self._fpSelIdx = null;
           redraw();
@@ -10144,7 +10144,7 @@ ${this._renderExcludedEntities(d)}
         e.preventDefault();
         const ci = parseInt(g.getAttribute("data-cam-idx"));
         const arr = self._camsFor(floor);
-        if (arr[ci] && confirm("Delete this camera?")) { arr.splice(ci, 1); redraw(); self._toast("Camera removed", "ok"); }
+        if (arr[ci] && confirm(self._t("Delete this camera?"))) { arr.splice(ci, 1); redraw(); self._toast("Camera removed", "ok"); }
       });
     });
 
@@ -10164,7 +10164,7 @@ ${this._renderExcludedEntities(d)}
         e.preventDefault();
         const ei = parseInt(g.getAttribute("data-ent-idx"));
         const arr = self._entsFor(floor);
-        if (arr[ei] && confirm("Remove this device from the plan?")) { arr.splice(ei, 1); redraw(); self._toast("Device removed", "ok"); }
+        if (arr[ei] && confirm(self._t("Remove this device from the plan?"))) { arr.splice(ei, 1); redraw(); self._toast("Device removed", "ok"); }
       });
     });
 
@@ -10182,7 +10182,7 @@ ${this._renderExcludedEntities(d)}
         e.preventDefault();
         const oi = parseInt(g.getAttribute("data-op-i"));
         const arr = self._elemsFor(floor);
-        if (arr[oi] && confirm("Delete this opening?")) { arr.splice(oi, 1); redraw(); self._toast("Opening removed", "ok"); }
+        if (arr[oi] && confirm(self._t("Delete this opening?"))) { arr.splice(oi, 1); redraw(); self._toast("Opening removed", "ok"); }
       });
     });
 
@@ -12146,7 +12146,7 @@ ${this._renderExcludedEntities(d)}
       btn.addEventListener("click", async () => {
         const src = btn.getAttribute("data-src");
         if (!src || !this._hass) return;
-        if (!window.confirm(`Remove "${src}" from the library? This deletes the file and its indexed chunks.`)) return;
+        if (!window.confirm(this._t('Remove "{t}" from the library? This deletes the file and its indexed chunks.', { t: src }))) return;
         try {
           await this._hass.callWS({ type: "jarvis/documents", action: "delete", filename: src });
           this._toast(`✓ removed ${src}`, "ok");
