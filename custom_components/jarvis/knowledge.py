@@ -472,6 +472,14 @@ _STOPWORDS = {
     "the", "a", "an", "is", "are", "was", "were", "of", "to", "in", "on", "at",
     "for", "and", "or", "my", "your", "our", "i", "me", "do", "does", "what",
     "that", "this", "it", "with", "about", "they", "them", "their",
+    # German (#334): the panel and chat run in German too, and German
+    # function words would otherwise count as a topical match.
+    "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem",
+    "einer", "ist", "sind", "war", "waren", "wird", "werden", "hat", "haben",
+    "und", "oder", "von", "zu", "zum", "zur", "im", "am", "auf", "für", "mit",
+    "bei", "über", "mein", "meine", "meinen", "dein", "deine", "unser", "unsere",
+    "ich", "mir", "mich", "du", "dir", "wir", "es", "er", "sie", "was", "wann",
+    "wie", "wo", "wer", "welche", "welcher", "welches", "nicht", "noch", "schon",
 }
 
 
@@ -565,8 +573,34 @@ def _row_to_fact(row: sqlite3.Row) -> dict:
 
 
 def _tokens(text: str) -> set:
-    return {t for t in re.findall(r"[a-z0-9]+", (text or "").lower())
+    # \w, not [a-z0-9]: the ASCII class cut non-English words apart at every
+    # umlaut/ß/accent ("Mülltag" -> "lltag", "Größe" -> "gr"), so a German fact
+    # was only recalled when the question repeated the exact stored word (#334).
+    return {t for t in re.findall(r"[^\W_]+", (text or "").lower())
             if t not in _STOPWORDS and len(t) > 1}
+
+
+# Shortest token that may match by prefix: "müll" finds "mülltag", "filter"
+# finds "filters". Shorter prefixes ("an", "tag") would match too much.
+_PREFIX_MIN = 4
+
+
+def _token_hits(q_tokens: set, text_tokens: set) -> int:
+    """How many query tokens occur in the fact: exactly, or as a prefix of a
+    fact word (or the other way round) when the shorter one has at least
+    _PREFIX_MIN letters. German compounds and plain inflection ("Müll" /
+    "Mülltag", "Ofenfilter" / "Ofenfilters") then still match."""
+    hits = 0
+    for q in q_tokens:
+        if q in text_tokens:
+            hits += 1
+            continue
+        for t in text_tokens:
+            short, long_ = (q, t) if len(q) <= len(t) else (t, q)
+            if len(short) >= _PREFIX_MIN and long_.startswith(short):
+                hits += 1
+                break
+    return hits
 
 
 # ── write ────────────────────────────────────────────────────────────────────
@@ -814,7 +848,7 @@ def recall(
         for r in rows:
             f = _row_to_fact(r)
             text_tokens = _tokens(f["key"] + " " + f["value"])
-            overlap = len(q_tokens & text_tokens)
+            overlap = _token_hits(q_tokens, text_tokens)
             match = (overlap / len(q_tokens)) if q_tokens else 0.0
             if q_tokens and overlap == 0:
                 continue  # a real query that hits nothing is not relevant
