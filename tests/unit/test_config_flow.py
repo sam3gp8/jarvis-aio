@@ -662,3 +662,18 @@ def test_available_llm_api_options_excludes_assist_and_maps_label(
 def test_available_llm_api_options_is_graceful_on_error(config_flow, fake_hass, monkeypatch):
     _stub_llm_apis(monkeypatch, RuntimeError("no LLM registry"))
     assert config_flow._available_llm_api_options(fake_hass) == []
+
+
+def test_flow_note_follows_instance_language(config_flow):
+    # #334: the "{note}" placeholder is filled in Python, so it must follow the
+    # HA language itself; other strings come from translations/<lang>.json.
+    def hass(lang):
+        return types.SimpleNamespace(config=types.SimpleNamespace(language=lang))
+    de = config_flow._flow_note(hass("de"), "llm_configured", providers="custom, ollama")
+    assert de.startswith("Eingerichtet: custom, ollama.")
+    assert config_flow._flow_note(hass("de-CH"), "llm_none").startswith("Noch kein Anbieter")
+    # unknown language and a missing hass fall back to English
+    assert config_flow._flow_note(hass("fr"), "llm_none").startswith("No provider configured yet")
+    assert config_flow._flow_note(None, "finish").startswith("Choose which configured provider")
+    for lang, table in config_flow._FLOW_NOTES.items():
+        assert set(table) == set(config_flow._FLOW_NOTES["en"]), lang
