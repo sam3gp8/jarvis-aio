@@ -12797,6 +12797,10 @@ ${this._renderExcludedEntities(d)}
     -webkit-backdrop-filter: blur(16px);
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
     position: relative;
+    /* backdrop-filter makes the masthead its own stacking context, so the
+       search dropdown's z-index only counted inside it and the tab bar below
+       painted over the results: clicks hit a tab instead of the result. */
+    z-index: 70;
   }
   .status-badge {
     font-family: var(--font-mono);
@@ -14994,6 +14998,9 @@ ${this._renderExcludedEntities(d)}
   /* MOBILE */
   @media (max-width: 900px) {
     .menu-btn { display: flex; }
+    /* the search box wraps to the left edge here; a right-aligned dropdown
+       would hang off the left side of the screen */
+    .gsearch-results { right: auto; left: 0; }
     .app { padding: 12px; gap: 12px; }
     .grid { grid-template-columns: 1fr; }
     .masthead {
