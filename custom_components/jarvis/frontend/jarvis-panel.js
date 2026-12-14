@@ -2696,6 +2696,24 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     } catch (_) {}
   }
 
+  // Sections that load their data after the main render (Faces, mutes, briefings,
+  // document library …) replace their own innerHTML and were never localized:
+  // _localizeDOM only ran once per full render. Watch the shadow root and localize
+  // whatever is added later. Swaps change nodeValue/attributes only (characterData,
+  // not childList), so they don't re-trigger the observer.
+  _watchLocalize() {
+    if (this._i18nObserver || !this.shadowRoot || typeof MutationObserver === "undefined") return;
+    this._i18nObserver = new MutationObserver((mutations) => {
+      if (!this._uiStrings) return;
+      const roots = new Set();   // one pass per changed container, not per node
+      for (const m of mutations) {
+        if (m.addedNodes.length && m.target && m.target.isConnected) roots.add(m.target);
+      }
+      roots.forEach((r) => this._localizeDOM(r));
+    });
+    this._i18nObserver.observe(this.shadowRoot, { childList: true, subtree: true });
+  }
+
   // ── Chat tab (issue #322) ─────────────────────────────────────────────────
   // A type-to-JARVIS window so users who'd rather write than talk (or who are
   // up late with others asleep) don't have to leave the panel for HA's Assist
@@ -2808,6 +2826,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     try {
       this._stampSettingsSections();
       this._localizeDOM(this.shadowRoot);
+      this._watchLocalize();
       this._wire();
     } catch (err) {
       console.error("JARVIS panel: post-render wiring failed", err);
