@@ -1284,5 +1284,15 @@
   "HOUSEHOLD": "HAUSHALT",
   "ABOUT ME": "ÜBER MICH",
   "Forget this": "Vergessen",
-  "expires": "läuft ab"
+  "expires": "läuft ab",
+  "AT HOME": "ZU HAUSE",
+  "AWAY": "ABWESEND",
+  "no presence detected": "keine Anwesenheit erkannt",
+  "Occupied": "Belegt",
+  "Occupied · {t}": "Belegt · {t}",
+  "READY": "BEREIT",
+  "{n} READY": "{n} BEREIT",
+  "DISABLED": "DEAKTIVIERT",
+  "ASLEEP": "SCHLÄFT",
+  "NONE": "KEINE"
 }

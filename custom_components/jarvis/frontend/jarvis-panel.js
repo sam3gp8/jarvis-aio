@@ -2688,7 +2688,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const raw = n.nodeValue;
         if (!raw) continue;
         const key = raw.trim();
-        if (key && dict[key]) swaps.push([n, raw.replace(key, dict[key])]);
+        if (!key) continue;
+        const hit = dict[key] || this._matchTemplate(key);
+        if (hit) swaps.push([n, raw.replace(key, hit)]);
       }
       for (const s of swaps) s[0].nodeValue = s[1];
       root.querySelectorAll("[title],[placeholder]").forEach((el) => {
@@ -2698,6 +2700,37 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         });
       });
     } catch (_) {}
+  }
+
+  // Keys with {placeholders} ("{n} Occupied", "Occupied · {t}") also match text
+  // that arrives already filled in — e.g. backend status strings like
+  // "2 READY" — so they translate without touching every render site.
+  // Numeric placeholders (n, count, found, stored) only match digits, so "{n}d"
+  // can't swallow a word like "Bad"; {t} matches any text.
+  _matchTemplate(text) {
+    const dict = this._uiStrings;
+    if (!dict) return null;
+    if (this._tplDict !== dict) {
+      this._tplDict = dict;
+      this._tpls = Object.keys(dict).filter(k => k.includes("{")).map(k => {
+        const names = [];
+        const src = k.split(/(\{\w+\})/).map(part => {
+          const m = /^\{(\w+)\}$/.exec(part);
+          if (!m) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          names.push(m[1]);
+          return m[1] === "t" ? "(.+?)" : "(\\d+(?:[.,]\\d+)?)";
+        }).join("");
+        return { re: new RegExp("^" + src + "$"), names, out: dict[k] };
+      });
+    }
+    for (const t of this._tpls) {
+      const m = t.re.exec(text);
+      if (!m) continue;
+      let out = t.out;
+      t.names.forEach((nm, i) => { out = out.split("{" + nm + "}").join(m[i + 1]); });
+      return out;
+    }
+    return null;
   }
 
   // Translate a string that has numbers fused into it. _localizeDOM only swaps
