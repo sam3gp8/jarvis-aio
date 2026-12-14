@@ -163,4 +163,5 @@ def test_friday_toggle_is_confirmation_gated():
     assert friday_btn and "data-confirm" in friday_btn.group(0), \
         "FRIDAY toggle must carry data-confirm"
     assert 'getAttribute("data-confirm")' in js
-    assert "window.confirm(confirmMsg)" in js
+    # the message goes through _t() so it is shown in the panel language (#334)
+    assert "window.confirm(this._t(confirmMsg))" in js
