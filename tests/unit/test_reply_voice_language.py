@@ -54,7 +54,9 @@ def tts(load, monkeypatch):
     ap.async_get_pipeline = lambda hass, pid=None: EN      # preferred = English
     comps = sys.modules.get("homeassistant.components") or types.ModuleType(
         "homeassistant.components")
-    comps.assist_pipeline = ap
+    # monkeypatch.setattr, not a plain assignment: the fake pipeline module must
+    # not outlive this test (it leaked into test_tts_voice_mode).
+    monkeypatch.setattr(comps, "assist_pipeline", ap, raising=False)
     monkeypatch.setitem(sys.modules, "homeassistant.components", comps)
     monkeypatch.setitem(sys.modules, "homeassistant.components.assist_pipeline", ap)
     return load("tts_helper")

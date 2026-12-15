@@ -319,6 +319,8 @@ def _load_conversation_module(monkeypatch):
     tts_mod = types.ModuleType(f"{pkg_name}.tts_helper")
     tts_mod.resolve_tts_entity = lambda hass, configured: "tts.piper"
     tts_mod.async_announce = lambda *a, **k: None
+    tts_mod.reply_tts_for_language = (
+        lambda hass, configured, language, agent_id=None: ("tts.piper", None, None))
     _setter("tts_helper", tts_mod)
 
     paths_mod = types.ModuleType(f"{pkg_name}.paths")
