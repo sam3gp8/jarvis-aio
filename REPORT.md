@@ -1,4 +1,4 @@
-# JARVIS traction report — 2026-12-14
+# JARVIS traction report — 2026-12-15
 
 Generated daily by `.github/workflows/traffic.yml`. What to do with these
 numbers lives in `docs/GROWTH.md` on the default branch. Clone counts
@@ -18,14 +18,18 @@ include CI checkouts, so treat views and referrers as the audience signal.
 | Metric | Now | 7d change | 30d change |
 |---|---:|---:|---:|
 | Stars | 50 | +1 | +12 |
-| Forks | 21 | +2 | +6 |
+| Forks | 21 | +1 | +6 |
 | Watchers | 1 | +0 | +0 |
-| HA analytics installs | 247 | +13 | +74 |
+| HA analytics installs | 248 | +12 | +70 |
 | Release asset downloads | 0 | +0 | +0 |
 
 ## HA forum thread
 
-_Forum thread not reachable today._
+[Jarvis-AIO](https://community.home-assistant.io/t/jarvis-aio/1027117): **3834** views, **13** replies.
+
+> **Waiting on a reply:** the newest post is from @wmorran-ship-it (2026-11-21).
+
+_No new posts in the last 7 days._
 
 ## Top referrers (rolling 14 days)
 
@@ -88,6 +92,3 @@ _Forum thread not reachable today._
 | 2026-11-18 | 34 | 23 | 106 | 36 |
 | 2026-11-17 | 40 | 24 | 119 | 52 |
 | 2026-11-16 | 65 | 33 | 373 | 84 |
-| 2026-11-15 | 88 | 38 | 331 | 66 |
-
-> Sources that failed today: forum
