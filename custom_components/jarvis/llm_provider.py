@@ -1399,6 +1399,8 @@ class GeminiProvider(LLMProvider):
 
     def chat(self, messages, tools=None, max_tokens=512, temperature=0.7, model_override=None,
               thinking=None, run_state=None):
+        import time as _time
+
         state = run_state if run_state is not None else {}
         system_instruction = self._system_instruction(messages)
         continuation = self._is_continuation(messages, state)
