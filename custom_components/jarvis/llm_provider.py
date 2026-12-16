@@ -1486,6 +1486,16 @@ class OllamaProvider(OpenAIProvider):
 
 # ─── Gemini (Google GenAI Interactions API) ──────────────────────────────────
 
+
+# Antigravity preview identifiers select an agent, not a Gemini model. The
+# google-genai Interactions API accepts an agent parameter for those identifiers;
+# JARVIS currently has no dedicated Antigravity adapter/agent contract, so fail
+# explicitly instead of making a malformed model= request.
+def _is_antigravity_agent_identifier(value: str) -> bool:
+    value = str(value or "").strip().lower()
+    return "antigravity" in value and ("preview" in value or value.endswith("-latest"))
+
+
 class GeminiProvider(LLMProvider):
     """Google Gemini through the native Interactions API.
 
@@ -1496,6 +1506,12 @@ class GeminiProvider(LLMProvider):
     name = "gemini"
 
     def __init__(self, api_key: str, model: str, base_url: Optional[str] = None):
+        if _is_antigravity_agent_identifier(model):
+            raise ValueError(
+                f"'{model}' is an Antigravity agent identifier, not a Gemini model. "
+                "JARVIS's Gemini provider uses model= with the Interactions API; "
+                "select a supported Gemini model or add a dedicated Antigravity adapter."
+            )
         super().__init__(api_key, model, base_url)
         try:
             from google import genai
@@ -1556,8 +1572,14 @@ class GeminiProvider(LLMProvider):
             generation_config["thinking_level"] = "high"
         elif thinking is False:
             generation_config["thinking_level"] = "minimal"
+        selected_model = model_override or self.model
+        if _is_antigravity_agent_identifier(selected_model):
+            raise ValueError(
+                f"'{selected_model}' is an Antigravity agent identifier, not a Gemini model. "
+                "Select a supported Gemini model; Antigravity requires a dedicated agent adapter."
+            )
         kwargs: dict[str, Any] = {
-            "model": model_override or self.model,
+            "model": selected_model,
             "input": input_items,
             "generation_config": generation_config,
         }
@@ -1574,8 +1596,16 @@ class GeminiProvider(LLMProvider):
             kwargs["previous_interaction_id"] = previous_interaction_id
 
         active_generation_config = generation_config
+        started = _time.perf_counter()
+        attempt_count = 0
+
+        def _create_interaction(call_kwargs):
+            nonlocal attempt_count
+            attempt_count += 1
+            return self._client.interactions.create(**call_kwargs)
+
         try:
-            resp = self._client.interactions.create(**kwargs)
+            resp = _create_interaction(kwargs)
         except Exception as exc:
             # Not every model accepts "minimal" (ai.google.dev/gemini-api/docs/
             # thinking) — some reject it with "thinking level" (space), others
@@ -1590,7 +1620,7 @@ class GeminiProvider(LLMProvider):
                 # thinking-levels table supports it, and omitting it entirely
                 # would leave thinking on by default, defeating the toggle.
                 retry_config = dict(generation_config, thinking_level="low")
-                resp = self._client.interactions.create(**{**kwargs, "generation_config": retry_config})
+                resp = _create_interaction({**kwargs, "generation_config": retry_config})
                 active_generation_config = retry_config
             else:
                 raise
@@ -1599,8 +1629,8 @@ class GeminiProvider(LLMProvider):
                 active_generation_config,
                 max_output_tokens=max(max_tokens * 4, 2048),
             )
-            resp = self._client.interactions.create(
-                **{**kwargs, "generation_config": retry_config}
+            resp = _create_interaction(
+                {**kwargs, "generation_config": retry_config}
             )
             if self._is_incomplete(resp):
                 raise RuntimeError(
@@ -1620,7 +1650,15 @@ class GeminiProvider(LLMProvider):
                     "name": getattr(step, "name", ""),
                     "args": getattr(step, "arguments", {}) or {},
                 })
-        _record_usage_shadow(resp, self.name, model_override or self.model,
+        elapsed = _time.perf_counter() - started
+        _log_call_latency(
+            self.name, selected_model, elapsed, had_tools=bool(tools)
+        )
+        _LOGGER.debug(
+            "Gemini interaction attempts: %s/%s attempts=%d elapsed_ms=%d",
+            self.name, selected_model, attempt_count, int(elapsed * 1000),
+        )
+        _record_usage_shadow(resp, self.name, selected_model,
                              tier=getattr(self, "tier", ""))
         return {
             "text": (getattr(resp, "output_text", "") or "").strip(),
