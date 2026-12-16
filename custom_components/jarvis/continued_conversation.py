@@ -178,10 +178,16 @@ async def _reopen_after_speaker(hass, satellite_entity_id: str,
     # whether to follow the person to another room's satellite.
     target = _pick_reopen_target(hass, satellite_entity_id)
     try:
+        # Open the mic WITHOUT a preannounce chime and without a start message —
+        # the same "just reopen the mic" shape voice_confirm uses to reliably
+        # re-arm a satellite. The earlier call passed an empty start_message and
+        # left preannounce at its default (True), so some satellites played a
+        # preannounce tone — or treated the empty message oddly — instead of a
+        # clean silent reopen for the follow-up.
         await hass.services.async_call(
             "assist_satellite",
             "start_conversation",
-            {"entity_id": target, "start_message": ""},
+            {"entity_id": target, "preannounce": False},
             blocking=False,
         )
     except Exception:

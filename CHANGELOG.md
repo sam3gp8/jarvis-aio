@@ -1,3 +1,35 @@
+## [9.245.0] — Faster room lighting, lights that actually go off, and no more talking back to the TV
+
+Four field-reported annoyances, fixed together.
+
+- **The room lights up sooner when you walk in.** Follow-you ran on a 60-second
+  tick, so the lights it turns on as you enter a room could lag the move by up to
+  a minute. It now runs every 15 seconds, so the room lights (and the house
+  darkening behind you) keep up with you.
+- **The room you leave actually goes dark now.** Darkening the room you just left
+  was one-shot, fired at the instant of the move — but at that instant the room
+  almost always still reads occupied (mmWave/motion sensors hold "on" for a while
+  after the last motion), so the turn-off was missed nearly every time. JARVIS now
+  remembers the room you left and keeps checking, turning the lights off once its
+  sensors actually clear. Walking back in cancels it; a room that never clears is
+  dropped after a while. (Still gated by the same follow-you enforce switch — no
+  new toggle to flip.)
+- **JARVIS stops answering the TV.** In the field it was transcribing TV/movie
+  audio a satellite picked up ("Thank you for watching.", "Guys, guys, guys.") and
+  replying to it — because the ambient-speech gate only tightened when the TV was
+  reporting a literal "playing" state. The designated movie/TV player being **on**
+  now counts too (Samsung/LG TVs report "on" while showing content), so a TV on in
+  the next room tightens the gate house-wide and its chatter is dropped.
+- **Quiet hours are respected on voice turns.** During your configured quiet hours
+  the ambient-speech gate is now strict regardless of media detection, so stray
+  speech (someone asleep with the TV on) is no longer answered aloud and cast to a
+  speaker at night. A real command — anything with a command word, a question, a
+  device name, or "Jarvis" — still goes through at any hour.
+- **Continued-conversation mic reopen is cleaner.** The follow-up reopen now opens
+  the satellite mic with `preannounce: False` and no empty start message — the same
+  shape voice-confirm already uses reliably — so the mic just reopens for your
+  reply instead of chiming or stalling on some satellites.
+
 ## [9.244.0] — The settings panel picks entities for you instead of asking you to type ids and JSON
 
 Every Settings field that took a raw entity id, a fixed choice, a comma list, or

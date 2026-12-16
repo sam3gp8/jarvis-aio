@@ -86,6 +86,10 @@ async def test_reopen_waits_for_speaker_then_reopens(cc, fake_hass, monkeypatch)
     last = fake_hass.service_calls[-1]
     assert (last[0], last[1]) == ("assist_satellite", "start_conversation")
     assert last[2]["entity_id"] == sat        # mic reopened on the satellite
+    # Clean silent reopen: no preannounce tone (the proven voice_confirm shape),
+    # so the follow-up mic just opens rather than chiming or choking on an empty
+    # start_message on some satellites.
+    assert last[2].get("preannounce") is False
 
 
 @pytest.mark.asyncio

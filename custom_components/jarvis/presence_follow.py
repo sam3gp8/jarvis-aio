@@ -57,6 +57,42 @@ def _fresh_tally() -> dict:
 # previous tick. Independent of presence._LAST_ROOM.
 _HOME_OCCUPIED: dict = {"v": None}
 
+# Rooms a resident has LEFT that we still want to darken once they empty. The
+# arrive/media follow is edge-triggered on the move, but darkening the room left
+# behind must WAIT: at the instant of the move that room almost always still reads
+# occupied (mmWave/motion sensors hold "on" for seconds-to-minutes after the last
+# motion), so a one-shot vacate at the transition misses nearly every time. So a
+# room a resident leaves is remembered here and the vacate is RETRIED every tick
+# until the room reads empty (lights go out), the person returns (cancelled), or
+# it ages out. Keyed by lower-cased room; value carries the original room string
+# (for the actuation/tally) and who left. Independent of presence._LAST_ROOM.
+_PENDING_VACATE: dict = {}
+_PENDING_VACATE_MAX = 64
+# Stop retrying a room that never clears or never had follow-lights on after this
+# long (lights turned off by hand, a sensor stuck "on", etc.). Seconds.
+_VACATE_TTL = 1800.0
+
+
+def _note_departure(person: Optional[str], from_room: Optional[str],
+                    to_room: Optional[str]) -> None:
+    """Record that ``person`` left ``from_room`` (so its lights are darkened once
+    it empties) and cancel any pending darkening of the room they just ENTERED (a
+    resident is back in it). Bounded; never raises."""
+    try:
+        if to_room:
+            _PENDING_VACATE.pop(str(to_room).lower(), None)
+        if from_room:
+            key = str(from_room).lower()
+            if key not in _PENDING_VACATE:
+                _PENDING_VACATE[key] = {"person": person, "room": from_room,
+                                        "ts": time.time()}
+        if len(_PENDING_VACATE) > _PENDING_VACATE_MAX:
+            oldest = min(_PENDING_VACATE.items(),
+                         key=lambda kv: kv[1].get("ts", 0.0))
+            _PENDING_VACATE.pop(oldest[0], None)
+    except Exception:   # pragma: no cover - defensive
+        pass
+
 
 def _follow_store(hass) -> dict:
     """The presence-follow shadow tally dict in ``hass.data`` (created on first
@@ -101,6 +137,7 @@ def follow_summary(hass) -> dict:
                 "light_follows": store.get("light_follows", 0),
                 "light_offs": store.get("light_offs", 0),
                 "home_offs": store.get("home_offs", 0),
+                "pending_vacate": len(_PENDING_VACATE),
                 "by_person": dict(store.get("by_person", {})),
                 "by_room": dict(store.get("by_room", {})),
                 "last": store.get("last"),
@@ -350,10 +387,51 @@ async def _shadow_or_execute(hass, *, capability, entity_id, domain, service,
             service=service, data=dict(data), action=action)
 
 
+async def _run_vacate_sweep(hass, loc: dict, store: dict, mode: str) -> int:
+    """Retry darkening every room a resident has left (:data:`_PENDING_VACATE`):
+    once the room reads empty and still has follow-lights on, turn them off; drop
+    the room when it's darkened or has aged out. This is the DEPART half done
+    right — it no longer fires only on the move (when the room just vacated almost
+    always still reads occupied) but keeps checking until the sensors actually
+    clear. Honours the same enforce gate / shadow seam as every other follow step.
+    Returns how many rooms were darkened this tick. Never raises."""
+    found = 0
+    now = time.time()
+    for key in list(_PENDING_VACATE.keys()):
+        rec = _PENDING_VACATE.get(key) or {}
+        room = rec.get("room") or key
+        person = rec.get("person")
+        try:
+            vplan = vacate_plan(hass, loc, room)
+        except Exception:   # pragma: no cover - defensive
+            vplan = None
+        if vplan and vplan.get("targets"):
+            _PENDING_VACATE.pop(key, None)
+            found += 1
+            store["light_offs"] += 1
+            _bump(store, person, vplan["room"], "light_off")
+            store["last"] = {
+                "person": person, "from": vplan["room"], "to": None,
+                "kind": "light_off", "mode": mode,
+                "detail": len(vplan["targets"]), "ts": now}
+            _LOGGER.info(
+                "presence-follow(%s): would turn off %d light(s) in the %s "
+                "(now empty)", mode, len(vplan["targets"]), vplan["room"])
+            await _shadow_or_execute(
+                hass, capability="light.turn_off",
+                entity_id=vplan["targets"][0], domain="light",
+                service="turn_off", data={"entity_id": vplan["targets"]},
+                action="vacate_lights", expected=("off",))
+        elif (now - float(rec.get("ts", now))) > _VACATE_TTL:
+            _PENDING_VACATE.pop(key, None)   # gave up waiting for it to clear
+    return found
+
+
 async def run(hass) -> int:
     """Per tick: detect resident room moves and, for each, SHADOW-log the would-be
-    follow — media carried to the new room, that room's dark lights turned on, AND
-    the room just LEFT darkened once it's empty — plus, when the whole house goes
+    follow — media carried to the new room and that room's dark lights turned on —
+    then sweep every room a resident has left and darken it once it reads empty
+    (retried across ticks, not only at the move), plus, when the whole house goes
     empty, every light turned off. Executes only under the owner-gated enforce
     flip. Returns how many follow steps were found. Never raises into the
     scheduler."""
@@ -364,6 +442,7 @@ async def run(hass) -> int:
         from . import presence
         store = _follow_store(hass)
         store["ticks"] += 1
+        mode = "ENFORCE" if PRESENCE_FOLLOW_ENFORCE else "shadow"
         loc = presence.per_person_locations(hass)
         for t in presence.room_transitions(loc, store=_FOLLOW_LAST_ROOM):
             person = t.get("person") or ""
@@ -371,7 +450,6 @@ async def run(hass) -> int:
             if not presence._is_resident(person):
                 continue                      # only follow known residents
             store["transitions"] += 1
-            mode = "ENFORCE" if PRESENCE_FOLLOW_ENFORCE else "shadow"
             plan = follow_plan(hass, person, t.get("from"), to_room)
             if plan:
                 found += 1
@@ -410,31 +488,19 @@ async def run(hass) -> int:
                     entity_id=lplan["targets"][0], domain="light",
                     service="turn_on", data={"entity_id": lplan["targets"]},
                     action="follow_lights", expected=("on",))
-            # Depart half: darken the room this resident just LEFT, once empty.
-            vplan = vacate_plan(hass, loc, t.get("from"))
-            if vplan:
-                found += 1
-                store["light_offs"] += 1
-                _bump(store, person, vplan["room"], "light_off")
-                store["last"] = {
-                    "person": person, "from": t.get("from"), "to": to_room,
-                    "kind": "light_off", "mode": mode,
-                    "detail": len(vplan["targets"]), "ts": time.time()}
-                _LOGGER.info(
-                    "presence-follow(%s): would turn off %d light(s) in the %s "
-                    "%s left (now empty)", mode, len(vplan["targets"]),
-                    vplan["room"], person)
-                await _shadow_or_execute(
-                    hass, capability="light.turn_off",
-                    entity_id=vplan["targets"][0], domain="light",
-                    service="turn_off", data={"entity_id": vplan["targets"]},
-                    action="vacate_lights", expected=("off",))
+            # Depart half: remember the room this resident just LEFT so it's
+            # darkened once it actually empties (retried by the sweep below), and
+            # cancel any pending darkening of the room they just entered.
+            _note_departure(person, t.get("from"), to_room)
+        # Darken every room a resident has left, once it reads empty — the sweep
+        # retries each tick, so the lights go out when the sensors clear rather
+        # than only at the instant of the move (when the room still reads occupied).
+        found += await _run_vacate_sweep(hass, loc, store, mode)
         # Leave-the-residence: when the house has just gone empty, all lights off.
         hplan = home_off_plan(hass)
         if hplan:
             found += 1
             store["home_offs"] += 1
-            mode = "ENFORCE" if PRESENCE_FOLLOW_ENFORCE else "shadow"
             store["last"] = {
                 "person": None, "from": "home", "to": None,
                 "kind": "home_off", "mode": mode,
