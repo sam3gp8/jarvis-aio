@@ -1,3 +1,19 @@
+## [9.251.0] — Set how fast the house follows you
+
+Presence-follow — lighting the room you walk into and darkening the one you
+leave — now has a tunable responsiveness, and a much faster default.
+
+- **The default tick is now 3 seconds, not 15.** The room keeps up with you
+  rather than catching up a beat later.
+- **You can set it yourself** under Settings, *Room-follow responsiveness
+  (sec)* — anywhere from 2 to 300 seconds. Lower is snappier but re-checks who's
+  where more often (a little more CPU); higher is lighter. The change applies
+  live, within a couple of seconds, with no restart or reload.
+
+Internally the scheduler ticks at the floor and re-reads your chosen interval
+each tick, so the setting takes effect immediately; a blank or out-of-range
+value falls back to the 3-second default.
+
 ## [9.248.0] — Voice replies speak in the voice of the language you asked in
 
 A routed voice reply (satellite → paired speaker) was always spoken by the

@@ -350,16 +350,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # media they were playing onto a speaker in the room they entered. Observe-only
     # by default (continuity.PRESENCE_FOLLOW_ENFORCE is off); actuates only under
     # that owner-gated flip. Best-effort — never affects authoritative paths.
+    # Tick at the floor (MIN_INTERVAL_S) and gate run() to the owner's configured
+    # presence_follow_interval, re-read live each tick. This both lights the room
+    # a resident enters sooner and runs the vacate sweep (which darkens the room
+    # they left once its sensors clear) sooner — the old 60s tick lagged arrival
+    # lighting by up to a minute. A panel change to presence_follow_interval does
+    # NOT reload the entry (runtime_config), so reading it here each tick is what
+    # lets "user set" take effect within a couple of seconds, no restart. The
+    # gated no-op path is a dict read + a clock compare; run() itself (state reads,
+    # best-effort, enforce-gated) only fires at the configured cadence.
+    from . import presence_follow as _pf_mod
+    _pf_tick = {"last": 0.0}
+
     async def _presence_follow(now=None):
+        import time as _t
         from . import presence_follow
+        elapsed = _t.monotonic() - _pf_tick["last"]
+        if elapsed < presence_follow.tick_interval():
+            return
+        _pf_tick["last"] = _t.monotonic()
         await presence_follow.run(hass)
 
-    # 15s, not 60s: at 60s the lights a resident's arrival turns on lagged the
-    # move by up to a minute ("slow to light the room"), and the depart-half
-    # vacate sweep (which retries until a left room's sensors clear) only re-checks
-    # on a tick — so a faster cadence both lights the room sooner and turns it off
-    # sooner once empty. run() is cheap (state reads, best-effort, enforce-gated).
-    sched.add("presence-follow", 15, _presence_follow)
+    sched.add("presence-follow", _pf_mod.MIN_INTERVAL_S, _presence_follow)
 
     # ── Durable token-telemetry store (MCU Tranche 1 — token cost accounting) ──
     # The session usage ring (llm_provider) resets on restart, so measured LLM

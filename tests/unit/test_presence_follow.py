@@ -394,6 +394,26 @@ def _set_cfg(monkeypatch, mapping):
     monkeypatch.setattr(jc, "jarvis_config", fcfg, raising=False)
 
 
+def test_tick_interval_default(pf):
+    assert pf.tick_interval() == pf.DEFAULT_INTERVAL_S      # no config → fast default
+
+
+def test_tick_interval_user_set(pf, monkeypatch):
+    _set_cfg(monkeypatch, {"presence_follow_interval": 2})
+    assert pf.tick_interval() == 2
+    _set_cfg(monkeypatch, {"presence_follow_interval": "5"})   # string coerces
+    assert pf.tick_interval() == 5
+
+
+def test_tick_interval_clamps_and_falls_back(pf, monkeypatch):
+    _set_cfg(monkeypatch, {"presence_follow_interval": 1})         # below floor
+    assert pf.tick_interval() == pf.MIN_INTERVAL_S
+    _set_cfg(monkeypatch, {"presence_follow_interval": 99999})     # above ceiling
+    assert pf.tick_interval() == pf.MAX_INTERVAL_S
+    _set_cfg(monkeypatch, {"presence_follow_interval": "nonsense"})  # junk → default
+    assert pf.tick_interval() == pf.DEFAULT_INTERVAL_S
+
+
 def test_follow_allowlist_and_restrict(pf, monkeypatch):
     _set_cfg(monkeypatch, {"follow_lights": ["light.a", "light.b"],
                            "follow_speakers": "media_player.one"})
