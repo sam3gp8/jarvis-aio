@@ -1,3 +1,30 @@
+## [9.245.0] — A busy local model no longer knocks JARVIS offline
+
+When every role runs on one local Ollama server, a burst of background work —
+per-camera vision plus the classifier, reasoning and review tiers — can overrun
+Ollama's request queue, which answers `503 server busy — maximum pending
+requests exceeded`. Until now a 503 on a voice turn counted as a hard failure,
+and two in a row tripped JARVIS's connectivity breaker OPEN, dropping it into
+local-only mode where it refuses anything needing the LLM ("I'm offline at the
+moment, sir…"). So a *busy* model looked like an *unreachable* one.
+
+- **JARVIS now self-throttles its own Ollama calls.** A process-wide concurrency
+  gate caps how many requests JARVIS keeps in flight at once, so a camera-vision
+  fan-out can't overrun the server's queue in the first place. The ceiling is
+  generous (8) so it never throttles ordinary use — it only clips a runaway
+  fan-out — and is tunable with the `ollama_max_concurrency` config key (set it
+  to `0` for the old unlimited behaviour, or lower if your Ollama add-on has a
+  small queue). Cloud backends are untouched.
+- **A transient 503 is now ridden out, not treated as a failure.** A short
+  bounded backoff retries a "server busy" 503 a few times before giving up, so a
+  momentary queue spike no longer trips the breaker into local-only mode. A
+  genuine hard failure (bad auth, wrong model, connection refused) still surfaces
+  immediately.
+
+Both defences are Ollama-only and best-effort — any internal fault degrades to
+the previous behaviour. No user settings changed; if your replies were being
+refused during camera-heavy moments, they shouldn't be anymore.
+
 ## [9.244.0] — The settings panel picks entities for you instead of asking you to type ids and JSON
 
 Every Settings field that took a raw entity id, a fixed choice, a comma list, or
