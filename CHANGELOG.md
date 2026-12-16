@@ -16,6 +16,76 @@ invisible.
 
 No behaviour or config change — pure styling. Reload the JARVIS integration so
 the panel asset's content hash is recomputed, then refresh the page.
+## [9.249.0] — German fills in, and the panel speaks it everywhere
+
+The panel and options flow now have a complete German translation, and several
+i18n gaps that only showed up once German was filled in are fixed (#334).
+
+- **~1,000 German panel strings**, including strings no language file had a key
+  for yet (found by rendering every tab and settings section) plus backend-
+  provided texts (governance switch names, status words, suggestion headlines).
+  Informal "du" throughout.
+- **Sections that render after the main page get translated now.** Faces, mutes,
+  briefings and the settings sub-panels load their content later; a mutation
+  observer localizes those added nodes instead of only the first render.
+- **Numbers fused into a string no longer block translation.** Strings like
+  "Areas · 17 Registered" or "100% confident" are keyed as `{n}`/`{t}` templates
+  and filled in, so they translate without hard-coding the number.
+- **Global search finds sections by their translated label** and its results are
+  clickable again (a masthead stacking context used to paint over the dropdown).
+- **Config-flow `{note}` placeholders follow the instance language** (filled in
+  Python, so they were English on every other language before).
+- **Memory recall keeps non-English words whole.** The keyword tokenizer used an
+  ASCII class that cut umlaut/ß words apart ("Mülltag" → "lltag"); it now uses
+  Unicode tokens, German stopwords, and a prefix match so compounds and plain
+  inflection still recall ("Müll" finds "Mülltag").
+
+Contributed by @DuckY1987 (native German). Other language files now surface the
+newly-added keys as missing — that is the real gap they had all along, now
+visible in `i18n_coverage`.
+## [9.248.0] — Voice replies speak in the voice of the language you asked in
+
+A routed voice reply (satellite → paired speaker) was always spoken by the
+preferred pipeline's engine with the English `en_GB-jarvis-*` voice forced on
+top, so a German question answered in German was read out by the English Jarvis
+voice (#718).
+
+- **Non-English turns use their own pipeline's voice.** With the TTS engine on
+  Auto, a turn in another language now speaks through the TTS engine and voice of
+  the Assist pipeline for that language (one that uses JARVIS wins over one that
+  only shares the language). A pipeline that names no voice gets the engine's
+  default voice instead of the Jarvis voice.
+- **English is unchanged.** English turns, turns of unknown language, a TTS
+  engine pinned in Settings, or a language without a matching pipeline keep the
+  exact previous behaviour, including the Jarvis voice.
+- Proactive speech (briefings, observer, announcements) is not part of this
+  change; it has no request language to follow.
+
+Contributed by @DuckY1987.
+## [9.247.0] — Fail clearly on an Antigravity agent id, and time every Gemini call
+
+An Antigravity preview/agent identifier (e.g. `antigravity-preview-latest`)
+selects an *agent*, not a Gemini model, so the Google GenAI Interactions API
+rejected it when JARVIS sent it in the `model` field — a confusing runtime
+provider error (#724). JARVIS has no dedicated Antigravity adapter, so it now
+fails clearly instead.
+
+- **Antigravity agent ids are rejected with an actionable message.** The Gemini
+  provider refuses such an identifier at construction and on a per-call model
+  override, before any API call, telling you to pick a supported Gemini model
+  (or add a dedicated Antigravity adapter). Ordinary Gemini model ids are
+  unaffected and still go in the `model` field.
+- **The rejection reaches you instead of being masked.** `create_provider` lets
+  this configuration error propagate rather than silently falling back to Groq,
+  so a mis-set Gemini slot doesn't quietly become a different provider.
+- **Every Gemini call is timed.** The provider now records attempt count and
+  elapsed time per interaction (including retries) through the existing latency
+  logger, so a slow Gemini turn is diagnosable — provider, model, attempts, and
+  duration — without exposing prompts or credentials (#725, telemetry portion).
+- CI: the `validate` workflow is granted `contents: read` so Actions can check
+  out the source.
+
+Contributed by @crashoveride720.
 
 ## [9.246.0] — Faster room lighting, lights that actually go off, and no more talking back to the TV
 

@@ -1855,20 +1855,21 @@ class JarvisPanel extends HTMLElement {
             let laLine;
             if (la.ts) {
               const agoMin = Math.max(0, Math.round((Date.now() / 1000 - la.ts) / 60));
-              const agoStr = agoMin < 60 ? `${agoMin}m ago`
-                : agoMin < 1440 ? `${Math.round(agoMin / 60)}h ago`
-                : `${Math.round(agoMin / 1440)}d ago`;
-              laLine = `Last analysis: <span>${agoStr}</span> · ` +
-                `${la.patterns_found ?? 0} found, ${la.new_suggestions ?? 0} stored`;
+              const agoStr = agoMin < 60 ? this._t("{n}m ago", { n: agoMin })
+                : agoMin < 1440 ? this._t("{n}h ago", { n: Math.round(agoMin / 60) })
+                : this._t("{n}d ago", { n: Math.round(agoMin / 1440) });
+              laLine = `${this._t("Last analysis:")} <span>${agoStr}</span> · ` +
+                this._t("{found} found, {stored} stored",
+                  { found: la.patterns_found ?? 0, stored: la.new_suggestions ?? 0 });
             } else {
-              laLine = `Last analysis: <span>not yet this session</span>`;
+              laLine = `${this._t("Last analysis:")} <span>${this._t("not yet this session")}</span>`;
             }
             cogEl.innerHTML =
-              `Data: <span>${days}d</span> · ` +
-              `States: <span>${changes}</span> · ` +
-              `Cmds: <span>${cmds}</span><br>` +
-              `Suggestions: <span>${pending}</span> · ` +
-              `Ignores: <span>${ignores}</span><br>` +
+              `${this._t("Data:")} <span>${this._t("{n}d", { n: days })}</span> · ` +
+              `${this._t("States:")} <span>${changes}</span> · ` +
+              `${this._t("Cmds:")} <span>${cmds}</span><br>` +
+              `${this._t("Suggestions:")} <span>${pending}</span> · ` +
+              `${this._t("Ignores:")} <span>${ignores}</span><br>` +
               laLine;
           }
         }
@@ -2331,7 +2332,7 @@ class JarvisPanel extends HTMLElement {
       { label: "Settings · Governance", tab: "settings", section: "governance", kw: "governance enforce enforcement kernel kill-switch autonomy safety continuity authority intrusion hazard" },
       { label: "Excluded Entities", tab: "settings", section: "learning", kw: "exclude ignore entity hide noise" },
       { label: "Floor Plan Editor", tab: "settings", section: "floorplan", kw: "floorplan map rooms floor plan" },
-      { label: "Cameras", tab: "settings", section: "cameras", kw: "camera" },
+      { label: "Cameras", tab: "settings", section: "cameras", kw: "camera cameras feed" },
       { label: "Notifications", tab: "settings", section: "safety", kw: "notify phone push" },
       { label: "Muted Announcements", tab: "settings", section: "safety", kw: "mute shush silence" },
       { label: "AI Models", tab: "settings", section: "voice", kw: "model provider llm" },
@@ -2359,8 +2360,11 @@ class JarvisPanel extends HTMLElement {
     if (!box) return;
     const query = String(q || "").trim().toLowerCase();
     if (!query) { box.hidden = true; box.innerHTML = ""; return; }
-    const secs = this._searchIndex().filter(s =>
-      s.label.toLowerCase().includes(query) || (s.kw || "").includes(query)).slice(0, 6);
+    // Match the translated label and keywords too, so a German (or any other)
+    // UI finds its sections by the words it shows; English still matches.
+    const hay = (s) => [s.label, this._t(s.label), s.kw || "", s.kw ? this._t(s.kw) : ""]
+      .join(" ").toLowerCase();
+    const secs = this._searchIndex().filter(s => hay(s).includes(query)).slice(0, 6);
     const states = this._hass?.states || {};
     const ents = [];
     for (const eid of Object.keys(states).sort()) {
@@ -2373,7 +2377,7 @@ class JarvisPanel extends HTMLElement {
     let html = "";
     if (secs.length) {
       html += `<div class="gs-group">Sections</div>` + secs.map(s =>
-        `<button class="gs-item" data-kind="section" data-tab="${this._esc(s.tab)}" data-section="${this._esc(s.section || '')}">${this._esc(s.label)}</button>`).join('');
+        `<button class="gs-item" data-kind="section" data-tab="${this._esc(s.tab)}" data-section="${this._esc(s.section || '')}">${this._esc(this._t(s.label))}</button>`).join('');
     }
     if (ents.length) {
       html += `<div class="gs-group">Entities</div>` + ents.map(eid =>
@@ -2684,7 +2688,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const raw = n.nodeValue;
         if (!raw) continue;
         const key = raw.trim();
-        if (key && dict[key]) swaps.push([n, raw.replace(key, dict[key])]);
+        if (!key) continue;
+        const hit = dict[key] || this._matchTemplate(key);
+        if (hit) swaps.push([n, raw.replace(key, hit)]);
       }
       for (const s of swaps) s[0].nodeValue = s[1];
       root.querySelectorAll("[title],[placeholder]").forEach((el) => {
@@ -2694,6 +2700,65 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         });
       });
     } catch (_) {}
+  }
+
+  // Keys with {placeholders} ("{n} Occupied", "Occupied · {t}") also match text
+  // that arrives already filled in — e.g. backend status strings like
+  // "2 READY" — so they translate without touching every render site.
+  // Numeric placeholders (n, count, found, stored) only match digits, so "{n}d"
+  // can't swallow a word like "Bad"; {t} matches any text.
+  _matchTemplate(text) {
+    const dict = this._uiStrings;
+    if (!dict) return null;
+    if (this._tplDict !== dict) {
+      this._tplDict = dict;
+      this._tpls = Object.keys(dict).filter(k => k.includes("{")).map(k => {
+        const names = [];
+        const src = k.split(/(\{\w+\})/).map(part => {
+          const m = /^\{(\w+)\}$/.exec(part);
+          if (!m) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          names.push(m[1]);
+          return m[1] === "t" ? "(.+?)" : "(\\d+(?:[.,]\\d+)?)";
+        }).join("");
+        return { re: new RegExp("^" + src + "$"), names, out: dict[k] };
+      });
+    }
+    for (const t of this._tpls) {
+      const m = t.re.exec(text);
+      if (!m) continue;
+      let out = t.out;
+      t.names.forEach((nm, i) => { out = out.split("{" + nm + "}").join(m[i + 1]); });
+      return out;
+    }
+    return null;
+  }
+
+  // Translate a string that has numbers fused into it. _localizeDOM only swaps
+  // whole text nodes, so "Areas · 17 Registered" never matched a key; such
+  // strings are keyed with {placeholders} ("Areas · {n} Registered") and filled
+  // here. Falls back to the English template when there is no entry.
+  _t(s, vars) {
+    let out = (this._uiStrings && this._uiStrings[s]) || s;
+    if (vars) for (const k of Object.keys(vars)) out = out.split("{" + k + "}").join(String(vars[k]));
+    return out;
+  }
+
+  // Sections that load their data after the main render (Faces, mutes, briefings,
+  // document library …) replace their own innerHTML and were never localized:
+  // _localizeDOM only ran once per full render. Watch the shadow root and localize
+  // whatever is added later. Swaps change nodeValue/attributes only (characterData,
+  // not childList), so they don't re-trigger the observer.
+  _watchLocalize() {
+    if (this._i18nObserver || !this.shadowRoot || typeof MutationObserver === "undefined") return;
+    this._i18nObserver = new MutationObserver((mutations) => {
+      if (!this._uiStrings) return;
+      const roots = new Set();   // one pass per changed container, not per node
+      for (const m of mutations) {
+        if (m.addedNodes.length && m.target && m.target.isConnected) roots.add(m.target);
+      }
+      roots.forEach((r) => this._localizeDOM(r));
+    });
+    this._i18nObserver.observe(this.shadowRoot, { childList: true, subtree: true });
   }
 
   // ── Chat tab (issue #322) ─────────────────────────────────────────────────
@@ -2808,6 +2873,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     try {
       this._stampSettingsSections();
       this._localizeDOM(this.shadowRoot);
+      this._watchLocalize();
       this._wire();
     } catch (err) {
       console.error("JARVIS panel: post-render wiring failed", err);
@@ -3115,7 +3181,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // before it can be switched ON (e.g. FRIDAY, which can actuate the home).
         // Only enabling (value === true) prompts; turning it back off never does.
         const confirmMsg = e.currentTarget.getAttribute("data-confirm");
-        if (confirmMsg && value === true && !window.confirm(confirmMsg)) return;
+        if (confirmMsg && value === true && !window.confirm(this._t(confirmMsg))) return;
         try {
           await this._hass.callWS({ type: "jarvis/update_config", key, value });
           this._toast(`✓ ${key} → ${value}`, "ok");
@@ -3193,9 +3259,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // Turning OFF a safety kill-switch, or turning ON an opt-in capability,
         // both change autonomous behaviour — confirm before either.
         if (cat === "safety" && next === false &&
-            !window.confirm(`Turn OFF the safety enforcement “${name}”?\n\nThis reverts that guard to observe-only (log-only) until you turn it back on. Only do this for debugging.`)) return;
+            !window.confirm(this._t("Turn OFF the safety enforcement “{t}”?\n\nThis reverts that guard to observe-only (log-only) until you turn it back on. Only do this for debugging.", { t: this._t(name) }))) return;
         if (cat === "capability" && next === true &&
-            !window.confirm(`Enable “${name}”?\n\nThis makes the kernel authoritative for that capability.`)) return;
+            !window.confirm(this._t("Enable “{t}”?\n\nThis makes the kernel authoritative for that capability.", { t: this._t(name) }))) return;
         t.disabled = true;
         try {
           await this._hass.callWS({ type: "jarvis/set_enforcement", key, enabled: next });
@@ -3731,7 +3797,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       return `<div class="sug" data-sug-id="${s.id}">
         <div class="sug-head">
           <span class="sug-type sug-type-${this._esc(s.pattern_type || 'x')}">${label}</span>
-          <span class="sug-pct-txt ${conf}">${pct}% confident</span>
+          <span class="sug-pct-txt ${conf}">${pct}% <span>confident</span></span>
         </div>
         ${s.why_headline ? `<div class="sug-why">${this._esc(s.why_headline)}</div>` : ''}
         <div class="sug-desc">${this._esc(s.description)}</div>
@@ -3740,7 +3806,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         ${entities}
         <div class="sug-conf-row">
           <span class="sug-conf ${conf}"><i style="width:${pct}%"></i></span>
-          <span class="sug-seen">seen ${s.count || '?'}× in 30 days</span>
+          <span class="sug-seen"><span>seen</span> ${s.count || '?'}× <span>in 30 days</span></span>
         </div>
         <div class="sug-actions">
           <button class="sug-btn sug-approve">✓ Create automation</button>
@@ -3754,7 +3820,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="meta sug-wrap" style="margin-top:8px;border-top:1px solid var(--line);padding-top:10px;">
         <div class="sug-header">
           <span class="sug-header-title">WHAT JARVIS HAS LEARNED</span>
-          <span class="sug-header-sub">${sugs.length} suggestion${sugs.length === 1 ? '' : 's'} to review</span>
+          <span class="sug-header-sub">${sugs.length} <span>${sugs.length === 1 ? 'suggestion to review' : 'suggestions to review'}</span></span>
         </div>
         <div class="sug-list">${rows}</div>
       </div>`;
@@ -6293,8 +6359,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   <!-- AREAS -->
   <div class="panel">
     <div class="head">
-      <span>Areas · ${d.areas} Registered</span>
-      <span class="side">◉ ${d.areasGrid.filter(a => a.active).length} Occupied</span>
+      <span>${this._t("Areas · {n} Registered", { n: d.areas })}</span>
+      <span class="side">◉ ${this._t("{n} Occupied", { n: d.areasGrid.filter(a => a.active).length })}</span>
     </div>
     <div class="areas">
       ${d.areasGrid.map(areaTile).join("")}
@@ -9478,7 +9544,7 @@ ${this._renderExcludedEntities(d)}
       fpProp.addEventListener("click", () => {
         const cur = this._propertyPts();
         if (cur.length >= 3) {
-          if (confirm("Remove the property boundary?")) { this._setProperty([]); this._rerenderFloorEditor(); this._toast("Property boundary cleared", "ok"); }
+          if (confirm(this._t("Remove the property boundary?"))) { this._setProperty([]); this._rerenderFloorEditor(); this._toast("Property boundary cleared", "ok"); }
           return;
         }
         const floor = this._editorFloor || '1f';
@@ -9969,7 +10035,7 @@ ${this._renderExcludedEntities(d)}
         const idx = parseInt(g.getAttribute("data-idx"));
         const rm = rooms[idx];
         if (!rm) return;
-        if (confirm("Delete '" + rm.name + "' from floor plan?")) {
+        if (confirm(self._t("Delete '{t}' from floor plan?", { t: rm.name }))) {
           rooms.splice(idx, 1);
           self._fpSelIdx = null;
           redraw();
@@ -10093,7 +10159,7 @@ ${this._renderExcludedEntities(d)}
         e.preventDefault();
         const ci = parseInt(g.getAttribute("data-cam-idx"));
         const arr = self._camsFor(floor);
-        if (arr[ci] && confirm("Delete this camera?")) { arr.splice(ci, 1); redraw(); self._toast("Camera removed", "ok"); }
+        if (arr[ci] && confirm(self._t("Delete this camera?"))) { arr.splice(ci, 1); redraw(); self._toast("Camera removed", "ok"); }
       });
     });
 
@@ -10113,7 +10179,7 @@ ${this._renderExcludedEntities(d)}
         e.preventDefault();
         const ei = parseInt(g.getAttribute("data-ent-idx"));
         const arr = self._entsFor(floor);
-        if (arr[ei] && confirm("Remove this device from the plan?")) { arr.splice(ei, 1); redraw(); self._toast("Device removed", "ok"); }
+        if (arr[ei] && confirm(self._t("Remove this device from the plan?"))) { arr.splice(ei, 1); redraw(); self._toast("Device removed", "ok"); }
       });
     });
 
@@ -10131,7 +10197,7 @@ ${this._renderExcludedEntities(d)}
         e.preventDefault();
         const oi = parseInt(g.getAttribute("data-op-i"));
         const arr = self._elemsFor(floor);
-        if (arr[oi] && confirm("Delete this opening?")) { arr.splice(oi, 1); redraw(); self._toast("Opening removed", "ok"); }
+        if (arr[oi] && confirm(self._t("Delete this opening?"))) { arr.splice(oi, 1); redraw(); self._toast("Opening removed", "ok"); }
       });
     });
 
@@ -12095,7 +12161,7 @@ ${this._renderExcludedEntities(d)}
       btn.addEventListener("click", async () => {
         const src = btn.getAttribute("data-src");
         if (!src || !this._hass) return;
-        if (!window.confirm(`Remove "${src}" from the library? This deletes the file and its indexed chunks.`)) return;
+        if (!window.confirm(this._t('Remove "{t}" from the library? This deletes the file and its indexed chunks.', { t: src }))) return;
         try {
           await this._hass.callWS({ type: "jarvis/documents", action: "delete", filename: src });
           this._toast(`✓ removed ${src}`, "ok");
@@ -12754,6 +12820,10 @@ ${this._renderExcludedEntities(d)}
     -webkit-backdrop-filter: blur(16px);
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
     position: relative;
+    /* backdrop-filter makes the masthead its own stacking context, so the
+       search dropdown's z-index only counted inside it and the tab bar below
+       painted over the results: clicks hit a tab instead of the result. */
+    z-index: 70;
   }
   .status-badge {
     font-family: var(--font-mono);
@@ -14957,6 +15027,9 @@ ${this._renderExcludedEntities(d)}
   /* MOBILE */
   @media (max-width: 900px) {
     .menu-btn { display: flex; }
+    /* the search box wraps to the left edge here; a right-aligned dropdown
+       would hang off the left side of the screen */
+    .gsearch-results { right: auto; left: 0; }
     .app { padding: 12px; gap: 12px; }
     .grid { grid-template-columns: 1fr; }
     .masthead {
