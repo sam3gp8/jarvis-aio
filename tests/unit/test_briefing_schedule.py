@@ -131,3 +131,67 @@ def test_briefing_falls_back_on_empty_model_output():
     # facts instead so the briefing still happens (v6.97.0).
     assert "_plain_briefing" in BRIEF
     assert "empty model output" in BRIEF
+
+
+# ── weekend times (#124) ─────────────────────────────────────────────────────
+
+import importlib.util as _ilu
+
+_spec = _ilu.spec_from_file_location("briefing_schedule", COMP / "briefing_schedule.py")
+sched = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(sched)
+
+MON, FRI, SAT, SUN = 0, 4, 5, 6
+
+
+def _cfg(**values):
+    return lambda key, default=None: values.get(key, default)
+
+
+def test_weekday_times_apply_all_week_by_default():
+    cfg = _cfg(briefing_morning_time="06:30", briefing_evening_time="21:00",
+               briefing_morning_time_weekend="09:00")      # ignored: option off
+    assert sched.briefing_time("morning", SAT, cfg) == (6, 30)
+    assert sched.due_briefings(6, 30, SUN, cfg) == ["morning"]
+    assert sched.due_briefings(21, 0, MON, cfg) == ["evening"]
+
+
+def test_weekend_times_used_on_saturday_and_sunday_only():
+    cfg = _cfg(briefing_morning_time="06:30", briefing_weekend_separate=True,
+               briefing_morning_time_weekend="09:00", briefing_evening_time_weekend="22:15")
+    assert sched.due_briefings(9, 0, SAT, cfg) == ["morning"]
+    assert sched.due_briefings(9, 0, SUN, cfg) == ["morning"]
+    assert sched.due_briefings(6, 30, SAT, cfg) == []
+    assert sched.due_briefings(6, 30, FRI, cfg) == ["morning"]
+    assert sched.due_briefings(22, 15, SUN, cfg) == ["evening"]
+    assert sched.due_briefings(19, 30, MON, cfg) == ["evening"]   # weekday default
+
+
+def test_blank_or_bad_weekend_time_falls_back_to_weekday_time():
+    for bad in ("", "  ", "25:00", "nine", None):
+        cfg = _cfg(briefing_morning_time="06:30", briefing_weekend_separate=True,
+                   briefing_morning_time_weekend=bad)
+        assert sched.briefing_time("morning", SAT, cfg) == (6, 30), bad
+
+
+def test_bad_weekday_time_falls_back_to_default():
+    cfg = _cfg(briefing_morning_time="7.30", briefing_evening_time="")
+    assert sched.briefing_time("morning", MON, cfg) == (7, 30)
+    assert sched.briefing_time("evening", MON, cfg) == (19, 30)
+
+
+def test_scheduler_checks_each_minute_with_live_config():
+    # one wall-clock tick per minute that reads the config at fire time, so a
+    # changed time applies without a restart
+    assert "async_track_time_change(hass, _briefing_tick, second=0)" in INIT
+    assert "due_briefings(" in INIT
+
+
+def test_weekend_keys_writable_and_read_back():
+    block = WS.split("PANEL_WRITABLE_KEYS", 1)[1].split("\n}", 1)[0]
+    for k in ("briefing_weekend_separate", "briefing_morning_time_weekend",
+              "briefing_evening_time_weekend"):
+        assert f'"{k}"' in block, k
+        assert f'"{k}": ' in WS, k
+    assert re.search(r'data-cfg-key="briefing_weekend_separate"[^>]*data-cfg-val', PANEL)
+    assert 'data-cfg-key="briefing_morning_time_weekend"' in PANEL

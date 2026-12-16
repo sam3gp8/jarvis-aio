@@ -9,6 +9,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_time_change,
@@ -1099,21 +1100,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # previously debug-level, which hid a NameError entirely.
             _LOGGER.warning("JARVIS %s briefing failed: %s", kind, exc)
 
-    async def _morning_briefing(_now) -> None:
+    async def _morning_briefing(_now=None) -> None:
         await _run_briefing("morning")
 
-    async def _evening_briefing(_now) -> None:
+    async def _evening_briefing(_now=None) -> None:
         await _run_briefing("evening")
 
+    _BRIEFING_RUNNERS = {"morning": _morning_briefing, "evening": _evening_briefing}
+
+    async def _briefing_tick(now) -> None:
+        # Once a minute, on the wall clock: read the times from the live config
+        # and run whatever is due. Registering fixed hour/minute triggers at
+        # setup (as before) meant a time changed in the panel only applied after
+        # a restart, and couldn't differ between weekdays and weekends (#124).
+        try:
+            from .briefing_schedule import due_briefings
+            local = dt_util.as_local(now)
+            for kind in due_briefings(local.hour, local.minute, local.weekday(), _brief_cfg):
+                hass.async_create_task(_BRIEFING_RUNNERS[kind]())
+        except Exception as exc:
+            _LOGGER.warning("JARVIS: briefing schedule check failed: %s", exc)
+
     try:
+        camera_unsubs.append(async_track_time_change(hass, _briefing_tick, second=0))
         mh, mm = _parse_hhmm(_brief_cfg("briefing_morning_time", "07:30"), 7, 30)
         eh, em = _parse_hhmm(_brief_cfg("briefing_evening_time", "19:30"), 19, 30)
-        camera_unsubs.append(async_track_time_change(
-            hass, _morning_briefing, hour=mh, minute=mm, second=0))
-        camera_unsubs.append(async_track_time_change(
-            hass, _evening_briefing, hour=eh, minute=em, second=0))
-        _LOGGER.info("JARVIS: briefings scheduled (morning %02d:%02d, evening %02d:%02d)",
-                     mh, mm, eh, em)
+        _LOGGER.info("JARVIS: briefings scheduled (morning %02d:%02d, evening %02d:%02d%s; "
+                     "checked each minute, changes apply live)", mh, mm, eh, em,
+                     ", own weekend times" if _brief_cfg("briefing_weekend_separate", False) else "")
     except Exception as exc:
         _LOGGER.debug("JARVIS: briefing scheduler registration failed: %s", exc)
 
