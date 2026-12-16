@@ -527,7 +527,15 @@ class JarvisAgent(conversation.ConversationEntity):
             movie = self._rt_opt("movie_media_player", "") or ""
             if movie:
                 st = hass.states.get(movie)
-                if st is not None and str(st.state).lower() == "playing":
+                # The owner's designated TV/movie player: treat "on" as audible,
+                # not just "playing". Many TV integrations (SamsungTV, LG, …)
+                # report "on" while showing content and only flip to "playing"
+                # while casting — so a plain-"playing" check missed the exact case
+                # the reporter hit (TV on in the next room, its dialogue answered
+                # as a command). A TV the owner flagged as the movie player being
+                # ON is reason enough to tighten the ambient gate house-wide.
+                if st is not None and str(st.state).lower() in (
+                        "playing", "buffering", "on"):
                     return True
             if not device_id:
                 return False
@@ -550,11 +558,27 @@ class JarvisAgent(conversation.ConversationEntity):
                     if audio_routing.entity_area(hass, e) != area:
                         continue
                     st = hass.states.get(e)
-                    if st is not None and str(st.state).lower() == "playing":
+                    if st is not None and str(st.state).lower() in (
+                            "playing", "buffering"):
                         return True
         except Exception:
             pass
         return False
+
+    def _in_quiet_hours(self) -> bool:
+        """Whether the local time is inside the configured quiet window
+        (``observer_quiet_start`` → ``observer_quiet_end``, crossing midnight).
+        Used to tighten the relevance gate at night so ambient/TV speech a
+        satellite transcribes isn't answered aloud while the house is asleep.
+        Never raises."""
+        try:
+            from . import sleep_detection
+            return sleep_detection._in_quiet_hours(
+                str(self._rt_opt("observer_quiet_start", "22:00")),
+                str(self._rt_opt("observer_quiet_end", "07:00")),
+            )
+        except Exception:
+            return False
 
     def _satellite_speaker(self, device_id: str) -> str | None:
         """
@@ -1267,11 +1291,23 @@ class JarvisAgent(conversation.ConversationEntity):
         # heuristic — and surfaced in the chat panel as the empty-speech error
         # "(JARVIS returned no text.)". The presence gate above is voice-only
         # (``if device_id``) for the same reason.
+        # Tighten the gate to STRICT (drop input carrying no command/question/
+        # device/"jarvis" signal) when media is playing nearby OR during quiet
+        # hours. Both are cases where un-addressed speech a satellite transcribes
+        # is almost certainly ambient (the TV/movie, or someone asleep with it on)
+        # rather than a command — and answering it aloud, especially casting a
+        # reply to a speaker at night, is exactly the reported failure. A real
+        # command (a verb, a question word, a device noun, or "Jarvis") still
+        # passes in strict mode, so a genuine late-night request is never dropped.
         _media_near = self._media_playing_near(device_id)
+        _quiet = self._in_quiet_hours()
+        _strict_gate = _media_near or _quiet
         if (device_id and not _is_call and self._opt("relevance_gate", True)
-                and not _is_addressed_to_jarvis(user_input.text, strict=_media_near)):
-            jarvis_log("GATE", f"ignored ambient input{' (media playing)' if _media_near else ''}: '{user_input.text.strip()[:60]}'")
-            _LOGGER.info("JARVIS relevance gate: ignored '%s' (media_near=%s)", user_input.text.strip()[:80], _media_near)
+                and not _is_addressed_to_jarvis(user_input.text, strict=_strict_gate)):
+            _why = " (media playing)" if _media_near else (" (quiet hours)" if _quiet else "")
+            jarvis_log("GATE", f"ignored ambient input{_why}: '{user_input.text.strip()[:60]}'")
+            _LOGGER.info("JARVIS relevance gate: ignored '%s' (media_near=%s quiet=%s)",
+                         user_input.text.strip()[:80], _media_near, _quiet)
             ir = intent.IntentResponse(language=user_input.language)
             ir.async_set_speech("")  # silence — do not respond to ambient speech
             return conversation.ConversationResult(response=ir, conversation_id=cid)

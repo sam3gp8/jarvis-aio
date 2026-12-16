@@ -354,7 +354,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         from . import presence_follow
         await presence_follow.run(hass)
 
-    sched.add("presence-follow", 60, _presence_follow)
+    # 15s, not 60s: at 60s the lights a resident's arrival turns on lagged the
+    # move by up to a minute ("slow to light the room"), and the depart-half
+    # vacate sweep (which retries until a left room's sensors clear) only re-checks
+    # on a tick — so a faster cadence both lights the room sooner and turns it off
+    # sooner once empty. run() is cheap (state reads, best-effort, enforce-gated).
+    sched.add("presence-follow", 15, _presence_follow)
 
     # ── Durable token-telemetry store (MCU Tranche 1 — token cost accounting) ──
     # The session usage ring (llm_provider) resets on restart, so measured LLM

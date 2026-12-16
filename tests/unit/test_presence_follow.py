@@ -47,7 +47,14 @@ def _clean_cfg(load, monkeypatch):
     caller's default (so no follow_lights/follow_speakers allowlist by default).
     Keeps presence-follow tests independent of global config state another test
     file may have written. Tests needing an allowlist override via _set_cfg."""
-    load("presence_follow")                     # ensure the jc package is set up
+    mod = load("presence_follow")               # ensure the jc package is set up
+    # The pending-vacate tracker is a module global that persists across tests
+    # (the loader caches modules); clear it so one test's left-behind rooms never
+    # leak into another's vacate sweep.
+    try:
+        mod._PENDING_VACATE.clear()
+    except Exception:
+        pass
     import jc
     fcfg = types.ModuleType("jc.jarvis_config")
     fcfg.get = lambda k, d=None: d
@@ -464,3 +471,78 @@ async def test_run_home_off_shadow_and_enforce(pf, pres, monkeypatch):
     assert await pf.run(_Hass()) == 1
     assert calls["exec"][0]["service"] == "turn_off"
     assert calls["exec"][0]["data"]["entity_id"] == ["light.a", "light.b", "light.c"]
+
+
+# ── depart half: darken a left room once it empties, not only at the move ──────
+
+def test_note_departure_tracks_and_cancels(pf):
+    pf._PENDING_VACATE.clear()
+    pf._note_departure("Sam", "kitchen", "office")
+    assert "kitchen" in pf._PENDING_VACATE and "office" not in pf._PENDING_VACATE
+    assert pf._PENDING_VACATE["kitchen"]["person"] == "Sam"
+    # Entering kitchen later cancels its pending vacate; leaving hallway queues it.
+    pf._note_departure("Sam", "hallway", "kitchen")
+    assert "kitchen" not in pf._PENDING_VACATE and "hallway" in pf._PENDING_VACATE
+
+
+async def test_vacate_retries_until_room_empties(pf, pres, monkeypatch):
+    """The fix: the room a resident leaves is darkened on a LATER tick once its
+    sensors clear — not dropped because it still read occupied at the move."""
+    calls = _fakes(monkeypatch, pres, residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda *a: None)
+    monkeypatch.setattr(pf, "light_follow_plan", lambda hass, room: None)
+    monkeypatch.setattr(pf, "home_off_plan", lambda hass: None)
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+
+    txn_state = {"n": 0}
+    def _txns(loc, store=None):
+        txn_state["n"] += 1   # move only on the first tick, nothing after
+        return [{"person": "Sam", "from": "kitchen", "to": "office"}] if txn_state["n"] == 1 else []
+    monkeypatch.setattr(pres, "room_transitions", _txns)
+
+    empty = {"v": False}
+    def _vac(hass, loc, room):
+        return {"room": room, "targets": ["light.kitchen"]} if (room == "kitchen" and empty["v"]) else None
+    monkeypatch.setattr(pf, "vacate_plan", _vac)
+
+    hass = _Hass()
+    # Tick 1: the room still reads occupied — nothing darkened, kitchen pending.
+    assert await pf.run(hass) == 0
+    assert calls["exec"] == [] and "kitchen" in pf._PENDING_VACATE
+    # Tick 2: no new move, but the sweep darkens the kitchen now that it's empty.
+    empty["v"] = True
+    assert await pf.run(hass) == 1
+    assert len(calls["exec"]) == 1 and calls["exec"][0]["service"] == "turn_off"
+    assert "kitchen" not in pf._PENDING_VACATE
+
+
+async def test_reentry_cancels_pending_vacate(pf, pres, monkeypatch):
+    calls = _fakes(monkeypatch, pres, residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda *a: None)
+    monkeypatch.setattr(pf, "light_follow_plan", lambda hass, room: None)
+    monkeypatch.setattr(pf, "home_off_plan", lambda hass: None)
+    monkeypatch.setattr(pf, "vacate_plan", lambda hass, loc, room: None)   # never clears on its own
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+
+    txn_state = {"n": 0}
+    def _txns(loc, store=None):
+        txn_state["n"] += 1
+        return ([{"person": "Sam", "from": "kitchen", "to": "hallway"}] if txn_state["n"] == 1
+                else [{"person": "Sam", "from": "hallway", "to": "kitchen"}])
+    monkeypatch.setattr(pres, "room_transitions", _txns)
+
+    hass = _Hass()
+    await pf.run(hass)
+    assert "kitchen" in pf._PENDING_VACATE
+    await pf.run(hass)                       # Sam walks back into the kitchen
+    assert "kitchen" not in pf._PENDING_VACATE and calls["exec"] == []
+
+
+async def test_pending_vacate_ages_out(pf, pres, monkeypatch):
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    monkeypatch.setattr(pf, "home_off_plan", lambda hass: None)
+    monkeypatch.setattr(pf, "vacate_plan", lambda hass, loc, room: None)   # room never clears
+    pf._PENDING_VACATE["garage"] = {"person": "Sam", "room": "garage", "ts": 0.0}  # stale
+    assert await pf.run(_Hass()) == 0
+    assert "garage" not in pf._PENDING_VACATE   # gave up after the TTL
+    assert calls["exec"] == []
