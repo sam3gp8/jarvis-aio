@@ -100,6 +100,33 @@ def test_recall_drops_nonmatching_query(knowledge):
     assert hits == []
 
 
+def test_recall_keeps_umlaut_words_whole(knowledge):
+    # #334: the ASCII tokenizer cut "Mülltag" to "lltag", so a German
+    # question only matched when it repeated the exact stored word.
+    knowledge.remember("Mülltag", "Dienstag", now=1000.0)
+    knowledge.remember("Lieblingsfarbe", "Türkis", now=1000.0)
+    hits = knowledge.recall("Wann ist Mülltag?", k=5, now=1000.0)
+    assert [h["key"] for h in hits] == ["Mülltag"]
+
+
+def test_recall_matches_german_compound_by_prefix(knowledge):
+    knowledge.remember("Mülltag", "Dienstag", now=1000.0)
+    knowledge.remember("Größe Ofenfilter", "20x25", now=1000.0)
+    assert [h["key"] for h in knowledge.recall("Wann wird der Müll abgeholt?", k=5, now=1000.0)] == ["Mülltag"]
+    assert [h["key"] for h in knowledge.recall("Welche Größe hat der Ofenfilters?", k=5, now=1000.0)] == ["Größe Ofenfilter"]
+
+
+def test_recall_ignores_german_function_words(knowledge):
+    knowledge.remember("Mülltag", "Dienstag", now=1000.0)
+    # only stopwords overlap ("ist", "der", "die") -> not relevant
+    assert knowledge.recall("Wer ist der Chef, die Katze?", k=5, now=1000.0) == []
+
+
+def test_recall_short_prefix_does_not_match(knowledge):
+    knowledge.remember("tagesablauf", "früh", now=1000.0)
+    assert knowledge.recall("tag", k=5, now=1000.0) == []
+
+
 def test_expiry_hidden_then_purged(knowledge):
     knowledge.remember("pickup", "3pm", ttl_seconds=100, now=1000.0)
     assert len(knowledge.all_facts(now=1050.0)) == 1

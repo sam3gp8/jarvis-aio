@@ -90,7 +90,7 @@
           "observer": "Beobachter — proaktive Wahrnehmung (verwendet konfigurierte LLM-Anbieter)",
           "identity": "Identität — Erkennung pro Person",
           "email": "E-Mail — schreibgeschützter Posteingang (Passwort über secrets.yaml)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Agenten — spezialisierte Sub-Agenten (FRIDAY/HOMER), Autonomie-Schalter",
           "follow": "Dir folgen — welche Lichter und Lautsprecher das Haus nutzt"
         }
       },
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — Agenten",
+        "description": "Spezialisierte Sub-Agenten und Autonomie.\n\n⚠️ FRIDAY (Hintergrund-Automatisierer) kann selbstständig GERÄTE STEUERN, Szenen und Skripte ausführen — anders als alle anderen Sub-Agenten, die nur Lesezugriff haben. Lass ihn AUS, solange dir nicht klar ist, dass er dein Zuhause autonom schalten kann. Zum Aktivieren musst du zusätzlich das Bestätigungsfeld ankreuzen.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "FRIDAY-Automatisierer aktivieren (kann Geräte steuern) — fortgeschritten",
+          "friday_confirm": "Mir ist klar, dass FRIDAY mein Zuhause schalten kann; aktivieren",
+          "proximity_volume": "TTS-Lautstärke dämpfen, wenn ich nahe am Lautsprecher bin (benötigt mmWave-Abstandssensoren)",
+          "host_telemetry": "Host-Hardware überwachen (CPU-Temperatur, Speicherdruck, NVMe-I/O)"
         }
       },
       "follow": {
         "title": "JARVIS — Dir folgen",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Wähle, welche Lichter und Lautsprecher „das Haus folgt dir“ nutzen darf. Lass ein Feld leer, um alle Lichter / Lautsprecher in jedem Raum zu nutzen (Standard). Das betrifft das Einschalten des Lichts beim Betreten eines Raums, das Mitnehmen deiner Medien, das Ausschalten des Lichts, wenn du einen Raum verlässt, und das Ausschalten aller Lichter, wenn alle das Haus verlassen.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Lichter, die „Dir folgen“ steuern darf",
+          "follow_speakers": "Lautsprecher, die „Dir folgen“ nutzen darf"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Leer = alle Lichter im Raum. Sonst werden nur diese ein-/ausgeschaltet.",
+          "follow_speakers": "Leer = alle Lautsprecher im Raum. Sonst wandern deine Medien nur zu diesen."
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "LLM-Verbindung konnte nicht überprüft werden. Prüfe die Einstellungen und versuche es erneut.",
       "no_models": "Für diesen Anbieter sind keine Modelle verfügbar. Prüfe den Anbieter-Endpunkt und versuche es erneut.",
       "no_providers": "Keine LLM-Anbieter konfiguriert. Füge zuerst einen Anbieter-Schlüssel oder Endpunkt im Abschnitt LLM hinzu.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "Du hast FRIDAY aktiviert, aber das Bestätigungsfeld nicht angekreuzt. FRIDAY kann dein Zuhause schalten, daher bleibt er aus, bis du bestätigst."
     }
   },
   "issues": {
