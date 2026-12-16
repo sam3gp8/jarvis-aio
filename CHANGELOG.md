@@ -1,3 +1,28 @@
+## [9.247.0] — Fail clearly on an Antigravity agent id, and time every Gemini call
+
+An Antigravity preview/agent identifier (e.g. `antigravity-preview-latest`)
+selects an *agent*, not a Gemini model, so the Google GenAI Interactions API
+rejected it when JARVIS sent it in the `model` field — a confusing runtime
+provider error (#724). JARVIS has no dedicated Antigravity adapter, so it now
+fails clearly instead.
+
+- **Antigravity agent ids are rejected with an actionable message.** The Gemini
+  provider refuses such an identifier at construction and on a per-call model
+  override, before any API call, telling you to pick a supported Gemini model
+  (or add a dedicated Antigravity adapter). Ordinary Gemini model ids are
+  unaffected and still go in the `model` field.
+- **The rejection reaches you instead of being masked.** `create_provider` lets
+  this configuration error propagate rather than silently falling back to Groq,
+  so a mis-set Gemini slot doesn't quietly become a different provider.
+- **Every Gemini call is timed.** The provider now records attempt count and
+  elapsed time per interaction (including retries) through the existing latency
+  logger, so a slow Gemini turn is diagnosable — provider, model, attempts, and
+  duration — without exposing prompts or credentials (#725, telemetry portion).
+- CI: the `validate` workflow is granted `contents: read` so Actions can check
+  out the source.
+
+Contributed by @crashoveride720.
+
 ## [9.246.0] — Faster room lighting, lights that actually go off, and no more talking back to the TV
 
 Four field-reported annoyances, fixed together.
