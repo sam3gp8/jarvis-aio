@@ -1511,7 +1511,7 @@ class GeminiProvider(LLMProvider):
 
     def __init__(self, api_key: str, model: str, base_url: Optional[str] = None):
         if _is_antigravity_agent_identifier(model):
-            raise ValueError(
+            raise UnsupportedProviderConfigurationError(
                 f"'{model}' is an Antigravity agent identifier, not a Gemini model. "
                 "JARVIS's Gemini provider uses model= with the Interactions API; "
                 "select a supported Gemini model or add a dedicated Antigravity adapter."
@@ -1580,7 +1580,7 @@ class GeminiProvider(LLMProvider):
             generation_config["thinking_level"] = "minimal"
         selected_model = model_override or self.model
         if _is_antigravity_agent_identifier(selected_model):
-            raise ValueError(
+            raise UnsupportedProviderConfigurationError(
                 f"'{selected_model}' is an Antigravity agent identifier, not a Gemini model. "
                 "Select a supported Gemini model; Antigravity requires a dedicated agent adapter."
             )
