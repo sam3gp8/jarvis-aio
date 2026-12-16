@@ -1307,8 +1307,7 @@
   "Delete this camera?": "Diese Kamera löschen?",
   "Remove this device from the plan?": "Dieses Gerät aus dem Grundriss entfernen?",
   "Delete this opening?": "Diese Öffnung löschen?",
-  "Remove \"{t}\" from the library? This deletes the file and its indexed chunks.": "„{t}“ aus der Bibliothek entfernen? Das löscht die Datei und ihre indizierten Abschnitte."
-}
+  "Remove \"{t}\" from the library? This deletes the file and its indexed chunks.": "„{t}“ aus der Bibliothek entfernen? Das löscht die Datei und ihre indizierten Abschnitte.",
   "Morning · Mon–Fri": "Morgen · Mo–Fr",
   "Evening · Mon–Fri": "Abend · Mo–Fr",
   "Morning · Sat & Sun": "Morgen · Sa & So",
