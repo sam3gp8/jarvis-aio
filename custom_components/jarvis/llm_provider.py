@@ -24,6 +24,8 @@ import contextvars
 import json
 import logging
 import re
+import threading
+import time
 from abc import ABC, abstractmethod
 from collections import deque
 from typing import Any, Optional
@@ -1170,6 +1172,140 @@ OLLAMA_WARM_TIMEOUT = 600.0
 OLLAMA_NUM_CTX = 8192
 OLLAMA_TIMEOUT = 120.0  # seconds
 
+# ── Ollama overload resilience (503 "server busy") ───────────────────────────
+# Ollama serves a bounded number of requests at once and queues the rest; when
+# that queue overruns it answers HTTP 503 "server busy, please try again.
+# maximum pending requests exceeded". JARVIS fans out many local calls — one per
+# camera for vision, plus classifier / reasoning / review / embeddings — which
+# can overrun a modest Ollama queue. On the conversation path a 503 counts as a
+# failure, and two in a row trip the connectivity breaker OPEN → JARVIS drops to
+# local-only mode and refuses anything that needs the LLM. Two defences, both
+# Ollama-only (cloud backends untouched) and best-effort (any internal fault
+# degrades to the prior behaviour):
+#   1. a process-wide concurrency gate caps how many Ollama calls JARVIS keeps in
+#      flight, so it stops overrunning the server's queue at the source;
+#   2. a short bounded backoff retries a transient 503 instead of surfacing it as
+#      a hard failure that would trip the breaker.
+# The gate ceiling is generous so it never throttles ordinary use — it only
+# clips a runaway fan-out — and is configurable via ``ollama_max_concurrency``
+# (<= 0 → unlimited, the old behaviour).
+OLLAMA_MAX_CONCURRENCY_DEFAULT = 8
+# If every in-flight slot stays busy this long, stop waiting and proceed ungated
+# rather than tie up a Home Assistant executor thread indefinitely (issue #378);
+# the 503 backoff below is the remaining safety net.
+OLLAMA_GATE_WAIT_CAP_S = 10.0
+OLLAMA_BUSY_MAX_RETRIES = 3
+OLLAMA_BUSY_BACKOFF_BASE_S = 0.25
+OLLAMA_BUSY_BACKOFF_CAP_S = 1.5
+
+_OLLAMA_BUSY_MARKERS = (
+    "server busy",
+    "maximum pending requests",
+    "pending requests exceeded",
+    "please try again",
+)
+
+
+def _is_ollama_busy_error(exc) -> bool:
+    """True if ``exc`` is a *transient* Ollama overload (HTTP 503 "server busy /
+    maximum pending requests exceeded") that clears as in-flight requests drain —
+    as opposed to a hard failure (auth, bad model, connection refused). Matches
+    the 503 status and/or Ollama's busy text, defensively (status attr names vary
+    across client versions)."""
+    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    if status == 503:
+        return True
+    msg = str(getattr(exc, "message", "") or exc).lower()
+    if "503" in msg and any(m in msg for m in ("busy", "pending", "try again")):
+        return True
+    return any(m in msg for m in _OLLAMA_BUSY_MARKERS)
+
+
+def _configured_ollama_concurrency() -> int:
+    """The in-flight ceiling for Ollama calls, from ``ollama_max_concurrency``
+    (default :data:`OLLAMA_MAX_CONCURRENCY_DEFAULT`). ``<= 0`` means unlimited.
+    Best-effort: any config fault falls back to the default."""
+    try:
+        from . import jarvis_config
+        n = int(jarvis_config.get("ollama_max_concurrency",
+                                  OLLAMA_MAX_CONCURRENCY_DEFAULT))
+        return n if n > 0 else 0
+    except Exception:
+        return OLLAMA_MAX_CONCURRENCY_DEFAULT
+
+
+class _OllamaConcurrencyGate:
+    """Process-wide limiter on concurrent Ollama HTTP calls. The ceiling is read
+    fresh on each acquire (so a config change takes effect without a restart, and
+    tests can set it) via :func:`_configured_ollama_concurrency`. A ceiling of 0
+    means unlimited — :meth:`slot` is then a no-op. Waiting for a slot is capped
+    (:data:`OLLAMA_GATE_WAIT_CAP_S`): past the cap the call proceeds ungated so a
+    stuck request can never deadlock the gate or hold an executor thread forever
+    (issue #378). Entirely best-effort."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._in_flight = 0
+
+    @contextlib.contextmanager
+    def slot(self):
+        acquired = False
+        try:
+            limit = _configured_ollama_concurrency()
+            if limit > 0:
+                with self._cond:
+                    deadline = time.monotonic() + OLLAMA_GATE_WAIT_CAP_S
+                    while self._in_flight >= limit:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break  # proceed ungated rather than block forever
+                        self._cond.wait(remaining)
+                    self._in_flight += 1
+                    acquired = True
+        except Exception:  # noqa: BLE001 — throttling must never break a call
+            acquired = False
+        try:
+            yield
+        finally:
+            if acquired:
+                try:
+                    with self._cond:
+                        self._in_flight -= 1
+                        self._cond.notify()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+_OLLAMA_GATE = _OllamaConcurrencyGate()
+
+
+def _run_with_ollama_resilience(call):
+    """Run ``call`` — a zero-arg thunk performing one Ollama chat round-trip —
+    under the concurrency gate with a short bounded backoff on a transient 503
+    "server busy". A non-busy error propagates immediately; the last 503
+    propagates once the retries are spent (so a genuinely saturated server still
+    fails rather than hanging). Kept provider-free so the policy is unit-testable
+    without an HTTP client."""
+    last_busy: Optional[Exception] = None
+    with _OLLAMA_GATE.slot():
+        for attempt in range(OLLAMA_BUSY_MAX_RETRIES + 1):
+            try:
+                return call()
+            except Exception as exc:  # noqa: BLE001 — re-raised unless it's a 503
+                if attempt < OLLAMA_BUSY_MAX_RETRIES and _is_ollama_busy_error(exc):
+                    last_busy = exc
+                    delay = min(OLLAMA_BUSY_BACKOFF_BASE_S * (2 ** attempt),
+                                OLLAMA_BUSY_BACKOFF_CAP_S)
+                    _LOGGER.debug(
+                        "Ollama busy (503) — backoff %.2fs then retry %d/%d",
+                        delay, attempt + 1, OLLAMA_BUSY_MAX_RETRIES)
+                    time.sleep(delay)
+                    continue
+                raise
+    if last_busy is not None:  # pragma: no cover — loop returns or raises first
+        raise last_busy
+    raise RuntimeError("unreachable")  # pragma: no cover
+
 
 def _normalize_keep_alive(raw) -> object:
     """Normalise an ``ollama_keep_alive`` config value for the Ollama request.
@@ -1279,8 +1415,13 @@ class OllamaProvider(OpenAIProvider):
     def chat(self, messages, tools=None, max_tokens=512, temperature=0.7, model_override=None,
              thinking=None, run_state=None):
         try:
-            result = super().chat(messages, tools, max_tokens, temperature, model_override,
-                                  thinking, run_state)
+            # Run the base OpenAI-compatible round-trip under the Ollama overload
+            # gate + 503 backoff (self-throttle so a camera-vision fan-out can't
+            # overrun Ollama's queue and 503 the voice turn into local-only mode).
+            result = _run_with_ollama_resilience(
+                lambda: super(OllamaProvider, self).chat(
+                    messages, tools, max_tokens, temperature, model_override,
+                    thinking, run_state))
         except Exception as exc:
             # A known Ollama bug: on larger Gemma 4 (26b/31b) older Ollama builds
             # fail to escape double quotes inside tool-call arguments and raise
