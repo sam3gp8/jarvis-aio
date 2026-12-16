@@ -360,3 +360,25 @@ def test_gemini_logs_attempt_count_and_latency(load, monkeypatch, caplog):
     assert len(interactions.calls) == 1
     assert "Gemini interaction attempts" in caplog.text
     assert "attempts=1" in caplog.text
+
+
+
+def test_create_provider_propagates_unsupported_gemini_configuration(load, monkeypatch):
+    llm = load("llm_provider")
+    fallback_calls = []
+
+    def _unexpected_groq_fallback(**kwargs):
+        fallback_calls.append(kwargs)
+        raise AssertionError("Gemini configuration error must not fall back to Groq")
+
+    monkeypatch.setattr(llm, "GroqProvider", _unexpected_groq_fallback)
+
+    with pytest.raises(
+        llm.UnsupportedProviderConfigurationError,
+        match="agent identifier, not a Gemini model",
+    ):
+        llm.create_provider(
+            "gemini", "AIza-key", "antigravity-preview-latest"
+        )
+
+    assert fallback_calls == []
