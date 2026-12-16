@@ -1309,3 +1309,10 @@
   "Delete this opening?": "Diese Öffnung löschen?",
   "Remove \"{t}\" from the library? This deletes the file and its indexed chunks.": "„{t}“ aus der Bibliothek entfernen? Das löscht die Datei und ihre indizierten Abschnitte."
 }
+  "Morning · Mon–Fri": "Morgen · Mo–Fr",
+  "Evening · Mon–Fri": "Abend · Mo–Fr",
+  "Morning · Sat & Sun": "Morgen · Sa & So",
+  "Evening · Sat & Sun": "Abend · Sa & So",
+  "Different times on weekends": "Andere Zeiten am Wochenende",
+  "Blank = same time as on weekdays. On/off above applies to every day.": "Leer = gleiche Zeit wie unter der Woche. An/Aus oben gilt für alle Tage."
+}
