@@ -1,3 +1,23 @@
+## [9.248.0] — Voice replies speak in the voice of the language you asked in
+
+A routed voice reply (satellite → paired speaker) was always spoken by the
+preferred pipeline's engine with the English `en_GB-jarvis-*` voice forced on
+top, so a German question answered in German was read out by the English Jarvis
+voice (#718).
+
+- **Non-English turns use their own pipeline's voice.** With the TTS engine on
+  Auto, a turn in another language now speaks through the TTS engine and voice of
+  the Assist pipeline for that language (one that uses JARVIS wins over one that
+  only shares the language). A pipeline that names no voice gets the engine's
+  default voice instead of the Jarvis voice.
+- **English is unchanged.** English turns, turns of unknown language, a TTS
+  engine pinned in Settings, or a language without a matching pipeline keep the
+  exact previous behaviour, including the Jarvis voice.
+- Proactive speech (briefings, observer, announcements) is not part of this
+  change; it has no request language to follow.
+
+Contributed by @DuckY1987.
+
 ## [9.246.0] — Faster room lighting, lights that actually go off, and no more talking back to the TV
 
 Four field-reported annoyances, fixed together.
