@@ -1350,6 +1350,10 @@ class OllamaProvider(OpenAIProvider):
 # google-genai Interactions API accepts an agent parameter for those identifiers;
 # JARVIS currently has no dedicated Antigravity adapter/agent contract, so fail
 # explicitly instead of making a malformed model= request.
+class UnsupportedProviderConfigurationError(ValueError):
+    """Raised when a provider/model combination is explicitly unsupported."""
+
+
 def _is_antigravity_agent_identifier(value: str) -> bool:
     value = str(value or "").strip().lower()
     return "antigravity" in value and ("preview" in value or value.endswith("-latest"))
@@ -1912,6 +1916,10 @@ def create_provider(
 
     try:
         return cls(api_key=api_key, model=model, base_url=base_url)
+    except UnsupportedProviderConfigurationError:
+        # Explicit configuration errors must reach the caller. Falling back to
+        # Groq here would silently route a Gemini slot to the wrong provider.
+        raise
     except Exception as exc:
         _LOGGER.error(
             "Failed to create provider '%s' (%s). Falling back to Groq.",
