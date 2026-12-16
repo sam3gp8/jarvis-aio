@@ -215,6 +215,70 @@ def resolve_tts_for_context(
     return resolve_tts_entity(hass, regular_configured)
 
 
+def _base_lang(code) -> str:
+    """'de-DE' / 'de_DE' / 'DE' → 'de'; anything else → ''."""
+    if not isinstance(code, str) or not code.strip() or code.strip() == "*":
+        return ""
+    return code.strip().replace("_", "-").split("-")[0].lower()
+
+
+def pipeline_voice_for_language(hass: HomeAssistant, language, agent_id=None):
+    """``(tts_engine, tts_voice, tts_language)`` of the Assist pipeline that
+    speaks ``language``, or ``(None, None, None)``.
+
+    Used for voice replies in a non-English turn (issue #718): the Jarvis Piper
+    voice is English, so a German turn must be spoken by the German pipeline's
+    engine and voice, not by the preferred (English) pipeline's engine with
+    ``en_GB-jarvis-*`` forced on top. A pipeline whose conversation agent is
+    ``agent_id`` wins over one that only shares the language. Only a live
+    ``tts.*`` entity qualifies. Best-effort and HA-version tolerant."""
+    want = _base_lang(language)
+    if not want:
+        return None, None, None
+    try:
+        from homeassistant.components import assist_pipeline
+        getter = getattr(assist_pipeline, "async_get_pipelines", None)
+        pipelines = list(getter(hass)) if getter else []
+    except Exception:
+        return None, None, None
+    matches = []
+    for p in pipelines:
+        eng = getattr(p, "tts_engine", None)
+        if not (isinstance(eng, str) and eng.startswith("tts.") and hass.states.get(eng)):
+            continue
+        langs = {_base_lang(getattr(p, "language", None)),
+                 _base_lang(getattr(p, "tts_language", None))}
+        if want in langs:
+            matches.append(p)
+    if not matches:
+        return None, None, None
+    if agent_id:
+        own = [p for p in matches if getattr(p, "conversation_engine", None) == agent_id]
+        if own:
+            matches = own
+    p = matches[0]
+    return p.tts_engine, getattr(p, "tts_voice", None), getattr(p, "tts_language", None)
+
+
+def reply_tts_for_language(hass: HomeAssistant, configured, language, agent_id=None):
+    """``(tts_entity, voice, tts_language)`` for a routed voice reply.
+
+    English, an unknown language, or an explicitly configured engine keep the
+    existing behaviour (``voice``/``language`` None → the JARVIS voice logic in
+    :func:`async_announce`). A non-English turn with ``tts_engine`` on auto uses
+    the engine + voice of the pipeline for that language (issue #718); without
+    such a pipeline it falls back to the existing behaviour."""
+    base = _base_lang(language)
+    auto = not configured or configured == "auto"
+    if auto and base and base != "en":
+        eng, voice, tts_lang = pipeline_voice_for_language(hass, language, agent_id)
+        if eng:
+            # "" (not None) = the pipeline names no voice: use the engine's own
+            # default rather than forcing the English Jarvis voice onto it.
+            return eng, voice or "", tts_lang
+    return resolve_tts_entity(hass, configured), None, None
+
+
 # ─── The announce primitive ──────────────────────────────────────────────────
 
 def _pick_jarvis_voice(runtime_configs, is_piper: bool) -> Optional[str]:
@@ -326,6 +390,8 @@ async def async_announce(
     speakers: Sequence[str],
     use_announce: bool = True,
     context: str = "chat",
+    voice: str | None = None,
+    language: str | None = None,
 ) -> bool:
     """
     Speak text via tts_entity to the given speaker list. No-op if either empty.
@@ -354,6 +420,8 @@ async def async_announce(
     language (en_GB), so Piper infers it correctly.
 
     `context` is accepted for logging; callers resolve the entity beforehand.
+    `voice`/`language`, when given (not None), replace the JARVIS voice pick;
+    ``voice=""`` means the engine's own default voice (#718).
     """
     if not text or not tts_entity or not speakers:
         return False
@@ -396,8 +464,16 @@ async def async_announce(
     # The voice/engine options for this speech path — the JARVIS Piper voice, or
     # (non-Piper / tts_use_ha_voice) the configured or pipeline voice+language,
     # so every path speaks in the chosen voice, not just Piper (issue #400).
-    opts = voice_options(hass, tts_entity, _rcs)
-    lang = voice_language(hass, tts_entity, _rcs)
+    if voice is not None:
+        # Explicit voice from the caller (e.g. the pipeline for the turn's
+        # language, #718): it overrides the JARVIS voice; "" = the engine's own
+        # default voice. Piper still gets no language field — the voice name
+        # encodes it.
+        opts = {"voice": voice} if voice else {}
+        lang = language if (language and not is_piper) else None
+    else:
+        opts = voice_options(hass, tts_entity, _rcs)
+        lang = voice_language(hass, tts_entity, _rcs)
 
     service_data = {
         "media_player_entity_id": list(speakers),
