@@ -333,3 +333,52 @@ def test_gemini_terminal_failure_does_not_save_continuation_state(load, monkeypa
         provider.chat([{"role": "user", "content": "Hello."}], run_state=run_state)
 
     assert run_state == {}
+
+
+def test_gemini_rejects_antigravity_agent_id_at_construction(load, monkeypatch):
+    llm = load("llm_provider")
+    with pytest.raises(ValueError, match="agent identifier, not a Gemini model"):
+        llm.GeminiProvider("AIza-key", "antigravity-preview-latest")
+
+
+def test_gemini_rejects_antigravity_agent_id_override(load, monkeypatch):
+    llm = load("llm_provider")
+    response = types.SimpleNamespace(id="interaction-1", output_text="Never called.", steps=[])
+    provider, interactions = _provider(llm, monkeypatch, response)
+    with pytest.raises(ValueError, match="agent identifier, not a Gemini model"):
+        provider.chat([{"role": "user", "content": "Hello."}],
+                      model_override="antigravity-preview-latest")
+    assert interactions.calls == []
+
+
+def test_gemini_logs_attempt_count_and_latency(load, monkeypatch, caplog):
+    llm = load("llm_provider")
+    response = types.SimpleNamespace(id="interaction-1", output_text="Done.", steps=[])
+    provider, interactions = _provider(llm, monkeypatch, response)
+    with caplog.at_level("DEBUG"):
+        provider.chat([{"role": "user", "content": "Hello."}])
+    assert len(interactions.calls) == 1
+    assert "Gemini interaction attempts" in caplog.text
+    assert "attempts=1" in caplog.text
+
+
+
+def test_create_provider_propagates_unsupported_gemini_configuration(load, monkeypatch):
+    llm = load("llm_provider")
+    fallback_calls = []
+
+    def _unexpected_groq_fallback(**kwargs):
+        fallback_calls.append(kwargs)
+        raise AssertionError("Gemini configuration error must not fall back to Groq")
+
+    monkeypatch.setattr(llm, "GroqProvider", _unexpected_groq_fallback)
+
+    with pytest.raises(
+        llm.UnsupportedProviderConfigurationError,
+        match="agent identifier, not a Gemini model",
+    ):
+        llm.create_provider(
+            "gemini", "AIza-key", "antigravity-preview-latest"
+        )
+
+    assert fallback_calls == []
