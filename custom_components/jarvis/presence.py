@@ -509,7 +509,12 @@ def presence_context_string(hass: HomeAssistant) -> str:
     # Per-person whereabouts (ambient presence): who is in which room, fused from
     # person.state + face recognition + mmWave occupancy. Additive and gated —
     # empty (and so a no-op) unless there is identified/occupied location to add.
-    if _whereabouts_enabled():
+    # Gated by BOTH the model master (person_whereabouts) and the narration switch
+    # (narrate_whereabouts, default off): the room-level location clause leaks into
+    # every prompt built from this string, which the model then spoke back as
+    # constant "you're in the <room>" announcements (9.256.0). Off keeps the model
+    # for routing/follow-you; it only stops it being narrated.
+    if _whereabouts_enabled() and narrate_whereabouts_enabled():
         try:
             wa = whereabouts_clause(hass, summary=data)
             if wa:
@@ -532,6 +537,29 @@ def _whereabouts_enabled() -> bool:
     except Exception:
         pass
     return True
+
+
+def narrate_whereabouts_enabled() -> bool:
+    """Whether JARVIS may PROACTIVELY narrate a resident's room-level whereabouts —
+    the "Who's where: Sam in the dining room" clause injected into the ambient
+    reasoning/reply context. DEFAULT OFF (9.256.0): residents heard it as constant,
+    often-wrong spoken announcements of their location around the house.
+
+    This is SEPARATE from the ``person_whereabouts`` master (:func:`_whereabouts_enabled`),
+    which powers the fused per-person room MODEL. Turning narration off leaves that
+    model fully intact — follow-you, room-aware audio routing, and "is this motion
+    notable given who's present" all keep using it — it only stops the model from
+    being spoken. Set the ``narrate_whereabouts`` config key true to restore the
+    clause for anyone who wants the ambient location read-out. Never raises."""
+    try:
+        from . import jarvis_config
+        v = jarvis_config.get("narrate_whereabouts", False)
+        if v is True or (isinstance(v, str)
+                         and v.strip().lower() in ("true", "1", "on", "yes")):
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _is_resident(name: str) -> bool:

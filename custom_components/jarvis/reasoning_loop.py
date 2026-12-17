@@ -434,6 +434,11 @@ Consider:
 - Is the user likely busy / not listening right now?
 - If `presence_context` says the user is sleeping, the bar for speaking is \
   MUCH higher. Only speak if it's a real emergency.
+- NEVER announce where a resident is, that they moved between rooms, or which \
+  way they are facing. Whereabouts is background context for judging whether an \
+  event matters — a resident simply being in, arriving in, or moving to a room is \
+  NOT something to speak. Report the EVENT and what it means, never the person's \
+  location.
 
 URGENCY DEFINITIONS (be strict — misclassifying spams the user):
 

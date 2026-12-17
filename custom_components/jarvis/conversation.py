@@ -687,6 +687,13 @@ class JarvisAgent(conversation.ConversationEntity):
             presence = presence_context_string(self.hass)
             if presence:
                 ctx_parts.append(f"Presence: {presence}")
+                # Presence is context, not something to narrate. Without this the
+                # model volunteered "you're in the <room>" location read-outs
+                # unprompted (9.256.0). A resident can still ask where someone is.
+                ctx_parts.append(
+                    "Do not volunteer where a resident is, that they moved rooms, "
+                    "or which way they are facing unless they explicitly ask."
+                )
         except Exception as exc:
             _LOGGER.debug("JARVIS: presence context error: %s", exc)
 

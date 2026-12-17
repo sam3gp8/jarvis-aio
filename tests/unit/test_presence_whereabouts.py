@@ -141,10 +141,50 @@ def test_whereabouts_killswitch_off(p, monkeypatch, load):
 def test_presence_context_appends_whereabouts(p, monkeypatch):
     h = FakeHass()
     h.states.set("person.sam", "home", friendly_name="Sam")
+    # Narration is opt-in (default off, 9.256.0) — turn it on for this test.
+    monkeypatch.setattr(p, "narrate_whereabouts_enabled", lambda: True)
     monkeypatch.setattr(p, "whereabouts_clause",
                         lambda hass, summary=None: "Who's where: Sam in the Office.")
     out = p.presence_context_string(h)
     assert "Who's where: Sam in the Office." in out
+
+
+def test_narrate_whereabouts_default_off(p, monkeypatch, load):
+    """The narration switch is SEPARATE from the person_whereabouts model master
+    and defaults OFF (9.256.0): residents heard the room-level clause as constant,
+    often-wrong location announcements."""
+    jc = load("jarvis_config")
+    monkeypatch.setattr(jc, "get", lambda k, d=None: d)          # unset → default
+    assert p.narrate_whereabouts_enabled() is False
+
+
+def test_narrate_whereabouts_opt_in(p, monkeypatch, load):
+    jc = load("jarvis_config")
+    for truthy in (True, "true", "On", "1", "yes"):
+        monkeypatch.setattr(
+            jc, "get",
+            lambda k, d=None, _v=truthy: _v if k == "narrate_whereabouts" else d)
+        assert p.narrate_whereabouts_enabled() is True
+
+
+def test_presence_context_narration_off_suppresses_clause(p, monkeypatch):
+    """With the model ON but narration OFF (the default), the per-person room
+    clause is NOT appended to the ambient context string — so nothing feeds the
+    model a ready-made "you're in the <room>" line to speak — while the generic
+    occupied-areas summary and home/away states still render."""
+    h = FakeHass()
+    h.states.set("person.sam", "home", friendly_name="Sam")
+    monkeypatch.setattr(p, "_whereabouts_enabled", lambda: True)       # model on
+    monkeypatch.setattr(p, "narrate_whereabouts_enabled", lambda: False)  # narration off
+    called = {"n": 0}
+    def _clause(hass, summary=None):
+        called["n"] += 1
+        return "Who's where: Sam in the Office."
+    monkeypatch.setattr(p, "whereabouts_clause", _clause)
+    out = p.presence_context_string(h)
+    assert "Who's where" not in out
+    assert "Sam is home" in out            # presence state still surfaces
+    assert called["n"] == 0                # clause never even computed
 
 
 def test_presence_context_killswitch_suppresses(p, monkeypatch, load):
