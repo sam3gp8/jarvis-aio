@@ -230,6 +230,13 @@ const hass = {
       if (m.action === "add_resident" && m.name && !_residents.includes(m.name)) _residents.push(m.name);
       if (m.action === "remove_resident" && m.name) { const i = _residents.indexOf(m.name); if (i >= 0) _residents.splice(i, 1); }
       if (m.action === "set_reference" && m.name && !_faceRefs.includes(m.name.toLowerCase())) _faceRefs.push(m.name.toLowerCase());
+      if (m.action === "remove_reference" && m.name) { const i = _faceRefs.indexOf(m.name.toLowerCase()); if (i >= 0) _faceRefs.splice(i, 1); }
+      if (m.action === "reassign" && m.from_name && m.to_name) {   // #717
+        const i = _faceRefs.indexOf(String(m.from_name).toLowerCase());
+        if (i >= 0) _faceRefs.splice(i, 1);
+        if (!_faceRefs.includes(String(m.to_name).toLowerCase())) _faceRefs.push(String(m.to_name).toLowerCase());
+        return { moved: 1, mode: "move" };
+      }
       if (m.action === "set_guest" && m.name) {
         const i = _guests.findIndex(g => g.name.toLowerCase() === m.name.toLowerCase());
         if (i >= 0) _guests[i] = { name: m.name, note: m.note || "" };
@@ -239,11 +246,17 @@ const hass = {
         const i = _guests.findIndex(g => g.name.toLowerCase() === m.name.toLowerCase());
         if (i >= 0) _guests.splice(i, 1);
       }
+      // Per-person stored-photo counts (#717): referenced names report a count.
+      const _refCounts = {};
+      _residents.concat(_guests.map(g => g.name)).forEach(n => {
+        _refCounts[n] = _faceRefs.includes(String(n).toLowerCase()) ? 2 : 0;
+      });
       return {
         residents: _residents.slice(),
         guests: _guests.slice(),
         guest_notes_in_context: _guestNotesInContext,
         references: _faceRefs.slice(),
+        reference_counts: _refCounts,
         llm_face_recognition: true,
         recent: [
           { name: "Sam", camera_entity: "camera.front", camera: "front_door", confidence: 94.0, age_seconds: 20, is_unknown: false, is_resident: _residents.includes("Sam"), snapshot_url: "/local/jarvis/faces/sam.jpg", is_low_confidence: false, source: "recent_cache" },
@@ -1376,6 +1389,39 @@ setTimeout(async () => {
     ["after toggling off, the control reflects OFF", _gNotesNowOff],
   );
 
+  // ── #717: per-person photo counts, guest reference photos, re-assign ──
+  let _reassignCall = null;
+  const _origCallWSr = el._hass.callWS.bind(el._hass);
+  el._hass.callWS = async (m) => {
+    if (m && m.type === "jarvis/faces" && m.action === "reassign") _reassignCall = m;
+    return _origCallWSr(m);
+  };
+  const _facesSectionsR = [...el.shadowRoot.querySelectorAll(".faces-section-head > span:first-child")]
+    .map(s => s.textContent.trim());
+  const _rFrom = el.shadowRoot.querySelector("#faces-reassign-from");
+  const _rTo = el.shadowRoot.querySelector("#faces-reassign-to");
+  const _rBtn = el.shadowRoot.querySelector("[data-faces-reassign]");
+  // Guests expose a reference-photo upload, name-keyed exactly like residents.
+  const _bobRefInput = el.shadowRoot.querySelector('input[type=file][data-faces-ref="Bob"]');
+  if (_rFrom && _rTo && _rBtn) {
+    _rFrom.value = "Quentin"; _rTo.value = "Sam"; _rBtn.click();
+    await new Promise(r => setTimeout(r, 20));   // let the re-fetch/re-render settle
+  }
+  el._hass.callWS = _origCallWSr;
+  const _facesBodyR = el.shadowRoot.getElementById("faces-body")?.innerHTML || "";
+  checks.push(
+    ["#717 faces tab has a Fix-a-false-match (re-assign) section",
+      _facesSectionsR.includes("Fix a false match")],
+    ["#717 re-assign row has from/to inputs + a button",
+      !!_rFrom && !!_rTo && !!_rBtn],
+    ["#717 re-assigning sends reassign with from_name + to_name",
+      !!_reassignCall && _reassignCall.from_name === "Quentin" && _reassignCall.to_name === "Sam"],
+    ["#717 guests expose a reference-photo upload (name-keyed like residents)",
+      !!_bobRefInput],
+    ["#717 a referenced person shows a stored-photo count badge",
+      /\d+ photo/.test(_facesBodyR)],
+  );
+
   // #140: on-the-fly labeling — build the reference dataset straight from
   // real-world detections instead of manual file uploads.
   const _quentinLabelInput = _quentinCard?.querySelector("input.faces-label-input[list='faces-names-dl']");
@@ -1770,6 +1816,24 @@ setTimeout(async () => {
     checks.push(
       ["#726 Fast Chat status container renders", /data-fast-status/.test(fcHtml)],
       ["#726 Fast Chat test button + result render", /data-fast-test[\s>]/.test(fcHtml) && fcHtml.includes("data-fast-test-result")],
+    );
+  }
+
+  // ── Governance: the one-click "enable all ready & fail-safe shadows" control
+  //    renders when ready shadows are OFF, and never offers the excluded two.
+  {
+    const sw = [
+      { key: "space_time", name: "Spatial model", explanation: "x", category: "capability", enabled: false, bulk_safe: true },
+      { key: "presence_follow", name: "House follows you", explanation: "x", category: "capability", enabled: true, bulk_safe: true },
+      { key: "graduated_autonomy", name: "Graduated autonomy", explanation: "x", category: "capability", enabled: false, bulk_safe: false },
+      { key: "authority", name: "Capability authority", explanation: "x", category: "safety", enabled: true, bulk_safe: false },
+    ];
+    const govHtml = el._renderEnforcement(sw);
+    const noneHtml = el._renderEnforcement(sw.map(s => ({ ...s, enabled: true })));
+    checks.push(
+      ["gov one-click button renders when a ready shadow is off", /id="gov-enable-ready"/.test(govHtml) && />ENABLE</.test(govHtml)],
+      ["gov one-click names the ready shadow, not the excluded grant", govHtml.includes("Spatial model") && !/Turns on[^<]*Graduated autonomy/.test(govHtml)],
+      ["gov one-click disables itself when all ready shadows are on", /id="gov-enable-ready"[^>]*disabled/.test(noneHtml)],
     );
   }
 

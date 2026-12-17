@@ -62,6 +62,17 @@ class Switch:
     # sync), and current()/apply_overrides() source the override from it. None → the
     # flag is controlled by module.attr alone, exactly as before.
     config_alias: Optional[str] = None
+    # True marks a switch the one-click "enable all ready & fail-safe shadows"
+    # control may turn ON: an owner-opt-in CAPABILITY whose enforce path is
+    # fail-open (a failure reverts to the legacy/incumbent behaviour) and whose
+    # worst case is behaviour-identical or strictly-more-cautious — so bulk-
+    # enabling it can never actuate something unsafe or lock anyone out. The two
+    # capabilities that genuinely change behaviour or need setup — the autonomy
+    # GRANT (graduated_autonomy) and the SECURITY step-up PIN tier
+    # (assertion_authentication) — are deliberately NOT bulk_safe: they stay a
+    # conscious per-switch decision. Safety kill-switches already ship ON, so
+    # they are never bulk_safe either.
+    bulk_safe: bool = False
 
     @property
     def config_key(self) -> str:
@@ -75,7 +86,7 @@ _REGISTRY: List[Switch] = [
     #    authority for that capability — behaviour-changing, your call) ──────────
     Switch(
         key="continuity_resume", module="continuity",
-        attr="CONTINUITY_RESUME_ENFORCE", default=False,
+        attr="CONTINUITY_RESUME_ENFORCE", default=False, bulk_safe=True,
         category=CATEGORY_CAPABILITY, phase="I-B.4",
         name="Cognitive continuity resume",
         explanation=(
@@ -103,7 +114,7 @@ _REGISTRY: List[Switch] = [
     ),
     Switch(
         key="presence_follow", module="presence_follow",
-        attr="PRESENCE_FOLLOW_ENFORCE", default=False,
+        attr="PRESENCE_FOLLOW_ENFORCE", default=False, bulk_safe=True,
         category=CATEGORY_CAPABILITY, phase="AP-3",
         name="The house follows you",
         explanation=(
@@ -147,7 +158,7 @@ _REGISTRY: List[Switch] = [
     ),
     Switch(
         key="contextual_autonomy", module="cognitive_core",
-        attr="CONTEXTUAL_AUTONOMY_ENFORCE", default=False,
+        attr="CONTEXTUAL_AUTONOMY_ENFORCE", default=False, bulk_safe=True,
         category=CATEGORY_CAPABILITY, phase="AC",
         name="Contextual autonomy — tighten in restrictive contexts",
         explanation=(
@@ -160,7 +171,7 @@ _REGISTRY: List[Switch] = [
     ),
     Switch(
         key="autonomy_earned", module="cognitive_core",
-        attr="AUTONOMY_EARNED_ENFORCE", default=False,
+        attr="AUTONOMY_EARNED_ENFORCE", default=False, bulk_safe=True,
         category=CATEGORY_CAPABILITY, phase="Earned",
         name="Earned autonomy — trust is earned per capability",
         explanation=(
@@ -175,7 +186,7 @@ _REGISTRY: List[Switch] = [
     ),
     Switch(
         key="space_time", module="cognitive_core",
-        attr="SPACE_TIME_ENFORCE", default=False,
+        attr="SPACE_TIME_ENFORCE", default=False, bulk_safe=True,
         category=CATEGORY_CAPABILITY, phase="Q",
         name="Spatial model owns breach-depth",
         explanation=(
@@ -354,6 +365,14 @@ def all_switches() -> List[Switch]:
     return list(_REGISTRY)
 
 
+def bulk_safe_switches() -> List[Switch]:
+    """The switches the one-click "enable all ready & fail-safe shadows" control
+    may turn ON — every ``bulk_safe`` switch (see :class:`Switch.bulk_safe`).
+    Deliberately excludes the autonomy GRANT and the SECURITY step-up tier, which
+    stay a conscious per-switch decision."""
+    return [s for s in _REGISTRY if s.bulk_safe]
+
+
 def _resolve(module_name: str):
     """Import a target module by its package-relative name. Never raises."""
     try:
@@ -408,6 +427,7 @@ def current() -> List[dict]:
             "enabled": live_value(sw),
             "overridden": override is not None,
             "config_alias": sw.config_alias,
+            "bulk_safe": bool(sw.bulk_safe),
         })
     return out
 
@@ -466,3 +486,38 @@ def set_switch(key: str, enabled: bool) -> Optional[dict]:
         if entry["key"] == key:
             return entry
     return None
+
+
+def enable_ready_shadows() -> dict:
+    """Turn ON every ready & fail-safe shadow in one step (the panel's one-click
+    control). Enables each :func:`bulk_safe_switches` entry that is currently OFF
+    via :func:`set_switch` (so each change persists and takes effect at once), and
+    never touches any other switch — in particular the autonomy GRANT
+    (``graduated_autonomy``) and the SECURITY step-up tier
+    (``assertion_authentication``) are left exactly as they are.
+
+    Returns a summary the panel can show::
+
+        {"enabled": [keys turned ON now],
+         "already_on": [bulk-safe keys that were already enforcing],
+         "excluded": [capability keys deliberately left for a per-switch decision]}
+
+    Never raises — a single failing switch is skipped and the rest still apply.
+    """
+    enabled: List[str] = []
+    already_on: List[str] = []
+    for sw in bulk_safe_switches():
+        try:
+            if live_value(sw):
+                already_on.append(sw.key)
+                continue
+            set_switch(sw.key, True)
+            enabled.append(sw.key)
+        except Exception as exc:  # pragma: no cover - defensive
+            _LOGGER.debug("enable_ready_shadows: skipping %s: %s", sw.key, exc)
+    excluded = [s.key for s in _REGISTRY
+                if s.category == CATEGORY_CAPABILITY and not s.bulk_safe]
+    _LOGGER.info(
+        "JARVIS governance: enable-ready-shadows enabled=%s already_on=%s",
+        enabled, already_on)
+    return {"enabled": enabled, "already_on": already_on, "excluded": excluded}

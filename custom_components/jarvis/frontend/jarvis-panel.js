@@ -3237,10 +3237,25 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     };
     const caps = switches.filter(s => s.category === "capability");
     const safety = switches.filter(s => s.category === "safety");
+    // Ready & fail-safe shadows still OFF — what the one-click control would turn ON.
+    const readyOff = caps.filter(s => s.bulk_safe && !s.enabled);
     let html = "";
     if (caps.length) {
       html += `<div class="mem-sub" style="margin:4px 0 2px;font-weight:600;">Owner opt-in capabilities</div>`;
       html += `<div class="mem-sub" style="margin-bottom:6px;">These ship OFF. Turning one ON makes the kernel authoritative for that capability — your choice, behaviour-changing.</div>`;
+      // One-click: enable every ready & fail-safe shadow at once. Excludes the
+      // autonomy grant and the step-up-PIN security tier (they stay per-switch).
+      const readyNames = readyOff.map(s => this._esc(s.name)).join(", ");
+      html += `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 10px;margin-bottom:8px;border:1px solid rgba(90,170,255,.3);border-radius:8px;background:rgba(90,170,255,.06);">
+        <div style="flex:1;min-width:0;">
+          <div style="font-weight:600;">Enable all ready &amp; fail-safe shadows</div>
+          <div class="mem-sub" style="margin-top:3px;">${readyOff.length
+            ? `Turns on ${readyOff.length} ready shadow${readyOff.length === 1 ? '' : 's'} at once: ${readyNames}. The autonomy grant and step-up authentication are left for you to decide per switch.`
+            : `All ready &amp; fail-safe shadows are already on. The autonomy grant and step-up authentication stay a per-switch decision.`}</div>
+        </div>
+        <button class="toggle-btn ${readyOff.length ? 'off' : 'on'}" id="gov-enable-ready"
+                ${readyOff.length ? '' : 'disabled'} style="flex:0 0 auto;">${readyOff.length ? 'ENABLE' : 'ALL ON'}</button>
+      </div>`;
       html += caps.map(row).join("");
     }
     if (safety.length) {
@@ -3253,6 +3268,25 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
 
   _wireEnforcementToggles(root) {
     if (!root) return;
+    const bulkBtn = root.querySelector("#gov-enable-ready");
+    if (bulkBtn && !bulkBtn._govWired) {
+      bulkBtn._govWired = true;
+      bulkBtn.addEventListener("click", async () => {
+        if (!this._hass || bulkBtn.disabled) return;
+        if (!window.confirm(this._t("Enable all ready & fail-safe shadows?\n\nThis turns on every capability whose enforce path is fail-safe (it reverts to the old behaviour on any error). It does NOT touch graduated autonomy or step-up authentication — turn those on yourself when you're ready."))) return;
+        bulkBtn.disabled = true;
+        try {
+          const res = await this._hass.callWS({ type: "jarvis/enable_ready_shadows" });
+          const n = ((res && res.summary && res.summary.enabled) || []).length;
+          this._toast(n ? `✓ Enabled ${n} ready shadow${n === 1 ? '' : 's'}` : `All ready shadows already on`, "ok");
+          await this._fetchEnforcement();
+          this._fetchShadowEvidence();
+        } catch (err) {
+          this._toast(`✗ ${err?.message || err}`, "err");
+          bulkBtn.disabled = false;
+        }
+      });
+    }
     root.querySelectorAll(".gov-toggle").forEach(btn => {
       if (btn._govWired) return;
       btn._govWired = true;
@@ -11190,8 +11224,33 @@ ${this._renderExcludedEntities(d)}
         remove_resident: "✓ removed resident",
         set_guest: "✓ saved guest",
         remove_guest: "✓ removed guest",
+        remove_reference: "✓ removed photo",
       }[action] || "✓ done";
       this._toast(toast, "ok");
+      await this._fetchFaces();
+    } catch (err) {
+      this._toast(`✗ ${err?.message || err}`, "err");
+    }
+  }
+
+  // #717: move one person's stored reference photos onto the correct identity
+  // (sibling / false-match cleanup). Guards against a no-op / same-name request.
+  async _facesReassign(fromName, toName) {
+    if (!this._hass) return;
+    const from = (fromName || "").trim();
+    const to = (toName || "").trim();
+    if (!from || !to) {
+      this._toast("Enter both a wrong name and the correct person.", "warn");
+      return;
+    }
+    if (from.toLowerCase() === to.toLowerCase()) {
+      this._toast("Those are the same person.", "warn");
+      return;
+    }
+    try {
+      await this._hass.callWS({
+        type: "jarvis/faces", action: "reassign", from_name: from, to_name: to });
+      this._toast(`✓ moved ${from}'s photos to ${to}`, "ok");
       await this._fetchFaces();
     } catch (err) {
       this._toast(`✗ ${err?.message || err}`, "err");
@@ -11400,6 +11459,8 @@ ${this._renderExcludedEntities(d)}
     const refSet = new Set((Array.isArray(f.references) ? f.references : []).map(x => String(x).toLowerCase()));
     const autoRefSet = new Set((Array.isArray(f.auto_references) ? f.auto_references : []).map(x => String(x).toLowerCase()));
     const calib = (f.calibration && typeof f.calibration === "object") ? f.calibration : {};
+    // Per-person stored-photo counts (#717), keyed by display name as sent.
+    const refCounts = (f.reference_counts && typeof f.reference_counts === "object") ? f.reference_counts : {};
     const llmOn = !!f.llm_face_recognition;
     const countEl = this.shadowRoot?.getElementById("faces-count");
     if (countEl) countEl.textContent = `◉ ${residents.length} RESIDENT${residents.length === 1 ? "" : "S"}`;
@@ -11437,6 +11498,8 @@ ${this._renderExcludedEntities(d)}
           can_capture: !!(seen && seen.camera_entity),
           // Best-effort-matcher training progress for this resident (#41 §9).
           training: calib[this._faceNorm(n)] || null,
+          // How many reference photos are stored for this resident (#717).
+          img_count: refCounts[n] || 0,
         });
       }).join("") + `</div>`;
     } else {
@@ -11456,9 +11519,24 @@ ${this._renderExcludedEntities(d)}
     if (guests.length) {
       html += `<div class="guests-list">` + guests.map(g => {
         const nm = g.name || "";
+        // #717: guests get reference photos too (same name-keyed store as
+        // residents), a thumbnail, and a count of what's stored — so a guest a
+        // camera keeps mis-naming can be given a photo, or cleaned up.
+        const gHas = refSet.has(this._faceNorm(nm));
+        const gN = Number(refCounts[nm] || 0);
+        const gInit = this._esc((nm || "?").trim().charAt(0).toUpperCase() || "?");
+        const gThumb = gHas
+          ? `<img class="faces-thumb-img guest-thumb" data-faces-refimg="${this._esc(nm)}" alt="${this._esc(nm)}" style="display:none"/><div class="faces-thumb-ph guest-thumb-ph">${gInit}</div>`
+          : `<div class="faces-thumb-ph guest-thumb-ph">${gInit}</div>`;
+        const gPhotoLbl = gHas ? "📷 Change" : "📷 Set photo";
+        const gCount = gN > 0 ? `<span class="guest-imgcount" title="reference photos stored">📷 ${gN}</span>` : "";
+        const gDelPhoto = gHas ? `<button class="guest-btn guest-refdel" data-guest-refdel="${this._esc(nm)}" title="Remove this guest's reference photo">✕ photo</button>` : "";
         return `<div class="guest-row">
-          <span class="guest-name">${this._esc(nm)}</span>
+          <div class="guest-thumb-wrap" title="${this._esc(nm)}">${gThumb}</div>
+          <span class="guest-name">${this._esc(nm)}${gCount}</span>
           <input class="guest-note cfg-text" type="text" data-guest-note="${this._esc(nm)}" value="${this._esc(g.note || "")}" placeholder="e.g. best friend; fine here alone; tell me when he arrives">
+          <label class="faces-ref guest-ref ${gHas ? "set" : ""}" title="Enroll a reference photo so best-effort recognition can match this guest">${gPhotoLbl}<input type="file" accept="image/*" data-faces-ref="${this._esc(nm)}" style="display:none"/></label>
+          ${gDelPhoto}
           <button class="guest-btn" data-guest-save="${this._esc(nm)}">Save</button>
           <button class="guest-btn guest-del" data-guest-remove="${this._esc(nm)}">Remove</button>
         </div>`;
@@ -11500,14 +11578,30 @@ ${this._renderExcludedEntities(d)}
     }
     html += `</div>`;
 
+    // ── Section 3: Fix a false match (#717) ──
+    // Frigate mislabels — a stored face can be enrolled under the wrong person
+    // (mixed-up siblings, an auto-inserted wrong name). Move one person's stored
+    // photos onto the right identity; the source is left clean.
+    html += `<div class="faces-section">
+      <div class="faces-section-head"><span>Fix a false match</span><span class="faces-section-sub">move a person's stored photos onto the right identity</span></div>
+      <div class="mem-sub">If a camera enrolled photos under the wrong name (e.g. mixed-up siblings, or an auto-inserted wrong name), move them to the right person. The source is left with no stored photos and its best-effort training is reset.</div>
+      <div class="faces-reassign-row">
+        <input id="faces-reassign-from" class="cfg-text" type="text" list="faces-names-dl" placeholder="From (the wrong name)">
+        <span class="faces-reassign-arrow">&rarr;</span>
+        <input id="faces-reassign-to" class="cfg-text" type="text" list="faces-names-dl" placeholder="To (the correct person)">
+        <button id="faces-reassign-btn" class="guest-btn" data-faces-reassign>Re-assign photos</button>
+      </div>
+    </div>`;
+
     if (f.recognition_source) {
       html += `<div class="faces-src">Reading identities from: <b>${this._esc(String(f.recognition_source))}</b> · each snapshot is the frame captured when JARVIS recognized the face (falls back to the live camera view until the next sighting).</div>`;
     }
 
-    // Shared suggestions for the "Name this face" fields: existing residents, so
-    // you can pick one quickly or type a brand-new name.
+    // Shared suggestions for the "Name this face" / re-assign fields: existing
+    // residents and curated guests, so you can pick one quickly or type a new name.
     html += `<datalist id="faces-names-dl">`
       + residents.map(n => `<option value="${this._esc(n)}"></option>`).join("")
+      + guests.map(g => `<option value="${this._esc(g.name || "")}"></option>`).join("")
       + `</datalist>`;
 
     body.innerHTML = html;
@@ -11524,6 +11618,18 @@ ${this._renderExcludedEntities(d)}
       }));
     body.querySelectorAll("[data-guest-remove]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("remove_guest", el.getAttribute("data-guest-remove"))));
+    // #717: remove just a guest's reference photo (keep the guest + note).
+    body.querySelectorAll("[data-guest-refdel]").forEach(el =>
+      el.addEventListener("click", () => this._facesAction("remove_reference", el.getAttribute("data-guest-refdel"))));
+    // #717: re-assign one person's stored photos onto the correct identity.
+    {
+      const rBtn = body.querySelector("[data-faces-reassign]");
+      rBtn?.addEventListener("click", () => {
+        const from = (body.querySelector("#faces-reassign-from")?.value || "").trim();
+        const to = (body.querySelector("#faces-reassign-to")?.value || "").trim();
+        this._facesReassign(from, to);
+      });
+    }
     {
       const gAddBtn = body.querySelector("#guest-add-btn");
       const gName = body.querySelector("#guest-add-name");
@@ -11745,7 +11851,7 @@ ${this._renderExcludedEntities(d)}
   // One face card: snapshot (or an initial placeholder) with the name under it.
   _faceCard({ name, camera_entity, camera, confidence, age_seconds, relation, actions,
               snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
-              labelable, can_capture, training }) {
+              labelable, can_capture, training, img_count }) {
     const safe = this._esc(name || "Unknown");
     const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
     let badge = relation === "resident" ? `<span class="faces-badge resident">RESIDENT</span>`
@@ -11775,6 +11881,10 @@ ${this._renderExcludedEntities(d)}
     const age = this._facesAge(age_seconds);
     if (age) meta.push(age);
     else if (relation === "resident" && !camera_entity) meta.push("not seen recently");
+    // How many reference photos are stored for this person (#717) — so the
+    // household can see what's enrolled rather than guess.
+    const nImg = Number(img_count || 0);
+    if (ref_name && nImg > 0) meta.push(`📷 ${nImg} photo${nImg === 1 ? "" : "s"}`);
     const acts = (actions || []).map(a =>
       `<button class="btn faces-mark" data-faces-${a.kind === "remove" ? "remove" : "add"}="${this._esc(a.name)}">${this._esc(a.label)}</button>`
     ).join("");
@@ -14872,8 +14982,18 @@ ${this._renderExcludedEntities(d)}
   .faces-src-row select { min-width: 0; max-width: 100%; box-sizing: border-box; }
   .guests-list { margin: 6px 0; }
   .guest-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
-  .guest-row .guest-name { min-width: 90px; font-weight: 600; color: var(--text, #cfe); overflow: hidden; text-overflow: ellipsis; }
+  .guest-row .guest-name { min-width: 90px; font-weight: 600; color: var(--text, #cfe); overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
   .guest-row .guest-note { flex: 1; min-width: 0; }
+  /* #717: guest reference-photo controls, image-count badge, re-assign row */
+  .guest-thumb-wrap { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 6px; overflow: hidden; }
+  .guest-thumb-wrap .faces-thumb-img, .guest-thumb-wrap .guest-thumb-ph { width: 34px; height: 34px; object-fit: cover; border-radius: 6px; }
+  .guest-thumb-ph { display: flex; align-items: center; justify-content: center; background: var(--chip, rgba(255,255,255,.06)); color: var(--text-dim); font-weight: 700; font-size: 14px; }
+  .guest-imgcount { font-size: 10px; font-family: var(--font-mono); color: var(--text-dim); letter-spacing: .04em; }
+  .guest-ref { font-size: 11px; white-space: nowrap; cursor: pointer; }
+  .guest-refdel { color: var(--danger, #e06a6a); }
+  .faces-reassign-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
+  .faces-reassign-row input { flex: 1; min-width: 0; }
+  .faces-reassign-arrow { color: var(--text-dim); font-weight: 700; }
   .guest-add-row { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; }
   .guest-add-row #guest-add-name { width: 38%; }
   .guest-add-row #guest-add-note { flex: 1; min-width: 0; }

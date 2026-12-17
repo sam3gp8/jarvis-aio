@@ -99,6 +99,7 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_biometrics)
         websocket_api.async_register_command(hass, ws_get_enforcement)
         websocket_api.async_register_command(hass, ws_set_enforcement)
+        websocket_api.async_register_command(hass, ws_enable_ready_shadows)
         websocket_api.async_register_command(hass, ws_get_shadow_evidence)
         websocket_api.async_register_command(hass, ws_step_up_authenticate)
         websocket_api.async_register_command(hass, ws_step_up_status)
@@ -2615,6 +2616,49 @@ async def ws_set_enforcement(
 
 
 @websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/enable_ready_shadows",
+})
+@websocket_api.async_response
+async def ws_enable_ready_shadows(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Turn ON every ready & fail-safe shadow in one step (the Governance tab's
+    one-click control). Enables each bulk-safe switch that is currently OFF and
+    never touches the autonomy GRANT or the SECURITY step-up tier — those stay a
+    per-switch decision. Returns the change summary plus the refreshed switch list
+    so the panel re-renders without a second round-trip."""
+    try:
+        from . import enforcement
+        summary = await hass.async_add_executor_job(
+            enforcement.enable_ready_shadows)
+        # Mirror any config_alias-backed switch into the live runtime_config too,
+        # so a pre-existing panel control reading that key reflects the change at
+        # once (same best-effort sync as ws_set_enforcement). Only the newly
+        # enabled switches need it.
+        try:
+            newly = set(summary.get("enabled") or [])
+            entry_obj = _get_entry(hass)
+            data = hass.data.get(DOMAIN, {}).get(
+                entry_obj.entry_id, {}) if entry_obj is not None else None
+            if isinstance(data, dict):
+                for sw in enforcement.bulk_safe_switches():
+                    if sw.key in newly and sw.config_alias:
+                        data.setdefault("runtime_config", {})[sw.config_alias] = True
+        except Exception as exc:
+            _LOGGER.debug("enable_ready_shadows alias runtime sync note: %s", exc)
+        switches = await hass.async_add_executor_job(enforcement.current)
+        _LOGGER.info("JARVIS panel: enable-ready-shadows %s", summary)
+        connection.send_result(
+            msg["id"], {"summary": summary, "switches": switches})
+    except Exception as exc:
+        _LOGGER.warning("ws_enable_ready_shadows failed: %s", exc)
+        connection.send_error(
+            msg["id"], "enable_ready_shadows_failed", str(exc))
+
+
+@websocket_api.websocket_command({
     vol.Required("type"): "jarvis/floorplan_sources",
 })
 @websocket_api.async_response
@@ -3750,7 +3794,7 @@ async def ws_faces(
         action = msg.get("action", "list")
         if action in ("add_resident", "remove_resident", "set_reference",
                       "remove_reference", "set_guest", "remove_guest",
-                      "correct_llm_guess", "add_alias") \
+                      "correct_llm_guess", "add_alias", "reassign") \
                 and _deny_non_admin(connection, msg):
             return
         # Roster file I/O happens on the executor; the read below then runs on the
@@ -3800,6 +3844,20 @@ async def ws_faces(
             await hass.async_add_executor_job(
                 face_roster.add_alias, msg["alias"], msg["name"])
             jarvis_log("CAMERA", f"Face alias added: {msg['alias']} → {msg['name']}")
+        elif action == "reassign" and msg.get("from_name") and msg.get("to_name"):
+            # #717: a stored face is actually <to_name>, not <from_name> — move the
+            # enrolled photos onto the right person (sibling / false-match cleanup).
+            res = await hass.async_add_executor_job(
+                recognition.reassign_references, msg["from_name"], msg["to_name"])
+            if not res or not res.get("moved"):
+                connection.send_error(
+                    msg["id"], "reassign_failed",
+                    "nothing to move — no stored photos for that person")
+                return
+            jarvis_log(
+                "CAMERA",
+                f"Face photos reassigned: {msg['from_name']} → {msg['to_name']} "
+                f"({res.get('moved')} photo(s), {res.get('mode')})")
         else:
             await hass.async_add_executor_job(face_roster._load)
         recent = recognition.recent_faces(hass, int(msg.get("limit", 20)))
@@ -3816,11 +3874,20 @@ async def ws_faces(
         # Known guests + notes — read on the executor so the roster file isn't
         # touched on the event loop (#549).
         guests = await hass.async_add_executor_job(guest_roster.guests)
+        # Per-person stored-photo counts for the panel's "images" badge (#717),
+        # covering residents and curated guests. Executor — reads the gallery dirs.
+        _resident_names = face_roster.residents()
+        _count_names = list(_resident_names) + [
+            g.get("name") for g in guests if isinstance(g, dict) and g.get("name")]
+        reference_counts = await hass.async_add_executor_job(
+            recognition.reference_counts, _count_names)
         entry = _get_entry(hass)
         connection.send_result(msg["id"], {
             "recent": recent,
-            "residents": face_roster.residents(),
+            "residents": _resident_names,
             "guests": guests,
+            # How many reference photos are stored for each resident/guest (#717).
+            "reference_counts": reference_counts,
             # Privacy toggle: are guest notes shared with the agent's context? (#549)
             "guest_notes_in_context": bool(
                 _runtime_opt(hass, entry, "guest_notes_in_context", True)),

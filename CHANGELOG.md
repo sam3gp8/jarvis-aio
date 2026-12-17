@@ -1,4 +1,4 @@
-## [9.258.0] — No more phantom-delivery recitals
+## [9.262.0] — No more phantom-delivery recitals
 
 v9.253.0 added a verification beat, but false package and mail alerts kept
 firing — roughly every two minutes — because the real fault wasn't a dark frame,
@@ -22,6 +22,57 @@ they took turns. This release stops the recital at the source.
   check where a carrier is actually confirmed.
 - Builds on v9.253.0's verification beat and darkness/haze handling; still fully
   local, with no new settings.
+
+## [9.260.0] — Manage faces: guest photos, photo counts, fix a false match
+
+The Faces tab could add residents and curate guests, but a camera that mislabels
+a face (mixed-up siblings, a wrong name auto-inserted) left you no way to fix the
+stored photos, guests couldn't have a reference photo, and there was no sign of
+how many photos were stored for anyone (#717).
+
+- **Guests get reference photos too.** A curated guest can now be given a
+  reference photo (upload or change) exactly like a resident — same name-keyed
+  store — with a per-guest remove-photo control.
+- **Per-person photo counts.** Each resident and guest shows how many reference
+  photos are stored for them, so the household can see what's enrolled rather
+  than guess.
+- **Fix a false match.** A new "Fix a false match" control moves one person's
+  stored photos onto the correct identity (the sibling / wrong-name cleanup the
+  reporter asked for). The source is left with no stored photos and its
+  best-effort training is reset; a backend alias is folded onto its canonical
+  name first. When the target has no photos yet the move is wholesale; otherwise
+  the photos fold into the target's gallery (cap honoured) and its own manual
+  reference stays sticky.
+- Backend: `recognition.reference_count` / `reference_counts` /
+  `reassign_references`, and a `reassign` action (+ `reference_counts`) on the
+  admin-gated `jarvis/faces` WebSocket command. All name-keyed, so guests and
+  residents behave the same. `docs/SETTINGS.md` documents the roster management.
+
+## [9.258.0] — One-click "enable all ready & fail-safe shadows"
+
+Governance exposes every kernel enforce switch, but moving a home onto the
+capabilities that have reached parity meant flipping them one at a time. This
+adds a single control that turns on all the shadows that are *ready and
+fail-safe* at once — while deliberately leaving the two that deserve a conscious
+decision to you.
+
+- **New "Enable all ready & fail-safe shadows" button** on the Settings →
+  Governance tab. It enables every owner-opt-in capability whose enforce path is
+  fail-open (any error reverts to the legacy/incumbent behaviour) and whose worst
+  case is behaviour-identical or strictly more cautious: cognitive continuity
+  resume, the house-follows-you room/media follow, the spatial breach-depth
+  model, and the downward-only contextual/earned autonomy guardrails.
+- **It never touches the two that change behaviour or need setup.** The autonomy
+  GRANT (`graduated_autonomy`) and the SECURITY step-up PIN tier
+  (`assertion_authentication`) stay a per-switch decision — the button says so and
+  leaves them exactly as they were. Safety kill-switches (which already ship ON)
+  are untouched too.
+- **Idempotent and shadow-aware.** The button only flips switches that are
+  currently off, reports what it enabled vs. what was already on, and disables
+  itself once every ready shadow is enforcing. Backed by a new
+  `enforcement.enable_ready_shadows()` + `jarvis/enable_ready_shadows` websocket
+  command; no shipped defaults change (the control is opt-in, nothing is
+  auto-enabled).
 
 ## [9.257.0] — Continued conversation that actually continues
 
@@ -68,6 +119,7 @@ for a while across every log line with a long tag.
 - **Phones stack the row.** On narrow screens the timestamp and tag sit on one
   line with the full-width message below, so long tags show in full with no
   clipping or overlap. Dark theme unchanged.
+
 ## [9.254.0] — Bound how long a reply can take
 
 A per-request HTTP timeout bounds one provider call, but a single JARVIS turn can
