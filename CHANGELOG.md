@@ -1,3 +1,29 @@
+## [9.258.0] — One-click "enable all ready & fail-safe shadows"
+
+Governance exposes every kernel enforce switch, but moving a home onto the
+capabilities that have reached parity meant flipping them one at a time. This
+adds a single control that turns on all the shadows that are *ready and
+fail-safe* at once — while deliberately leaving the two that deserve a conscious
+decision to you.
+
+- **New "Enable all ready & fail-safe shadows" button** on the Settings →
+  Governance tab. It enables every owner-opt-in capability whose enforce path is
+  fail-open (any error reverts to the legacy/incumbent behaviour) and whose worst
+  case is behaviour-identical or strictly more cautious: cognitive continuity
+  resume, the house-follows-you room/media follow, the spatial breach-depth
+  model, and the downward-only contextual/earned autonomy guardrails.
+- **It never touches the two that change behaviour or need setup.** The autonomy
+  GRANT (`graduated_autonomy`) and the SECURITY step-up PIN tier
+  (`assertion_authentication`) stay a per-switch decision — the button says so and
+  leaves them exactly as they were. Safety kill-switches (which already ship ON)
+  are untouched too.
+- **Idempotent and shadow-aware.** The button only flips switches that are
+  currently off, reports what it enabled vs. what was already on, and disables
+  itself once every ready shadow is enforcing. Backed by a new
+  `enforcement.enable_ready_shadows()` + `jarvis/enable_ready_shadows` websocket
+  command; no shipped defaults change (the control is opt-in, nothing is
+  auto-enabled).
+
 ## [9.254.0] — Bound how long a reply can take
 
 A per-request HTTP timeout bounds one provider call, but a single JARVIS turn can
