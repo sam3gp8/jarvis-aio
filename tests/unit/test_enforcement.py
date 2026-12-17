@@ -170,3 +170,79 @@ def test_space_time_switch_registered(enf):
     assert sw is not None, "space_time governance switch must be registered"
     assert sw.config_alias == "space_time_enforce"
     assert sw.category == enf.mod.CATEGORY_CAPABILITY and sw.default is False
+
+
+# ── One-click "enable all ready & fail-safe shadows" ───────────────────────────
+
+# The two capabilities that must NEVER be bulk-enabled: the autonomy GRANT and the
+# SECURITY step-up PIN tier stay a conscious per-switch decision.
+_NEVER_BULK = {"graduated_autonomy", "assertion_authentication"}
+
+
+def test_bulk_safe_set_is_exactly_the_fail_safe_capabilities(enf):
+    keys = {s.key for s in enf.mod.bulk_safe_switches()}
+    assert keys == {"continuity_resume", "presence_follow", "space_time",
+                    "contextual_autonomy", "autonomy_earned"}
+    # Every bulk-safe switch is an owner opt-in capability that ships OFF.
+    for sw in enf.mod.bulk_safe_switches():
+        assert sw.category == enf.mod.CATEGORY_CAPABILITY
+        assert sw.default is False
+    # The excluded two are never in the set.
+    assert not (_NEVER_BULK & keys)
+    # No safety kill-switch is ever bulk-safe.
+    assert all(not s.bulk_safe for s in enf.mod.all_switches()
+               if s.category == enf.mod.CATEGORY_SAFETY)
+
+
+def test_current_exposes_bulk_safe_flag(enf):
+    by_key = {e["key"]: e for e in enf.mod.current()}
+    assert by_key["space_time"]["bulk_safe"] is True
+    assert by_key["graduated_autonomy"]["bulk_safe"] is False
+    assert by_key["assertion_authentication"]["bulk_safe"] is False
+    assert by_key["authority"]["bulk_safe"] is False   # a safety rung
+
+
+def test_enable_ready_shadows_flips_only_bulk_safe_offs(enf):
+    out = enf.mod.enable_ready_shadows()
+    assert set(out["enabled"]) == {
+        "continuity_resume", "presence_follow", "space_time",
+        "contextual_autonomy", "autonomy_earned"}
+    assert out["already_on"] == []
+    # Each was actually set live + persisted.
+    by_key = {s.key: s for s in enf.mod.all_switches()}
+    for key in out["enabled"]:
+        sw = by_key[key]
+        assert enf.store[sw.config_key] is True
+        assert getattr(enf.fakes[sw.module], sw.attr) is True
+
+
+def test_enable_ready_shadows_never_touches_grant_or_stepup(enf):
+    enf.mod.enable_ready_shadows()
+    by_key = {s.key: s for s in enf.mod.all_switches()}
+    for key in _NEVER_BULK:
+        sw = by_key[key]
+        # Not persisted, not flipped live — left exactly as shipped (OFF).
+        assert sw.config_key not in enf.store
+        if sw.config_alias:
+            assert sw.config_alias not in enf.store
+        assert getattr(enf.fakes[sw.module], sw.attr) is False
+    # And the summary names them as deliberately excluded.
+    out = enf.mod.enable_ready_shadows()
+    assert _NEVER_BULK <= set(out["excluded"])
+
+
+def test_enable_ready_shadows_is_idempotent(enf):
+    first = enf.mod.enable_ready_shadows()
+    assert first["enabled"], "first run should enable the ready shadows"
+    second = enf.mod.enable_ready_shadows()
+    assert second["enabled"] == []                      # nothing left to flip
+    assert set(second["already_on"]) == set(first["enabled"])
+
+
+def test_enable_ready_shadows_skips_already_on(enf):
+    # presence_follow already enforcing (the common case for a live install).
+    enf.mod.set_switch("presence_follow", True)
+    out = enf.mod.enable_ready_shadows()
+    assert "presence_follow" in out["already_on"]
+    assert "presence_follow" not in out["enabled"]
+    assert "space_time" in out["enabled"]
