@@ -263,12 +263,8 @@
       },
       "agents": {
         "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.\n\nAntigravity is an optional delegated-agent backend. Its Gemini Developer API key is stored only in Home Assistant secrets.yaml; the workspace must be an existing directory readable by Home Assistant.",
+        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
         "data": {
-          "antigravity_enabled": "Enable Antigravity delegation",
-          "api_key": "Gemini Developer API key (leave blank to keep the stored key)",
-          "antigravity_model": "Antigravity model",
-          "antigravity_workspace": "Read-only workspace directory",
           "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
           "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
           "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
@@ -296,8 +292,6 @@
       "no_models": "No models are available for this provider. For a local server like Ollama, pull a model first (e.g. run 'ollama pull llama3.2'), then retry. Otherwise, check the provider endpoint.",
       "no_providers": "No LLM providers are configured. Add a provider key or endpoint in the LLM section first.",
       "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm.",
-      "antigravity_workspace_required": "Choose an existing workspace directory before enabling Antigravity.",
-      "antigravity_key_required": "Enter a Gemini Developer API key before enabling Antigravity."
     }
   },
   "issues": {
