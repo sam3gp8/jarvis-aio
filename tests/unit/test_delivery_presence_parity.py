@@ -105,6 +105,7 @@ async def test_evaluate_records_presence_parity(pm, monkeypatch):
     h = FakeHass()
     # First delivery: legacy prev had no package, kernel also empty → agree.
     monkeypatch.setattr(mod, "_announcements_on", lambda hass: False)  # silence TTS
+    monkeypatch.setattr(mod, "_STABLE_CYCLES", 1)   # commit on first cycle here
     await mod.evaluate(h, None, "sir", None, [], "camera.porch",
                        {"package": True, "count": 1}, source="test")
     assert ds._last_presence_parity is not None

@@ -1,3 +1,28 @@
+## [9.258.0] — No more phantom-delivery recitals
+
+v9.253.0 added a verification beat, but false package and mail alerts kept
+firing — roughly every two minutes — because the real fault wasn't a dark frame,
+it was a doorbell camera whose package vision *flaps* present↔absent from one
+check to the next. The beat's two frames (2.5s apart) both land inside one flap
+and agree, so a phantom "delivered" still got through; "removed" had no second
+look at all; and each kind (delivered / removed / mail) kept its own cooldown, so
+they took turns. This release stops the recital at the source.
+
+- **A stability check before any transition.** A package (or mail) now has to be
+  seen in the same state for two consecutive checks before JARVIS announces it.
+  A flapping signal never holds long enough, so it never speaks; a genuine
+  delivery — which persists — still announces, once.
+- **A hard, delivery-wide anti-repeat.** The same spoken line can no longer
+  repeat within 30 minutes, whatever camera, kind, or path produced it. No more
+  "a package has been delivered" on a loop.
+- **Mail-area motion sensors no longer masquerade as a mailbox.** An
+  occupancy/motion sensor named for the mail (which trips on any passing
+  movement) no longer announces "mail has arrived" on its own — only a real
+  mailbox contact/opening sensor does; a motion sensor can still prompt a camera
+  check where a carrier is actually confirmed.
+- Builds on v9.253.0's verification beat and darkness/haze handling; still fully
+  local, with no new settings.
+
 ## [9.257.0] — Continued conversation that actually continues
 
 Continued conversation still didn't work on a satellite whose reply plays on a
