@@ -217,6 +217,21 @@ INTRUSION_SUSTAINED_SECS = 60    # multi-zone motion sustained this long (no bre
 # `intrusion_response_timeout` (v6.69.0).
 INTRUSION_RESPONSE_TIMEOUT_SECS = 120
 
+
+def _intrusion_ping_confidence(armed: bool, open_entry: bool) -> float:
+    """Stated confidence for the INITIAL intrusion alert — a deliberately
+    low-confidence ping that the investigation then confirms or clears. Graded by
+    the corroboration present at the breach so the Judgment-calibration chart can
+    later test whether a ping at this confidence really came true this often:
+    an armed panel is the strongest corroboration, an open entry point weaker,
+    bare motion-while-away weakest. Pure/no I/O."""
+    if armed:
+        return 0.6
+    if open_entry:
+        return 0.5
+    return 0.35
+
+
 # ── Graduated autonomy (v5.9.07) ────────────────────────────────────────────
 # A suggestion that the user approves repeatedly earns the right to auto-apply.
 AUTONOMY_TRUST_THRESHOLD = 3     # approvals of same pattern → auto-execute tier
@@ -868,6 +883,16 @@ class SafetyManager:
         held lockdown infers away. Night interior monitoring still runs via the
         asleep path below."""
         now = time.time()
+        # Settle any confirmed-intrusion "good" outcomes whose window has passed
+        # with no call-off (feeds Judgment calibration). Skip the executor hop on
+        # the common empty tick. Best-effort; never gates detection.
+        try:
+            from . import intrusion as _intr
+            if _intr.has_pending_confirmations():
+                await self.hass.async_add_executor_job(
+                    _intr.flush_confirmation_outcomes)
+        except Exception:
+            pass
         away = self._residents_away()
         if not away and confined:
             # Confinement engaged. Infer 'away' UNLESS it is a home arming posture
@@ -1034,6 +1059,10 @@ class SafetyManager:
                         interpretation={"assessment": "possible intrusion — investigating from the point of entry"},
                         decision="raise initial intrusion alert and investigate silently",
                         reason="motion while away with corroborating breach (open entry or armed alarm)",
+                        # Low-confidence initial ping, graded by corroboration, so
+                        # the Judgment-calibration chart has a stated confidence to
+                        # score the later outcome against (was it really a break-in?).
+                        confidence=_intrusion_ping_confidence(armed, bool(breach_name)),
                     )
                 )
                 try:
@@ -1425,6 +1454,15 @@ class SafetyManager:
         # motion with no real route through the house (v6.74.0).
         if not inv["escalated"] and confirmed:
             inv["escalated"] = True
+            # Decision Record: a CONFIRMED intrusion was a correct alert. Queue a
+            # deferred "good" outcome — scored only once the call-off window passes
+            # with no false-alarm dismissal, so a user call-off always wins. Pure
+            # in-memory; never affects the alert below.
+            try:
+                from . import intrusion as _intr
+                _intr.note_confirmed_decision(_intr.last_decision_id())
+            except Exception:
+                pass
             honorific = self.config.get("honorific", "sir")
             snap = None
             if cam_entity:
@@ -1537,6 +1575,17 @@ class SafetyManager:
         if not inv["escalated"] and (quiet_for > INTRUSION_CLEAR_QUIET_SECS
                                      or elapsed > INTRUSION_MAX_INVESTIGATE_SECS):
             self._investigation = None            # nothing of note
+            # Decision Record: a low-confidence ping that never escalated and
+            # cleared to nothing was noise → score it "unnecessary" (best-effort,
+            # unjudged-only, so a prior call-off's "wrong" still stands).
+            try:
+                from . import intrusion as _intr
+                _bid = _intr.last_decision_id()
+                if _bid is not None:
+                    await self.hass.async_add_executor_job(
+                        _intr.persist_benign, _bid)
+            except Exception:
+                pass
         elif inv["escalated"] and quiet_for > INTRUSION_CLEAR_QUIET_SECS:
             self._investigation = None            # situation settled
         return None
