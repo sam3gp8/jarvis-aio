@@ -323,6 +323,23 @@ def _area_room_name(hass, area_id: Optional[str]) -> Optional[str]:
         return None
 
 
+def _is_outdoor_sensor(hass, entity_id: str, friendly_name: str = "") -> bool:
+    """True when a presence/occupancy sensor watches the OUTSIDE world — a yard,
+    porch, driveway, gate, or walkway. Such a sensor going "on" is a passing
+    car, a porch-light shadow, an animal, or wind; it is NOT a person inside the
+    house to be located. Treating it as an occupied "room" is what produced the
+    nervous ``"front yard occupied (unidentified)"`` status from ordinary
+    outdoor motion. The who's-where model is about indoor occupancy, so outdoor
+    zones are dropped here — the camera / intrusion path owns the outside world.
+    Reuses the integration-wide ``outdoor`` classifier (explicit config → HA
+    area → name keywords). Never raises; defaults to indoor on any error."""
+    try:
+        from . import outdoor
+        return outdoor.is_outdoor(hass, entity_id, friendly_name or None)
+    except Exception:
+        return False
+
+
 def get_presence_summary(hass: HomeAssistant) -> dict:
     """
     Return a summary of who's home and where.
@@ -398,6 +415,10 @@ def get_presence_summary(hass: HomeAssistant) -> dict:
         name = state.attributes.get("friendly_name", state.entity_id)
         if _nonperson(state.entity_id, name):
             continue  # #254: a car/animal/package detector is not a human being present
+        if _is_outdoor_sensor(hass, state.entity_id, name):
+            continue  # a yard/porch/driveway zone tripping on a car or porch light
+                      # is scenery, not a person inside to locate (stops the false
+                      # "front yard occupied (unidentified)" status)
 
         # Prefer the HA area the device is in; fall back to parsing the name.
         area_id = _entity_area(hass, state.entity_id)

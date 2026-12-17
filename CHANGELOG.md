@@ -1,3 +1,28 @@
+## [9.253.0] — Stop false package and "someone's in the yard" alerts
+
+JARVIS was announcing deliveries that weren't there, and flagging the front yard
+as occupied when a car passed or the porch light flicked on. Both came from
+treating a single ambiguous reading as fact. Now it takes a beat and checks
+before it speaks, and it stays silent when it can't actually tell.
+
+- **A verification beat before any delivery announcement.** When a package or
+  mail first appears, JARVIS now waits a moment and looks again; only two frames
+  that agree can announce. This confirmation now covers every path — the periodic
+  porch sweep, instant motion triggers, *and* doorbell presses (a keyword in the
+  doorbell description is no longer enough on its own to announce a delivery).
+- **Darkness and haze are reported as inconclusive, never guessed.** A frame too
+  dark, foggy, or washed-out to actually resolve a package can no longer trigger
+  a "delivered" announcement — nor a false "package removed" theft alert when a
+  porch simply goes dark at dusk. JARVIS holds its last confident verdict and
+  stays silent until it can see clearly again.
+- **All-clear is silence.** Nothing on the porch means no announcement, as before
+  — but now a mis-read dark frame doesn't break that.
+- **No more "front yard occupied (unidentified)" from passing traffic.** An
+  outdoor presence zone (yard, porch, driveway, gate) tripping on a car, a porch
+  light, or wind is scenery, not a person inside the house to identify, so it no
+  longer shows up as an occupied, unidentified room in JARVIS's awareness.
+- Entirely local and dependency-free; no configuration changes, no new switches.
+
 ## [9.252.0] — See whether Fast Chat is actually on
 
 Fast Chat (the optional small-model tier for simple turns) only routes when it's

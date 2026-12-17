@@ -63,6 +63,34 @@ def _announce_gate(entity_id: str, kind: str) -> bool:
     _ANNOUNCE_CD[key] = now
     return True
 
+
+# ── Frame-quality gate (inconclusive handling) ───────────────────────────────
+# A frame too dark or too flat to resolve cannot tell a package from an empty
+# porch, yet a weak local vision model will still emit package=true on it — the
+# classic false "delivery" at dusk or in fog / rain / IR wash-out. We never
+# trust a NEW positive from such a frame, and we never flip a present package to
+# "removed" from one (that would read as a theft the instant the porch goes
+# dark). Instead the detection is treated as INCONCLUSIVE: stay silent, hold the
+# last confident verdict. Deterministic and local — no extra model trust, no new
+# dependency (Pillow is already used for the blank-frame check).
+_MIN_RESOLVE_LUMA = 16.0     # mean brightness below this → too dark to resolve
+_MIN_RESOLVE_STDDEV = 10.0   # detail below this → near-flat (fog / haze / filler)
+
+
+def _frame_resolvable(img: bytes) -> bool:
+    """Is this frame bright and detailed enough to trust a delivery verdict?
+    True when it can't be measured (no Pillow) — we never block on that basis."""
+    try:
+        from . import camera as cam
+        s = cam.frame_stats(img)
+    except Exception:
+        return True
+    if s is None:
+        return True
+    mean, std = s[0], s[1]
+    return mean >= _MIN_RESOLVE_LUMA and std >= _MIN_RESOLVE_STDDEV
+
+
 _PKG_KEYWORDS = re.compile(
     r"\b(package|parcel|box|delivery|delivered|amazon|ups|fedex|usps|dhl|"
     r"carton|crate|cardboard)\b", re.I,
@@ -109,7 +137,8 @@ _PKG_PROMPT = (
     "postal van, or a USPS / UPS / FedEx / Amazon / DHL delivery vehicle at the "
     "curb, driveway, or mailbox; or a person carrying or setting down a parcel.\n"
     "Ignore the street, ordinary passing traffic, and people who are NOT "
-    "delivering. If unsure, say false.\n"
+    "delivering. If the image is too dark, foggy, glared, or blurry to be sure, "
+    "answer false for every field — never guess. If unsure, say false.\n"
     "Respond with ONLY a compact JSON object and no other text:\n"
     '{"package": true|false, "mail": true|false, "carrier": true|false, '
     '"count": <number of packages>, "description": "<=12 words"}'
@@ -156,6 +185,7 @@ def detection_from_text(text: str) -> dict:
         "carrier": bool(_CARRIER_KEYWORDS.search(cleaned)),
         "count": 1 if has_pkg else 0,
         "description": "",
+        "resolvable": None,   # text-derived; no frame was measured for quality
     }
 
 
@@ -176,6 +206,10 @@ async def detect_on_camera(hass, groq_client, entity_id: str) -> Optional[dict]:
             return None
     except Exception:
         pass
+    # Frame-quality verdict on the real frame (before downscale) — carried on the
+    # detection so a NEW positive from a too-dark / hazy frame is held as
+    # inconclusive rather than announced (see _confirm_transitions / evaluate).
+    resolvable = _frame_resolvable(img)
     img = cam._downscale_jpeg(img)
     provider = cam._cfg_opt(hass, "vision_provider", "groq") or "groq"
     model = cam._cfg_opt(hass, "vision_model", cam.VISION_MODEL) or cam.VISION_MODEL
@@ -200,7 +234,10 @@ async def detect_on_camera(hass, groq_client, entity_id: str) -> Optional[dict]:
     except Exception as exc:
         _LOGGER.debug("JARVIS package vision error on %s: %s", entity_id, exc)
         return None
-    return _parse_detection(text) or detection_from_text(text)
+    det = _parse_detection(text) or detection_from_text(text)
+    if det is not None:
+        det["resolvable"] = resolvable
+    return det
 
 
 # ── Gating helpers ───────────────────────────────────────────────────────────
@@ -365,6 +402,16 @@ async def _evaluate_locked(hass, groq_client, honorific, tts_entity, speakers,
     from .tts_helper import async_announce
 
     prev = _STATE.get(entity_id, {"package": False, "mail": False, "count": 0})
+    # Inconclusive frame — too dark / hazy / blurred to resolve a delivery either
+    # way. Never guess from it: don't announce, and don't overwrite the tracked
+    # present-state, so a porch that merely went dark at dusk is read as neither
+    # a delivery nor a theft. A positive confirmed on a good frame is stamped
+    # resolvable=True upstream, so this only catches genuinely unresolvable
+    # detections; the last confident verdict is held until a clear frame arrives.
+    if det.get("resolvable") is False:
+        _LOGGER.debug("JARVIS package: inconclusive (unresolvable frame) on %s — "
+                      "holding prior state", entity_id)
+        return False
     # MCU Phase R (R1a/R1b) — the kernel situation store owns the per-camera
     # "package present" verdict that drives the delivered/removed transition.
     #   R1a: read it and log divergence vs the legacy in-memory flag (parity).
@@ -438,19 +485,60 @@ async def _evaluate_locked(hass, groq_client, honorific, tts_entity, speakers,
 
 def _confirm_transitions(prev: dict, det: dict, det2: Optional[dict]) -> dict:
     """A flag newly flipping True (would announce) must be confirmed by the
-    second look; unconfirmed new positives are dropped for this cycle.
-    Established state and negative transitions pass through untouched —
-    pickups still register from a single frame."""
+    second look AND be resolvable on at least one of the two frames; unconfirmed
+    or inconclusive new positives are dropped for this cycle. Established state
+    and negative transitions pass through untouched — pickups still register
+    from a single frame.
+
+    Two dark or hazy frames both reading "package" are the classic false
+    night-time delivery; with no frame bright/detailed enough to resolve it, the
+    positive is treated as inconclusive and dropped. A positive that DOES survive
+    was confirmed on a good frame, so it is stamped ``resolvable=True`` — that
+    stops evaluate()'s inconclusive guard from then suppressing a genuine
+    delivery whose first frame happened to be the darker of the two."""
     out = dict(det)
     for flag in ("package", "mail"):
         if det.get(flag) and not prev.get(flag):
-            if not (det2 and det2.get(flag)):
+            confirmed = bool(det2 and det2.get(flag))
+            measured = [d.get("resolvable") for d in (det, det2)
+                        if d is not None and d.get("resolvable") is not None]
+            resolvable_ok = (not measured) or any(measured)
+            if not (confirmed and resolvable_ok):
                 out[flag] = False
                 if flag == "package":
                     out["count"] = 0
     if out.get("package") and det2 and det2.get("package"):
         out["count"] = max(int(det.get("count") or 1), int(det2.get("count") or 1))
+    if out.get("package") or out.get("mail"):
+        out["resolvable"] = True   # survived confirmation on a good frame
     return out
+
+
+# The verification "beat": when a NEW package/mail positive appears, wait a
+# moment and look again before announcing. A single ambiguous frame is never
+# ground truth — a car passing through frame, a flickered/compression-artefact
+# frame, or a carrier still walking up should not freeze into a false
+# "delivered". Two independent frames a beat apart, both agreeing, kill the
+# single-frame hallucination class; a real package persists across the beat.
+_CONFIRM_BEAT_S = 2.5
+
+
+async def _confirm_new_positive(hass, groq_client, entity_id: str,
+                                prev: dict, det: dict) -> dict:
+    """If ``det`` newly flips package/mail True vs ``prev``, take a verification
+    beat, look again, and gate the positive on agreement + frame quality
+    (``_confirm_transitions``). A negative or already-established detection is
+    returned unchanged — no beat, no extra vision call (pickups stay instant)."""
+    is_new = (det.get("package") and not prev.get("package")) or \
+             (det.get("mail") and not prev.get("mail"))
+    if not is_new:
+        return det
+    try:
+        await asyncio.sleep(_CONFIRM_BEAT_S)
+    except Exception:
+        pass
+    det2 = await detect_on_camera(hass, groq_client, entity_id)
+    return _confirm_transitions(prev, det, det2)
 
 
 async def periodic_check(hass, groq_client, honorific, tts_entity, speakers,
@@ -465,15 +553,13 @@ async def periodic_check(hass, groq_client, honorific, tts_entity, speakers,
         det = await detect_on_camera(hass, groq_client, entity_id)
         if det is None:
             continue
-        # v6.46.0: a NEW positive gets one immediate re-capture + re-classify
-        # before it can announce. Two independent frames agreeing kills the
-        # single-frame hallucination class outright, at the cost of one extra
-        # vision call only when an announcement is on the line.
+        # A NEW positive takes a verification beat + a second look before it can
+        # announce (v6.46.0: re-capture; v9.253.0: beat + frame-quality gate).
+        # Two independent frames a moment apart, both agreeing on a resolvable
+        # frame, kill the single-frame hallucination class — at the cost of one
+        # extra vision call only when an announcement is on the line.
         prev = _STATE.get(entity_id, {"package": False, "mail": False})
-        if (det.get("package") and not prev.get("package")) or \
-           (det.get("mail") and not prev.get("mail")):
-            det2 = await detect_on_camera(hass, groq_client, entity_id)
-            det = _confirm_transitions(prev, det, det2)
+        det = await _confirm_new_positive(hass, groq_client, entity_id, prev, det)
         await evaluate(hass, groq_client, honorific, tts_entity, speakers,
                        entity_id, det, source="periodic")
         checked += 1
@@ -491,6 +577,13 @@ async def note_from_doorbell(hass, groq_client, honorific, tts_entity, speakers,
         # this camera already.
         if entity_id not in _STATE:
             return
+    else:
+        # The press text alone is weak evidence (a keyword in a sentence that
+        # may even be describing the absence of a delivery). Before a NEW
+        # positive from it can announce, confirm it with an actual vision look
+        # after the verification beat — same gate as the periodic sweep.
+        prev = _STATE.get(entity_id, {"package": False, "mail": False})
+        det = await _confirm_new_positive(hass, groq_client, entity_id, prev, det)
     await evaluate(hass, groq_client, honorific, tts_entity, speakers,
                    entity_id, det, source="doorbell")
 
@@ -603,7 +696,10 @@ async def carrier_present(hass, groq_client, configured_camera=None):
             if det is None:
                 continue
             looked = True
-            if det.get("carrier") or det.get("mail"):
+            # A carrier/mail positive counts only from a frame clear enough to
+            # resolve it — a dark/hazy frame is inconclusive, never a confirm.
+            if (det.get("carrier") or det.get("mail")) and \
+                    det.get("resolvable", True) is not False:
                 return True
         return False if looked else None
     except Exception:

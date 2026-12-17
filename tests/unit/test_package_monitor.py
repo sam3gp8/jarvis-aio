@@ -135,6 +135,7 @@ async def test_periodic_announces_once_on_confirmed_arrival(pm, load, fake_hass,
     monkeypatch.setattr(pm, "detect_on_camera", _det)
     monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_CONFIRM_BEAT_S", 0)   # don't actually wait in tests
 
     report = await pm.periodic_check(fake_hass, None, "Sir", "tts.x", ["media_player.y"],
                                      configured_camera="camera.front_door_test")
@@ -164,6 +165,7 @@ async def test_periodic_hallucination_single_frame_stays_quiet(pm, load, fake_ha
     monkeypatch.setattr(pm, "detect_on_camera", _det)
     monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_CONFIRM_BEAT_S", 0)   # don't actually wait in tests
 
     await pm.periodic_check(fake_hass, None, "Sir", "tts.x", ["media_player.y"],
                             configured_camera="camera.front_door_test")
@@ -267,3 +269,107 @@ async def test_cooldown_is_per_kind(pm, load, fake_hass, monkeypatch):
                       {"package": True, "mail": True, "count": 1}, "periodic")
     assert any("package has been delivered" in m for m in spoken)
     assert any("mail has arrived" in m for m in spoken)
+
+
+# ── frame-quality gate: inconclusive (too dark / hazy) handling ──────────────
+
+def test_frame_resolvable_dark_and_flat(pm, load, monkeypatch):
+    # Patch the shared camera.frame_stats so no real image decode is needed.
+    cam = load("camera")
+    monkeypatch.setattr(cam, "frame_stats", lambda b: (6.0, 3.0, 640, 480))   # dark+flat
+    assert pm._frame_resolvable(b"x") is False
+    monkeypatch.setattr(cam, "frame_stats", lambda b: (90.0, 45.0, 640, 480))  # bright
+    assert pm._frame_resolvable(b"x") is True
+    monkeypatch.setattr(cam, "frame_stats", lambda b: None)   # can't measure (no Pillow)
+    assert pm._frame_resolvable(b"x") is True                 # never block on that basis
+
+
+def test_confirm_transitions_two_dark_frames_are_inconclusive(pm):
+    # Both frames say "package" but both are unresolvable (dark/haze) → dropped,
+    # the classic false night-time delivery. No resolvable frame to trust.
+    prev = {"package": False, "mail": False}
+    det = {"package": True, "count": 1, "resolvable": False}
+    det2 = {"package": True, "count": 1, "resolvable": False}
+    out = pm._confirm_transitions(prev, det, det2)
+    assert out["package"] is False and out["count"] == 0
+
+
+def test_confirm_transitions_one_resolvable_frame_confirms(pm):
+    # Confirmed on at least one bright frame → kept, and stamped resolvable=True
+    # so evaluate()'s inconclusive guard won't then suppress it.
+    prev = {"package": False, "mail": False}
+    det = {"package": True, "count": 1, "resolvable": False}    # first frame darker
+    det2 = {"package": True, "count": 2, "resolvable": True}    # second frame clear
+    out = pm._confirm_transitions(prev, det, det2)
+    assert out["package"] is True and out["count"] == 2
+    assert out["resolvable"] is True
+
+
+async def test_inconclusive_frame_does_not_announce_or_overwrite(pm, load, fake_hass, monkeypatch):
+    # A present package + a frame too dark to resolve must NOT read as a theft,
+    # and must NOT drop the tracked present-state (dusk is not a pickup).
+    tts = load("tts_helper")
+    spoken = []
+
+    async def _announce(hass, msg, *a, **k):
+        spoken.append(msg)
+    monkeypatch.setattr(tts, "async_announce", _announce)
+    monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
+    monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_anyone_home", lambda h: False)   # away → removal would alert
+    monkeypatch.setattr(pm, "_log", lambda *a, **k: None)
+    pm._STATE.clear()
+    pm._ANNOUNCE_CD.clear()
+
+    eid = "camera.front_door"
+    # Establish a present package on a good frame.
+    await pm.evaluate(fake_hass, None, "Sir", "tts.x", [], eid,
+                      {"package": True, "mail": False, "count": 1, "resolvable": True},
+                      "periodic")
+    spoken.clear()
+    # Now a dark/unresolvable frame reads package=False — inconclusive, not a pickup.
+    await pm.evaluate(fake_hass, None, "Sir", "tts.x", [], eid,
+                      {"package": False, "mail": False, "count": 0, "resolvable": False},
+                      "periodic")
+    assert spoken == []                                   # no "removed" theft alert
+    assert pm._STATE[eid]["package"] is True              # present-state held
+
+
+async def test_doorbell_new_positive_needs_vision_confirmation(pm, load, fake_hass, monkeypatch):
+    # The press text keyword-matches "package", but the confirming vision look
+    # sees nothing → no announcement (press text alone is not ground truth).
+    tts = load("tts_helper")
+    spoken = []
+
+    async def _announce(hass, msg, *a, **k):
+        spoken.append(msg)
+    monkeypatch.setattr(tts, "async_announce", _announce)
+    monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
+    monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_log", lambda *a, **k: None)
+    monkeypatch.setattr(pm, "_CONFIRM_BEAT_S", 0)
+    pm._STATE.clear()
+    pm._ANNOUNCE_CD.clear()
+
+    async def _no_pkg(hass, client, eid):
+        return {"package": False, "mail": False, "count": 0, "resolvable": True}
+    monkeypatch.setattr(pm, "detect_on_camera", _no_pkg)
+
+    await pm.note_from_doorbell(fake_hass, None, "Sir", "tts.x", [],
+                               "camera.doorbell",
+                               "A delivery box is visible by the door")
+    assert spoken == []                                   # vision disagreed → silent
+
+
+async def test_carrier_present_ignores_unresolvable_positive(pm, fake_hass, monkeypatch):
+    # A mailbox opened; the only camera that can see it returns a dark/unresolvable
+    # frame on which the model claims a carrier → not a confirmation.
+    monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
+    monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_mail_view_cameras", lambda h, c=None: ["camera.mailbox"])
+
+    async def _dark_carrier(hass, client, eid):
+        return {"carrier": True, "mail": False, "package": False, "resolvable": False}
+    monkeypatch.setattr(pm, "detect_on_camera", _dark_carrier)
+    # Looked, but the only positive was unresolvable → False (suppress), not True.
+    assert await pm.carrier_present(fake_hass, None) is False
