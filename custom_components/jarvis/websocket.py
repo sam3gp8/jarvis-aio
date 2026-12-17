@@ -69,6 +69,8 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_run_analysis)
         websocket_api.async_register_command(hass, ws_get_calibration)
         websocket_api.async_register_command(hass, ws_list_models)
+        websocket_api.async_register_command(hass, ws_fast_chat_status)
+        websocket_api.async_register_command(hass, ws_fast_chat_test)
         websocket_api.async_register_command(hass, ws_suggestion_action)
         websocket_api.async_register_command(hass, ws_compose_automation)
         websocket_api.async_register_command(hass, ws_goal_action)
@@ -2909,6 +2911,100 @@ async def ws_list_models(hass: HomeAssistant, connection, msg) -> None:
                          "API key; see the Home Assistant logs for details",
             },
         )
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/fast_chat_status",
+})
+@websocket_api.async_response
+async def ws_fast_chat_status(hass: HomeAssistant, connection, msg) -> None:
+    """Read-only Fast Chat diagnostics for the panel (#726): whether the tier
+    will route a low-complexity turn, the resolved provider/model/threshold,
+    *why* it's inactive when it is, and a synthetic routing preview. No I/O and
+    no user conversation content — just config + the routing policy."""
+    entry = _get_entry(hass)
+    cfg = {
+        "fast_chat_enabled": _runtime_opt(hass, entry, "fast_chat_enabled", False),
+        "fast_model": _runtime_opt(hass, entry, "fast_model", ""),
+        "fast_provider": _runtime_opt(hass, entry, "fast_provider", ""),
+        "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
+        "llm_provider": _runtime_opt(hass, entry, "llm_provider", ""),
+        "direct_reasoning": _runtime_opt(hass, entry, "direct_reasoning", False),
+    }
+    from . import fast_chat as _fc
+    connection.send_result(msg["id"], {
+        "status": _fc.fast_chat_status(cfg),
+        "preview": _fc.fast_chat_routing_preview(cfg),
+    })
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/fast_chat_test",
+})
+@websocket_api.async_response
+async def ws_fast_chat_test(hass: HomeAssistant, connection, msg) -> None:
+    """Opt-in connectivity check for the configured fast model (#726): resolve
+    its provider + model, list the provider's available models, and report
+    whether the fast model is present and reachable.
+
+    Admin-only (GHSA-fx76-fcmp-phmq): it fetches a caller-influenced provider
+    endpoint, same as list_models. It NEVER downloads or pulls a model — it only
+    lists what's already there, so enabling the tier can be verified without a
+    silent model install."""
+    entry = _get_entry(hass)
+    from . import fast_chat as _fc
+    cfg = {
+        "fast_model": _runtime_opt(hass, entry, "fast_model", ""),
+        "fast_provider": _runtime_opt(hass, entry, "fast_provider", ""),
+        "llm_provider": _runtime_opt(hass, entry, "llm_provider", ""),
+    }
+    model = str(cfg.get("fast_model") or "").strip()
+    provider = _fc.resolve_fast_provider(cfg)
+    if not model:
+        connection.send_result(msg["id"], {
+            "ok": False, "provider": provider, "model": "",
+            "detail": "No fast model is set — choose a Fast Chat model first.",
+        })
+        return
+    from . import ha_secrets
+    api_key = await ha_secrets.async_get_provider_key(hass, provider)
+    from .const import PROVIDER_BASE_URL_FIELDS
+    endpoint_field = PROVIDER_BASE_URL_FIELDS.get(provider)
+    base_url = str(
+        ((_runtime_opt(hass, entry, endpoint_field, "")
+          or _runtime_opt(hass, entry, "llm_base_url", "")) if endpoint_field else "")
+        or ""
+    )
+    try:
+        models = await _fetch_models(hass, provider, api_key, base_url)
+    except Exception as exc:
+        # Generic message only (don't leak upstream reachability) — same policy
+        # as list_models (information-exposure half of GHSA-fx76-fcmp-phmq).
+        _LOGGER.info("fast_chat_test(%s) failed: %s", provider, exc)
+        connection.send_result(msg["id"], {
+            "ok": False, "provider": provider, "model": model,
+            "detail": ("Could not reach the provider to list its models — check "
+                       "the provider URL and API key; see the Home Assistant logs."),
+        })
+        return
+
+    def _match(m: str) -> bool:
+        m = (m or "").strip()
+        # Ollama tags are name:tag; accept an exact id or a bare-name match.
+        return m == model or m.split(":", 1)[0] == model.split(":", 1)[0]
+
+    present = any(_match(m) for m in models)
+    if present:
+        detail = f"\u2713 {model} is available on {provider} and ready to serve the fast tier."
+    else:
+        sample = ", ".join(sorted(models)[:8]) if models else "(the provider returned no models)"
+        detail = (f"{model} was not found on {provider}. Available: {sample}. "
+                  f"Pull it on the server (it is never downloaded automatically), "
+                  f"or pick one of the available models.")
+    connection.send_result(msg["id"], {
+        "ok": present, "provider": provider, "model": model, "detail": detail,
+    })
+
 
 def _get_memory_stats() -> dict:
     """Return memory system stats for the panel."""

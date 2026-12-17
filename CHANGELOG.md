@@ -1,3 +1,23 @@
+## [9.252.0] — See whether Fast Chat is actually on
+
+Fast Chat (the optional small-model tier for simple turns) only routes when it's
+enabled, a fast model is set, and the turn scores below the threshold — but
+nothing told you whether your install actually met all three, so a half-set
+config silently kept sending every turn to the Main Agent (#726).
+
+- **A status line in Settings → AI Models → Fast Chat** now shows **ACTIVE**,
+  **BYPASSED**, or **INACTIVE**, with a one-line reason when it isn't routing —
+  off, no fast model set, or direct-reasoning mode forcing every turn to the Main
+  Agent.
+- **A routing preview** shows which lane sample complexity scores take, including
+  that direct-reasoning turns always use the Main Agent.
+- **A "Test fast model" button** lists the fast provider's models and confirms
+  your fast model is present and reachable, with actionable feedback when the
+  endpoint is unreachable or the model isn't there. It never downloads a model.
+- Pure diagnostics — the tier stays opt-in and defaults are unchanged. New
+  read-only `jarvis/fast_chat_status` and admin-only `jarvis/fast_chat_test`
+  WebSocket commands back the panel; `docs/SETTINGS.md` documents the tier.
+
 ## [9.251.0] — Set how fast the house follows you
 
 Presence-follow — lighting the room you walk into and darkening the one you
