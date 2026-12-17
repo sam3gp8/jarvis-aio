@@ -516,13 +516,27 @@ class JarvisAgent(conversation.ConversationEntity):
             satellite_pairings=sat_pairings,
         )
 
-    def _media_playing_near(self, device_id: str | None) -> bool:
+    def _media_playing_near(self, device_id: str | None,
+                            exclude: str | set | None = None) -> bool:
         """True if media is actively playing near this satellite — the designated
         movie player (TV) anywhere, or any media_player in the satellite's own
         area. Used to tighten the relevance gate and pause continued-conversation
         follow-ups during media, so TV/movie dialogue isn't answered as a command.
+
+        ``exclude`` names speaker(s) that are JARVIS's OWN output, not ambient
+        media — chiefly the separate Cast speaker a reply was just routed to. In
+        a satellite_pairings setup the reply plays on a DIFFERENT device than the
+        mic satellite, so the same-device ``own`` check below never covers it;
+        counting JARVIS's own reply as "media playing" then suppressed the very
+        follow-up reopen it was deciding. Exclude it so only genuinely external
+        media tightens the gate or blocks the reopen.
         """
         hass = self.hass
+        _exclude = set()
+        if isinstance(exclude, str):
+            _exclude = {exclude}
+        elif exclude:
+            _exclude = set(exclude)
         try:
             movie = self._rt_opt("movie_media_player", "") or ""
             if movie:
@@ -551,9 +565,11 @@ class JarvisAgent(conversation.ConversationEntity):
             # recovered it. Exclude that speaker so only genuinely external media
             # tightens the gate.
             own = self._satellite_speaker(device_id)
+            if own:
+                _exclude.add(own)
             if area:
                 for e in audio_routing._entities_by_domain(hass, "media_player"):
-                    if e == own:
+                    if e in _exclude:
                         continue
                     if audio_routing.entity_area(hass, e) != area:
                         continue
@@ -1302,6 +1318,20 @@ class JarvisAgent(conversation.ConversationEntity):
         _media_near = self._media_playing_near(device_id)
         _quiet = self._in_quiet_hours()
         _strict_gate = _media_near or _quiet
+        # An expected follow-up (JARVIS just reopened this satellite's mic) is an
+        # answer TO JARVIS, not ambient speech — so don't let the strict gate drop
+        # a short, signal-less reply during quiet hours or nearby media. Single-
+        # shot per device: only the immediate follow-up is exempted, and the
+        # ordinary non-strict gate still runs (it drops empty/bare-filler input).
+        if _strict_gate and device_id:
+            try:
+                from . import continued_conversation as _ccg
+                if _ccg.consume_followup(device_id):
+                    _strict_gate = False
+                    jarvis_log("GATE", "follow-up grace: strict gate relaxed for "
+                               "expected reply")
+            except Exception:
+                pass
         if (device_id and not _is_call and self._opt("relevance_gate", True)
                 and not _is_addressed_to_jarvis(user_input.text, strict=_strict_gate)):
             _why = " (media playing)" if _media_near else (" (quiet hours)" if _quiet else "")
@@ -1676,24 +1706,40 @@ class JarvisAgent(conversation.ConversationEntity):
                 # mic-reopen, which doesn't apply to a call and is exactly what
                 # stalled the intercom follow-ups.
                 result.continue_conversation = True
-            elif (_cc.enabled() and _cc.should_continue(response_text)
-                    and not self._media_playing_near(reopen_device)):
-                sat_ent = (_cc.satellite_for_device(self.hass, reopen_device)
-                           if reopen_device else None)
-                if (cast_routed and reopen_speaker and sat_ent
-                        and _cc.speaker_reopen_enabled()):
-                    # The reply is playing on a SEPARATE speaker, not the mic-only
-                    # satellite. HA's continue_conversation would reopen the mic
-                    # based on the satellite's own (instant) playback — before the
-                    # speaker finishes — so the mic would capture JARVIS's own
-                    # reply. Instead JARVIS watches the speaker and reopens the mic
-                    # only once it goes idle.
-                    _cc.schedule_reopen(
-                        self.hass, sat_ent, reopen_speaker, response_text)
+            elif _cc.enabled() and _cc.should_reopen(response_text):
+                # Exclude the speaker the reply was just cast to: in a
+                # satellite_pairings setup it's a different device than the mic
+                # satellite, so JARVIS's own reply would otherwise read as
+                # "media playing nearby" and suppress the very reopen below.
+                _ext_media = self._media_playing_near(
+                    reopen_device, exclude=reopen_speaker)
+                if _ext_media:
+                    jarvis_log("CONT", "no reopen: external media playing near "
+                               f"{reopen_device}")
                 else:
-                    # Satellite plays the reply itself (or no separate speaker) —
-                    # HA's built-in reopen timing is correct here.
-                    result.continue_conversation = True
+                    sat_ent = (_cc.satellite_for_device(self.hass, reopen_device)
+                               if reopen_device else None)
+                    if (cast_routed and reopen_speaker and sat_ent
+                            and _cc.speaker_reopen_enabled()):
+                        # The reply is playing on a SEPARATE speaker, not the
+                        # mic-only satellite. HA's continue_conversation would
+                        # reopen the mic based on the satellite's own (instant)
+                        # playback — before the speaker finishes — so the mic
+                        # would capture JARVIS's own reply. Instead JARVIS watches
+                        # the speaker and reopens the mic only once it goes idle.
+                        _cc.schedule_reopen(
+                            self.hass, sat_ent, reopen_speaker, response_text)
+                    else:
+                        # Satellite plays the reply itself (or no separate
+                        # speaker) — HA's built-in reopen timing is correct here.
+                        # Grace the follow-up so the strict gate won't drop it.
+                        _cc.note_followup_expected(reopen_device)
+                        jarvis_log("CONT", "continue_conversation=True "
+                                   f"(sat plays; device={reopen_device})")
+                        result.continue_conversation = True
+            elif _cc.enabled():
+                jarvis_log("CONT", "no reopen: reply did not invite a follow-up "
+                           "(not a question/offer; follow-up mode off)")
         except Exception:
             pass
         return result

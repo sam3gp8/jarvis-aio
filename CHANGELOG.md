@@ -28,6 +28,59 @@ outcome logging):
   miscount.
 
 No config keys or defaults change.
+## [9.258.0] — One-click "enable all ready & fail-safe shadows"
+
+Governance exposes every kernel enforce switch, but moving a home onto the
+capabilities that have reached parity meant flipping them one at a time. This
+adds a single control that turns on all the shadows that are *ready and
+fail-safe* at once — while deliberately leaving the two that deserve a conscious
+decision to you.
+
+- **New "Enable all ready & fail-safe shadows" button** on the Settings →
+  Governance tab. It enables every owner-opt-in capability whose enforce path is
+  fail-open (any error reverts to the legacy/incumbent behaviour) and whose worst
+  case is behaviour-identical or strictly more cautious: cognitive continuity
+  resume, the house-follows-you room/media follow, the spatial breach-depth
+  model, and the downward-only contextual/earned autonomy guardrails.
+- **It never touches the two that change behaviour or need setup.** The autonomy
+  GRANT (`graduated_autonomy`) and the SECURITY step-up PIN tier
+  (`assertion_authentication`) stay a per-switch decision — the button says so and
+  leaves them exactly as they were. Safety kill-switches (which already ship ON)
+  are untouched too.
+- **Idempotent and shadow-aware.** The button only flips switches that are
+  currently off, reports what it enabled vs. what was already on, and disables
+  itself once every ready shadow is enforcing. Backed by a new
+  `enforcement.enable_ready_shadows()` + `jarvis/enable_ready_shadows` websocket
+  command; no shipped defaults change (the control is opt-in, nothing is
+  auto-enabled).
+## [9.257.0] — Continued conversation that actually continues
+
+Continued conversation still didn't work on a satellite whose reply plays on a
+separate Cast speaker (a `satellite_pairings` setup — the box listens, a paired
+display/speaker talks). The mic never reopened, and there was no way to tell why.
+
+- **JARVIS's own reply no longer suppresses its own follow-up.** The reopen
+  decision checked whether media was "playing nearby" — but in a paired setup the
+  reply plays on a *different* device than the mic satellite, so JARVIS counted
+  its own voice as ambient TV and cancelled the reopen it was about to schedule.
+  The reply speaker is now excluded from that check; only genuinely external media
+  still holds the mic closed.
+- **A genuine follow-up isn't dropped at night or near a TV.** When JARVIS
+  deliberately reopens the mic, the next turn on that satellite is an expected
+  answer — so the strict relevance gate (which tightens during quiet hours or
+  nearby media to filter ambient speech) is relaxed for that single turn. A short,
+  signal-less reply like "the warm one" or "a bit lower" now gets through; the
+  exemption is single-shot and time-boxed, so it never becomes a hole for ambient
+  speech.
+- **New opt-in: "Always listen for a follow-up"** (`continued_conversation_follow_up`,
+  default **off**). On, JARVIS keeps the mic open after *every* reply, not only
+  after it asks a question — true back-and-forth. It's off by default because a
+  satellite near a TV would re-trigger on dialogue; the follow-up turn still passes
+  the relevance gate. Toggle it in the panel under Continued conversation.
+- **The reopen path now logs** (category `CONT`): whether a reopen was scheduled,
+  skipped (external media / not a question), which speaker it watched, and when
+  the mic actually reopened — so a stalled follow-up is diagnosable from
+  diagnostics instead of silent.
 
 ## [9.255.0] — Fix overlapping text in the Logs tab
 

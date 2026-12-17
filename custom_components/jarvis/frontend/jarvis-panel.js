@@ -3237,10 +3237,25 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     };
     const caps = switches.filter(s => s.category === "capability");
     const safety = switches.filter(s => s.category === "safety");
+    // Ready & fail-safe shadows still OFF — what the one-click control would turn ON.
+    const readyOff = caps.filter(s => s.bulk_safe && !s.enabled);
     let html = "";
     if (caps.length) {
       html += `<div class="mem-sub" style="margin:4px 0 2px;font-weight:600;">Owner opt-in capabilities</div>`;
       html += `<div class="mem-sub" style="margin-bottom:6px;">These ship OFF. Turning one ON makes the kernel authoritative for that capability — your choice, behaviour-changing.</div>`;
+      // One-click: enable every ready & fail-safe shadow at once. Excludes the
+      // autonomy grant and the step-up-PIN security tier (they stay per-switch).
+      const readyNames = readyOff.map(s => this._esc(s.name)).join(", ");
+      html += `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 10px;margin-bottom:8px;border:1px solid rgba(90,170,255,.3);border-radius:8px;background:rgba(90,170,255,.06);">
+        <div style="flex:1;min-width:0;">
+          <div style="font-weight:600;">Enable all ready &amp; fail-safe shadows</div>
+          <div class="mem-sub" style="margin-top:3px;">${readyOff.length
+            ? `Turns on ${readyOff.length} ready shadow${readyOff.length === 1 ? '' : 's'} at once: ${readyNames}. The autonomy grant and step-up authentication are left for you to decide per switch.`
+            : `All ready &amp; fail-safe shadows are already on. The autonomy grant and step-up authentication stay a per-switch decision.`}</div>
+        </div>
+        <button class="toggle-btn ${readyOff.length ? 'off' : 'on'}" id="gov-enable-ready"
+                ${readyOff.length ? '' : 'disabled'} style="flex:0 0 auto;">${readyOff.length ? 'ENABLE' : 'ALL ON'}</button>
+      </div>`;
       html += caps.map(row).join("");
     }
     if (safety.length) {
@@ -3253,6 +3268,25 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
 
   _wireEnforcementToggles(root) {
     if (!root) return;
+    const bulkBtn = root.querySelector("#gov-enable-ready");
+    if (bulkBtn && !bulkBtn._govWired) {
+      bulkBtn._govWired = true;
+      bulkBtn.addEventListener("click", async () => {
+        if (!this._hass || bulkBtn.disabled) return;
+        if (!window.confirm(this._t("Enable all ready & fail-safe shadows?\n\nThis turns on every capability whose enforce path is fail-safe (it reverts to the old behaviour on any error). It does NOT touch graduated autonomy or step-up authentication — turn those on yourself when you're ready."))) return;
+        bulkBtn.disabled = true;
+        try {
+          const res = await this._hass.callWS({ type: "jarvis/enable_ready_shadows" });
+          const n = ((res && res.summary && res.summary.enabled) || []).length;
+          this._toast(n ? `✓ Enabled ${n} ready shadow${n === 1 ? '' : 's'}` : `All ready shadows already on`, "ok");
+          await this._fetchEnforcement();
+          this._fetchShadowEvidence();
+        } catch (err) {
+          this._toast(`✗ ${err?.message || err}`, "err");
+          bulkBtn.disabled = false;
+        }
+      });
+    }
     root.querySelectorAll(".gov-toggle").forEach(btn => {
       if (btn._govWired) return;
       btn._govWired = true;
@@ -6907,6 +6941,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <div class="cfg-row">
             <label>Continued conversation</label>
             <button class="toggle-btn ${(d.config?.continued_conversation_enabled) ? 'on' : 'off'}" data-cfg-key="continued_conversation_enabled" data-cfg-val="${(d.config?.continued_conversation_enabled) ? 'false' : 'true'}">${(d.config?.continued_conversation_enabled) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
+            <label>Always listen for a follow-up<span class="cfg-hint">keep the mic open after every reply, not only when JARVIS asks a question &mdash; true back-and-forth. Off by default: near a TV it re-triggers on dialogue. The follow-up turn still passes the relevance gate.</span></label>
+            <button class="toggle-btn ${(d.config?.continued_conversation_follow_up) ? 'on' : 'off'}" data-cfg-key="continued_conversation_follow_up" data-cfg-val="${(d.config?.continued_conversation_follow_up) ? 'false' : 'true'}">${(d.config?.continued_conversation_follow_up) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">
             <label>Follow me between rooms<span class="cfg-hint">reopen the mic in the room you moved to (needs 2+ satellites)</span></label>

@@ -1150,6 +1150,8 @@ setTimeout(async () => {
       !!el.shadowRoot.querySelector('[data-cfg-key="continued_conversation_enabled"]')],
     ["multi-satellite follow toggle present",
       !!el.shadowRoot.querySelector('[data-cfg-key="continued_conversation_multi_satellite"][data-cfg-val]')],
+    ["always-follow-up toggle present + wired",
+      !!el.shadowRoot.querySelector('[data-cfg-key="continued_conversation_follow_up"][data-cfg-val]')],
     ["presence-follow interval is a user-settable number",
       (() => { const n = el.shadowRoot.querySelector('input[type="number"][data-cfg-key="presence_follow_interval"]'); return !!n && n.min === "2" && n.max === "300"; })()],
     ["button-learning toggle present",
@@ -1768,6 +1770,24 @@ setTimeout(async () => {
     checks.push(
       ["#726 Fast Chat status container renders", /data-fast-status/.test(fcHtml)],
       ["#726 Fast Chat test button + result render", /data-fast-test[\s>]/.test(fcHtml) && fcHtml.includes("data-fast-test-result")],
+    );
+  }
+
+  // ── Governance: the one-click "enable all ready & fail-safe shadows" control
+  //    renders when ready shadows are OFF, and never offers the excluded two.
+  {
+    const sw = [
+      { key: "space_time", name: "Spatial model", explanation: "x", category: "capability", enabled: false, bulk_safe: true },
+      { key: "presence_follow", name: "House follows you", explanation: "x", category: "capability", enabled: true, bulk_safe: true },
+      { key: "graduated_autonomy", name: "Graduated autonomy", explanation: "x", category: "capability", enabled: false, bulk_safe: false },
+      { key: "authority", name: "Capability authority", explanation: "x", category: "safety", enabled: true, bulk_safe: false },
+    ];
+    const govHtml = el._renderEnforcement(sw);
+    const noneHtml = el._renderEnforcement(sw.map(s => ({ ...s, enabled: true })));
+    checks.push(
+      ["gov one-click button renders when a ready shadow is off", /id="gov-enable-ready"/.test(govHtml) && />ENABLE</.test(govHtml)],
+      ["gov one-click names the ready shadow, not the excluded grant", govHtml.includes("Spatial model") && !/Turns on[^<]*Graduated autonomy/.test(govHtml)],
+      ["gov one-click disables itself when all ready shadows are on", /id="gov-enable-ready"[^>]*disabled/.test(noneHtml)],
     );
   }
 

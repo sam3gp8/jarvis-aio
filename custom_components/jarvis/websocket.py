@@ -99,6 +99,7 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_biometrics)
         websocket_api.async_register_command(hass, ws_get_enforcement)
         websocket_api.async_register_command(hass, ws_set_enforcement)
+        websocket_api.async_register_command(hass, ws_enable_ready_shadows)
         websocket_api.async_register_command(hass, ws_get_shadow_evidence)
         websocket_api.async_register_command(hass, ws_step_up_authenticate)
         websocket_api.async_register_command(hass, ws_step_up_status)
@@ -974,6 +975,7 @@ async def ws_get_panel_data(
                 "memory_threading_hours": _runtime_opt(hass, entry, "memory_threading_hours", 48),
                 "memory_threading_max": _runtime_opt(hass, entry, "memory_threading_max", 12),
                 "continued_conversation_enabled": bool(_runtime_opt(hass, entry, "continued_conversation_enabled", True)),
+                "continued_conversation_follow_up": bool(_runtime_opt(hass, entry, "continued_conversation_follow_up", False)),
                 "continued_conversation_speaker_reopen": bool(_runtime_opt(hass, entry, "continued_conversation_speaker_reopen", True)),
                 "continued_conversation_multi_satellite": bool(_runtime_opt(hass, entry, "continued_conversation_multi_satellite", False)),
                 "observer_group_debounce": _runtime_opt(hass, entry, "observer_group_debounce", 90),
@@ -1699,6 +1701,7 @@ PANEL_WRITABLE_KEYS = {
     "db_source_retention_days",      # int days: flush raw learning source (state_changes/commands) sooner than the rest, 0 = use db_retention_days — issue #491b
     "db_storage_path",               # str: host the .db files on an external volume / share instead of <config>/jarvis — issue #491c
     "continued_conversation_enabled",
+    "continued_conversation_follow_up",        # bool: keep listening after ANY reply, not only after a question/offer (opt-in, default off)
     "continued_conversation_speaker_reopen",   # bool: JARVIS times the follow-up mic reopen to the reply speaker finishing
     "continued_conversation_multi_satellite",  # bool: follow-up follows the person to another room's satellite when the start room empties
     "disabled_sentinel_rules",   # JSON list of disabled rule IDs
@@ -2610,6 +2613,49 @@ async def ws_set_enforcement(
     except Exception as exc:
         _LOGGER.warning("ws_set_enforcement failed: %s", exc)
         connection.send_error(msg["id"], "enforcement_set_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/enable_ready_shadows",
+})
+@websocket_api.async_response
+async def ws_enable_ready_shadows(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Turn ON every ready & fail-safe shadow in one step (the Governance tab's
+    one-click control). Enables each bulk-safe switch that is currently OFF and
+    never touches the autonomy GRANT or the SECURITY step-up tier — those stay a
+    per-switch decision. Returns the change summary plus the refreshed switch list
+    so the panel re-renders without a second round-trip."""
+    try:
+        from . import enforcement
+        summary = await hass.async_add_executor_job(
+            enforcement.enable_ready_shadows)
+        # Mirror any config_alias-backed switch into the live runtime_config too,
+        # so a pre-existing panel control reading that key reflects the change at
+        # once (same best-effort sync as ws_set_enforcement). Only the newly
+        # enabled switches need it.
+        try:
+            newly = set(summary.get("enabled") or [])
+            entry_obj = _get_entry(hass)
+            data = hass.data.get(DOMAIN, {}).get(
+                entry_obj.entry_id, {}) if entry_obj is not None else None
+            if isinstance(data, dict):
+                for sw in enforcement.bulk_safe_switches():
+                    if sw.key in newly and sw.config_alias:
+                        data.setdefault("runtime_config", {})[sw.config_alias] = True
+        except Exception as exc:
+            _LOGGER.debug("enable_ready_shadows alias runtime sync note: %s", exc)
+        switches = await hass.async_add_executor_job(enforcement.current)
+        _LOGGER.info("JARVIS panel: enable-ready-shadows %s", summary)
+        connection.send_result(
+            msg["id"], {"summary": summary, "switches": switches})
+    except Exception as exc:
+        _LOGGER.warning("ws_enable_ready_shadows failed: %s", exc)
+        connection.send_error(
+            msg["id"], "enable_ready_shadows_failed", str(exc))
 
 
 @websocket_api.websocket_command({

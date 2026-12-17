@@ -29,11 +29,23 @@ on the satellite itself and are out of scope here.
 from __future__ import annotations
 
 import re
+import time as _time
 
 _INVITE = re.compile(
     r"(?i)\b(let me know|which (?:one )?would you|shall i|would you like|"
     r"do you want me to|should i|want me to)\b"
 )
+
+
+def _clog(message: str) -> None:
+    """Best-effort structured log to the panel's live log (category CONT), so a
+    reopen that silently didn't happen is diagnosable from diagnostics. Never
+    raises."""
+    try:
+        from .websocket import jarvis_log
+        jarvis_log("CONT", message)
+    except Exception:
+        pass
 
 
 def enabled() -> bool:
@@ -59,6 +71,67 @@ def should_continue(text: str) -> bool:
     if t.endswith("?"):
         return True
     return bool(_INVITE.search(t))
+
+
+def follow_up_mode() -> bool:
+    """Whether to keep listening for a follow-up after ANY reply, not only after
+    JARVIS asks a question or offers to act (``continued_conversation_follow_up``,
+    default OFF).
+
+    Opt-in and OFF by default on purpose: holding the mic open after every reply
+    is the natural back-and-forth some owners want, but for a satellite that sits
+    near a TV it re-triggers on ambient dialogue — exactly the failure the
+    relevance gate guards against. An owner who wants true conversation mode turns
+    this on; everyone else keeps the conservative question/offer trigger."""
+    try:
+        from . import jarvis_config
+        return bool(jarvis_config.get("continued_conversation_follow_up", False))
+    except Exception:
+        return False
+
+
+def should_reopen(text: str) -> bool:
+    """Whether the mic should reopen for a follow-up after this reply: the
+    conservative question/offer trigger, OR the opt-in always-follow-up mode.
+    An empty reply never reopens — JARVIS said nothing, so there's nothing to
+    follow up on and the mic would only capture ambient speech."""
+    if not (text or "").strip():
+        return False
+    return should_continue(text) or follow_up_mode()
+
+
+# ── Follow-up grace window ───────────────────────────────────────────────────
+# When JARVIS deliberately reopens the mic for a follow-up, the very next turn on
+# that satellite is an EXPECTED answer to JARVIS — not ambient speech. The
+# relevance gate otherwise tightens to STRICT during quiet hours or nearby media
+# and would drop a short, signal-less reply ("yes", "the warm one", "a bit
+# lower") precisely when the owner is answering. A single-shot, short-lived grace
+# per device lets that one follow-up through the strict tightening (it still runs
+# the ordinary non-strict gate, which only drops empty/bare-filler input).
+_FOLLOWUP_GRACE: dict[str, float] = {}   # device_id -> expiry (monotonic secs)
+_FOLLOWUP_GRACE_MAX = 64
+_FOLLOWUP_TTL = 12.0
+
+
+def note_followup_expected(device_id: str | None, ttl: float = _FOLLOWUP_TTL) -> None:
+    """Record that the next turn from ``device_id`` is an expected follow-up."""
+    if not device_id:
+        return
+    now = _time.monotonic()
+    _FOLLOWUP_GRACE[device_id] = now + max(1.0, ttl)
+    if len(_FOLLOWUP_GRACE) > _FOLLOWUP_GRACE_MAX:
+        for k in [k for k, v in _FOLLOWUP_GRACE.items() if v < now]:
+            _FOLLOWUP_GRACE.pop(k, None)
+
+
+def consume_followup(device_id: str | None) -> bool:
+    """True if a follow-up was expected on ``device_id`` and is still within the
+    window. Single-shot: the grace is consumed on read so only the immediate
+    follow-up turn is exempted, never a later ambient utterance."""
+    if not device_id:
+        return False
+    exp = _FOLLOWUP_GRACE.pop(device_id, None)
+    return exp is not None and _time.monotonic() <= exp
 
 
 # ── Speaker-aware follow-up reopen ──────────────────────────────────────────
@@ -95,6 +168,20 @@ def satellite_for_device(hass, device_id: str):
     except Exception:
         return None
     return None
+
+
+def _device_for_satellite(hass, satellite_entity_id: str) -> str | None:
+    """The device_id that owns ``satellite_entity_id`` (so a handed-off follow-up
+    is graced on the room it actually reopens on), or None."""
+    if not satellite_entity_id:
+        return None
+    try:
+        from homeassistant.helpers import entity_registry as er
+        reg = er.async_get(hass)
+        ent = reg.async_get(satellite_entity_id)
+        return ent.device_id if ent else None
+    except Exception:
+        return None
 
 
 def _speech_seconds(text: str) -> float:
@@ -177,6 +264,9 @@ async def _reopen_after_speaker(hass, satellite_entity_id: str,
     # Presence has settled by now (we waited for the reply to finish), so decide
     # whether to follow the person to another room's satellite.
     target = _pick_reopen_target(hass, satellite_entity_id)
+    # Grace the device the mic actually reopens on so the owner's immediate
+    # answer isn't dropped by the strict gate (quiet hours / nearby media).
+    note_followup_expected(_device_for_satellite(hass, target))
     try:
         # Open the mic WITHOUT a preannounce chime and without a start message —
         # the same "just reopen the mic" shape voice_confirm uses to reliably
@@ -190,9 +280,10 @@ async def _reopen_after_speaker(hass, satellite_entity_id: str,
             {"entity_id": target, "preannounce": False},
             blocking=False,
         )
-    except Exception:
+        _clog(f"mic reopened on {target} (speaker idle={'yes' if started else 'est'})")
+    except Exception as exc:
         # If the reopen fails, the turn simply ends — the user can wake normally.
-        pass
+        _clog(f"reopen FAILED on {target}: {exc}")
 
 
 def schedule_reopen(hass, satellite_entity_id: str,
@@ -200,7 +291,11 @@ def schedule_reopen(hass, satellite_entity_id: str,
     """Schedule a speaker-aware follow-up mic reopen (non-blocking). Returns True
     if scheduled."""
     if not satellite_entity_id or not speaker_entity_id:
+        _clog(f"reopen NOT scheduled: sat={satellite_entity_id!r} "
+              f"speaker={speaker_entity_id!r}")
         return False
+    _clog(f"reopen scheduled: watch {speaker_entity_id} → reopen "
+          f"{satellite_entity_id}")
     hass.async_create_task(
         _reopen_after_speaker(hass, satellite_entity_id, speaker_entity_id, reply_text)
     )
