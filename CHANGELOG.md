@@ -1,3 +1,25 @@
+## [9.264.0] — Faces tab: the camera dropdown stays inside its card
+
+The per-person "– camera –" dropdown on the Faces tab grew to the width of its
+longest camera name and spilled out of its card, overlapping the neighbouring
+cards' controls on desktop Firefox/Edge at every resolution — and on a phone the
+masthead/version badge ran off the right edge (#717). (This is the *width* bug
+from #717; the earlier 9.250.0 `color-scheme: dark` fix only addressed the option
+popup's *contrast*.) Thanks to @illuminaticaxt-glitch for the precise root-cause.
+
+- **Camera dropdown capped to its card.** The `<select>` carries both
+  `.faces-assign-sel` and `.faces-snap-cam`; `.faces-assign-sel`'s `max-width:
+  100%` was declared later at equal specificity and beat the intended 140px cap,
+  so the control sized to its longest option. A higher-specificity
+  `.faces-card-snap select.faces-snap-cam` rule re-asserts `max-width: min(140px,
+  100%)`, and the card + snapshot row get `min-width: 0` so a long camera name can
+  no longer hold the grid column open or overflow the card.
+- **Masthead fits a phone.** At ≤600px the brand row now wraps (`flex-wrap`) and
+  its spans ellipsize, and the status badge is slimmed, so the version badge stays
+  on screen instead of overflowing the viewport. Verified headless at 1100px and
+  390px (long camera name): dropdown 372px→140px with no card overflow, brand row
+  right edge 422px→266px inside a 390px viewport.
+
 ## [9.263.0] — Stop narrating where you are
 
 JARVIS was speaking a running commentary on residents' location around the
