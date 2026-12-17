@@ -32,6 +32,33 @@ PRESENCE_FOLLOW_ENFORCE = False
 # the person_whereabouts master also gate it; any one off disables it.
 PRESENCE_FOLLOW_SHADOW = True
 
+# How often run() actually acts, in seconds — owner-tunable via the
+# ``presence_follow_interval`` config key. A fast default so the lights a resident's
+# arrival turns on (and the vacate sweep that darkens the room they left) keep up
+# with them; clamped to a sane floor/ceiling. The scheduler ticks at the floor and
+# re-reads this each tick (see __init__), so a change from the panel takes effect
+# within a couple of seconds without a restart.
+DEFAULT_INTERVAL_S = 3
+MIN_INTERVAL_S = 2
+MAX_INTERVAL_S = 300
+
+
+def tick_interval() -> int:
+    """The presence-follow cadence in seconds: the owner's
+    ``presence_follow_interval`` clamped to ``[MIN_INTERVAL_S, MAX_INTERVAL_S]``,
+    defaulting to ``DEFAULT_INTERVAL_S``. A blank/invalid value falls back to the
+    default. Never raises."""
+    try:
+        from . import jarvis_config
+        raw = jarvis_config.get("presence_follow_interval", DEFAULT_INTERVAL_S)
+    except Exception:   # pragma: no cover - defensive
+        return DEFAULT_INTERVAL_S
+    try:
+        v = int(float(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_INTERVAL_S
+    return max(MIN_INTERVAL_S, min(MAX_INTERVAL_S, v))
+
 # Presence-follow's OWN last-room snapshot — independent of presence._LAST_ROOM so
 # the two movement consumers never consume each other's transitions.
 _FOLLOW_LAST_ROOM: dict = {}
