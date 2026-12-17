@@ -2,7 +2,7 @@
 
 **Working branch:** `antigravity-adapter`  
 **Repository:** `crashoveride720/jarvis-aio`  
-**Status:** Planning / discovery. No implementation has been committed yet.
+**Status:** Stage 1 discovery complete; isolated read-only prototype and unit tests added. Runtime dependency and JARVIS wiring are intentionally deferred.
 
 ## 1. Objective
 
@@ -23,7 +23,7 @@ That makes it materially different from a conventional chat-completion endpoint:
 
 Antigravity should therefore not be treated as a Gemini model identifier or assumed to expose a drop-in OpenAI-compatible API.
 
-**Authentication and subscription caveat:** We must verify which supported authentication methods are available for the chosen SDK/CLI and whether any of them legitimately use an Antigravity subscription's included quota. We must not assume that an Antigravity subscription grants programmatic SDK access, and must not extract private IDE credentials or reverse-engineer internal endpoints to imitate an API.
+**Authentication and subscription caveat:** The current official Python SDK documentation lists Gemini Developer API keys, Gemini Enterprise Agent Platform credentials (Express Mode or ADC), and local model inference. It does not document logging in with a personal Antigravity App subscription to consume that subscription's model quota through the SDK. Do not assume subscription quota access. Do not extract private IDE credentials or reverse-engineer internal endpoints to imitate an API.
 
 ## 3. Why JARVIS should integrate it
 
@@ -48,19 +48,19 @@ We will preserve this distinction:
 1. **Provider adapter:** appropriate only if the official Antigravity interface can reliably behave like a request/response model backend under JARVIS's existing contract.
 2. **Delegated-agent adapter:** appropriate if the integration owns agent sessions, multi-step execution, streaming/progress, and tool orchestration.
 
-We will prototype against the smallest stable interface and make this decision based on actual SDK behavior. We will not force an agent runtime into a conventional provider abstraction merely to add an item to the provider dropdown.
+The current prototype follows the delegated-agent approach. It does not subclass `LLMProvider`, does not register a new LLM provider, and does not change the agent loop.
 
 ### Intended logical boundary
 
 ```text
 JARVIS
   ├─ Existing LLM providers (unchanged)
-  └─ Antigravity integration adapter
-       └─ Official, supported Antigravity SDK or CLI
-            └─ Agent runtime and its approved tools
+  └─ Antigravity delegated-agent adapter
+       └─ Official google-antigravity Python SDK
+            └─ Agent runtime and explicitly permitted tools
 ```
 
-The adapter should own Antigravity-specific concerns: initialization, supported authentication, session lifecycle, request/task submission, result and event normalization, cancellation, timeouts, and error reporting.
+The adapter owns Antigravity-specific concerns: initialization, supported authentication, task submission, result normalization, cancellation, timeouts, and error reporting.
 
 JARVIS should receive a predictable result from the adapter without needing to know Antigravity's internal protocol.
 
@@ -80,7 +80,7 @@ The integration must preserve the existing JARVIS authority model:
 - Do not let a proposed code change deploy itself or let a diagnostic task actuate physical devices.
 - Keep credentials out of logs, prompts, diagnostics exports, and repository files.
 
-The first implementation should be read-only or confined to a disposable/test workspace wherever practical. Any write or execution capability must be explicitly scoped and tested.
+The initial prototype is read-only. It enables only file inspection/search tools and applies a deny-all policy with explicit per-tool read-only allows. It requires existing, explicit workspace directories. It does not enable file creation/editing, shell execution, web access, scheduling, subagents, or MCP servers.
 
 ## 6. Proposed implementation method
 
@@ -94,6 +94,17 @@ Work in small, reviewable stages. Do not modify `main`; all work belongs on `ant
 4. Establish whether the intended authentication path is supported and whether subscription quota use is actually documented.
 5. Write down any blockers before introducing a runtime dependency.
 
+**Findings:**
+
+- The official package is `google-antigravity`; the documented Python import is `google.antigravity`.
+- The SDK is currently alpha (0.1.x); the official docs surfaced version 0.1.24 during this discovery.
+- It requires Python 3.10+ and publishes platform wheels for Linux x86_64 and aarch64, among other platforms. The wheel bundles a compiled `localharness` runtime binary; cloning the SDK source alone is not sufficient.
+- The SDK exposes an asynchronous `Agent` context manager, stateful conversations, `agent.chat()`, and `await response.text()`.
+- The SDK supports Gemini Developer API key authentication, Gemini Enterprise Agent Platform (Vertex) Express Mode or ADC, and local model backends.
+- No supported personal Antigravity subscription authentication path is documented for the SDK.
+- JARVIS's current LLM provider contract is synchronous. The SDK is asynchronous and manages its own agent/tool loop. A delegated-agent boundary is the better initial fit.
+- JARVIS's integration manifest installs dependencies through its `requirements` list. We have deliberately NOT added the alpha SDK to that list yet; its bundled native runtime and Home Assistant deployment compatibility need validation first.
+
 **Exit condition:** A documented integration contract and a justified decision: ordinary provider adapter, delegated-agent adapter, or stop if no supported interface meets requirements.
 
 ### Stage 2 — Isolated adapter prototype
@@ -104,6 +115,23 @@ Work in small, reviewable stages. Do not modify `main`; all work belongs on `ant
 4. Normalize results into plain, bounded data structures.
 5. Add defensive timeout and error handling.
 6. Do not change the existing agent loop or authority architecture merely to accommodate the prototype.
+
+**Prototype added:**
+
+- `custom_components/jarvis/antigravity_adapter.py`
+  - Optional, lazy SDK import; JARVIS can import the module without the SDK installed.
+  - Explicit, existing workspace roots are required and canonicalized.
+  - A fresh agent session is created per task to prevent cross-task conversation leakage.
+  - Read-only file inspection tools are exposed under an explicit deny-all policy.
+  - File writes, shell execution, web tools, scheduling, subagents, and MCP are not enabled.
+  - Supports explicit Gemini API key configuration or Vertex/ADC configuration.
+  - Applies an end-to-end timeout, response-size bound, and sanitized errors.
+  - Returns a plain JARVIS-neutral result dictionary.
+- `tests/unit/test_antigravity_adapter.py`
+  - Uses a fake SDK; no live credentials or network required.
+  - Covers successful execution, tool allowlist, workspace validation, blank prompts, timeout/cleanup, sanitized errors, and Vertex configuration.
+
+The prototype is intentionally not wired into config flow, the provider registry, the agent loop, or the integration manifest yet.
 
 **Exit condition:** A minimal, independently testable adapter can establish a supported session, submit a harmless task, return a result, and shut down cleanly.
 
