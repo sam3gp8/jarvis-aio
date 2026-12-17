@@ -1,3 +1,24 @@
+## [9.265.0] — "Stop!" is heard over the music
+
+Shouting "MUSIK STOP!" (or a bare "stop" / "stopp" / "halt") at a satellite while
+a speaker was playing did nothing: the ambient relevance gate goes strict during
+media playback and drops anything that carries no command signal, and its command
+check only looked at the FIRST word — so a stop word that wasn't first ("musik
+*stop*") was binned as background TV noise (#717).
+
+- **A stop/cancel/be-quiet command always beats the ambient gate.** The gate now
+  recognises a short stop command wherever the stop word sits and in every
+  supported language ("musik stop", "please stop", "arrête", "basta", "ruhe", …),
+  so a barge-in is never mistaken for ambient speech. The bound is deliberate —
+  only a short utterance (≤4 words) counts, so a long TV sentence that merely
+  contains "stop" is still dropped.
+- **"Stop" actually halts what's playing.** New local fast-path patterns map the
+  noun-first, bare and German stop phrasings ("music stop", "stop", "stopp",
+  "halt", "musik aus", "sei still") to pausing the single ACTIVE media player —
+  instantly, without a round-trip to the model. With nothing (or more than one
+  thing) playing it falls through to the agent rather than guessing, and a
+  non-media "stop" (e.g. "stop the laundry") is not hijacked.
+
 ## [9.263.0] — Stop narrating where you are
 
 JARVIS was speaking a running commentary on residents' location around the
