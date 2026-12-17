@@ -1819,6 +1819,24 @@ setTimeout(async () => {
     );
   }
 
+  // ── Governance: the one-click "enable all ready & fail-safe shadows" control
+  //    renders when ready shadows are OFF, and never offers the excluded two.
+  {
+    const sw = [
+      { key: "space_time", name: "Spatial model", explanation: "x", category: "capability", enabled: false, bulk_safe: true },
+      { key: "presence_follow", name: "House follows you", explanation: "x", category: "capability", enabled: true, bulk_safe: true },
+      { key: "graduated_autonomy", name: "Graduated autonomy", explanation: "x", category: "capability", enabled: false, bulk_safe: false },
+      { key: "authority", name: "Capability authority", explanation: "x", category: "safety", enabled: true, bulk_safe: false },
+    ];
+    const govHtml = el._renderEnforcement(sw);
+    const noneHtml = el._renderEnforcement(sw.map(s => ({ ...s, enabled: true })));
+    checks.push(
+      ["gov one-click button renders when a ready shadow is off", /id="gov-enable-ready"/.test(govHtml) && />ENABLE</.test(govHtml)],
+      ["gov one-click names the ready shadow, not the excluded grant", govHtml.includes("Spatial model") && !/Turns on[^<]*Graduated autonomy/.test(govHtml)],
+      ["gov one-click disables itself when all ready shadows are on", /id="gov-enable-ready"[^>]*disabled/.test(noneHtml)],
+    );
+  }
+
   let ok = true;
   for (const [n, p] of checks) { console.log((p ? "  PASS  " : "  FAIL  ") + n); if (!p) ok = false; }
   if (typeof el._stopIntervals === "function") el._stopIntervals();
