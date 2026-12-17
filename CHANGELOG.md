@@ -24,6 +24,22 @@ decision to you.
   command; no shipped defaults change (the control is opt-in, nothing is
   auto-enabled).
 
+## [9.255.0] — Fix overlapping text in the Logs tab
+
+The Logs tab tag column had a fixed 70px width, but category tags are
+open-ended — the backend emits tags like `WORKING_MEMORY` that are far wider
+than that. A long tag spilled out of its column and rendered on top of the log
+message, so rows like `WORKING_MEMORY` were unreadable. This had been happening
+for a while across every log line with a long tag.
+
+- **Tag column widened and clipped, not overflowing.** The tag column now holds
+  the longest real tag (`WORKING_MEMORY`) on one line. Anything even longer is
+  clipped with an ellipsis instead of bleeding over the message, and the full tag
+  is still available on hover (title attribute). The fix is general — it covers
+  any long tag, not just this one.
+- **Phones stack the row.** On narrow screens the timestamp and tag sit on one
+  line with the full-width message below, so long tags show in full with no
+  clipping or overlap. Dark theme unchanged.
 ## [9.254.0] — Bound how long a reply can take
 
 A per-request HTTP timeout bounds one provider call, but a single JARVIS turn can

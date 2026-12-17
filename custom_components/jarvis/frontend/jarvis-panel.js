@@ -2028,7 +2028,7 @@ class JarvisPanel extends HTMLElement {
         const bgClass = isError ? 'log-entry-error' : '';
         return `<div class="log-entry ${bgClass}" data-cat="${e.cat}">
           <span class="log-ts">${e.ts}</span>
-          <span class="log-cat" style="color:${cat.color}">${cat.icon} ${e.cat}</span>
+          <span class="log-cat" title="${this._esc(e.cat)}" style="color:${cat.color}">${cat.icon} ${e.cat}</span>
           <span class="log-msg">${e.msg}</span>
         </div>`;
       }).join('') : `<div class="log-loading">No entries match${search ? ` "${this._esc(search)}"` : ''}${activeFilter !== 'all' ? ` in ${activeFilter}` : ''}.</div>`;
@@ -14215,7 +14215,12 @@ ${this._renderExcludedEntities(d)}
   .log-entries::-webkit-scrollbar-thumb { background: var(--cyan-dim); border-radius: 3px; }
   .log-entry {
     display: grid;
-    grid-template-columns: 60px 70px 1fr;
+    /* Tag column must fit the widest category tag. Categories are open-ended
+       (the backend emits arbitrary tags like WORKING_MEMORY, not just the ones
+       in cc{}), so this was 70px and long tags overflowed into the message,
+       overlapping it. 120px holds WORKING_MEMORY; longer tags clip cleanly via
+       .log-cat's ellipsis rather than bleeding over. */
+    grid-template-columns: 60px 120px 1fr;
     gap: 10px;
     padding: 6px 10px;
     background: var(--bg-elev);
@@ -14242,7 +14247,13 @@ ${this._renderExcludedEntities(d)}
     font-weight: 600;
     font-size: 10px;
     letter-spacing: 0.08em;
+    /* Stay on one line and never spill into the message. If a tag is wider than
+       its track, clip with an ellipsis (min-width:0 lets the grid cell shrink so
+       the ellipsis engages); the full tag stays available via the title attr. */
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
   .log-msg {
     color: var(--text);
@@ -15407,6 +15418,14 @@ ${this._renderExcludedEntities(d)}
 
     /* residence 3D scene shorter so the model + its controls fit one phone screen */
     .floorplan-wrap, .res-wrap-big { min-height: 340px; }
+
+    /* Logs: a fixed tag column leaves too little for the message on a phone, so
+       stack — timestamp + tag on one line, the full-width message below. The tag
+       column becomes 1fr here, so even long tags (e.g. WORKING_MEMORY) show in
+       full without clipping or overlap. */
+    .log-entry { grid-template-columns: 56px 1fr; gap: 4px 8px; }
+    .log-msg { grid-column: 1 / -1; }
+
   .mode-auto-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0 10px; }
   .mode-auto-label { font-size: 10px; line-height: 1.4; color: var(--text-dim); letter-spacing: 0.02em; }
   .mode-bindings { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
