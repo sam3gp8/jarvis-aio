@@ -3070,6 +3070,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
                  data-cfg-key="fast_chat_max_complexity" value="${thr}"
                  title="Turns scoring below this (0–100) use the fast model; at or above it the Main Agent handles them. Direct-reasoning turns always use the Main Agent. Default 70.">
         </span>
+      </div>
+      <!-- #726: make it obvious whether Fast Chat will actually route, and let
+           the model be verified without guessing. Filled by _loadFastChatStatus. -->
+      <div class="fast-chat-status" data-fast-status>Loading Fast Chat status…</div>
+      <div class="model-hint model-thinking-row">
+        <button class="toggle-btn" type="button" data-fast-test
+                title="List the fast provider's models and check the fast model is there. Never downloads anything.">Test fast model</button>
+        <span class="fast-chat-test-result" data-fast-test-result></span>
       </div>`;
   }
 
@@ -3501,6 +3509,34 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       return models.find(m => /vision|vl|scout|maverick|llama-4|gpt-4o|multimodal|qwen3\.\d|gemini/i.test(m)) || null;
     }
     return models[0] || null;
+  }
+
+  // #726: render the Fast Chat status line + routing preview from the read-only
+  // jarvis/fast_chat_status command (no I/O, no conversation content).
+  async _loadFastChatStatus() {
+    const el = this.shadowRoot && this.shadowRoot.querySelector("[data-fast-status]");
+    if (!el || !this._hass) return;
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/fast_chat_status" });
+      const s = (res && res.status) || {};
+      const preview = (res && res.preview) || [];
+      const badge = { active: "ACTIVE", configured: "BYPASSED", inactive: "INACTIVE" }[s.state] || "—";
+      const cls = { active: "ok", configured: "warn", inactive: "warn" }[s.state] || "";
+      const rows = preview.map(p => {
+        const label = p.label ? p.label : ("complexity " + p.complexity);
+        const fast = p.lane === "fast";
+        return `<span class="fc-prev-row"><span>${this._esc(label)}</span>` +
+               `<b class="${fast ? "ok" : ""}">${fast ? "Fast model" : "Main Agent"}</b></span>`;
+      }).join("");
+      el.innerHTML =
+        `<div class="fc-state"><span class="fc-badge ${cls}">${badge}</span>` +
+        `<span class="fc-reason">${this._esc(s.reason || "")}</span></div>` +
+        (preview.length
+          ? `<div class="fc-preview"><div class="fc-prev-head">Routing preview (sample scores)</div>${rows}</div>`
+          : "");
+    } catch (e) {
+      el.textContent = "Fast Chat status unavailable.";
+    }
   }
 
   async _loadModelsFor(provider, selectEl) {
@@ -9045,6 +9081,30 @@ ${this._renderExcludedEntities(d)}
       }
     });
 
+    // Fast Chat diagnostics (#726): fill the read-only status line, and wire the
+    // opt-in "Test fast model" button (admin-only connectivity check, no download).
+    if (this.shadowRoot.querySelector("[data-fast-status]")) this._loadFastChatStatus();
+    const fcTest = this.shadowRoot.querySelector("[data-fast-test]");
+    if (fcTest && !fcTest._wired) {
+      fcTest._wired = true;
+      fcTest.addEventListener("click", async () => {
+        const out = this.shadowRoot.querySelector("[data-fast-test-result]");
+        if (!this._hass) return;
+        fcTest.disabled = true;
+        if (out) { out.textContent = "Checking…"; out.className = "fast-chat-test-result"; }
+        try {
+          const res = await this._hass.callWS({ type: "jarvis/fast_chat_test" });
+          const detail = (res && res.detail) || "No response.";
+          if (out) { out.textContent = detail; out.className = "fast-chat-test-result " + (res && res.ok ? "ok" : "warn"); }
+          this._toast(res && res.ok ? "✓ fast model reachable" : "Fast model check — see result", res && res.ok ? "ok" : "warn");
+        } catch (e) {
+          if (out) { out.textContent = "Check failed — see Home Assistant logs."; out.className = "fast-chat-test-result warn"; }
+        } finally {
+          fcTest.disabled = false;
+        }
+      });
+    }
+
     // Notify device dropdown
     const notifySel = this.shadowRoot.querySelector("#notify-select");
     if (notifySel) {
@@ -14438,6 +14498,25 @@ ${this._renderExcludedEntities(d)}
     text-transform: uppercase;
   }
   .model-thinking-row .toggle-btn { font-size: 9px; padding: 4px 10px; }
+  /* Fast Chat status + routing preview (#726) */
+  .fast-chat-status { grid-column: 1 / -1; font-family: var(--font-mono); font-size: 10px;
+    margin-top: 4px; padding: 6px 8px; border: 1px solid var(--line);
+    border-radius: 6px; background: rgba(0, 242, 254, 0.03); }
+  .fast-chat-status .fc-state { display: flex; align-items: flex-start; gap: 8px; }
+  .fast-chat-status .fc-badge { flex: 0 0 auto; font-weight: 700; letter-spacing: 0.06em;
+    padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line-hot); color: var(--text); }
+  .fast-chat-status .fc-badge.ok { color: var(--green); border-color: var(--green); }
+  .fast-chat-status .fc-badge.warn { color: var(--amber); border-color: var(--amber); }
+  .fast-chat-status .fc-reason { opacity: 0.85; line-height: 1.4; text-transform: none; }
+  .fast-chat-status .fc-preview { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .fast-chat-status .fc-prev-head { opacity: 0.6; text-transform: uppercase; letter-spacing: 0.05em; }
+  .fast-chat-status .fc-prev-row { display: flex; justify-content: space-between; gap: 10px; }
+  .fast-chat-status .fc-prev-row b { font-weight: 600; opacity: 0.8; }
+  .fast-chat-status .fc-prev-row b.ok { color: var(--green); opacity: 1; }
+  .fast-chat-test-result { font-family: var(--font-mono); font-size: 10px; text-transform: none;
+    line-height: 1.4; opacity: 0.9; }
+  .fast-chat-test-result.ok { color: var(--green); }
+  .fast-chat-test-result.warn { color: var(--amber); }
   .model-thinking-tokens {
     display: flex;
     align-items: center;

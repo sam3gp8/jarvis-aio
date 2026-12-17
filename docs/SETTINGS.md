@@ -62,6 +62,28 @@ one, set **`output_language`** to an ISO code (e.g. `de`) — or `auto` to follo
 HA. The panel UI language is **`ui_language`**. Spoken voice requests are always
 answered in the language you spoke.
 
+### …faster replies for simple chat (Fast Chat)?
+Fast Chat is an **optional** tier that sends simple conversational turns to a
+small, fast model, leaving the big Main Agent for genuinely complex ones. It is
+**off by default** and routes a turn only when **all** hold: it's enabled, a fast
+model is set, and the turn's complexity score is **below** the threshold.
+
+Panel → **AI Models → Fast Chat**:
+- **`fast_chat_enabled`** — turn the tier on.
+- **`fast_model`** (and optional **`fast_provider`**, blank = same provider as the
+  Main Agent — the usual case: two Ollama tags on one server) — the small model.
+  Routing stays inactive until this is set.
+- **`fast_chat_max_complexity`** (default `70`, 0–100) — turns scoring below this
+  use the fast model; at or above it the Main Agent handles them.
+
+The panel shows a live **status line** — **ACTIVE** / **BYPASSED** / **INACTIVE**
+— so you can tell whether a simple turn will actually take the fast lane, and
+*why not* when it won't (off, no model set, or **direct‑reasoning mode** on, which
+forces every turn to the Main Agent). A small **routing preview** shows which lane
+sample complexity scores take. The **Test fast model** button lists the provider's
+models and confirms your fast model is present and reachable — it never downloads
+a model. Existing defaults are unchanged unless you enable the tier.
+
 ### …camera / vision checks?
 Cameras are read on demand ("look at the garage camera") and for auto event
 reviews. Key settings (panel → **AI Models → Vision**, and **Cameras**):

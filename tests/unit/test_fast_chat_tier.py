@@ -118,3 +118,63 @@ def test_fast_model_name_none_when_disabled(fc):
 
 def test_fast_model_name_none_when_blank(fc):
     assert fc.fast_model_name(_cfg(fast_model="")) is None
+
+
+# ── fast_chat_status (panel discoverability, #726) ───────────────────────────
+
+def test_status_active_when_enabled_with_model(fc):
+    s = fc.fast_chat_status(_cfg())
+    assert s["state"] == "active"
+    assert s["enabled"] is True and s["model"] == "gemma3n:e4b"
+    assert s["provider"] == "ollama" and s["threshold"] == 70
+    assert "below 70" in s["reason"]
+
+
+def test_status_inactive_when_disabled(fc):
+    s = fc.fast_chat_status(_cfg(fast_chat_enabled=False))
+    assert s["state"] == "inactive"
+    assert "off" in s["reason"].lower()
+
+
+def test_status_inactive_when_enabled_but_no_model(fc):
+    s = fc.fast_chat_status(_cfg(fast_model=""))
+    assert s["state"] == "inactive"
+    assert "no fast model" in s["reason"].lower()
+
+
+def test_status_bypassed_when_direct_reasoning_on(fc):
+    # enabled + model set, but direct-reasoning forces every turn to the big model
+    s = fc.fast_chat_status(_cfg(direct_reasoning=True))
+    assert s["state"] == "configured"
+    assert "direct-reasoning" in s["reason"].lower()
+
+
+def test_status_resolves_explicit_fast_provider(fc):
+    s = fc.fast_chat_status(_cfg(fast_provider="groq"))
+    assert s["provider"] == "groq" and s["fast_provider_explicit"] is True
+
+
+def test_status_threshold_junk_falls_back_to_default(fc):
+    s = fc.fast_chat_status(_cfg(fast_chat_max_complexity="not-a-number"))
+    assert s["threshold"] == 70
+
+
+# ── fast_chat_routing_preview (acceptance criteria, #726) ────────────────────
+
+def test_preview_below_threshold_routes_fast_at_or_above_stays_main(fc):
+    rows = fc.fast_chat_routing_preview(_cfg())
+    lanes = {r["complexity"]: r["lane"] for r in rows}
+    assert lanes[10] == "fast" and lanes[40] == "fast" and lanes[69] == "fast"
+    assert lanes[70] == "main" and lanes[85] == "main"
+
+
+def test_preview_direct_reasoning_sentinel_bypasses_fast(fc):
+    rows = fc.fast_chat_routing_preview(_cfg())
+    sentinel = [r for r in rows if r["complexity"] == -1]
+    assert sentinel and sentinel[0]["lane"] == "main"
+    assert sentinel[0].get("label") == "direct-reasoning"
+
+
+def test_preview_all_main_when_tier_inactive(fc):
+    rows = fc.fast_chat_routing_preview(_cfg(fast_chat_enabled=False))
+    assert all(r["lane"] == "main" for r in rows)

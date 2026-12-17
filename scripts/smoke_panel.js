@@ -1759,6 +1759,16 @@ setTimeout(async () => {
     el._hass.callWS = _cw704; el._saveConfig = _save704; el._toast = _toast704;
   }
 
+  // ── #726: Fast Chat settings expose a status line + an opt-in test control,
+  // so an install can see whether the fast tier is actually active.
+  {
+    const fcHtml = el._fastChatRows({ fast_chat_enabled: true, fast_model: "gemma3n:e4b", fast_chat_max_complexity: 70 });
+    checks.push(
+      ["#726 Fast Chat status container renders", /data-fast-status/.test(fcHtml)],
+      ["#726 Fast Chat test button + result render", /data-fast-test[\s>]/.test(fcHtml) && fcHtml.includes("data-fast-test-result")],
+    );
+  }
+
   let ok = true;
   for (const [n, p] of checks) { console.log((p ? "  PASS  " : "  FAIL  ") + n); if (!p) ok = false; }
   if (typeof el._stopIntervals === "function") el._stopIntervals();
