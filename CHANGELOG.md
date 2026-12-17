@@ -1,3 +1,33 @@
+## [9.261.0] — Judgment calibration finally has data to show
+
+The Settings dashboard's **Judgment calibration** panel — stated confidence vs.
+how often JARVIS was actually right — stayed empty since it shipped. The read
+needs decision records that carry *both* a confidence and a recorded outcome, and
+almost nothing wrote both: intrusion alerts were judged (a false-alarm call-off)
+but logged with no confidence, and anticipations carried a confidence but were
+never judged. Only an installed/dismissed automation suggestion had both — a rare
+event — so the chart (and the adaptive feedback loop and interruption budget that
+read the same records) sat starved.
+
+This feeds the chart from the richest signal JARVIS already produces — its own
+intrusion investigations — **without changing any detection behaviour** (pure
+outcome logging):
+
+- **The initial intrusion ping now carries a stated confidence**, graded by
+  corroboration (armed panel > open entry point > bare motion-while-away), so the
+  calibration read no longer skips every intrusion decision.
+- **Balanced outcomes from the investigation's own signals.** A false-alarm
+  call-off stays `wrong`; a low-confidence ping that cleared to nothing with no
+  escalation is `unnecessary`; a **confirmed** intrusion the user did *not* call
+  off becomes `good` — but only after a settle window.
+- **A call-off always wins.** The "good" verdict is deferred past the call-off
+  window and every outcome write is exactly-once / unjudged-only, so a user
+  dispute (including a confirmed person who turns out to be an unrecognised
+  resident) is recorded as a false alarm, never a win. Best-effort and in-memory:
+  a reload simply leaves a record unjudged — a fail-safe under-count, never a
+  miscount.
+
+No config keys or defaults change.
 ## [9.260.0] — Manage faces: guest photos, photo counts, fix a false match
 
 The Faces tab could add residents and curate guests, but a camera that mislabels
