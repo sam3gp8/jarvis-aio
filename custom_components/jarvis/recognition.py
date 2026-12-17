@@ -1027,6 +1027,173 @@ async def _maybe_auto_enroll_reference(hass, name: str, confidence: float,
         pass
 
 
+# ── Reference management for the Faces panel (#717) ─────────────────────────────
+# The panel lets a household SEE how many photos are stored per person (residents
+# AND curated guests), and FIX a false match by moving a person's photos onto the
+# right identity (e.g. mixed-up siblings) — Frigate mislabels, and those labels
+# must be correctable. All name-keyed, so these work for a guest exactly as for a
+# resident. File I/O — call on the executor. Never raise to the caller.
+
+def reference_count(name: str) -> int:
+    """How many enrolled reference photos exist for ``name`` (manual/legacy single
+    file + gallery auto frames). Public wrapper for the panel's per-person badge."""
+    try:
+        return _reference_count(name)
+    except Exception:
+        return 0
+
+
+def reference_counts(names) -> dict:
+    """``{display_name: count}`` for each name — the Faces panel's 'images stored'
+    badge for residents and guests. Never raises."""
+    out: dict = {}
+    try:
+        for n in names or []:
+            try:
+                out[str(n)] = _reference_count(n)
+            except Exception:
+                out[str(n)] = 0
+    except Exception:
+        pass
+    return out
+
+
+def _forget_calibration(name: str) -> None:
+    """Drop a name's shadow-calibration window — used on a re-assign, because its
+    samples were accrued against the wrong identity. Never raises."""
+    try:
+        key = _calibration_norm(name)
+        if not key:
+            return
+        _calibration_load()
+        with _calibration_lock:
+            if key in _CALIBRATION:
+                del _CALIBRATION[key]
+                _calibration_save()
+    except Exception:
+        pass
+
+
+def reassign_references(from_name: str, to_name: str) -> dict:
+    """Move every enrolled reference photo for ``from_name`` onto ``to_name`` — the
+    Faces-tab "this stored face is actually <to>, not <from>" fix for a false match
+    (e.g. mixed-up siblings). Returns ``{"moved": int, "mode": "move"|"merge"|"none"}``
+    where ``moved`` is how many photos landed on the target. Executor / sync only
+    (file I/O); never raises.
+
+    - Target has NO reference yet → the source's photos are moved wholesale
+      (manual/auto nature preserved): the clean sibling-mislabel case.
+    - Target already has references → the source's photos are folded into the
+      target's gallery as auto frames (gallery cap honoured, oldest evicted) and
+      the target's own manual reference stays sticky.
+    The source is then left with no references and its stale calibration window is
+    dropped. A backend alias is folded onto its canonical name first."""
+    import shutil
+    try:
+        src = _canonical_name(from_name) or from_name
+        dst = _canonical_name(to_name) or to_name
+        src_key = _face_norm(src)
+        dst_key = _face_norm(dst)
+        if not src_key or not dst_key or src_key == dst_key:
+            return {"moved": 0, "mode": "none"}
+
+        src_manual = _has_manual_reference(src)
+        src_single = face_reference_path(src)          # <src>.jpg (manual or auto)
+        src_frames = _gallery_auto_frames(src)
+        if not src_single and not src_frames:
+            return {"moved": 0, "mode": "none"}
+
+        os.makedirs(FACE_REF_DIR, exist_ok=True)
+        target_has_ref = bool(face_reference_path(dst)) or bool(_gallery_auto_frames(dst))
+        moved = 0
+
+        if not target_has_ref:
+            # Clean move: take the single file + its marker nature + the gallery.
+            if src_single:
+                try:
+                    with open(src_single, "rb") as fh:
+                        if set_face_reference(dst, fh.read()):
+                            if not src_manual:
+                                _write_auto_marker(dst)
+                            moved += 1
+                except Exception:
+                    pass
+            gdst = _gallery_dir(dst)
+            if src_frames and gdst:
+                try:
+                    os.makedirs(gdst, exist_ok=True)
+                except Exception:
+                    pass
+                for fr in src_frames:
+                    try:
+                        shutil.move(
+                            fr["path"],
+                            os.path.join(gdst, os.path.basename(fr["path"])))
+                        moved += 1
+                    except Exception:
+                        pass
+            mode = "move"
+        else:
+            # Merge source photos into the target gallery as auto frames, capped.
+            gdst = _gallery_dir(dst)
+            if gdst:
+                try:
+                    os.makedirs(gdst, exist_ok=True)
+                except Exception:
+                    pass
+            src_paths = ([src_single] if src_single else []) + \
+                        [fr["path"] for fr in src_frames]
+            base_ts = int(_time.time())
+            for i, p in enumerate(src_paths):
+                try:
+                    with open(p, "rb") as fh:
+                        jpeg = fh.read()
+                except Exception:
+                    continue
+                if not jpeg or not gdst:
+                    continue
+                frames = _gallery_auto_frames(dst)
+                legacy_auto = _legacy_auto_reference(dst)
+                total_auto = len(frames) + (1 if legacy_auto else 0)
+                while total_auto >= _MAX_AUTO_REFS and frames:
+                    _evict_oldest_gallery_frame(dst)
+                    frames = _gallery_auto_frames(dst)
+                    total_auto = len(frames) + (1 if legacy_auto else 0)
+                if total_auto >= _MAX_AUTO_REFS:
+                    break
+                # Parseable gallery name (`auto-<ts>-<bucket>-<cam>.jpg`); a unique,
+                # ordered ts so several reassigned frames don't collide.
+                fname = f"auto-{base_ts + i}-day-reassign.jpg"
+                tmp = os.path.join(gdst, fname + ".tmp")
+                path = os.path.join(gdst, fname)
+                try:
+                    with open(tmp, "wb") as fh:
+                        fh.write(jpeg)
+                    os.replace(tmp, path)
+                    moved += 1
+                except Exception:
+                    pass
+            mode = "merge"
+
+        # Strip the source of every reference, its auto marker, and its gallery.
+        try:
+            remove_face_reference(src)
+        except Exception:
+            pass
+        try:
+            gsrc = _gallery_dir(src)
+            if gsrc and os.path.isdir(gsrc):
+                shutil.rmtree(gsrc, ignore_errors=True)
+        except Exception:
+            pass
+        _forget_calibration(src)
+        return {"moved": moved, "mode": mode}
+    except Exception as exc:
+        _LOGGER.debug("reassign_references %s→%s failed: %s",
+                      from_name, to_name, exc)
+        return {"moved": 0, "mode": "none"}
+
+
 # ── Rolling-window shadow calibration & graduation (#41 §6B) ────────────────────
 # Each resident accrues a rolling window of shadow comparisons — the LLM matcher
 # run on a frame a backend already named, recorded as 'agreed' / 'wrong_person' /
