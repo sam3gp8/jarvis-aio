@@ -1,4 +1,4 @@
-## [9.254.0] — Fix overlapping text in the Logs tab
+## [9.255.0] — Fix overlapping text in the Logs tab
 
 The Logs tab tag column had a fixed 70px width, but category tags are
 open-ended — the backend emits tags like `WORKING_MEMORY` that are far wider
