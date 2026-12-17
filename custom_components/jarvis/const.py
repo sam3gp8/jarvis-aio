@@ -71,6 +71,13 @@ CONF_FAST_PROVIDER            = "fast_provider"      # blank → same as Main Ag
 CONF_FAST_MODEL               = "fast_model"
 CONF_FAST_MAX_COMPLEXITY      = "fast_chat_max_complexity"
 
+# #725: overall end-to-end turn deadlines (seconds). A per-request HTTP timeout
+# bounds one provider call; these bound a whole turn across provider/incomplete
+# retries and tool iterations. Interactive (voice) gets the shorter default;
+# background/delegated work gets the longer one. 0 = unbounded. See turn_budget.
+CONF_TURN_DEADLINE_S          = "llm_turn_deadline_s"
+CONF_TURN_DEADLINE_LONGFORM_S = "llm_turn_deadline_longform_s"
+
 # Every cloud/self-hosted provider gets its own credential field, so keys for
 # multiple providers can coexist (e.g. Groq for the Main Agent, Gemini for the
 # Observer tiers) instead of one shared field clobbering whichever was there.

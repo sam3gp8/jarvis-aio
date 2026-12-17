@@ -14,6 +14,32 @@ for a while across every log line with a long tag.
 - **Phones stack the row.** On narrow screens the timestamp and tag sit on one
   line with the full-width message below, so long tags show in full with no
   clipping or overlap. Dark theme unchanged.
+## [9.254.0] — Bound how long a reply can take
+
+A per-request HTTP timeout bounds one provider call, but a single JARVIS turn can
+span a provider retry, a Gemini incomplete-response retry, and several tool
+iterations — which stacked into a long, unbounded-feeling wait on a slow cloud
+turn. There was no end-to-end cap, and no easy way to see where the time went
+(#725).
+
+- **An overall turn deadline** now sits above the provider layer in the agent
+  loop. Once it's reached, JARVIS won't start another provider call, retry, or
+  tool iteration — it never interrupts a call already in flight, and answers
+  honestly rather than leaving you waiting.
+- **Two budgets, both configurable** (seconds; `0` = unbounded): an interactive
+  **voice** deadline `llm_turn_deadline_s` (default 45) and a longer
+  **background/long-form** deadline `llm_turn_deadline_longform_s` (default 180)
+  for scheduled follow-ups and delegated sub-agents. Clamped 5–900s; the defaults
+  are generous, so a normal multi-tool turn is unaffected — only the runaway is
+  capped.
+- **The Gemini incomplete-response retry is now budget-aware** — it won't start a
+  second full round-trip once the turn's deadline has passed; with no deadline set
+  the behaviour is unchanged.
+- **Per-phase timings** (provider vs. incomplete-retry vs. tool-execution vs.
+  total wall-clock, with iteration/attempt counts and whether the deadline fired)
+  are recorded per turn, surfaced in **Download Diagnostics** under
+  `turn_latency`, and a slow turn logs one concise `turn latency:` line. No
+  prompts, entity IDs, or credentials — timings only.
 
 ## [9.253.0] — Stop false package and "someone's in the yard" alerts
 

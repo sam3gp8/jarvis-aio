@@ -5097,6 +5097,7 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
                 model=model, base_url=base_url, config=config,
                 allowed_tools=allowed, max_iterations=turns, depth=depth + 1,
                 extra_directive=directive,
+                interactive=False,   # delegated sub-agent → long-form budget (#725)
             )
         out = {"objective": objective, "result": result}
         if profile:
@@ -5403,6 +5404,55 @@ def _honest_no_action_reply(config) -> str:
             f"exactly which device to control.")
 
 
+def _deadline_reply(config) -> str:
+    """Terminal line when a turn hits its overall deadline (#725) before it could
+    finish — honest, not a false 'done'. Honorific-aware; never raises."""
+    try:
+        hon = config.get("honorific", "sir") if isinstance(config, dict) else "sir"
+        if hon is None:
+            hon = "sir"
+    except Exception:
+        hon = "sir"
+    return (f"That's taking longer than it should, {hon} — I've stopped there rather "
+            f"than keep you waiting. Please try again in a moment.")
+
+
+def _finalize_turn_budget(budget, served_by: str, interactive: bool) -> None:
+    """Log one structured latency line for a finished turn and append it to the
+    diagnostics ring (#725). Idempotent per budget, and best-effort — a timing
+    line must never break a reply. No prompts/entity_ids/credentials, only
+    timings."""
+    try:
+        if budget is None or getattr(budget, "_recorded", False):
+            return
+        budget._recorded = True
+        from . import turn_budget as _tb
+        summary = budget.summary()
+        _tb.record_turn(served_by, interactive, budget)
+        phases = summary.get("phases", {})
+        phase_str = " ".join(f"{k}={v:.2f}" for k, v in sorted(phases.items()))
+        line = (
+            "turn latency: served_by=%s mode=%s total=%.2fs deadline=%ss "
+            "iters=%d attempts=%d %s%s"
+            % (
+                served_by,
+                "voice" if interactive else "longform",
+                summary.get("total_s", 0.0),
+                summary.get("deadline_s", 0.0),
+                summary.get("iterations", 0),
+                summary.get("attempts", 0),
+                phase_str,
+                " DEADLINE-HIT" if summary.get("deadline_hit") else "",
+            )
+        )
+        if summary.get("deadline_hit"):
+            _LOGGER.warning(line)
+        else:
+            _LOGGER.debug(line)
+    except Exception:
+        pass
+
+
 async def _run_agent_json(
     hass: HomeAssistant,
     *,
@@ -5497,6 +5547,7 @@ async def run_agent(
     depth: int = 0,
     extra_directive: Optional[str] = None,
     turn_context: Optional[str] = None,
+    interactive: bool = True,
 ) -> str:
     """
     Run the JARVIS agentic LLM loop (v5.7.07).
@@ -5808,10 +5859,30 @@ async def run_agent(
     # names the real responder rather than the configured primary.
     _served_by = f"{provider_name}/{model}"
 
+    # #725: an end-to-end deadline that sits ABOVE the provider layer, so a turn
+    # can't run away across provider retries, the Gemini incomplete-response
+    # retry, and several tool iterations. The budget never interrupts an
+    # in-flight call; it gates whether another iteration/retry begins and feeds
+    # the Gemini incomplete-retry its remaining budget via run_state. A separate
+    # (longer) budget applies to non-interactive work (background follow-ups,
+    # delegated sub-agents). total_s <= 0 => unbounded (opt-out).
+    from . import turn_budget as _tb
+    _budget = _tb.TurnBudget(_tb.resolve_deadline_s(config, interactive))
+    _budget.attach(llm_run_state)
+
     _cap = MAX_TOOL_ITERATIONS
     if max_iterations is not None:
         _cap = max(1, min(int(max_iterations), MAX_TOOL_ITERATIONS))
     for iteration in range(_cap):
+        _budget.iterations = iteration + 1
+        # The first attempt always runs (no time has elapsed); from the second
+        # iteration on, stop before starting work we can't finish in budget.
+        if iteration > 0 and not _budget.can_start_attempt():
+            _budget.note_deadline(
+                f"overall turn deadline reached before iteration {iteration + 1}")
+            _finalize_turn_budget(_budget, _served_by, interactive)
+            return _deadline_reply(config)
+        _budget.attach(llm_run_state)
         try:
             result = await hass.async_add_executor_job(
                 lambda: client.chat(
@@ -5994,6 +6065,7 @@ async def run_agent(
                     else:
                         raise RuntimeError("No configured reasoning tier available")
                     fallback_run_state: dict[str, Any] = {}
+                    _budget.attach(fallback_run_state)
                     result = await hass.async_add_executor_job(
                         lambda: client.chat(
                             working, tools or None, 1024, temperature,
@@ -6035,6 +6107,10 @@ async def run_agent(
                         "I'm experiencing connectivity issues with my reasoning "
                         "systems, sir. Please try again in a moment."
                     )
+
+        # Pull this call's provider/incomplete-retry timings into the turn
+        # budget and reset them so the next iteration isn't double-counted (#725).
+        _budget.absorb(llm_run_state)
 
         text = result.get("text", "")
         tool_calls = result.get("tool_calls", [])
@@ -6092,10 +6168,12 @@ async def run_agent(
                                "honest reply, not a false confirmation (#556)")
                 except Exception:
                     pass
+                _finalize_turn_budget(_budget, _served_by, interactive)
                 return _honest_no_action_reply(config)
             _final = text.strip() if _has_text else _empty_reply_fallback(config)
             # #515: rescue a knowledge-cutoff refusal (no tool call) by actually
             # searching the web and re-answering. No-op for a normal reply.
+            _finalize_turn_budget(_budget, _served_by, interactive)
             return await _maybe_web_rescue(
                 hass, _final, user_text=_user_text, client=client,
                 hass_api=hass_api, user_input=user_input, config=config)
@@ -6141,7 +6219,8 @@ async def run_agent(
                 ],
             })
 
-        # Execute tools
+        # Execute tools (timed as the tool-execution phase of the turn — #725).
+        _tool_t0 = time.monotonic()
         for call in tool_calls:
             if call["name"] == "delegate_task":
                 result_str = await _run_delegated(
@@ -6160,6 +6239,7 @@ async def run_agent(
                 "tool_call_id": call.get("id", ""),
                 "content": result_str,
             })
+        _budget.add("tool_exec_s", time.monotonic() - _tool_t0)
 
     # Max iterations — ask for summary
     working.append({
@@ -6173,10 +6253,13 @@ async def run_agent(
                 run_state=llm_run_state,
             ),
         )
+        _budget.absorb(llm_run_state)
         _final = (result.get("text", "") or "").strip()
         _emit_conversational_shadow(acted=_acted, answered=bool(_final))
+        _finalize_turn_budget(_budget, _served_by, interactive)
         return _final if _final else _empty_reply_fallback(config)
     except Exception:
+        _finalize_turn_budget(_budget, _served_by, interactive)
         try:
             from . import persona
             hon = (config.get("honorific", "sir") if isinstance(config, dict) else "sir")

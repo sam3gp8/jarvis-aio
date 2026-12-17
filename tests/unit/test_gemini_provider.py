@@ -302,6 +302,63 @@ def test_gemini_retries_incomplete_response_with_larger_budget(load, monkeypatch
     assert "previous_interaction_id" not in interactions.calls[1]
 
 
+def test_gemini_skips_incomplete_retry_when_turn_deadline_passed(load, monkeypatch):
+    """#725: when the turn's overall deadline (threaded via run_state) has already
+    passed, the output-budget retry is NOT started — the single incomplete
+    response is returned as-is rather than spending another full HTTP call the
+    caller has no time for. Provider timing is recorded for the agent to absorb."""
+    llm = load("llm_provider")
+    tb = load("turn_budget")
+    incomplete = types.SimpleNamespace(
+        id="interaction-incomplete", status="incomplete",
+        output_text="partial answer", steps=[],
+    )
+    # A second response is available but must never be requested.
+    provider, interactions = _provider_with_responses(
+        llm, monkeypatch, [incomplete, incomplete]
+    )
+    # Deadline already in the past (monotonic now is far beyond it).
+    run_state = {tb.RS_DEADLINE: tb.monotonic() - 1.0}
+
+    result = provider.chat(
+        [{"role": "user", "content": "Decide."}], max_tokens=200,
+        run_state=run_state,
+    )
+
+    assert result["text"] == "partial answer"
+    assert len(interactions.calls) == 1              # retry skipped
+    timings = run_state[tb.RS_TIMINGS]
+    assert timings["attempts"] == 1
+    assert timings["provider_s"] >= 0.0
+
+
+def test_gemini_still_retries_incomplete_when_budget_remains(load, monkeypatch):
+    """#725: with a deadline still in the future, the incomplete retry runs as
+    before and records the retry as its own phase."""
+    llm = load("llm_provider")
+    tb = load("turn_budget")
+    incomplete = types.SimpleNamespace(
+        id="i-1", status="incomplete", output_text="", steps=[],
+    )
+    complete = types.SimpleNamespace(
+        id="i-2", status="completed", output_text="full answer", steps=[],
+    )
+    provider, interactions = _provider_with_responses(
+        llm, monkeypatch, [incomplete, complete]
+    )
+    run_state = {tb.RS_DEADLINE: tb.monotonic() + 1000.0}
+
+    result = provider.chat(
+        [{"role": "user", "content": "Decide."}], max_tokens=200,
+        run_state=run_state,
+    )
+
+    assert result["text"] == "full answer"
+    assert len(interactions.calls) == 2              # retry ran
+    assert run_state[tb.RS_TIMINGS]["attempts"] == 2
+    assert "incomplete_retry_s" in run_state[tb.RS_TIMINGS]
+
+
 def test_gemini_rejects_response_that_remains_incomplete(load, monkeypatch):
     llm = load("llm_provider")
     incomplete = types.SimpleNamespace(
