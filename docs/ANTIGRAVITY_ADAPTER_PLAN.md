@@ -221,11 +221,11 @@ The integration boundary is now implemented inside the existing JARVIS integrati
 
 ### User configuration
 
-- Antigravity settings are grouped under the existing **Settings → Agents** section, alongside other delegated-agent controls.
-- The owner can enable/disable the backend, set a model, provide a workspace directory, and enter a Gemini Developer API key. The non-secret settings are also exposed through the JARVIS panel configuration contract; the key is never returned by panel readback or accepted by panel writes.
+- Antigravity settings are configured in the JARVIS panel under **Settings → Sub-Agents & Automation**, alongside other delegated-agent controls.
+- The owner can enable/disable the backend and set its model and workspace in the panel. A dedicated admin-only WebSocket command writes the Gemini Developer API key directly to `secrets.yaml`; it is never returned by panel readback or accepted by generic config writes.
 - The API key is stored under `jarvis_antigravity_api_key` in Home Assistant `secrets.yaml`; it is never written to `config.json` or config-entry options.
 - Antigravity remains disabled unless the owner explicitly enables it.
-- Enabling requires a workspace path and a configured key.
+- Enabling is rejected unless the workspace is an existing directory and a key is already stored.
 
 ### Delegation
 
