@@ -2819,6 +2819,8 @@ async def test_ws_faces_training_telemetry_and_corrections(fake_hass, monkeypatc
         record_llm_calibration=lambda name, outcome, **k: corrections.append(
             (name, outcome, k.get("source"))),
         remove_face_reference=lambda name: True,
+        # #717: per-person stored-photo counts for the panel badge.
+        reference_counts=lambda names: {str(n): 2 for n in (names or [])},
     ))
     _install_jc_module(monkeypatch, "face_roster", types.SimpleNamespace(
         residents=lambda: ["Sam"],
@@ -2835,6 +2837,8 @@ async def test_ws_faces_training_telemetry_and_corrections(fake_hass, monkeypatc
     assert payload["calibration"]["sam"]["graduated"] is True
     assert payload["aliases"] == {"sam_g": "Sam"}
     assert payload["unflagged_persons"] == ["Max"]
+    # #717: per-person stored-photo counts are surfaced for the panel badge.
+    assert payload["reference_counts"].get("Sam") == 2
 
     conn2 = _Conn()
     await websocket.ws_faces(fake_hass, conn2,

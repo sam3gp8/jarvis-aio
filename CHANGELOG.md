@@ -1,4 +1,4 @@
-## [9.259.0] — Judgment calibration finally has data to show
+## [9.261.0] — Judgment calibration finally has data to show
 
 The Settings dashboard's **Judgment calibration** panel — stated confidence vs.
 how often JARVIS was actually right — stayed empty since it shipped. The read
@@ -28,6 +28,31 @@ outcome logging):
   miscount.
 
 No config keys or defaults change.
+## [9.260.0] — Manage faces: guest photos, photo counts, fix a false match
+
+The Faces tab could add residents and curate guests, but a camera that mislabels
+a face (mixed-up siblings, a wrong name auto-inserted) left you no way to fix the
+stored photos, guests couldn't have a reference photo, and there was no sign of
+how many photos were stored for anyone (#717).
+
+- **Guests get reference photos too.** A curated guest can now be given a
+  reference photo (upload or change) exactly like a resident — same name-keyed
+  store — with a per-guest remove-photo control.
+- **Per-person photo counts.** Each resident and guest shows how many reference
+  photos are stored for them, so the household can see what's enrolled rather
+  than guess.
+- **Fix a false match.** A new "Fix a false match" control moves one person's
+  stored photos onto the correct identity (the sibling / wrong-name cleanup the
+  reporter asked for). The source is left with no stored photos and its
+  best-effort training is reset; a backend alias is folded onto its canonical
+  name first. When the target has no photos yet the move is wholesale; otherwise
+  the photos fold into the target's gallery (cap honoured) and its own manual
+  reference stays sticky.
+- Backend: `recognition.reference_count` / `reference_counts` /
+  `reassign_references`, and a `reassign` action (+ `reference_counts`) on the
+  admin-gated `jarvis/faces` WebSocket command. All name-keyed, so guests and
+  residents behave the same. `docs/SETTINGS.md` documents the roster management.
+
 ## [9.258.0] — One-click "enable all ready & fail-safe shadows"
 
 Governance exposes every kernel enforce switch, but moving a home onto the
@@ -53,6 +78,7 @@ decision to you.
   `enforcement.enable_ready_shadows()` + `jarvis/enable_ready_shadows` websocket
   command; no shipped defaults change (the control is opt-in, nothing is
   auto-enabled).
+
 ## [9.257.0] — Continued conversation that actually continues
 
 Continued conversation still didn't work on a satellite whose reply plays on a
@@ -98,6 +124,7 @@ for a while across every log line with a long tag.
 - **Phones stack the row.** On narrow screens the timestamp and tag sit on one
   line with the full-width message below, so long tags show in full with no
   clipping or overlap. Dark theme unchanged.
+
 ## [9.254.0] — Bound how long a reply can take
 
 A per-request HTTP timeout bounds one provider call, but a single JARVIS turn can
