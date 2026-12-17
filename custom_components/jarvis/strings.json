@@ -91,8 +91,7 @@
           "identity": "Identity — per-person recognition",
           "email": "Email — read-only inbox (password via secrets.yaml)",
           "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
-          "follow": "Follow-you — which lights & speakers the house follows you with",
-          "antigravity": "Antigravity — delegated agent"
+          "follow": "Follow-you — which lights & speakers the house follows you with"
         }
       },
       "llm": {
@@ -264,8 +263,12 @@
       },
       "agents": {
         "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.\n\nAntigravity is an optional delegated-agent backend. Its Gemini Developer API key is stored only in Home Assistant secrets.yaml; the workspace must be an existing directory readable by Home Assistant.",
         "data": {
+          "antigravity_enabled": "Enable Antigravity delegation",
+          "api_key": "Gemini Developer API key (leave blank to keep the stored key)",
+          "antigravity_model": "Antigravity model",
+          "antigravity_workspace": "Read-only workspace directory",
           "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
           "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
           "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
@@ -282,16 +285,6 @@
         "data_description": {
           "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
           "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
-        }
-      },
-      "antigravity": {
-        "title": "JARVIS — Antigravity",
-        "description": "Optional delegated-agent runtime. The API key is stored in Home Assistant secrets.yaml. The workspace must be an existing directory readable by Home Assistant.",
-        "data": {
-          "antigravity_enabled": "Enable Antigravity delegation",
-          "antigravity_api_key": "Gemini Developer API key (leave blank to keep the stored key)",
-          "antigravity_model": "Antigravity model",
-          "antigravity_workspace": "Read-only workspace directory"
         }
       }
     },
