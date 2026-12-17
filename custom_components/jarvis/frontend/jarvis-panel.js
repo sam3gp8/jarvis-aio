@@ -6909,6 +6909,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <button class="toggle-btn ${(d.config?.continued_conversation_enabled) ? 'on' : 'off'}" data-cfg-key="continued_conversation_enabled" data-cfg-val="${(d.config?.continued_conversation_enabled) ? 'false' : 'true'}">${(d.config?.continued_conversation_enabled) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">
+            <label>Always listen for a follow-up<span class="cfg-hint">keep the mic open after every reply, not only when JARVIS asks a question &mdash; true back-and-forth. Off by default: near a TV it re-triggers on dialogue. The follow-up turn still passes the relevance gate.</span></label>
+            <button class="toggle-btn ${(d.config?.continued_conversation_follow_up) ? 'on' : 'off'}" data-cfg-key="continued_conversation_follow_up" data-cfg-val="${(d.config?.continued_conversation_follow_up) ? 'false' : 'true'}">${(d.config?.continued_conversation_follow_up) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
             <label>Follow me between rooms<span class="cfg-hint">reopen the mic in the room you moved to (needs 2+ satellites)</span></label>
             <button class="toggle-btn ${(d.config?.continued_conversation_multi_satellite) ? 'on' : 'off'}" data-cfg-key="continued_conversation_multi_satellite" data-cfg-val="${(d.config?.continued_conversation_multi_satellite) ? 'false' : 'true'}">${(d.config?.continued_conversation_multi_satellite) ? 'ON' : 'OFF'}</button>
           </div>
