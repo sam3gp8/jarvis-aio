@@ -114,8 +114,11 @@ class AntigravityAdapter:
             tools.SEARCH_DIR,
             tools.FIND_FILE,
         ]
-        policies = [sdk.policy.deny_all()]
-        policies.extend(sdk.policy.allow(tool.value) for tool in read_tools)
+        # Policy builders live in google.antigravity.hooks.policy, not on the
+        # top-level SDK module. Import lazily so the SDK remains optional.
+        policy = importlib.import_module("google.antigravity.hooks.policy")
+        policies = [policy.deny_all()]
+        policies.extend(policy.allow(tool.value) for tool in read_tools)
 
         kwargs: dict[str, Any] = {
             "model": self.config.model,
