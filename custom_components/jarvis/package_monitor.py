@@ -64,6 +64,41 @@ def _announce_gate(entity_id: str, kind: str) -> bool:
     return True
 
 
+# A hard, delivery-wide dedupe: the SAME spoken line cannot repeat within this
+# window, whatever camera, kind, or path produced it. The per-camera per-kind
+# cooldown above still applies; this is the backstop that guarantees a user never
+# hears the same announcement on a loop when an upstream signal flaps (the
+# "it's stating it every two minutes" reports). Keyed on the exact message text,
+# which also collapses per-location duplicates — every porch camera renders the
+# same "…to the front door" line.
+_MSG_DEDUPE_WINDOW = 1800.0   # 30 minutes
+_SPOKEN_MSG_CD: dict[str, float] = {}
+
+
+def _speak_gate(msg: str) -> bool:
+    """True — and records the time — if this exact announcement may be spoken now;
+    False if the identical line was spoken within _MSG_DEDUPE_WINDOW. Call it LAST,
+    only once an announcement is otherwise cleared to go, so a suppressed cycle
+    doesn't burn the window."""
+    now = datetime.now(timezone.utc).timestamp()
+    if now - _SPOKEN_MSG_CD.get(msg, 0.0) < _MSG_DEDUPE_WINDOW:
+        return False
+    _SPOKEN_MSG_CD[msg] = now
+    return True
+
+
+# Stability debounce (hysteresis). The field fault is a doorbell camera whose
+# package vision FLAPS present↔absent from one check to the next; before this,
+# each flip was a transition that announced (the 2.5s beat can't span a
+# cross-cycle flap, and "removed" had no second look at all), so JARVIS recited
+# phantom deliveries every couple of minutes. A transition is now committed —
+# announced AND mirrored to the kernel — only after the new reading HOLDS for
+# this many consecutive evaluations. A flap never accumulates the streak; a real
+# delivery does (seen on the instant motion check and its +60s follow-up, or
+# across periodic sweeps).
+_STABLE_CYCLES = 2
+
+
 # ── Frame-quality gate (inconclusive handling) ───────────────────────────────
 # A frame too dark or too flat to resolve cannot tell a package from an empty
 # porch, yet a weak local vision model will still emit package=true on it — the
@@ -412,71 +447,91 @@ async def _evaluate_locked(hass, groq_client, honorific, tts_entity, speakers,
         _LOGGER.debug("JARVIS package: inconclusive (unresolvable frame) on %s — "
                       "holding prior state", entity_id)
         return False
-    # MCU Phase R (R1a/R1b) — the kernel situation store owns the per-camera
-    # "package present" verdict that drives the delivered/removed transition.
-    #   R1a: read it and log divergence vs the legacy in-memory flag (parity).
-    #   R1b (ENFORCE): when the store has an opinion, it is AUTHORITATIVE — the
-    #        transition below keys off `prev_present` from the kernel, not _STATE.
-    # FAIL-SAFE: a kernel read error (None) or the kill-switch off falls back to
-    # the legacy _STATE flag, so announcements can never break. Non-safety.
-    legacy_present = bool(prev.get("package"))
+    raw_pkg = bool(det.get("package"))
+    raw_mail = bool(det.get("mail"))
+    legacy_pkg = bool(prev.get("announced_package", prev.get("package", False)))
+    announced_mail = bool(prev.get("announced_mail", prev.get("mail", False)))
+
+    # MCU Phase R (R1b) — the kernel situation store, when it has an opinion,
+    # remains the AUTHORITATIVE baseline for the per-camera package-present state.
+    # It is written only on a COMMITTED transition below, so it tracks the
+    # debounced announced state, never the raw flapping reading. Fail-safe: a read
+    # error (None) or the kill-switch off falls back to the in-memory flag.
     kernel_present = await _kernel_present(hass, entity_id)
     from . import delivery_situation as _ds
-    _ds.record_presence_parity(hass, entity_id, legacy_present,
-                               kernel_present=kernel_present)
+    _ds.record_presence_parity(hass, entity_id, legacy_pkg, kernel_present=kernel_present)
     if DELIVERY_SITUATION_ENFORCE and kernel_present is not None:
-        prev_present = kernel_present
-        if kernel_present != legacy_present:
-            # DEBUG, not WARNING: this is an expected parity/enforce diagnostic,
-            # not a fault — it fired on every poll and flooded the log (#400 #10).
-            _LOGGER.debug(
-                "delivery presence ENFORCE: kernel view=%s overrides legacy=%s "
-                "(camera %s)", kernel_present, legacy_present, entity_id)
+        baseline_pkg = kernel_present
+        if kernel_present != legacy_pkg:
+            # DEBUG, not WARNING: an expected parity/enforce diagnostic (#400 #10).
+            _LOGGER.debug("delivery presence ENFORCE: kernel view=%s overrides "
+                          "legacy=%s (camera %s)", kernel_present, legacy_pkg, entity_id)
     else:
-        prev_present = legacy_present
+        baseline_pkg = legacy_pkg
+
+    # ── Stability debounce (hysteresis) ──────────────────────────────────────
+    # The present-state only flips after the raw reading has HELD for
+    # _STABLE_CYCLES consecutive evaluations, so a camera that flaps present↔absent
+    # from one check to the next never produces a transition. This — not the
+    # single-cycle verification beat — is what kills the "phantom delivery every
+    # two minutes" fault, since the beat's two frames (2.5s apart) both sit inside
+    # one flap phase and agree. A real delivery holds across cycles and commits.
+    pkg_pending = (int(prev.get("pkg_pending", 0)) + 1) if raw_pkg != baseline_pkg else 0
+    mail_pending = (int(prev.get("mail_pending", 0)) + 1) if raw_mail != announced_mail else 0
+    committed_pkg, committed_mail = baseline_pkg, announced_mail
+    pkg_flip = pkg_pending >= _STABLE_CYCLES
+    mail_flip = mail_pending >= _STABLE_CYCLES
+    if pkg_flip:
+        committed_pkg = raw_pkg
+        pkg_pending = 0
+    if mail_flip:
+        committed_mail = raw_mail
+        mail_pending = 0
+
     quiet = _in_quiet_hours(hass)
     can_speak = _announcements_on(hass) and not quiet
     loc = "the front door"
     spoke = False
 
-    # Package arrival
-    if det.get("package") and not prev_present:
+    # Package arrival (committed, debounced)
+    if pkg_flip and committed_pkg:
         n = det.get("count", 1)
         msg = (f"{honorific}, {n} packages have been delivered to {loc}."
                if n and n > 1 else
                f"{honorific}, a package has been delivered to {loc}.")
         _log(hass, entity_id, "delivered", det, source)
         await _mirror_delivery(hass, entity_id, "delivered", n)
-        if can_speak and _announce_gate(entity_id, "package"):
+        if can_speak and _announce_gate(entity_id, "package") and _speak_gate(msg):
             await async_announce(hass, msg, tts_entity, speakers, context="package")
             spoke = True
-    # Package removed
-    elif prev_present and not det.get("package"):
+    # Package removed (committed, debounced)
+    elif pkg_flip and not committed_pkg:
         away = not _anyone_home(hass)
         _log(hass, entity_id, "removed", det, source)
         await _mirror_delivery(hass, entity_id, "removed", 0)
-        if away and can_speak and _announce_gate(entity_id, "removed"):
-            await async_announce(
-                hass,
-                f"{honorific}, a package was just removed from {loc} while no one is home.",
-                tts_entity, speakers, context="package",
-            )
-            spoke = True
+        if away:
+            msg = (f"{honorific}, a package was just removed from {loc} "
+                   "while no one is home.")
+            if can_speak and _announce_gate(entity_id, "removed") and _speak_gate(msg):
+                await async_announce(hass, msg, tts_entity, speakers, context="package")
+                spoke = True
 
-    # Mail arrival
-    if det.get("mail") and not prev.get("mail"):
+    # Mail arrival (committed, debounced)
+    if mail_flip and committed_mail:
+        msg = f"{honorific}, mail has arrived at {loc}."
         _log(hass, entity_id, "mail", det, source)
-        if can_speak and _announce_gate(entity_id, "mail"):
-            await async_announce(
-                hass, f"{honorific}, mail has arrived at {loc}.",
-                tts_entity, speakers, context="package",
-            )
+        if can_speak and _announce_gate(entity_id, "mail") and _speak_gate(msg):
+            await async_announce(hass, msg, tts_entity, speakers, context="package")
             spoke = True
 
     _STATE[entity_id] = {
-        "package": bool(det.get("package")),
-        "mail": bool(det.get("mail")),
+        "package": raw_pkg,
+        "mail": raw_mail,
         "count": int(det.get("count", 0) or 0),
+        "announced_package": committed_pkg,
+        "announced_mail": committed_mail,
+        "pkg_pending": pkg_pending,
+        "mail_pending": mail_pending,
         "since": datetime.now(timezone.utc).replace(tzinfo=None),
         "desc": det.get("description", ""),
     }
@@ -641,10 +696,19 @@ def delivery_motion_sensors(hass) -> list[str]:
 
 def mailbox_sensors(hass) -> list[str]:
     """Contact/opening sensors that specifically represent a mailbox — opening one
-    is an unambiguous 'mail is here' signal we can announce without vision."""
+    is an unambiguous 'mail is here' signal we can announce without vision.
+
+    A mail-AREA motion / occupancy / presence sensor is NOT such a signal: it
+    trips on any movement near the box (wind, an animal, someone walking past)
+    and, treated as a mailbox, announced "mail has arrived" on every trip — a
+    real source of the repeated false mail alerts. Those device classes are
+    excluded here; such a sensor can still prompt a vision check as a delivery-
+    motion sensor, where the carrier/mail is actually confirmed on camera."""
     out: list[str] = []
     try:
         for st in hass.states.async_all("binary_sensor"):
+            if st.attributes.get("device_class") in ("motion", "occupancy", "presence"):
+                continue
             toks, pairs = _name_tokens(st)
             if toks & _MAILBOX_TOKENS or pairs & _MAILBOX_BIGRAMS:
                 out.append(st.entity_id)
@@ -722,11 +786,13 @@ async def announce_mail(hass, honorific, tts_entity, speakers,
         now = datetime.now(timezone.utc).timestamp()
         if now - _MAILBOX_CD.get(entity_id, 0.0) < _MAILBOX_COOLDOWN:
             return False
+        msg = f"{honorific}, mail has arrived."
+        if not _speak_gate(msg):   # delivery-wide dedupe (same line can't loop)
+            return False
         _MAILBOX_CD[entity_id] = now
         _log(hass, entity_id or "mailbox", "mail",
              {"package": False, "mail": True, "count": 0}, "mailbox")
-        await async_announce(hass, f"{honorific}, mail has arrived.",
-                             tts_entity, speakers, context="package")
+        await async_announce(hass, msg, tts_entity, speakers, context="package")
         return True
     except Exception:
         return False

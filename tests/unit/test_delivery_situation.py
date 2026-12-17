@@ -117,6 +117,7 @@ async def test_evaluate_announces_and_mirrors(load, fake_hass, tmp_path, monkeyp
     monkeypatch.setattr(tts, "async_announce", _announce)
     monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_STABLE_CYCLES", 1)   # debounce is orthogonal here
     pm._STATE.clear()
     pm._ANNOUNCE_CD.clear()
 

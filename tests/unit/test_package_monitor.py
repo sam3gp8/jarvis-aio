@@ -136,6 +136,7 @@ async def test_periodic_announces_once_on_confirmed_arrival(pm, load, fake_hass,
     monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
     monkeypatch.setattr(pm, "_CONFIRM_BEAT_S", 0)   # don't actually wait in tests
+    monkeypatch.setattr(pm, "_STABLE_CYCLES", 1)    # commit on first cycle in this test
 
     report = await pm.periodic_check(fake_hass, None, "Sir", "tts.x", ["media_player.y"],
                                      configured_camera="camera.front_door_test")
@@ -166,6 +167,7 @@ async def test_periodic_hallucination_single_frame_stays_quiet(pm, load, fake_ha
     monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
     monkeypatch.setattr(pm, "_CONFIRM_BEAT_S", 0)   # don't actually wait in tests
+    monkeypatch.setattr(pm, "_STABLE_CYCLES", 1)    # beat already drops the single frame
 
     await pm.periodic_check(fake_hass, None, "Sir", "tts.x", ["media_player.y"],
                             configured_camera="camera.front_door_test")
@@ -227,6 +229,10 @@ async def test_flickering_detection_announces_once(pm, load, fake_hass, monkeypa
     monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
     monkeypatch.setattr(pm, "_log", lambda *a, **k: None)
+    # This test isolates the per-camera per-kind cooldown; the cross-cycle debounce
+    # and the delivery-wide message dedupe are orthogonal and disabled here.
+    monkeypatch.setattr(pm, "_STABLE_CYCLES", 1)
+    monkeypatch.setattr(pm, "_MSG_DEDUPE_WINDOW", 0)
     pm._STATE.clear()
     pm._ANNOUNCE_CD.clear()
 
@@ -259,6 +265,7 @@ async def test_cooldown_is_per_kind(pm, load, fake_hass, monkeypatch):
     monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
     monkeypatch.setattr(pm, "_log", lambda *a, **k: None)
+    monkeypatch.setattr(pm, "_STABLE_CYCLES", 1)   # debounce is orthogonal here
     pm._STATE.clear()
     pm._ANNOUNCE_CD.clear()
 
@@ -318,6 +325,7 @@ async def test_inconclusive_frame_does_not_announce_or_overwrite(pm, load, fake_
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
     monkeypatch.setattr(pm, "_anyone_home", lambda h: False)   # away → removal would alert
     monkeypatch.setattr(pm, "_log", lambda *a, **k: None)
+    monkeypatch.setattr(pm, "_STABLE_CYCLES", 1)   # establish presence in one cycle
     pm._STATE.clear()
     pm._ANNOUNCE_CD.clear()
 
@@ -373,3 +381,82 @@ async def test_carrier_present_ignores_unresolvable_positive(pm, fake_hass, monk
     monkeypatch.setattr(pm, "detect_on_camera", _dark_carrier)
     # Looked, but the only positive was unresolvable → False (suppress), not True.
     assert await pm.carrier_present(fake_hass, None) is False
+
+
+# ── stability debounce (hysteresis) + delivery-wide dedupe ───────────────────
+
+async def test_flapping_detection_never_announces(pm, load, fake_hass, monkeypatch):
+    # The real-world fault: a doorbell camera whose vision flaps present↔absent
+    # from one check to the next. A flap never holds for _STABLE_CYCLES, so no
+    # transition ever commits and nothing is announced — no 2-minute recital.
+    tts = load("tts_helper")
+    spoken = []
+
+    async def _announce(hass, msg, *a, **k):
+        spoken.append(msg)
+    monkeypatch.setattr(tts, "async_announce", _announce)
+    monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
+    monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_anyone_home", lambda h: False)   # a 'removed' would try too
+    monkeypatch.setattr(pm, "_log", lambda *a, **k: None)
+
+    eid = "camera.front_doorbell_2"
+    pkg = {"package": True, "mail": True, "count": 1, "resolvable": True}
+    empty = {"package": False, "mail": False, "count": 0, "resolvable": True}
+    for det in (pkg, empty, pkg, empty, pkg, empty):          # flaps every cycle
+        await pm.evaluate(fake_hass, None, "Sir", "tts.x", [], eid, det, "periodic")
+    assert spoken == []
+
+
+async def test_stable_delivery_announces_once_after_hold(pm, load, fake_hass, monkeypatch):
+    # A genuine package persists across cycles → it commits and announces exactly
+    # once (on the cycle the streak reaches _STABLE_CYCLES), not on every cycle.
+    tts = load("tts_helper")
+    spoken = []
+
+    async def _announce(hass, msg, *a, **k):
+        spoken.append(msg)
+    monkeypatch.setattr(tts, "async_announce", _announce)
+    monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
+    monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_log", lambda *a, **k: None)
+
+    eid = "camera.front_door"
+    pkg = {"package": True, "mail": False, "count": 1, "resolvable": True}
+    for _ in range(4):                                        # held, every cycle
+        await pm.evaluate(fake_hass, None, "Sir", "tts.x", [], eid, pkg, "periodic")
+    assert len([m for m in spoken if "package has been delivered" in m]) == 1
+
+
+async def test_message_dedupe_blocks_identical_repeat(pm, load, fake_hass, monkeypatch):
+    # Two cameras both render the identical "…to the front door" line; the
+    # delivery-wide dedupe collapses them so the user hears it once.
+    tts = load("tts_helper")
+    spoken = []
+
+    async def _announce(hass, msg, *a, **k):
+        spoken.append(msg)
+    monkeypatch.setattr(tts, "async_announce", _announce)
+    monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
+    monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_log", lambda *a, **k: None)
+    monkeypatch.setattr(pm, "_STABLE_CYCLES", 1)              # isolate the dedupe
+
+    pkg = {"package": True, "mail": False, "count": 1, "resolvable": True}
+    await pm.evaluate(fake_hass, None, "Sir", "tts.x", [], "camera.porch", pkg, "periodic")
+    await pm.evaluate(fake_hass, None, "Sir", "tts.x", [], "camera.doorbell", pkg, "periodic")
+    assert len([m for m in spoken if "package has been delivered" in m]) == 1
+
+
+def test_mailbox_sensors_excludes_occupancy(pm, fake_hass):
+    # A mail-AREA occupancy/motion sensor flaps on any movement; treated as a
+    # mailbox it announced "mail" on every trip. Only a real contact/opening
+    # mailbox sensor counts for the direct (no-vision) announce.
+    h = fake_hass
+    h.states.set("binary_sensor.mail_all_occupancy", "on", device_class="occupancy",
+                 friendly_name="Mail All Occupancy")
+    h.states.set("binary_sensor.mailbox", "off", device_class="opening",
+                 friendly_name="Mailbox")
+    ids = pm.mailbox_sensors(h)
+    assert "binary_sensor.mailbox" in ids
+    assert "binary_sensor.mail_all_occupancy" not in ids

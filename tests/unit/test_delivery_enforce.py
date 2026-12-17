@@ -30,6 +30,10 @@ def env(load, tmp_path, monkeypatch):
     monkeypatch.setattr(tts, "async_announce", _announce)
     monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    # These tests exercise the kernel-enforce baseline on single calls; the
+    # cross-cycle stability debounce (v9.254.0) is orthogonal, so commit on the
+    # first differing cycle here.
+    monkeypatch.setattr(pm, "_STABLE_CYCLES", 1)
     pm._STATE.clear()
     pm._ANNOUNCE_CD.clear()
     return pm, ds, S, mgr, spoken
