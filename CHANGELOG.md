@@ -14,6 +14,51 @@ Internally the scheduler ticks at the floor and re-reads your chosen interval
 each tick, so the setting takes effect immediately; a blank or out-of-range
 value falls back to the 3-second default.
 
+## [9.250.0] — Dropdown option lists are readable on the dark panel
+
+Native `<select>` option popups render as a system menu, not on the panel's own
+dark surface. The panel never told the browser it was a dark surface, so those
+popups came up in the light scheme — light text on a near-white menu, roughly
+invisible.
+
+- **The panel now declares `color-scheme: dark`.** Browsers render native form
+  controls — above all the option list of every dropdown — in dark mode, so the
+  lists are legible. This fixes the whole class at once, including the Faces-tab
+  dropdowns that were still unreadable in desktop Firefox and Edge (#717) and the
+  Appliances type/entity dropdowns (#716).
+- **Appliance option lists also get an explicit dark colour pair** as a
+  belt-and-suspenders for engines that don't honour `color-scheme` for the option
+  list (#716).
+
+No behaviour or config change — pure styling. Reload the JARVIS integration so
+the panel asset's content hash is recomputed, then refresh the page.
+## [9.249.0] — German fills in, and the panel speaks it everywhere
+
+The panel and options flow now have a complete German translation, and several
+i18n gaps that only showed up once German was filled in are fixed (#334).
+
+- **~1,000 German panel strings**, including strings no language file had a key
+  for yet (found by rendering every tab and settings section) plus backend-
+  provided texts (governance switch names, status words, suggestion headlines).
+  Informal "du" throughout.
+- **Sections that render after the main page get translated now.** Faces, mutes,
+  briefings and the settings sub-panels load their content later; a mutation
+  observer localizes those added nodes instead of only the first render.
+- **Numbers fused into a string no longer block translation.** Strings like
+  "Areas · 17 Registered" or "100% confident" are keyed as `{n}`/`{t}` templates
+  and filled in, so they translate without hard-coding the number.
+- **Global search finds sections by their translated label** and its results are
+  clickable again (a masthead stacking context used to paint over the dropdown).
+- **Config-flow `{note}` placeholders follow the instance language** (filled in
+  Python, so they were English on every other language before).
+- **Memory recall keeps non-English words whole.** The keyword tokenizer used an
+  ASCII class that cut umlaut/ß words apart ("Mülltag" → "lltag"); it now uses
+  Unicode tokens, German stopwords, and a prefix match so compounds and plain
+  inflection still recall ("Müll" finds "Mülltag").
+
+Contributed by @DuckY1987 (native German). Other language files now surface the
+newly-added keys as missing — that is the real gap they had all along, now
+visible in `i18n_coverage`.
 ## [9.248.0] — Voice replies speak in the voice of the language you asked in
 
 A routed voice reply (satellite → paired speaker) was always spoken by the
