@@ -91,7 +91,8 @@
           "identity": "Identity — per-person recognition",
           "email": "Email — read-only inbox (password via secrets.yaml)",
           "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
-          "follow": "Follow-you — which lights & speakers the house follows you with"
+          "follow": "Follow-you — which lights & speakers the house follows you with",
+          "antigravity": "Antigravity — delegated agent"
         }
       },
       "llm": {
@@ -282,6 +283,16 @@
           "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
           "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
         }
+      },
+      "antigravity": {
+        "title": "JARVIS — Antigravity",
+        "description": "Optional delegated-agent runtime. The API key is stored in Home Assistant secrets.yaml. The workspace must be an existing directory readable by Home Assistant.",
+        "data": {
+          "antigravity_enabled": "Enable Antigravity delegation",
+          "antigravity_api_key": "Gemini Developer API key (leave blank to keep the stored key)",
+          "antigravity_model": "Antigravity model",
+          "antigravity_workspace": "Read-only workspace directory"
+        }
       }
     },
     "error": {
@@ -291,7 +302,9 @@
       "unknown": "Couldn't validate the LLM connection. Check the settings and try again.",
       "no_models": "No models are available for this provider. For a local server like Ollama, pull a model first (e.g. run 'ollama pull llama3.2'), then retry. Otherwise, check the provider endpoint.",
       "no_providers": "No LLM providers are configured. Add a provider key or endpoint in the LLM section first.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm.",
+      "antigravity_workspace_required": "Choose an existing workspace directory before enabling Antigravity.",
+      "antigravity_key_required": "Enter a Gemini Developer API key before enabling Antigravity."
     }
   },
   "issues": {
