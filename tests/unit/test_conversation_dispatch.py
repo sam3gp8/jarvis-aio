@@ -132,11 +132,27 @@ def test_gate_and_followups_are_media_aware():
     src = SRC.read_text()
     assert "_media_playing_near(device_id)" in src, "gate must check media state"
     assert "_is_addressed_to_jarvis(user_input.text, strict=" in src, "gate must pass strict"
-    assert "not self._media_playing_near(reopen_device)" in src, \
-        "continued-conversation reopen must be suppressed during media"
+    # The continued-conversation reopen must still be suppressed by EXTERNAL
+    # media — but JARVIS's own reply speaker (the paired Cast device) is excluded
+    # so it never suppresses the very reopen it's deciding.
+    assert "self._media_playing_near(\n                    reopen_device, exclude=reopen_speaker)" in src, \
+        "reopen's media check must exclude the reply speaker"
     m = _re.search(r"def _media_playing_near\(.*?\n(.*?)\n\n    def ", src, _re.S)
     assert m and "movie_media_player" in m.group(1) and "entity_area" in m.group(1), \
         "media detector must check the movie player + the satellite's area"
+    assert "exclude" in m.group(1), "media detector must honour an exclude set"
+
+
+def test_reopen_uses_should_reopen_and_grace():
+    """The reopen decision must use should_reopen (question/offer OR opt-in
+    follow-up mode), and an expected follow-up must relax the strict gate once."""
+    src = SRC.read_text()
+    assert "_cc.should_reopen(response_text)" in src, \
+        "reopen must use should_reopen, not only should_continue"
+    assert "_ccg.consume_followup(device_id)" in src, \
+        "the strict gate must consult the follow-up grace window"
+    assert "_cc.note_followup_expected(reopen_device)" in src, \
+        "the satellite-plays branch must grace the follow-up"
 
 
 def test_gate_goes_strict_in_quiet_hours():

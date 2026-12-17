@@ -975,6 +975,7 @@ async def ws_get_panel_data(
                 "memory_threading_hours": _runtime_opt(hass, entry, "memory_threading_hours", 48),
                 "memory_threading_max": _runtime_opt(hass, entry, "memory_threading_max", 12),
                 "continued_conversation_enabled": bool(_runtime_opt(hass, entry, "continued_conversation_enabled", True)),
+                "continued_conversation_follow_up": bool(_runtime_opt(hass, entry, "continued_conversation_follow_up", False)),
                 "continued_conversation_speaker_reopen": bool(_runtime_opt(hass, entry, "continued_conversation_speaker_reopen", True)),
                 "continued_conversation_multi_satellite": bool(_runtime_opt(hass, entry, "continued_conversation_multi_satellite", False)),
                 "observer_group_debounce": _runtime_opt(hass, entry, "observer_group_debounce", 90),
@@ -1700,6 +1701,7 @@ PANEL_WRITABLE_KEYS = {
     "db_source_retention_days",      # int days: flush raw learning source (state_changes/commands) sooner than the rest, 0 = use db_retention_days — issue #491b
     "db_storage_path",               # str: host the .db files on an external volume / share instead of <config>/jarvis — issue #491c
     "continued_conversation_enabled",
+    "continued_conversation_follow_up",        # bool: keep listening after ANY reply, not only after a question/offer (opt-in, default off)
     "continued_conversation_speaker_reopen",   # bool: JARVIS times the follow-up mic reopen to the reply speaker finishing
     "continued_conversation_multi_satellite",  # bool: follow-up follows the person to another room's satellite when the start room empties
     "disabled_sentinel_rules",   # JSON list of disabled rule IDs
