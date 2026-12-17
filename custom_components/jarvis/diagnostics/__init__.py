@@ -166,6 +166,21 @@ async def async_get_config_entry_diagnostics(hass, entry) -> dict:
     except Exception as exc:
         diag["connectivity_error"] = str(exc)
 
+    # Turn latency (#725): recent per-turn timing records (provider vs.
+    # incomplete-retry vs. tool-exec vs. total, iteration/attempt counts, and
+    # whether the overall deadline cut the turn short) plus the resolved voice /
+    # long-form deadlines. Timings only — no prompts, entity_ids or credentials.
+    try:
+        from .. import turn_budget, jarvis_config
+        cfg = jarvis_config.get_all()
+        diag["turn_latency"] = {
+            "voice_deadline_s": turn_budget.resolve_deadline_s(cfg, True),
+            "longform_deadline_s": turn_budget.resolve_deadline_s(cfg, False),
+            "recent": turn_budget.recent(limit=10),
+        }
+    except Exception as exc:
+        diag["turn_latency_error"] = str(exc)
+
     # Rough entity/domain counts (no entity_ids — could reveal layout)
     try:
         from collections import Counter

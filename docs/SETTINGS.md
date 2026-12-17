@@ -84,6 +84,27 @@ sample complexity scores take. The **Test fast model** button lists the provider
 models and confirms your fast model is present and reachable — it never downloads
 a model. Existing defaults are unchanged unless you enable the tier.
 
+### …bound how long a reply can take (turn deadline)?
+A single provider call is capped by an HTTP timeout, but one JARVIS *turn* can
+span a provider retry, a Gemini incomplete‑response retry, and several tool
+iterations — which can stack into a long wait, especially on a slow cloud model.
+An **overall turn deadline** bounds the whole turn: once it's reached, JARVIS
+won't start another provider call, retry, or tool iteration (it never interrupts a
+call already in flight), and it answers honestly rather than making you wait.
+
+Two budgets (seconds; **`0` = unbounded**), set as config keys:
+- **`llm_turn_deadline_s`** (default `45`) — interactive **voice** turns.
+- **`llm_turn_deadline_longform_s`** (default `180`) — background work (scheduled
+  follow‑ups, delegated sub‑agents), which is allowed to take longer.
+
+Values are clamped to 5–900s; a blank or junk value uses the default. The defaults
+are generous — a normal multi‑tool turn is unaffected; the deadline only caps the
+pathological runaway. Where the time went on each recent turn (provider vs.
+incomplete‑retry vs. tool‑execution vs. total, with iteration/attempt counts and
+whether the deadline fired) is in **Download Diagnostics** under `turn_latency`,
+and a slow turn logs a `turn latency:` line — no prompts or entity IDs, just
+timings.
+
 ### …camera / vision checks?
 Cameras are read on demand ("look at the garage camera") and for auto event
 reviews. Key settings (panel → **AI Models → Vision**, and **Cameras**):

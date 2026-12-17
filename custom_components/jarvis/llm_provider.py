@@ -1604,6 +1604,8 @@ class GeminiProvider(LLMProvider):
         active_generation_config = generation_config
         started = _time.perf_counter()
         attempt_count = 0
+        incomplete_retry_s = 0.0   # #725: time spent in the output-budget retry
+        from . import turn_budget as _tb
 
         def _create_interaction(call_kwargs):
             nonlocal attempt_count
@@ -1631,17 +1633,31 @@ class GeminiProvider(LLMProvider):
             else:
                 raise
         if self._is_incomplete(resp):
-            retry_config = dict(
-                active_generation_config,
-                max_output_tokens=max(max_tokens * 4, 2048),
-            )
-            resp = _create_interaction(
-                {**kwargs, "generation_config": retry_config}
-            )
-            if self._is_incomplete(resp):
-                raise RuntimeError(
-                    "Gemini interaction remained incomplete after output-budget retry"
+            # #725: the output-budget retry is a SECOND provider call. When the
+            # turn's overall deadline (threaded in via run_state) has already
+            # passed, don't start it — return the incomplete response's partial
+            # text rather than risk another full HTTP round-trip the caller no
+            # longer has time for. With no deadline set the behaviour is
+            # unchanged: retry once, and raise if it's still incomplete.
+            if _tb.deadline_passed(state):
+                _LOGGER.debug(
+                    "Gemini incomplete-response retry skipped — turn deadline "
+                    "reached (%s/%s)", self.name, selected_model,
                 )
+            else:
+                _retry_t0 = _time.perf_counter()
+                retry_config = dict(
+                    active_generation_config,
+                    max_output_tokens=max(max_tokens * 4, 2048),
+                )
+                resp = _create_interaction(
+                    {**kwargs, "generation_config": retry_config}
+                )
+                incomplete_retry_s = _time.perf_counter() - _retry_t0
+                if self._is_incomplete(resp):
+                    raise RuntimeError(
+                        "Gemini interaction remained incomplete after output-budget retry"
+                    )
         if self._is_terminal_failure(resp):
             status = self._status_value(resp)
             raise RuntimeError(f"Gemini interaction failed with status: {status}")
@@ -1657,6 +1673,15 @@ class GeminiProvider(LLMProvider):
                     "args": getattr(step, "arguments", {}) or {},
                 })
         elapsed = _time.perf_counter() - started
+        # #725: feed this call's phase timings to the turn budget via run_state —
+        # provider_s is the non-retry provider time, incomplete_retry_s the
+        # output-budget retry. The agent loop absorbs these per iteration.
+        _tb.record_provider_timing(
+            state,
+            provider_s=max(0.0, elapsed - incomplete_retry_s),
+            incomplete_retry_s=incomplete_retry_s,
+            attempts=attempt_count,
+        )
         _log_call_latency(
             self.name, selected_model, elapsed, had_tools=bool(tools)
         )
