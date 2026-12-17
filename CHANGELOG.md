@@ -1,4 +1,4 @@
-## [9.256.0] — Manage faces: guest photos, photo counts, fix a false match
+## [9.258.0] — Manage faces: guest photos, photo counts, fix a false match
 
 The Faces tab could add residents and curate guests, but a camera that mislabels
 a face (mixed-up siblings, a wrong name auto-inserted) left you no way to fix the
@@ -22,6 +22,52 @@ how many photos were stored for anyone (#717).
   `reassign_references`, and a `reassign` action (+ `reference_counts`) on the
   admin-gated `jarvis/faces` WebSocket command. All name-keyed, so guests and
   residents behave the same. `docs/SETTINGS.md` documents the roster management.
+
+## [9.257.0] — Continued conversation that actually continues
+
+Continued conversation still didn't work on a satellite whose reply plays on a
+separate Cast speaker (a `satellite_pairings` setup — the box listens, a paired
+display/speaker talks). The mic never reopened, and there was no way to tell why.
+
+- **JARVIS's own reply no longer suppresses its own follow-up.** The reopen
+  decision checked whether media was "playing nearby" — but in a paired setup the
+  reply plays on a *different* device than the mic satellite, so JARVIS counted
+  its own voice as ambient TV and cancelled the reopen it was about to schedule.
+  The reply speaker is now excluded from that check; only genuinely external media
+  still holds the mic closed.
+- **A genuine follow-up isn't dropped at night or near a TV.** When JARVIS
+  deliberately reopens the mic, the next turn on that satellite is an expected
+  answer — so the strict relevance gate (which tightens during quiet hours or
+  nearby media to filter ambient speech) is relaxed for that single turn. A short,
+  signal-less reply like "the warm one" or "a bit lower" now gets through; the
+  exemption is single-shot and time-boxed, so it never becomes a hole for ambient
+  speech.
+- **New opt-in: "Always listen for a follow-up"** (`continued_conversation_follow_up`,
+  default **off**). On, JARVIS keeps the mic open after *every* reply, not only
+  after it asks a question — true back-and-forth. It's off by default because a
+  satellite near a TV would re-trigger on dialogue; the follow-up turn still passes
+  the relevance gate. Toggle it in the panel under Continued conversation.
+- **The reopen path now logs** (category `CONT`): whether a reopen was scheduled,
+  skipped (external media / not a question), which speaker it watched, and when
+  the mic actually reopened — so a stalled follow-up is diagnosable from
+  diagnostics instead of silent.
+
+## [9.255.0] — Fix overlapping text in the Logs tab
+
+The Logs tab tag column had a fixed 70px width, but category tags are
+open-ended — the backend emits tags like `WORKING_MEMORY` that are far wider
+than that. A long tag spilled out of its column and rendered on top of the log
+message, so rows like `WORKING_MEMORY` were unreadable. This had been happening
+for a while across every log line with a long tag.
+
+- **Tag column widened and clipped, not overflowing.** The tag column now holds
+  the longest real tag (`WORKING_MEMORY`) on one line. Anything even longer is
+  clipped with an ellipsis instead of bleeding over the message, and the full tag
+  is still available on hover (title attribute). The fix is general — it covers
+  any long tag, not just this one.
+- **Phones stack the row.** On narrow screens the timestamp and tag sit on one
+  line with the full-width message below, so long tags show in full with no
+  clipping or overlap. Dark theme unchanged.
 
 ## [9.254.0] — Bound how long a reply can take
 
