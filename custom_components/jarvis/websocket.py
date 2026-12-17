@@ -1670,8 +1670,7 @@ async def ws_get_activity_log(
 
 # Only these keys can be toggled from the panel. Prevents arbitrary writes.
 PANEL_WRITABLE_KEYS = {
-    # Antigravity is an optional delegated backend; credentials are deliberately
-    # excluded and can only be managed through the config flow / secrets.yaml.
+    # Antigravity delegated backend settings; credentials use a dedicated secret command.
     "antigravity_enabled",
     "antigravity_model",
     "antigravity_workspace",
@@ -2356,6 +2355,32 @@ async def ws_update_config(
         )
         return
 
+    if key == "antigravity_enabled" and value is True:
+        from . import ha_secrets
+        from pathlib import Path
+        data_cfg = hass.data.get(DOMAIN, {})
+        entry_for_check = _get_entry(hass)
+        runtime_for_check = (data_cfg.get(entry_for_check.entry_id, {}) or {}).get("runtime_config", {}) if entry_for_check else {}
+        workspace = str(runtime_for_check.get("antigravity_workspace") or "")
+        if not workspace or not await hass.async_add_executor_job(Path(workspace).expanduser().is_dir):
+            connection.send_error(msg["id"], "antigravity_workspace_required", "Set an existing workspace directory first.")
+            return
+        if not await ha_secrets.async_get_secret(hass, "jarvis_antigravity_api_key"):
+            connection.send_error(msg["id"], "antigravity_key_required", "Save a Gemini Developer API key first.")
+            return
+
+    if key == "antigravity_workspace":
+        from pathlib import Path
+        if value and (not isinstance(value, str) or len(value) > 1024):
+            connection.send_error(msg["id"], "invalid_workspace", "Workspace must be a valid directory path.")
+            return
+        if value and not await hass.async_add_executor_job(Path(value).expanduser().is_dir):
+            connection.send_error(msg["id"], "invalid_workspace", "Workspace must be an existing directory.")
+            return
+    if key == "antigravity_model" and (not isinstance(value, str) or not value.strip() or len(value) > 200):
+        connection.send_error(msg["id"], "invalid_model", "Enter a valid model identifier.")
+        return
+
     entry = _get_entry(hass)
     if entry is None:
         connection.send_error(msg["id"], "no_entry", "No JARVIS config entry found")
@@ -2424,6 +2449,37 @@ async def ws_update_config(
     except Exception as exc:
         _LOGGER.warning("ws_update_config failed: %s", exc)
         connection.send_error(msg["id"], "update_failed", str(exc))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/set_antigravity_key",
+    vol.Required("api_key"): str,
+})
+@websocket_api.async_response
+async def ws_set_antigravity_key(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Store the Antigravity Gemini API key in secrets.yaml; never echo it."""
+    api_key = str(msg.get("api_key") or "").strip()
+    if not api_key or len(api_key) > 4096:
+        connection.send_error(msg["id"], "invalid_key", "Enter a valid API key.")
+        return
+    try:
+        from . import ha_secrets
+        ok = await hass.async_add_executor_job(
+            ha_secrets.set_secret_sync, "jarvis_antigravity_api_key", api_key,
+            ha_secrets._path_from_hass(hass),
+        )
+        if not ok:
+            connection.send_error(msg["id"], "credential_save_failed", "Could not securely save the API key.")
+            return
+        connection.send_result(msg["id"], {"configured": True})
+    except Exception:
+        _LOGGER.exception("Could not save Antigravity credential")
+        connection.send_error(msg["id"], "credential_save_failed", "Could not securely save the API key.")
 
 
 @websocket_api.websocket_command({
