@@ -17,6 +17,7 @@ When the premium engine isn't set at all, everything uses regular.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Optional, Sequence
 
 from homeassistant.core import HomeAssistant
@@ -281,6 +282,32 @@ def reply_tts_for_language(hass: HomeAssistant, configured, language, agent_id=N
 
 # ─── The announce primitive ──────────────────────────────────────────────────
 
+# Piper ships the JARVIS voice at several qualities. If the configured one is
+# missing (a Piper update dropped/renamed it), fall back to ANOTHER jarvis quality
+# before Piper's own default voice, so a single missing quality doesn't make
+# announcements come out in the wrong voice intermittently.
+_JARVIS_VOICE_QUALITIES = ("high", "medium", "low", "x_low")
+_JARVIS_VOICE_RE = re.compile(r"^(.*-jarvis)-([a-z_]+)$", re.IGNORECASE)
+
+
+def _jarvis_voice_alternates(voice) -> list[str]:
+    """Other-quality variants of an ``<lang>-jarvis-<quality>`` Piper voice, in a
+    sensible order, excluding the one given. ``[]`` when ``voice`` is not a
+    jarvis-quality voice. Pure; never raises. Used to keep JARVIS's own voice on a
+    speech path when the requested quality isn't installed, instead of dropping
+    straight to the engine's default voice."""
+    try:
+        if not isinstance(voice, str):
+            return []
+        m = _JARVIS_VOICE_RE.match(voice)
+        if not m:
+            return []
+        stem, cur = m.group(1), m.group(2).lower()
+        return [f"{stem}-{q}" for q in _JARVIS_VOICE_QUALITIES if q != cur]
+    except Exception:
+        return []
+
+
 def _pick_jarvis_voice(runtime_configs, is_piper: bool) -> Optional[str]:
     """The Piper voice option to request for JARVIS speech, or None to let the
     engine use its own default.
@@ -518,7 +545,18 @@ async def async_announce(
         _LOGGER.warning("JARVIS TTS batch failed (%s): %s — retrying per speaker",
                         context, exc)
         base_opts = service_data.get("options")
-        opt_variants = [base_opts, None] if base_opts is not None else [None]
+        if base_opts is not None:
+            # Try the requested voice, then other installed JARVIS voice qualities,
+            # and only then the engine's own default voice (None) as a last resort —
+            # so a single missing quality keeps JARVIS's voice instead of flipping
+            # to Piper's default voice intermittently.
+            opt_variants = [base_opts]
+            if isinstance(base_opts, dict) and base_opts.get("voice"):
+                opt_variants += [{**base_opts, "voice": alt}
+                                 for alt in _jarvis_voice_alternates(base_opts["voice"])]
+            opt_variants.append(None)
+        else:
+            opt_variants = [None]
         delivered, failed = 0, []
         for spk in list(speakers):
             spk_ok = False

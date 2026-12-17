@@ -1,3 +1,29 @@
+## [9.263.0] — Stop narrating where you are
+
+JARVIS was speaking a running commentary on residents' location around the
+house — "Sam is in the dining room", "Sam just moved to the kitchen" — often
+wrong, and intermittently in Piper's own default voice instead of the JARVIS
+voice. The room-level whereabouts model was being written into the text that
+feeds every reasoning and reply prompt, so the model kept reading it back aloud.
+
+- **Whereabouts narration is now opt-in (default OFF).** A new `narrate_whereabouts`
+  switch, separate from the `person_whereabouts` model master, gates whether the
+  per-person "who's where" clause is injected into the ambient reasoning/reply
+  context. OFF (the new default) stops JARVIS announcing a resident's room or
+  movement. The fused whereabouts MODEL is untouched — follow-you, room-aware
+  audio routing, and "is this motion notable given who's present" all keep using
+  it; only the spoken read-out is suppressed. Set `narrate_whereabouts: true` to
+  restore the old behaviour.
+- **The observer and the conversation agent are told not to volunteer location.**
+  Even with narration on, a resident simply being in / arriving in / moving to a
+  room is explicitly not a reason to speak — report the event and what it means,
+  not the person's whereabouts. A resident can still ask "where is everyone".
+- **JARVIS keeps its own voice on fallback.** When the configured Piper voice
+  quality (e.g. `en_GB-jarvis-medium`) is missing, announcements now fall back to
+  another installed JARVIS quality before dropping to Piper's default voice — so
+  the voice stays consistent instead of flipping intermittently. The engine
+  default is used only when no JARVIS voice works at all.
+
 ## [9.262.0] — No more phantom-delivery recitals
 
 v9.253.0 added a verification beat, but false package and mail alerts kept
