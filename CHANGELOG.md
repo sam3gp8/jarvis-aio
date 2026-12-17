@@ -1,3 +1,28 @@
+## [9.256.0] — Manage faces: guest photos, photo counts, fix a false match
+
+The Faces tab could add residents and curate guests, but a camera that mislabels
+a face (mixed-up siblings, a wrong name auto-inserted) left you no way to fix the
+stored photos, guests couldn't have a reference photo, and there was no sign of
+how many photos were stored for anyone (#717).
+
+- **Guests get reference photos too.** A curated guest can now be given a
+  reference photo (upload or change) exactly like a resident — same name-keyed
+  store — with a per-guest remove-photo control.
+- **Per-person photo counts.** Each resident and guest shows how many reference
+  photos are stored for them, so the household can see what's enrolled rather
+  than guess.
+- **Fix a false match.** A new "Fix a false match" control moves one person's
+  stored photos onto the correct identity (the sibling / wrong-name cleanup the
+  reporter asked for). The source is left with no stored photos and its
+  best-effort training is reset; a backend alias is folded onto its canonical
+  name first. When the target has no photos yet the move is wholesale; otherwise
+  the photos fold into the target's gallery (cap honoured) and its own manual
+  reference stays sticky.
+- Backend: `recognition.reference_count` / `reference_counts` /
+  `reassign_references`, and a `reassign` action (+ `reference_counts`) on the
+  admin-gated `jarvis/faces` WebSocket command. All name-keyed, so guests and
+  residents behave the same. `docs/SETTINGS.md` documents the roster management.
+
 ## [9.254.0] — Bound how long a reply can take
 
 A per-request HTTP timeout bounds one provider call, but a single JARVIS turn can
