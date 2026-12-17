@@ -534,7 +534,58 @@ class JarvisOptionsFlow(OptionsFlow):
         """Landing menu — jump to any section directly."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["llm", "core", "routing", "observer", "identity", "email", "agents", "follow"],
+            menu_options=["llm", "core", "routing", "observer", "identity", "email", "agents", "antigravity", "follow"],
+        )
+
+    async def async_step_antigravity(self, user_input: dict[str, Any] | None = None) -> dict:
+        """Configure the optional Antigravity delegated-agent backend.
+
+        The API key is written only to secrets.yaml. Non-secret settings are
+        stored in the normal JARVIS runtime config and config-entry options.
+        """
+        from . import ha_secrets
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            values = dict(user_input)
+            api_key = str(values.pop("antigravity_api_key", "") or "").strip()
+            enabled = bool(values.get("antigravity_enabled", False))
+            workspace = str(values.get("antigravity_workspace", "") or "").strip()
+
+            if enabled and not workspace:
+                errors["base"] = "antigravity_workspace_required"
+            elif enabled and not api_key and not await ha_secrets.async_get_secret(
+                self.hass, "jarvis_antigravity_api_key"
+            ):
+                errors["base"] = "antigravity_key_required"
+            elif api_key and not await self.hass.async_add_executor_job(
+                ha_secrets.set_secret_sync, "jarvis_antigravity_api_key", api_key
+            ):
+                errors["base"] = "unknown"
+            else:
+                return await self._save_section(values)
+
+        key_present = bool(await ha_secrets.async_get_secret(
+            self.hass, "jarvis_antigravity_api_key"
+        ))
+        schema = vol.Schema({
+            vol.Optional("antigravity_enabled",
+                         description=self._sv("antigravity_enabled", False)):
+                selector.BooleanSelector(),
+            vol.Optional("antigravity_api_key"):
+                selector.TextSelector(),
+            vol.Optional("antigravity_model",
+                         description=self._sv("antigravity_model", "gemini-2.5-pro")):
+                selector.TextSelector(),
+            vol.Optional("antigravity_workspace",
+                         description=self._sv("antigravity_workspace", "")):
+                selector.TextSelector(),
+        })
+        return self.async_show_form(
+            step_id="antigravity",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"credential_status": "configured" if key_present else "not configured"},
         )
 
     async def async_step_agents(self, user_input: dict[str, Any] | None = None) -> dict:
