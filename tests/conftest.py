@@ -276,6 +276,26 @@ def _close_sqlite_connections():
 
 
 @pytest.fixture(autouse=True)
+def _reset_package_monitor():
+    """Give each test a clean package_monitor. Its per-camera state and the
+    announcement cooldown / dedupe caches are module globals that otherwise leak
+    between tests — notably the delivery-wide message dedupe (``_SPOKEN_MSG_CD``),
+    which would suppress a later test's identical announcement."""
+    def _reset():
+        mod = sys.modules.get("jc.package_monitor")
+        if mod is None:
+            return
+        for attr in ("_STATE", "_ANNOUNCE_CD", "_SPOKEN_MSG_CD", "_MAILBOX_CD"):
+            try:
+                getattr(mod, attr).clear()
+            except Exception:
+                pass
+    _reset()
+    yield
+    _reset()
+
+
+@pytest.fixture(autouse=True)
 def _reset_situation_store():
     """Give each test a clean kernel situation store.
 

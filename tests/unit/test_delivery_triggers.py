@@ -68,6 +68,7 @@ async def test_concurrent_evaluations_announce_once(pm, load, fake_hass, monkeyp
     monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
     monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
     monkeypatch.setattr(pm, "_log", lambda *a, **k: None)
+    monkeypatch.setattr(pm, "_STABLE_CYCLES", 1)   # test the lock, not the debounce
     det = {"package": True, "mail": False, "count": 1}
     await asyncio.gather(
         pm.evaluate(fake_hass, None, "Sir", "tts.x", [], "camera.front_door", det, "doorbell"),
