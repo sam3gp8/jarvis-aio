@@ -534,58 +534,7 @@ class JarvisOptionsFlow(OptionsFlow):
         """Landing menu — jump to any section directly."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["llm", "core", "routing", "observer", "identity", "email", "agents", "antigravity", "follow"],
-        )
-
-    async def async_step_antigravity(self, user_input: dict[str, Any] | None = None) -> dict:
-        """Configure the optional Antigravity delegated-agent backend.
-
-        The API key is written only to secrets.yaml. Non-secret settings are
-        stored in the normal JARVIS runtime config and config-entry options.
-        """
-        from . import ha_secrets
-
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            values = dict(user_input)
-            api_key = str(values.pop("antigravity_api_key", "") or "").strip()
-            enabled = bool(values.get("antigravity_enabled", False))
-            workspace = str(values.get("antigravity_workspace", "") or "").strip()
-
-            if enabled and (not workspace or not Path(workspace).expanduser().is_dir()):
-                errors["base"] = "antigravity_workspace_required"
-            elif enabled and not api_key and not await ha_secrets.async_get_secret(
-                self.hass, "jarvis_antigravity_api_key"
-            ):
-                errors["base"] = "antigravity_key_required"
-            elif api_key and not await self.hass.async_add_executor_job(
-                ha_secrets.set_secret_sync, "jarvis_antigravity_api_key", api_key
-            ):
-                errors["base"] = "unknown"
-            else:
-                return await self._save_section(values)
-
-        key_present = bool(await ha_secrets.async_get_secret(
-            self.hass, "jarvis_antigravity_api_key"
-        ))
-        schema = vol.Schema({
-            vol.Optional("antigravity_enabled",
-                         description=self._sv("antigravity_enabled", False)):
-                selector.BooleanSelector(),
-            vol.Optional("antigravity_api_key"):
-                selector.TextSelector(),
-            vol.Optional("antigravity_model",
-                         description=self._sv("antigravity_model", "gemini-2.5-pro")):
-                selector.TextSelector(),
-            vol.Optional("antigravity_workspace",
-                         description=self._sv("antigravity_workspace", "")):
-                selector.TextSelector(),
-        })
-        return self.async_show_form(
-            step_id="antigravity",
-            data_schema=schema,
-            errors=errors,
-            description_placeholders={"credential_status": "configured" if key_present else "not configured"},
+            menu_options=["llm", "core", "routing", "observer", "identity", "email", "agents", "follow"],
         )
 
     async def async_step_agents(self, user_input: dict[str, Any] | None = None) -> dict:
@@ -596,22 +545,58 @@ class JarvisOptionsFlow(OptionsFlow):
         every other sub-agent read-only, so it is off by default and turning it
         on requires ticking an explicit acknowledgement — enabling it without the
         acknowledgement is rejected and the form is shown again with a warning."""
+        from . import ha_secrets
+
         if user_input is not None:
-            enable_friday = bool(user_input.get("friday_automator", False))
-            acknowledged = bool(user_input.pop("friday_confirm", False))
+            values = dict(user_input)
+            api_key = str(values.pop(CONF_API_KEY, "") or "").strip()
+            enable_antigravity = bool(values.get("antigravity_enabled", False))
+            workspace = str(values.get("antigravity_workspace", "") or "").strip()
+            if enable_antigravity and (not workspace or not Path(workspace).expanduser().is_dir()):
+                return self.async_show_form(
+                    step_id="agents", data_schema=await self._agents_schema(),
+                    errors={"base": "antigravity_workspace_required"},
+                )
+            if enable_antigravity and not api_key and not await ha_secrets.async_get_secret(
+                self.hass, "jarvis_antigravity_api_key"
+            ):
+                return self.async_show_form(
+                    step_id="agents", data_schema=await self._agents_schema(),
+                    errors={"base": "antigravity_key_required"},
+                )
+            if api_key and not await self.hass.async_add_executor_job(
+                ha_secrets.set_secret_sync, "jarvis_antigravity_api_key", api_key
+            ):
+                return self.async_show_form(
+                    step_id="agents", data_schema=await self._agents_schema(),
+                    errors={"base": "unknown"},
+                )
+
+            enable_friday = bool(values.get("friday_automator", False))
+            acknowledged = bool(values.pop("friday_confirm", False))
             if enable_friday and not acknowledged:
                 # Refuse to arm an actuating sub-agent without the explicit tick.
                 return self.async_show_form(
                     step_id="agents",
-                    data_schema=self._agents_schema(force_friday_on=True),
+                    data_schema=await self._agents_schema(force_friday_on=True),
                     errors={"base": "friday_confirm_required"},
                 )
-            return await self._save_section(user_input)
-        return self.async_show_form(step_id="agents", data_schema=self._agents_schema())
+            return await self._save_section(values)
+        return self.async_show_form(step_id="agents", data_schema=await self._agents_schema())
 
-    def _agents_schema(self, force_friday_on: bool = False):
+    async def _agents_schema(self, force_friday_on: bool = False):
         friday_default = True if force_friday_on else self._cur("friday_automator", False)
+        from . import ha_secrets
+        key_present = bool(await ha_secrets.async_get_secret(self.hass, "jarvis_antigravity_api_key"))
         return vol.Schema({
+            vol.Optional("antigravity_enabled", description=self._sv("antigravity_enabled", False)):
+                selector.BooleanSelector(),
+            vol.Optional(CONF_API_KEY): selector.TextSelector(selector.TextSelectorConfig(
+                type=selector.TextSelectorType.PASSWORD)),
+            vol.Optional("antigravity_model", description=self._sv("antigravity_model", "gemini-2.5-pro")):
+                selector.TextSelector(),
+            vol.Optional("antigravity_workspace", description=self._sv("antigravity_workspace", "")):
+                selector.TextSelector(),
             vol.Optional("friday_automator",
                          description={"suggested_value": friday_default}):
                 selector.BooleanSelector(),
