@@ -586,8 +586,6 @@ class JarvisOptionsFlow(OptionsFlow):
 
     async def _agents_schema(self, force_friday_on: bool = False):
         friday_default = True if force_friday_on else self._cur("friday_automator", False)
-        from . import ha_secrets
-        key_present = bool(await ha_secrets.async_get_secret(self.hass, "jarvis_antigravity_api_key"))
         return vol.Schema({
             vol.Optional("antigravity_enabled", description=self._sv("antigravity_enabled", False)):
                 selector.BooleanSelector(),
