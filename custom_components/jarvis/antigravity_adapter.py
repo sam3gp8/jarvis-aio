@@ -116,7 +116,9 @@ class AntigravityAdapter:
         ]
         # Policy builders live in google.antigravity.hooks.policy, not on the
         # top-level SDK module. Import lazily so the SDK remains optional.
-        policy = importlib.import_module("google.antigravity.hooks.policy")
+        policy = getattr(sdk, "policy", None)
+        if policy is None:
+            policy = importlib.import_module("google.antigravity.hooks.policy")
         policies = [policy.deny_all()]
         policies.extend(policy.allow(tool.value) for tool in read_tools)
 
