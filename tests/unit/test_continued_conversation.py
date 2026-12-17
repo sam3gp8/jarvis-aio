@@ -104,3 +104,70 @@ async def test_reopen_falls_back_when_speaker_never_plays(cc, fake_hass, monkeyp
     await cc._reopen_after_speaker(fake_hass, sat, spk, "Which room?")
     # still reopened, via the spoken-length fallback
     assert any(c[1] == "start_conversation" for c in fake_hass.service_calls)
+
+
+# ── follow-up mode (opt-in: continue after ANY reply) ───────────────────────
+
+
+def test_follow_up_mode_default_off(cc, load, monkeypatch):
+    jc = load("jarvis_config")
+    monkeypatch.setattr(jc, "get", lambda k, d=None: d)   # nothing configured
+    assert cc.follow_up_mode() is False
+
+
+def test_follow_up_mode_opt_in(cc, load, monkeypatch):
+    jc = load("jarvis_config")
+    monkeypatch.setattr(jc, "get",
+                        lambda k, d=None: True if k == "continued_conversation_follow_up" else d)
+    assert cc.follow_up_mode() is True
+
+
+def test_should_reopen_question_regardless_of_mode(cc, load, monkeypatch):
+    jc = load("jarvis_config")
+    monkeypatch.setattr(jc, "get", lambda k, d=None: d)   # follow-up mode off
+    # A question always reopens, even with follow-up mode off.
+    assert cc.should_reopen("Which room did you mean?") is True
+    # A plain statement does NOT, with follow-up mode off.
+    assert cc.should_reopen("The kitchen light is on.") is False
+
+
+def test_should_reopen_statement_with_follow_up_mode(cc, load, monkeypatch):
+    jc = load("jarvis_config")
+    monkeypatch.setattr(jc, "get",
+                        lambda k, d=None: True if k == "continued_conversation_follow_up" else d)
+    # With follow-up mode on, even a plain statement keeps the mic open.
+    assert cc.should_reopen("The kitchen light is on.") is True
+    # ...but an empty reply never reopens.
+    assert cc.should_reopen("") is False
+
+
+# ── follow-up grace window (strict-gate exemption for the expected reply) ────
+
+
+def test_followup_grace_single_shot(cc):
+    cc._FOLLOWUP_GRACE.clear()
+    cc.note_followup_expected("dev-1")
+    # First read within the window is exempted...
+    assert cc.consume_followup("dev-1") is True
+    # ...and consumed, so a later ambient utterance is NOT exempted.
+    assert cc.consume_followup("dev-1") is False
+
+
+def test_followup_grace_unknown_device(cc):
+    cc._FOLLOWUP_GRACE.clear()
+    assert cc.consume_followup("never-graced") is False
+    assert cc.consume_followup(None) is False
+    cc.note_followup_expected(None)          # no-op, must not raise
+    assert cc._FOLLOWUP_GRACE == {}
+
+
+def test_followup_grace_expires(cc, monkeypatch):
+    cc._FOLLOWUP_GRACE.clear()
+    clock = [1000.0]
+    monkeypatch.setattr(cc._time, "monotonic", lambda: clock[0])
+    cc.note_followup_expected("dev-2", ttl=5.0)
+    clock[0] = 1004.0                         # still inside the 5s window
+    # peek without consuming by re-noting? consume is single-shot, so test fresh:
+    cc.note_followup_expected("dev-2", ttl=5.0)
+    clock[0] = 1010.0                         # now past expiry
+    assert cc.consume_followup("dev-2") is False

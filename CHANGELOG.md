@@ -1,3 +1,32 @@
+## [9.257.0] — Continued conversation that actually continues
+
+Continued conversation still didn't work on a satellite whose reply plays on a
+separate Cast speaker (a `satellite_pairings` setup — the box listens, a paired
+display/speaker talks). The mic never reopened, and there was no way to tell why.
+
+- **JARVIS's own reply no longer suppresses its own follow-up.** The reopen
+  decision checked whether media was "playing nearby" — but in a paired setup the
+  reply plays on a *different* device than the mic satellite, so JARVIS counted
+  its own voice as ambient TV and cancelled the reopen it was about to schedule.
+  The reply speaker is now excluded from that check; only genuinely external media
+  still holds the mic closed.
+- **A genuine follow-up isn't dropped at night or near a TV.** When JARVIS
+  deliberately reopens the mic, the next turn on that satellite is an expected
+  answer — so the strict relevance gate (which tightens during quiet hours or
+  nearby media to filter ambient speech) is relaxed for that single turn. A short,
+  signal-less reply like "the warm one" or "a bit lower" now gets through; the
+  exemption is single-shot and time-boxed, so it never becomes a hole for ambient
+  speech.
+- **New opt-in: "Always listen for a follow-up"** (`continued_conversation_follow_up`,
+  default **off**). On, JARVIS keeps the mic open after *every* reply, not only
+  after it asks a question — true back-and-forth. It's off by default because a
+  satellite near a TV would re-trigger on dialogue; the follow-up turn still passes
+  the relevance gate. Toggle it in the panel under Continued conversation.
+- **The reopen path now logs** (category `CONT`): whether a reopen was scheduled,
+  skipped (external media / not a question), which speaker it watched, and when
+  the mic actually reopened — so a stalled follow-up is diagnosable from
+  diagnostics instead of silent.
+
 ## [9.255.0] — Fix overlapping text in the Logs tab
 
 The Logs tab tag column had a fixed 70px width, but category tags are
