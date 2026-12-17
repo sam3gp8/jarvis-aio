@@ -12743,6 +12743,14 @@ ${this._renderExcludedEntities(d)}
     background-size: 44px 44px, 44px 44px, 100% 100%, 100% 100%;
     background-attachment: fixed;
     color: #e2e8f0;
+    /* The panel is a dark surface. Declaring the scheme makes the browser render
+       native form controls — above all the <option> popup of every <select> —
+       in dark mode, so option lists aren't light-text-on-white. Without it the
+       shadow root inherits the light scheme and native popups render light; that
+       is why the appliance (#716) and faces (#717, desktop Firefox/Edge) dropdown
+       lists were near-invisible. Fixes the whole class in one place; the explicit
+       option colour pairs below stay as belt-and-suspenders for older engines. */
+    color-scheme: dark;
     font-family: 'Space Grotesk', 'Rajdhani', 'Segoe UI', sans-serif;
     --bg:         #060a13;
     --bg-panel:   rgba(10, 18, 36, 0.45);
@@ -14488,6 +14496,12 @@ ${this._renderExcludedEntities(d)}
   .appliance-row input:focus, .appliance-row select:focus {
     outline: none; border-color: var(--cyan);
   }
+  /* Native dropdown options render in a system popup, not on the panel surface —
+     a solid colour pair so the type/entity lists aren't light-on-white on engines
+     that don't honour color-scheme for the option list (#716). Solid hex, not a
+     translucent token: a translucent background composites over the popup's white
+     and washes out again. */
+  .appliance-row select option { background: #0d1b2a; color: var(--text); }
   .appliance-learned {
     font-family: var(--font-mono); font-size: 8px; color: var(--cyan);
     opacity: 0.75; letter-spacing: 0.05em;

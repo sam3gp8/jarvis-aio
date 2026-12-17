@@ -284,6 +284,11 @@ setTimeout(async () => {
   const checks = [
     // ── Command Center tab (default) ──
     ["stylesheet injected", html.includes("<style>") && html.includes("--cyan:") && html.includes("#00f2fe")],
+    // #716/#717: native <option> popups render light-on-white on the dark panel
+    // unless the surface declares its scheme. color-scheme on :host fixes the
+    // whole class (incl. faces dropdowns on desktop Firefox/Edge); the appliance
+    // option colour pair is the belt-and-suspenders for engines that ignore it.
+    ["dark color-scheme declared + appliance option contrast", html.includes("color-scheme: dark") && html.includes(".appliance-row select option")],
     ["dashboard grid present", !!sr.querySelector(".grid")],
     // #157: Quick Actions buttons carry explanatory tooltips; the Nap button in
     // particular must make clear it only mutes and does NOT touch blinds/covers.

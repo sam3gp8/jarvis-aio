@@ -1,3 +1,21 @@
+## [9.250.0] — Dropdown option lists are readable on the dark panel
+
+Native `<select>` option popups render as a system menu, not on the panel's own
+dark surface. The panel never told the browser it was a dark surface, so those
+popups came up in the light scheme — light text on a near-white menu, roughly
+invisible.
+
+- **The panel now declares `color-scheme: dark`.** Browsers render native form
+  controls — above all the option list of every dropdown — in dark mode, so the
+  lists are legible. This fixes the whole class at once, including the Faces-tab
+  dropdowns that were still unreadable in desktop Firefox and Edge (#717) and the
+  Appliances type/entity dropdowns (#716).
+- **Appliance option lists also get an explicit dark colour pair** as a
+  belt-and-suspenders for engines that don't honour `color-scheme` for the option
+  list (#716).
+
+No behaviour or config change — pure styling. Reload the JARVIS integration so
+the panel asset's content hash is recomputed, then refresh the page.
 ## [9.249.0] — German fills in, and the panel speaks it everywhere
 
 The panel and options flow now have a complete German translation, and several
