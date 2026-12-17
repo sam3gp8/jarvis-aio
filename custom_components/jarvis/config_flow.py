@@ -552,7 +552,7 @@ class JarvisOptionsFlow(OptionsFlow):
             enabled = bool(values.get("antigravity_enabled", False))
             workspace = str(values.get("antigravity_workspace", "") or "").strip()
 
-            if enabled and not workspace:
+            if enabled and (not workspace or not Path(workspace).expanduser().is_dir()):
                 errors["base"] = "antigravity_workspace_required"
             elif enabled and not api_key and not await ha_secrets.async_get_secret(
                 self.hass, "jarvis_antigravity_api_key"
