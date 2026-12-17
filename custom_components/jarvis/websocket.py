@@ -497,8 +497,7 @@ def _get_camera_names() -> dict:
     v6.48.0. Never raises."""
     try:
         from . import jarvis_config
-        nm = jarvis_config.get("camera_names", {}) or {}
-        return {str(k): str(v) for k, v in nm.items()} if isinstance(nm, dict) else {}
+        nm = jarvis_config.get("camera_names", {}) or {}        return {str(k): str(v) for k, v in nm.items()} if isinstance(nm, dict) else {}
     except Exception:
         return {}
 
@@ -879,6 +878,11 @@ async def ws_get_panel_data(
                 # surfaced here. ──
                 "observer_quiet_start": quiet_start,
                 "observer_quiet_end": quiet_end,
+                # Antigravity delegated backend configuration. Never expose its
+                # API key through panel readback; credentials remain in secrets.yaml.
+                "antigravity_enabled": bool(_runtime_opt(hass, entry, "antigravity_enabled", False)),
+                "antigravity_model": str(_runtime_opt(hass, entry, "antigravity_model", "gemini-2.5-pro") or "gemini-2.5-pro"),
+                "antigravity_workspace": str(_runtime_opt(hass, entry, "antigravity_workspace", "") or ""),
                 "bedroom_areas": list(bedroom_areas or []),
                 "broadcast_group": broadcast_group,
                 # Follow-you entity allowlists (empty = every light/speaker in the
@@ -997,8 +1001,7 @@ async def ws_get_panel_data(
                 "movie_dim_pct": int(_runtime_opt(hass, entry, "movie_dim_pct", 15) or 15),
                 "llm_base_url": str(_runtime_opt(hass, entry, "llm_base_url", "") or ""),
                 "custom_base_url": str(_runtime_opt(hass, entry, "custom_base_url", "") or ""),
-                "ollama_base_url": str(_runtime_opt(hass, entry, "ollama_base_url", "") or ""),
-                "notify_service": current_notify,
+                "ollama_base_url": str(_runtime_opt(hass, entry, "ollama_base_url", "") or ""),                "notify_service": current_notify,
                 "notify_services_available": notify_services,
                 "onboarding": _get_onboarding_state(hass, entry, current_notify),
                 "sentinel_rules": _get_sentinel_rules(),
@@ -1498,7 +1501,6 @@ def _get_knowledge_stats() -> dict:
     except Exception:
         return {"total": 0, "by_kind": {}, "by_subject": {}}
 
-
 def _get_appliance_status() -> dict:
     """Appliance monitor state — declared profile (with learned watts) and what
     JARVIS is currently tracking — for the Settings → Appliances panel."""
@@ -1665,6 +1667,11 @@ async def ws_get_activity_log(
 
 # Only these keys can be toggled from the panel. Prevents arbitrary writes.
 PANEL_WRITABLE_KEYS = {
+    # Antigravity is an optional delegated backend; credentials are deliberately
+    # excluded and can only be managed through the config flow / secrets.yaml.
+    "antigravity_enabled",
+    "antigravity_model",
+    "antigravity_workspace",
     "ui_language",
     "announcements_enabled",
     "announce_notify_only",      # bool: mute speakers — proactive announcements go to notifications only (#181)
@@ -1997,8 +2004,7 @@ def _log_writer_loop() -> None:
                 continue
             _LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
             with open(_LOG_FILE, "a") as f:
-                f.write(f"{entry['date']} {entry['ts']} [{entry['cat']}] {entry['msg']}\n")
-            # Rotate if file gets too large (>2MB)
+                f.write(f"{entry['date']} {entry['ts']} [{entry['cat']}] {entry['msg']}\n")            # Rotate if file gets too large (>2MB)
             if _LOG_FILE.stat().st_size > 2_000_000:
                 lines = _LOG_FILE.read_text().splitlines()
                 _LOG_FILE.write_text("\n".join(lines[-2000:]) + "\n")
@@ -2497,8 +2503,7 @@ async def ws_step_up_authenticate(
         return ok, reason, now
     try:
         ok, reason, now = await hass.async_add_executor_job(_verify)
-        result: dict = {"ok": bool(ok), "reason": reason}
-        if ok:
+        result: dict = {"ok": bool(ok), "reason": reason}        if ok:
             result["authenticated"] = now
         connection.send_result(msg["id"], result)
     except Exception as exc:
@@ -2997,8 +3002,7 @@ async def ws_fast_chat_test(hass: HomeAssistant, connection, msg) -> None:
     endpoint, same as list_models. It NEVER downloads or pulls a model — it only
     lists what's already there, so enabling the tier can be verified without a
     silent model install."""
-    entry = _get_entry(hass)
-    from . import fast_chat as _fc
+    entry = _get_entry(hass)    from . import fast_chat as _fc
     cfg = {
         "fast_model": _runtime_opt(hass, entry, "fast_model", ""),
         "fast_provider": _runtime_opt(hass, entry, "fast_provider", ""),
@@ -3497,8 +3501,7 @@ async def ws_camera_snapshot(
     404 and the tile went permanently blank (v6.46.0)."""
     import base64
     entity_id = str(msg["entity_id"])
-    try:
-        if not hass.states.get(entity_id) or not entity_id.startswith("camera."):
+    try:        if not hass.states.get(entity_id) or not entity_id.startswith("camera."):
             connection.send_error(msg["id"], "unknown_camera", entity_id)
             return
         from . import camera as cam
@@ -3997,8 +4000,7 @@ async def ws_voices(
 
         entry = _get_entry(hass)
         profiles = await hass.async_add_executor_job(_voice_profiles_summary)
-        backend = await hass.async_add_executor_job(speaker_id.backend_available)
-        connection.send_result(msg["id"], {
+        backend = await hass.async_add_executor_job(speaker_id.backend_available)        connection.send_result(msg["id"], {
             "profiles": profiles,
             "current": voice_recognition.current_local_speaker(),
             "local_enabled": _as_bool(_runtime_opt(hass, entry, "voice_recognition_local", False)),
@@ -4497,8 +4499,7 @@ async def ws_camera_diagnostics(
 
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/get_area_sparklines",
-})
-@websocket_api.async_response
+})@websocket_api.async_response
 async def ws_get_area_sparklines(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
