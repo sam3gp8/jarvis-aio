@@ -644,6 +644,13 @@ def _presence_whereabouts_context(hass, event_area_id: Optional[str]) -> str:
         from . import presence
         if not presence._whereabouts_enabled():
             return ""
+        # Narration gate (default off, 9.256.0): the movement/who's-where sentences
+        # below are a ready-made location announcement handed to the reasoning tier,
+        # which spoke them back as constant "Sam just moved to the <room>" chatter.
+        # Off, the reasoning tier gets no whereabouts narration context; the fused
+        # model itself (routing, follow-you) is untouched.
+        if not presence.narrate_whereabouts_enabled():
+            return ""
         loc = presence.per_person_locations(hass)
         bits: list[str] = []
         # Movement first — it's the freshest, most anticipatory signal.
