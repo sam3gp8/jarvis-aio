@@ -213,3 +213,40 @@ The initial integration is acceptable when:
 ---
 
 **Guiding principle:** JARVIS may delegate work to Antigravity, but JARVIS retains responsibility for authorization, policy, and the final decision about what happens with the result.
+
+
+## 10. JARVIS integration implementation (current branch)
+
+The integration boundary is now implemented inside the existing JARVIS integration; no second Home Assistant integration or companion service is introduced.
+
+### User configuration
+
+- A new **Settings → Antigravity** section is available in the existing JARVIS options flow.
+- The owner can enable/disable the backend, set a model, provide a workspace directory, and enter a Gemini Developer API key.
+- The API key is stored under `jarvis_antigravity_api_key` in Home Assistant `secrets.yaml`; it is never written to `config.json` or config-entry options.
+- Antigravity remains disabled unless the owner explicitly enables it.
+- Enabling requires a workspace path and a configured key.
+
+### Delegation
+
+- The existing `delegate_task` tool accepts an optional `backend` field: `jarvis` (default) or `antigravity`.
+- The built-in JARVIS delegation path is unchanged when `backend` is omitted or set to `jarvis`.
+- Antigravity receives only the standalone objective and the explicitly configured workspace. It does not receive JARVIS tools, HA state, or the authority bridge.
+- The adapter exposes a read-only allowlist and applies a deny-all policy with explicit read permissions.
+- Timeouts, response bounds, workspace validation, sanitized errors, and SDK lazy loading remain enforced.
+
+### Deliberate packaging gate
+
+The SDK is **not yet added** to `manifest.json`. The current CI verifies the adapter with a fake SDK and does not establish that the native `localharness` binary starts correctly inside every supported Home Assistant Core image, especially Python 3.14 / Alpine musl. Adding the SDK to the manifest before that validation would make the optional feature a mandatory install-time dependency for every JARVIS user.
+
+Consequently, the configuration and delegation wiring are present, but the backend will report that the optional SDK is unavailable until the dependency packaging gate is passed. This is intentional fail-safe behavior, not a claim that live Antigravity execution has been validated.
+
+### Remaining validation
+
+1. Verify the exact public SDK API and tool-policy behavior against the pinned package version.
+2. Exercise startup, authentication, cancellation, timeout, and shutdown in HA Core on amd64 and aarch64.
+3. Confirm Python 3.14 and Alpine/musl native runtime compatibility.
+4. Only then add a pinned SDK requirement and expand CI to install and smoke-test the real package.
+5. Add integration tests for config persistence, credential redaction, backend selection, and disabled/unavailable fallback.
+
+No Home Assistant action, shell, file-write, web, MCP, scheduling, or subagent capability is granted to Antigravity in this tranche.
