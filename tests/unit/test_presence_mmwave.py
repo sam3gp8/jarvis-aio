@@ -120,3 +120,20 @@ def test_motion_excluded_from_awareness(presence):
     h.states.set("binary_sensor.hall_motion", "on",
                  device_class="motion", friendly_name="Hall Motion")
     assert presence.get_presence_summary(h)["rooms"] == {}
+
+
+def test_outdoor_zone_not_an_occupied_room(presence):
+    # An OUTDOOR presence/occupancy sensor (front yard, porch, driveway) tripping
+    # on a passing car or a porch light is scenery, not a person inside to be
+    # located — it must never become an occupied "room" (which surfaced the false
+    # "front yard occupied (unidentified)" status). An indoor sensor still counts.
+    h = FakeHass()
+    h.states.set("binary_sensor.front_yard_presence", "on",
+                 device_class="presence", friendly_name="Front Yard Presence")
+    h.states.set("binary_sensor.driveway_occupancy", "on",
+                 device_class="occupancy", friendly_name="Driveway Occupancy")
+    h.states.set("binary_sensor.bedroom_presence", "on",
+                 device_class="presence", friendly_name="Bedroom Presence")
+    rooms = presence.get_presence_summary(h)["rooms"]
+    assert "bedroom" in rooms
+    assert not any("yard" in r or "driveway" in r for r in rooms)
