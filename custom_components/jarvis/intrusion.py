@@ -300,6 +300,102 @@ def clear_pending_generation(generation: int) -> None:
     _pending_decision_generations.discard(generation)
 
 
+# ── Decision-record outcome capture (feeds Judgment calibration) ──────────────
+# The intrusion decision record is judged from the real signals the investigation
+# already produces, so the confidence-vs-correctness calibration has data instead
+# of staying empty:
+#
+#   * a user false-alarm call-off           → "wrong"       (_persist_dismissal)
+#   * a low-confidence ping that cleared to  → "unnecessary" (persist_benign)
+#     nothing with no escalation (noise)
+#   * a CONFIRMED intrusion the user did NOT → "good"        (settle-window below)
+#     call off within the settle window
+#
+# Why "good" is DEFERRED: a false alarm can only be known once the user disputes
+# it, and a call-off can arrive after the alarm. So a confirmed intrusion is only
+# scored "good" once INTRUSION_CONFIRM_SETTLE_S has passed with no call-off. The
+# outcome write is exactly-once / unjudged-only (decision_record.set_outcome),
+# so a call-off within the window marks "wrong" FIRST and the deferred "good"
+# then no-ops — the user's dispute always wins. In-memory + best-effort: a reload
+# drops a pending confirmation, leaving the record unjudged (a fail-safe UNDER-
+# count of "good", never a miscount). None of this changes intrusion DETECTION.
+INTRUSION_CONFIRM_SETTLE_S = _CALLOFF_COOLDOWN   # 10 min, matches the call-off window
+_pending_confirmations: dict[int, float] = {}    # decision_id -> confirmed_ts
+
+
+def last_decision_id() -> Optional[int]:
+    """The decision_record row id of the current/last intrusion, or None."""
+    return _last_decision_id
+
+
+def has_pending_confirmations() -> bool:
+    """Whether any confirmed-intrusion "good" outcome is waiting to settle. Lets
+    the caller skip the executor hop on the common (empty) tick."""
+    return bool(_pending_confirmations)
+
+
+def note_confirmed_decision(decision_id: Optional[int],
+                            now: Optional[float] = None) -> None:
+    """Record that THIS intrusion decision escalated to a confirmed alarm, queuing
+    a deferred "good" outcome (see INTRUSION_CONFIRM_SETTLE_S). In-memory only —
+    writes nothing here and never raises."""
+    if decision_id is None:
+        return
+    try:
+        _pending_confirmations[int(decision_id)] = (
+            now if now is not None else time.time())
+    except Exception:
+        pass
+
+
+def flush_confirmation_outcomes(now: Optional[float] = None,
+                                db_path: Optional[str] = None) -> int:
+    """Write the deferred "good" outcome for every confirmed intrusion whose
+    settle window has elapsed and that was never called off (still unjudged).
+    Returns how many were marked. Cheap and safe to call every monitoring tick;
+    never raises."""
+    if not _pending_confirmations:
+        return 0
+    t = now if now is not None else time.time()
+    try:
+        from . import decision_record
+    except Exception:
+        return 0
+    marked = 0
+    for did, cts in list(_pending_confirmations.items()):
+        if t - cts < INTRUSION_CONFIRM_SETTLE_S:
+            continue
+        _pending_confirmations.pop(did, None)
+        try:
+            if decision_record.set_outcome(
+                    did, "good", "intrusion_confirmed", db_path=db_path):
+                marked += 1
+        except Exception:
+            pass
+    return marked
+
+
+def persist_benign(decision_id: Optional[int],
+                   db_path: Optional[str] = None) -> bool:
+    """A low-confidence intrusion ping that cleared to nothing with no escalation
+    was noise → score its decision record "unnecessary". Best-effort and
+    unjudged-only, so a prior call-off's "wrong" stands; also drops any pending
+    confirmation for it. Never raises."""
+    if decision_id is None:
+        return False
+    try:
+        did = int(decision_id)
+    except Exception:
+        return False
+    _pending_confirmations.pop(did, None)
+    try:
+        from . import decision_record
+        return decision_record.set_outcome(
+            did, "unnecessary", "intrusion_benign", db_path=db_path)
+    except Exception:
+        return False
+
+
 def acknowledge(reason: str = "") -> dict:
     """User acknowledges the alert ('I see it', 'I'm looking', 'standby') WITHOUT
     declaring it a false alarm. This holds the no-response auto-escalation for a
