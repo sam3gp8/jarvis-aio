@@ -1150,6 +1150,8 @@ setTimeout(async () => {
       !!el.shadowRoot.querySelector('[data-cfg-key="continued_conversation_enabled"]')],
     ["multi-satellite follow toggle present",
       !!el.shadowRoot.querySelector('[data-cfg-key="continued_conversation_multi_satellite"][data-cfg-val]')],
+    ["presence-follow interval is a user-settable number",
+      (() => { const n = el.shadowRoot.querySelector('input[type="number"][data-cfg-key="presence_follow_interval"]'); return !!n && n.min === "2" && n.max === "300"; })()],
     ["button-learning toggle present",
       !!el.shadowRoot.querySelector('[data-cfg-key="pattern_learn_buttons"][data-cfg-val]')],
     ["anticipation numeric config wired", !!el.shadowRoot.querySelector('[data-cfg-key="departure_lead_minutes"]')],

@@ -882,6 +882,8 @@ async def ws_get_panel_data(
                 # room). Surfaced so the panel control reflects the owner's picks.
                 "follow_lights": list(_runtime_opt(hass, entry, "follow_lights", []) or []),
                 "follow_speakers": list(_runtime_opt(hass, entry, "follow_speakers", []) or []),
+                # How often presence-follow re-checks (seconds) — owner-tunable tick.
+                "presence_follow_interval": _runtime_opt(hass, entry, "presence_follow_interval", 3),
                 # ── Issue #400 settings ──
                 # (arrival_greeting_enabled is surfaced once, with its canonical
                 # opt-in default False, below — the earlier duplicate here that
@@ -1873,6 +1875,7 @@ PANEL_WRITABLE_KEYS = {
     "broadcast_group",              # str: media_player entity used as the announcement broadcast group
     "follow_lights",                # list[entity_id]: lights follow-you may control (empty = all in room)
     "follow_speakers",              # list[entity_id]: speakers follow-you may use (empty = all in room)
+    "presence_follow_interval",     # int seconds: how often presence-follow re-checks (2–300, default 3)
     "honorific",                    # str: form of address (e.g. "sir")
     "honorific_by_person",          # dict: person entity -> honorific (#597)
     "honorific_require_sole_occupant",  # bool: only map a person when sole occupant (#597)
