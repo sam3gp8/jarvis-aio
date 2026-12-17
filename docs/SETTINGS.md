@@ -147,6 +147,12 @@ degrades what JARVIS sees.
 - **`llm_face_recognition`** — best‑effort resident recognition via the local
   vision model (opt‑in); **`llm_face_autotrain`** auto‑enrols reference photos
   from confident recognitions.
+- **Managing the roster (Faces tab).** Residents *and* curated **guests** can be
+  added, removed, and given a **reference photo** (upload, change, or grab from a
+  camera); each person shows **how many photos are stored** for them. When a
+  camera mislabels a face — e.g. mixed‑up siblings, or a wrong name auto‑inserted
+  — use **Fix a false match** to move one person's stored photos onto the correct
+  identity; the source is left clean and its best‑effort training is reset.
 - **`identity_voice_fingerprint`** — voice‑ID tier; needs a **local GPU** running
   a speaker‑ID model, so it's off by default.
 - Local in‑process speaker ID (**Voices** tab, "Identify speakers in‑process",

@@ -3794,7 +3794,7 @@ async def ws_faces(
         action = msg.get("action", "list")
         if action in ("add_resident", "remove_resident", "set_reference",
                       "remove_reference", "set_guest", "remove_guest",
-                      "correct_llm_guess", "add_alias") \
+                      "correct_llm_guess", "add_alias", "reassign") \
                 and _deny_non_admin(connection, msg):
             return
         # Roster file I/O happens on the executor; the read below then runs on the
@@ -3844,6 +3844,20 @@ async def ws_faces(
             await hass.async_add_executor_job(
                 face_roster.add_alias, msg["alias"], msg["name"])
             jarvis_log("CAMERA", f"Face alias added: {msg['alias']} → {msg['name']}")
+        elif action == "reassign" and msg.get("from_name") and msg.get("to_name"):
+            # #717: a stored face is actually <to_name>, not <from_name> — move the
+            # enrolled photos onto the right person (sibling / false-match cleanup).
+            res = await hass.async_add_executor_job(
+                recognition.reassign_references, msg["from_name"], msg["to_name"])
+            if not res or not res.get("moved"):
+                connection.send_error(
+                    msg["id"], "reassign_failed",
+                    "nothing to move — no stored photos for that person")
+                return
+            jarvis_log(
+                "CAMERA",
+                f"Face photos reassigned: {msg['from_name']} → {msg['to_name']} "
+                f"({res.get('moved')} photo(s), {res.get('mode')})")
         else:
             await hass.async_add_executor_job(face_roster._load)
         recent = recognition.recent_faces(hass, int(msg.get("limit", 20)))
@@ -3860,11 +3874,20 @@ async def ws_faces(
         # Known guests + notes — read on the executor so the roster file isn't
         # touched on the event loop (#549).
         guests = await hass.async_add_executor_job(guest_roster.guests)
+        # Per-person stored-photo counts for the panel's "images" badge (#717),
+        # covering residents and curated guests. Executor — reads the gallery dirs.
+        _resident_names = face_roster.residents()
+        _count_names = list(_resident_names) + [
+            g.get("name") for g in guests if isinstance(g, dict) and g.get("name")]
+        reference_counts = await hass.async_add_executor_job(
+            recognition.reference_counts, _count_names)
         entry = _get_entry(hass)
         connection.send_result(msg["id"], {
             "recent": recent,
-            "residents": face_roster.residents(),
+            "residents": _resident_names,
             "guests": guests,
+            # How many reference photos are stored for each resident/guest (#717).
+            "reference_counts": reference_counts,
             # Privacy toggle: are guest notes shared with the agent's context? (#549)
             "guest_notes_in_context": bool(
                 _runtime_opt(hass, entry, "guest_notes_in_context", True)),
