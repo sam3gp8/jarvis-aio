@@ -4326,6 +4326,7 @@ def _make_followup_runner(hass, config):
             base_url=resolve_provider_base_url(config, config.get("llm_provider", "groq")),
             temperature=0.4,
             config=config,
+            interactive=False,   # scheduled follow-up → long-form budget (#725)
         )
     return _run
 
