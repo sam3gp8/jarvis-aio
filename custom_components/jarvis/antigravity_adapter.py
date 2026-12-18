@@ -91,7 +91,7 @@ def _workspace_tools(root: str) -> list[Any]:
             raise ValueError("Requested path is not a directory.")
         rows = []
         for child in sorted(directory.iterdir(), key=lambda item: item.name.lower()):
-            if child.name in excluded or child.is_symlink():
+            if child.name in excluded or child.name.lower() in sensitive_names or child.suffix.lower() in sensitive_suffixes or child.is_symlink():
                 continue
             rows.append(("[dir] " if child.is_dir() else "[file] ") + child.name)
             if len(rows) >= 200:
@@ -122,9 +122,11 @@ def _workspace_tools(root: str) -> list[Any]:
         matches = []
         scanned = 0
         for candidate in directory.rglob("*"):
-            if any(part in excluded for part in candidate.relative_to(base).parts):
-                continue
             if candidate.is_symlink() or not candidate.is_file():
+                continue
+            try:
+                candidate = resolve_inside(str(candidate.relative_to(base)))
+            except ValueError:
                 continue
             scanned += 1
             if scanned > 1000:
