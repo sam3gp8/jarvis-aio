@@ -183,6 +183,16 @@ degrades what JARVIS sees.
   have fired (media / lights, by person and room) — so you can judge it before
   flipping; the same tally is in **Download Diagnostics** under `presence_follow`.
 
+### …what JARVIS remembers about people?
+Teach durable facts on the **Memory** tab (a *what* and an *is*), choosing a topic:
+**Household** (shared), **About me** (the primary resident), or **People** — a
+directory of the people in the home's life: residents, guests, neighbours, family.
+- **`people_topic_shared`** (toggle on the Memory tab, **on** by default) decides
+  how the **People** topic is scoped. **On** — one shared household directory every
+  resident recalls (who comes and goes, who's a friend/neighbour/relative). **Off**
+  — each resident keeps their own people notes, private to them (one resident's
+  notes never enter another's context). Changing it takes effect without a reload.
+
 ### …proactive awareness (Observer)?
 Turn on **`observer_enabled`** and set the three model tiers (**Classifier**,
 **Reasoning**, optional **Review**) under **Settings → Observer**. Set **quiet

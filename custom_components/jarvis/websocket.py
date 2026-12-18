@@ -872,6 +872,8 @@ async def ws_get_panel_data(
                 "honorific": _honorific_payload(_runtime_opt(hass, entry, "honorific", None)),
                 # #597: per-person, presence-aware form of address.
                 "honorific_by_person": _runtime_opt(hass, entry, "honorific_by_person", {}) or {},
+                # #717: shared vs per-person "people" memory topic.
+                "people_topic_shared": bool(_runtime_opt(hass, entry, "people_topic_shared", True)),
                 "honorific_require_sole_occupant":
                     bool(_runtime_opt(hass, entry, "honorific_require_sole_occupant", True)),
                 # ── Config-flow parity (9.19.0): current values for the panel's
@@ -1764,6 +1766,7 @@ PANEL_WRITABLE_KEYS = {
     "llm_face_recognition",      # bool: best-effort resident recognition via the local vision LLM, opt-in (#140 Phase 3)
     "llm_face_autotrain",        # bool: auto-enroll LLM reference photos from confident Frigate/Double Take recognitions, opt-in (#140 Phase 3 training, v9.86.0)
     "guest_notes_in_context",    # bool: include known-guest notes in the agent's live context (default on; privacy opt-out, #549)
+    "people_topic_shared",       # bool: the "people" memory topic is a shared household directory (default) vs kept per-person (#717)
     "output_language",           # str: ISO code (e.g. "de") or ""/"auto" to follow HA; steers JARVIS's spoken/written output (#148)
     "voice_confirm_enabled",      # bool: voice-confirm sensitive actions (v6.67.0)
     "voice_confirm_mode",         # str: native | gated | auto
@@ -2216,10 +2219,16 @@ async def ws_add_knowledge(
     """Teach JARVIS a fact from the Memory panel."""
     try:
         from . import knowledge
+        subject = msg.get("subject", knowledge.DEFAULT_SUBJECT)
+        # #717: the "People" topic stores under the shared `people` bucket when the
+        # topic is shared, else under the resident's own store (the panel speaks for
+        # the primary resident) so a per-person note stays private to them.
+        if subject == knowledge.PEOPLE_SUBJECT:
+            subject = knowledge.people_subject_for("primary")
         f = await hass.async_add_executor_job(
             lambda: knowledge.remember(
                 msg["key"], msg["value"],
-                subject=msg.get("subject", knowledge.DEFAULT_SUBJECT),
+                subject=subject,
                 kind=msg.get("kind", "fact"), source="stated"))
         facts = await hass.async_add_executor_job(knowledge.all_facts)
         connection.send_result(msg["id"], {"ok": bool(f), "facts": facts})

@@ -1268,6 +1268,12 @@ class JarvisAgent(conversation.ConversationEntity):
             ident = identity.resolve(
                 self.hass, device_id=getattr(user_input, "device_id", None))
             subjects = [identity.subject_for(ident), "household"]
+            # #717: when the "people" topic is a shared household directory, every
+            # resident recalls it. Kept per-person, people notes live under each
+            # resident's own subject (already in the scope above), so nothing is
+            # added here and one resident's notes stay out of another's context.
+            if knowledge.is_shared_subject(knowledge.PEOPLE_SUBJECT):
+                subjects.append(knowledge.PEOPLE_SUBJECT)
             # Semantic-aware when embeddings are on (meaning, not just keywords);
             # falls back to keyword recall internally otherwise. `requester` is the
             # resolved speaker — the live audience the privacy policy is checked

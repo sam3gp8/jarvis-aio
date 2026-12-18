@@ -1543,6 +1543,29 @@ setTimeout(async () => {
   );
   hass.callWS = _cwMem;
 
+  // ── #717: the "People" memory topic + shared/per-person toggle ──
+  const _subjOpts = Array.from(el.shadowRoot.getElementById("mem-subject")?.options || [])
+    .map(o => o.value);
+  const _peopleToggle = el.shadowRoot.getElementById("mem-people-shared");
+  let _peopleCfgCall = null;
+  const _cwPeople = hass.callWS;
+  hass.callWS = async (m) => {
+    if (m.type === "jarvis/update_config" && m.key === "people_topic_shared") { _peopleCfgCall = m; return {}; }
+    return _cwPeople(m);
+  };
+  if (_peopleToggle) {
+    _peopleToggle.checked = false;
+    _peopleToggle.dispatchEvent(new window.Event("change"));
+    await Promise.resolve();
+  }
+  hass.callWS = _cwPeople;
+  checks.push(
+    ["#717 memory topic select offers People", _subjOpts.includes("people")],
+    ["#717 People shared/per-person toggle present", !!_peopleToggle],
+    ["#717 toggling People topic saves people_topic_shared",
+      !!_peopleCfgCall && _peopleCfgCall.value === false],
+  );
+
   el._currentTab = "settings";
   el._render();
 

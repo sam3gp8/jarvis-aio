@@ -7689,9 +7689,14 @@ ${this._renderExcludedEntities(d)}
         <select id="mem-subject" class="mem-input mem-select">
           <option value="household">Household</option>
           <option value="primary">About me</option>
+          <option value="people">People</option>
         </select>
         <button id="mem-add" class="mem-btn" disabled title="Fill in both the “what” and the “is” fields">TEACH</button>
       </div>
+      <label class="mem-people-toggle" title="When on, the People topic (residents, guests, neighbours, family) is one shared household directory everyone recalls. When off, each resident keeps their own people notes, private to them.">
+        <input type="checkbox" id="mem-people-shared" ${this._data()?.config?.people_topic_shared !== false ? 'checked' : ''} />
+        <span>Share the <b>People</b> topic across the household <span class="mem-people-hint">(off = each resident keeps their own)</span></span>
+      </label>
       <div id="mem-status" class="mem-status" role="status" aria-live="polite"></div>
       <div id="memory-list" class="mem-list"><div class="mem-empty">Loading…</div></div>
     </div>
@@ -8366,6 +8371,23 @@ ${this._renderExcludedEntities(d)}
       // first paint of the tab renders whatever we already have, then refresh
       this._renderKnowledgeList();
       this._renderPersonRoutines();
+    }
+
+    // #717: shared vs per-person "People" memory topic.
+    const peopleShared = this.shadowRoot.getElementById("mem-people-shared");
+    if (peopleShared) {
+      peopleShared.addEventListener("change", async (e) => {
+        const next = !!e.currentTarget.checked;
+        try {
+          await this._hass.callWS({ type: "jarvis/update_config", key: "people_topic_shared", value: next });
+          this._setMemStatus(next
+            ? "The People topic is now shared across the household."
+            : "The People topic is now kept per-person.", "ok");
+        } catch (err) {
+          this._setMemStatus("Couldn’t change the People topic setting.", "err");
+          e.currentTarget.checked = !next;
+        }
+      });
     }
 
     // Log filter buttons
@@ -15600,6 +15622,14 @@ ${this._renderExcludedEntities(d)}
     display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
     margin-bottom: 16px;
   }
+  .mem-people-toggle {
+    display: flex; gap: 8px; align-items: center; cursor: pointer;
+    margin: -8px 0 16px; font-size: 11px; color: var(--text-dim);
+    font-family: var(--font-mono); letter-spacing: 0.02em;
+  }
+  .mem-people-toggle input { flex: 0 0 auto; cursor: pointer; }
+  .mem-people-toggle b { color: var(--text); font-weight: 500; }
+  .mem-people-hint { opacity: 0.7; }
   .mem-input {
     flex: 1 1 160px; min-width: 0;
     padding: 9px 12px;

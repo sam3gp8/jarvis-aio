@@ -1,3 +1,24 @@
+## [9.266.0] — A "People" memory topic: shared or per-person
+
+JARVIS could remember facts under **Household** or **About me**, but there was no
+home for the people in the household's life — residents, guests, neighbours,
+family (#717). This adds a **People** topic, with an owner choice for how private
+it is.
+
+- **New "People" topic on the Memory tab.** Teach facts about the people in the
+  home (who's a neighbour, a relative, a regular guest) alongside the existing
+  Household / About-me topics, and JARVIS recalls them in conversation.
+- **Shared or per-person, your call (`people_topic_shared`, default shared).**
+  **On** — one shared household directory every resident recalls. **Off** — each
+  resident keeps their own people notes, private to them; one resident's notes
+  never reach another's context. A toggle on the Memory tab; takes effect without
+  a reload.
+- Built on the knowledge store's privacy model: `people` is classified HOUSEHOLD
+  (shared to all) or PERSONAL (per-resident) by the toggle, the recall scope
+  includes it only when shared, and the privacy enforce rung discloses a shared
+  people fact to any resident but withholds a per-person one from a different
+  resident. `docs/SETTINGS.md` documents it.
+
 ## [9.265.0] — "Stop!" is heard over the music
 
 Shouting "MUSIK STOP!" (or a bare "stop" / "stopp" / "halt") at a satellite while
