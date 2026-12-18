@@ -97,8 +97,6 @@ def test_adapter_runs_with_only_custom_workspace_tools(load, tmp_path):
 
 
 def test_workspace_tools_read_only_and_return_expected_content(load, tmp_path):
-    from pathlib import Path
-
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "main.py").write_text("answer = 42\nprint(answer)\n")
     adapter = _adapter(load, tmp_path, _FakeSDK())
@@ -113,8 +111,6 @@ def test_workspace_tools_read_only_and_return_expected_content(load, tmp_path):
 
 
 def test_workspace_tools_reject_traversal_and_symlink_escape(load, tmp_path):
-    from pathlib import Path
-
     outside = tmp_path.parent / (tmp_path.name + "-outside")
     outside.mkdir(exist_ok=True)
     (outside / "secret.txt").write_text("not for agent")
