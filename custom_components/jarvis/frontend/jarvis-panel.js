@@ -6933,13 +6933,13 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             </button>
           </div>
         </div>
-        <div class="home-cfg" style="margin-top:12px"
+        <div class="home-cfg" style="margin-top:12px">
           <div class="cfg-row">
             <label>Antigravity delegated backend<span class="cfg-hint">Optional Gemini API backend. JARVIS retains all permissions and approval authority.</span></label>
-            <button class="toggle-btn \${d.config?.antigravity_enabled ? 'on' : 'off'}" data-cfg-key="antigravity_enabled" data-cfg-val="\${d.config?.antigravity_enabled ? 'false' : 'true'}">\${d.config?.antigravity_enabled ? 'ON' : 'OFF'}</button>
+            <button class="toggle-btn ${d.config?.antigravity_enabled ? 'on' : 'off'}" data-cfg-key="antigravity_enabled" data-cfg-val="${d.config?.antigravity_enabled ? 'false' : 'true'}">${d.config?.antigravity_enabled ? 'ON' : 'OFF'}</button>
           </div>
-          <div class="cfg-row"><label for="antigravity-model">Model</label><input id="antigravity-model" class="cfg-field" type="text" maxlength="200" value="\${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}" placeholder="gemini-4-hydrogen"></div>
-          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">One existing directory. Read-only text access is confined to this directory.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="\${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="antigravity-model">Model</label><input id="antigravity-model" class="cfg-field" type="text" maxlength="200" value="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}" placeholder="gemini-4-hydrogen"></div>
+          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">One existing directory. Read-only text access is confined to this directory.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
           <div class="cfg-row"><label for="antigravity-api-key">Gemini Developer API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="antigravity-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="antigravity-save-key" class="cam-diag-btn">Save key</button></div>
           <div class="cfg-hint">No built-in filesystem tools, shell, file writes, web access, MCP servers, subagents, or Home Assistant actions.</div>
         </div>
@@ -19136,10 +19136,10 @@ console.info(
         <div class="home-cfg" style="margin-top:12px"
           <div class="cfg-row">
             <label>Antigravity delegated backend<span class="cfg-hint">Optional Gemini API backend. JARVIS retains all permissions and approval authority.</span></label>
-            <button class="toggle-btn \${d.config?.antigravity_enabled ? 'on' : 'off'}" data-cfg-key="antigravity_enabled" data-cfg-val="\${d.config?.antigravity_enabled ? 'false' : 'true'}">\${d.config?.antigravity_enabled ? 'ON' : 'OFF'}</button>
+            <button class="toggle-btn ${d.config?.antigravity_enabled ? 'on' : 'off'}" data-cfg-key="antigravity_enabled" data-cfg-val="${d.config?.antigravity_enabled ? 'false' : 'true'}">${d.config?.antigravity_enabled ? 'ON' : 'OFF'}</button>
           </div>
-          <div class="cfg-row"><label for="antigravity-model">Model</label><input id="antigravity-model" class="cfg-field" type="text" maxlength="200" value="\${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}" placeholder="gemini-4-hydrogen"></div>
-          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">One existing directory. Read-only text access is confined to this directory.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="\${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="antigravity-model">Model</label><input id="antigravity-model" class="cfg-field" type="text" maxlength="200" value="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}" placeholder="gemini-4-hydrogen"></div>
+          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">One existing directory. Read-only text access is confined to this directory.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
           <div class="cfg-row"><label for="antigravity-api-key">Gemini Developer API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="antigravity-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="antigravity-save-key" class="cam-diag-btn">Save key</button></div>
           <div class="cfg-hint">No built-in filesystem tools, shell, file writes, web access, MCP servers, subagents, or Home Assistant actions.</div>
         </div>
