@@ -2,7 +2,7 @@
 
 **Working branch:** `antigravity-adapter`  
 **Repository:** `crashoveride720/jarvis-aio`  
-**Status:** Stage 1 discovery complete; isolated read-only prototype and unit tests added. Runtime dependency and JARVIS wiring are intentionally deferred.
+**Status:** Delegated backend wiring and panel controls are implemented on the working branch. Read-only workspace isolation and offline SDK contract validation are in place. Native runtime and Home Assistant Python 3.14 compatibility remain unverified; do not merge or enable in production until those gates pass.
 
 ## 1. Objective
 
@@ -217,7 +217,7 @@ The initial integration is acceptable when:
 
 ## 10. JARVIS integration implementation (current branch)
 
-The integration boundary is now implemented inside the existing JARVIS integration; no second Home Assistant integration or companion service is introduced.
+The integration boundary is implemented inside the existing JARVIS integration; no second Home Assistant integration or companion service is introduced.
 
 ### User configuration
 
@@ -237,9 +237,9 @@ The integration boundary is now implemented inside the existing JARVIS integrati
 
 ### Deliberate packaging gate
 
-The SDK is **not yet added** to `manifest.json`. The current CI verifies the adapter with a fake SDK and does not establish that the native `localharness` binary starts correctly inside every supported Home Assistant Core image, especially Python 3.14 / Alpine musl. Adding the SDK to the manifest before that validation would make the optional feature a mandatory install-time dependency for every JARVIS user.
+The SDK is **not yet added** to `manifest.json`. The pinned SDK v0.1.24 declares classifiers only through Python 3.13, while current Home Assistant Core releases use Python 3.14. Its native `localharness` binary has also not been launched inside the supported Home Assistant Core images, including aarch64 and Alpine/musl variants. Adding the SDK to the manifest before those checks would make an alpha dependency mandatory for every JARVIS user.
 
-Consequently, the configuration and delegation wiring are present, but the backend will report that the optional SDK is unavailable until the dependency packaging gate is passed. This is intentional fail-safe behavior, not a claim that live Antigravity execution has been validated.
+Consequently, the configuration and delegation wiring are present, but the backend reports that the optional SDK is unavailable until a supported installation path is provided. The new SDK contract CI validates public Python API construction only; it does not claim that the native runtime starts or that a live Gemini request succeeds.
 
 ### Remaining validation
 
