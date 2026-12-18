@@ -83,8 +83,9 @@ def _load_gate_fn():
     src = SRC.read_text()
     tree = ast.parse(src)
     mod = types.ModuleType("conv_gate_stub")
-    want_fns = {"_is_addressed_to_jarvis"}
-    want_assign = {"_COMMAND_VERBS", "_QUESTION_STARTS", "_DOMAIN_KEYWORDS", "_FILLER"}
+    want_fns = {"_is_addressed_to_jarvis", "_is_stop_command"}
+    want_assign = {"_COMMAND_VERBS", "_QUESTION_STARTS", "_DOMAIN_KEYWORDS",
+                   "_FILLER", "_STOP_TOKENS"}
     for n in tree.body:
         seg = None
         if isinstance(n, ast.Assign) and any(
@@ -153,6 +154,26 @@ def test_reopen_uses_should_reopen_and_grace():
         "the strict gate must consult the follow-up grace window"
     assert "_cc.note_followup_expected(reopen_device)" in src, \
         "the satellite-plays branch must grace the follow-up"
+
+
+def test_stop_command_bargein_passes_strict_gate():
+    """#717: a stop/cancel/be-quiet command must beat the strict ambient gate no
+    matter where the stop word sits or which language — "MUSIK STOP!" shouted over
+    a playing speaker was being dropped because the first-word verb check missed a
+    stop word that wasn't first."""
+    g = _load_gate_fn()
+    # The reported failure and its kin: stop word NOT first, under strict (media).
+    for cmd in ["musik stop", "music stop", "please stop", "ok jarvis stop",
+                "be quiet", "musik aus stopp", "media stop"]:
+        assert g(cmd, strict=True) is True, cmd
+    # Other-language stop words, any position, strict.
+    for cmd in ["stopp", "arrête", "basta", "silencio", "zitto", "ruhe"]:
+        assert g(cmd, strict=True) is True, cmd
+    # A bare first-word stop already passed, but confirm it still does.
+    assert g("stop", strict=True) is True
+    # Guard the bound: a long ambient/TV sentence that merely contains "stop" is
+    # NOT force-passed by the stop path (it has no other signal → dropped strict).
+    assert g("and then he said he just would not stop talking about it", strict=True) is False
 
 
 def test_gate_goes_strict_in_quiet_hours():

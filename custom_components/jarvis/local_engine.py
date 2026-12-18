@@ -163,6 +163,22 @@ _INTENT_PATTERNS = [
      "unmute", "media_player"),
     (r"(?:skip|next)\s+(?:track|song)(?:\s+(?:in|on)\s+(?:the\s+)?(.+))?$",
      "media_next", "media_player"),
+    # Media barge-in / "stop" (#717). The existing media pause/stop pattern above
+    # is verb-FIRST and English ("stop the music"); a user shouting "MUSIK STOP!",
+    # "music stop" or a bare "stop"/"stopp"/"halt" over a playing speaker was not
+    # matched here and (worse) was dropped by the ambient gate. Map the noun-first,
+    # bare and German forms to media_pause — which resolves to the single ACTIVE
+    # player via _default_target, so it halts whatever is playing; with nothing
+    # playing the target is None and the command falls through to the agent.
+    (r"^(?:the\s+)?(?:music|media|playback|audio|song|tv)\s+(?:stop|pause|off)(?:\s+(?:in|on)\s+(?:the\s+)?(.+))?$",
+     "media_pause", "media_player"),
+    (r"^(?:stop|pause|halt|hush|quiet|shush)(?:\s+(?:it|that|playing|the\s+music|music|the\s+media|media|the\s+audio|audio|the\s+song|song|the\s+tv|tv))?(?:\s+(?:in|on)\s+(?:the\s+)?(.+))?$",
+     "media_pause", "media_player"),
+    # German barge-in: "Musik stopp/aus", "stopp", "halt", "anhalten", "sei still".
+    (r"^(?:die\s+)?(?:musik|medien|wiedergabe)\s+(?:stopp?|aus|pausieren?|anhalten|pause|abbrechen)(?:\s+(?:in|im)\s+(?:dem\s+)?(.+))?$",
+     "media_pause", "media_player"),
+    (r"^(?:stopp?|halt|anhalten|pausiere?|pause|ruhe|sei\s+(?:ruhig|still|leise))(?:\s+(?:in|im)\s+(?:dem\s+)?(.+))?$",
+     "media_pause", "media_player"),
     # Scenes/scripts
     (r"(?:activate|run|trigger|start|execute)\s+(?:the\s+)?(.+?)(?:\s+scene)?$",
      "scene", None),
