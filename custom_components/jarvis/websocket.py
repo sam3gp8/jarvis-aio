@@ -883,7 +883,7 @@ async def ws_get_panel_data(
                 # Antigravity delegated backend configuration. Never expose its
                 # API key through panel readback; credentials remain in secrets.yaml.
                 "antigravity_enabled": bool(_runtime_opt(hass, entry, "antigravity_enabled", False)),
-                "antigravity_model": str(_runtime_opt(hass, entry, "antigravity_model", "gemini-2.5-pro") or "gemini-2.5-pro"),
+                "antigravity_model": str(_runtime_opt(hass, entry, "antigravity_model", "gemini-4-hydrogen") or "gemini-4-hydrogen"),
                 "antigravity_workspace": str(_runtime_opt(hass, entry, "antigravity_workspace", "") or ""),
                 "bedroom_areas": list(bedroom_areas or []),
                 "broadcast_group": broadcast_group,
