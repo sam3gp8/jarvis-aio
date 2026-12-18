@@ -893,6 +893,36 @@ const JARVIS3D = (function () {
     }
   }
 
+  // Exterior walk-out doors / egress windows placed on the BASEMENT floor.
+  // They anchor to the basement's resolved floor elevation (_planZ('bsmt'))
+  // so they render at the basement's vertical level rather than at grade, and
+  // respect custom z_ft + the basement ceiling. Sloped cellar bulkheads keep
+  // their at-grade slope by design. Live open/closed state rides on e.open
+  // (the mapped contact sensor). Shared by the whole-house and basement-only
+  // views so the two paths can never drift (#747).
+  function basementExtOpenings(L, GL, placedB, hb, minx, miny, maxx, maxy) {
+    if (!hb || !placedB.length) return;
+    var bz = _planZ('bsmt'), bf = bz[0], bc = bz[1];
+    var wz0 = bf + 0.6, wz1 = Math.min(bf + 3.4, bc - 0.1);   // egress window on the basement wall
+    var dz0 = bf + 0.3, dz1 = Math.min(bf + 6.4, bc - 0.1);   // walk-out door, clamped under the basement ceiling
+    placedB.forEach(function (e) {
+      var p = e.pos != null ? e.pos : 0.5, w = e.w || 4, horiz = (e.wall === 'front' || e.wall === 'back'), cx, cy;
+      if (e.x != null) { cx = e.x; cy = e.y; }
+      else if (e.wall === 'front') { cx = hb.x0 + p * (hb.x1 - hb.x0); cy = miny; }
+      else if (e.wall === 'back') { cx = hb.x0 + p * (hb.x1 - hb.x0); cy = maxy; }
+      else if (e.wall === 'left') { cx = (hb.x0 - minx < 3) ? minx : hb.x0; cy = hb.y0 + p * (hb.y1 - hb.y0); }
+      else { cx = (maxx - hb.x1 < 3) ? maxx : hb.x1; cy = hb.y0 + p * (hb.y1 - hb.y0); }
+      if (e.type === 'window') {
+        if (horiz) winY(L, GL, cy, cx - w / 2, cx + w / 2, wz0, wz1, 'off', true, e.wall === 'front' ? -0.06 : 0.06);
+        else winX(L, GL, cx, cy - w / 2, cy + w / 2, wz0, wz1, 'off', true, e.wall === 'left' ? -0.06 : 0.06);
+      } else if (e.kind === 'cellar') {
+        bulkheadDoor(L, GL, e.wall, cx, cy, Math.max(w, 5), e.open);
+      } else {
+        doorOnWall(L, GL, e.wall, cx, cy, Math.max(w, 3), dz0, dz1, e.open);
+      }
+    });
+  }
+
   // Clean exterior shell for the whole-house view — presence shows as lit
   // windows, exactly like the original approved model, but built from the
   // editor's footprint + rooms + home type (v7.94.0).
@@ -1264,24 +1294,7 @@ const JARVIS3D = (function () {
       else { hb.x0 = Math.min(hb.x0, r.x); hb.y0 = Math.min(hb.y0, r.y); hb.x1 = Math.max(hb.x1, r.x + r.w); hb.y1 = Math.max(hb.y1, r.y + r.d); }
     });
     var placedB = ((opts.elements && opts.elements['bsmt']) || []).filter(function (e) { return e.type === 'window' || (e.type === 'door' && e.kind !== 'interior' && e.kind !== 'cased'); });
-    if (hb && placedB.length) {
-      placedB.forEach(function (e) {
-        var p = e.pos != null ? e.pos : 0.5, w = e.w || 4, horiz = (e.wall === 'front' || e.wall === 'back'), cx, cy;
-        if (e.x != null) { cx = e.x; cy = e.y; }
-        else if (e.wall === 'front') { cx = hb.x0 + p * (hb.x1 - hb.x0); cy = miny; }
-        else if (e.wall === 'back') { cx = hb.x0 + p * (hb.x1 - hb.x0); cy = maxy; }
-        else if (e.wall === 'left') { cx = (hb.x0 - minx < 3) ? minx : hb.x0; cy = hb.y0 + p * (hb.y1 - hb.y0); }
-        else { cx = (maxx - hb.x1 < 3) ? maxx : hb.x1; cy = hb.y0 + p * (hb.y1 - hb.y0); }
-        if (e.type === 'window') {
-          if (horiz) winY(L, GL, cy, cx - w / 2, cx + w / 2, 0.6, 3.4, 'off', true, e.wall === 'front' ? -0.06 : 0.06);
-          else winX(L, GL, cx, cy - w / 2, cy + w / 2, 0.6, 3.4, 'off', true, e.wall === 'left' ? -0.06 : 0.06);
-        } else if (e.kind === 'cellar') {
-          bulkheadDoor(L, GL, e.wall, cx, cy, Math.max(w, 5), e.open);
-        } else {
-          doorOnWall(L, GL, e.wall, cx, cy, Math.max(w, 3), 0.3, 6.4, e.open);
-        }
-      });
-    }
+    basementExtOpenings(L, GL, placedB, hb, minx, miny, maxx, maxy);
     // auto bulkhead only when nothing is placed on the 1st floor or basement —
     // and not when the household says the basement is entered from INSIDE (the
     // European norm: dig the hole, build on it, reach the cellar by interior
@@ -1432,6 +1445,18 @@ const JARVIS3D = (function () {
         if (e.wall === 'front' || e.wall === 'back') winY(L, GL, cy, cx - w / 2, cx + w / 2, zd0, zd1, stt, true, e.wall === 'front' ? -0.07 : 0.07, 2);
         else winX(L, GL, cx, cy - w / 2, cy + w / 2, zd0, zd1, stt, true, e.wall === 'left' ? -0.07 : 0.07);
       });
+      // Basement-only view: also show its exterior walk-out doors / egress
+      // windows, anchored to the basement floor. The whole-house view draws
+      // these, but the isolated basement view used to omit them (#747).
+      if (pf === 'b' || pf === 'bsmt') {
+        var _hbB = null;
+        (plan[pf] || []).forEach(function (r) {
+          if (!_hbB) _hbB = { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.d };
+          else { _hbB.x0 = Math.min(_hbB.x0, r.x); _hbB.y0 = Math.min(_hbB.y0, r.y); _hbB.x1 = Math.max(_hbB.x1, r.x + r.w); _hbB.y1 = Math.max(_hbB.y1, r.y + r.d); }
+        });
+        var _placedB = ((opts.elements && opts.elements[pf]) || []).filter(function (e) { return e.type === 'window' || (e.type === 'door' && e.kind !== 'interior' && e.kind !== 'cased'); });
+        if (_hbB) basementExtOpenings(L, GL, _placedB, _hbB, _hbB.x0, _hbB.y0, _hbB.x1, _hbB.y1);
+      }
       return { faces: L, glow: GL, labels: LBL };
     }
     // Whole-house view: exterior shell with presence as lit windows ...
@@ -1640,6 +1665,13 @@ const JARVIS3D = (function () {
 
   return { build: build, renderSVG: renderSVG, fixedBox: fixedBox, project: project, dims: { GW: GW, HW: HW, D: D, WALL: WALL, RIDGE: RIDGE } };
 })();
+
+// Publish the geometry module as the header documents — window.JARVIS3D in the
+// browser, module.exports under Node. The panel class below still uses the
+// JARVIS3D binding directly; this only makes the same object reachable so test
+// harnesses can drive buildFromPlan geometry without rendering the whole panel.
+if (typeof window !== 'undefined') window.JARVIS3D = JARVIS3D;
+if (typeof module !== 'undefined' && module.exports) module.exports = JARVIS3D;
 
 class JarvisPanel extends HTMLElement {
   constructor() {
