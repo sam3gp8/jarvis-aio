@@ -161,7 +161,7 @@ class AntigravityAdapter:
         return self._sdk
 
     def _build_sdk_config(self, sdk: Any) -> Any:
-        policy = importlib.import_module("google.antigravity.hooks.policy")
+        policy = getattr(sdk, "policy", None) or importlib.import_module("google.antigravity.hooks.policy")
         custom_tools = _workspace_tools(self.config.workspaces[0])
         kwargs: dict[str, Any] = {
             "model": self.config.model,
