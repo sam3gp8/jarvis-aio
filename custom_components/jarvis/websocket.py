@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from typing import Any, Optional
 
@@ -2363,8 +2364,9 @@ async def ws_update_config(
         entry_for_check = _get_entry(hass)
         runtime_for_check = (data_cfg.get(entry_for_check.entry_id, {}) or {}).get("runtime_config", {}) if entry_for_check else {}
         workspace = str(runtime_for_check.get("antigravity_workspace") or "")
-        if not workspace or not await hass.async_add_executor_job(Path(workspace).expanduser().is_dir):
-            connection.send_error(msg["id"], "antigravity_workspace_required", "Set an existing workspace directory first.")
+        workspace_path = Path(os.path.expandvars(workspace)).expanduser() if workspace else None
+        if not workspace_path or not workspace_path.is_absolute() or not await hass.async_add_executor_job(workspace_path.is_dir):
+            connection.send_error(msg["id"], "antigravity_workspace_required", "Set an existing absolute workspace directory first.")
             return
         if not await ha_secrets.async_get_secret(hass, "jarvis_antigravity_api_key"):
             connection.send_error(msg["id"], "antigravity_key_required", "Save a Gemini Developer API key first.")
@@ -2375,9 +2377,11 @@ async def ws_update_config(
         if value and (not isinstance(value, str) or len(value) > 1024):
             connection.send_error(msg["id"], "invalid_workspace", "Workspace must be a valid directory path.")
             return
-        if value and not await hass.async_add_executor_job(Path(value).expanduser().is_dir):
-            connection.send_error(msg["id"], "invalid_workspace", "Workspace must be an existing directory.")
-            return
+        if value:
+            workspace_path = Path(os.path.expandvars(value)).expanduser()
+            if not workspace_path.is_absolute() or not await hass.async_add_executor_job(workspace_path.is_dir):
+                connection.send_error(msg["id"], "invalid_workspace", "Workspace must be an existing absolute directory path.")
+                return
     if key == "antigravity_model" and (not isinstance(value, str) or not value.strip() or len(value) > 200):
         connection.send_error(msg["id"], "invalid_model", "Enter a valid model identifier.")
         return
