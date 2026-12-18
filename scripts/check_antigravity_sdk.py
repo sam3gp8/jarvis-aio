@@ -5,8 +5,15 @@ object but does not launch localharness or make a model/API request.
 """
 from __future__ import annotations
 
+import sys
 import tempfile
 from pathlib import Path
+
+# Executing this file sets sys.path[0] to scripts/, not the repository root.
+# Add the checkout root so the Home Assistant custom_components package is importable.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from google import antigravity
 
