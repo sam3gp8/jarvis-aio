@@ -78,6 +78,21 @@ jobs:
       - name: Unit tests
         run: python -m pytest tests/ -q
 
+  antigravity-sdk:
+    name: Antigravity SDK contract (py 3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install pinned official SDK
+        run: python -m pip install --upgrade pip google-antigravity==0.1.24
+      - name: Validate adapter against real SDK API
+        run: python scripts/check_antigravity_sdk.py
+
   integration:
     name: Integration (real HA lifecycle)
     runs-on: ubuntu-latest
