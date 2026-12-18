@@ -14954,7 +14954,7 @@ ${this._renderExcludedEntities(d)}
   .faces-section-head > span:first-child { font-size: 13px; letter-spacing: .04em; color: var(--text, #cfe); }
   .faces-section-sub { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); font-family: var(--font-mono); }
   .faces-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
-  .faces-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
+  .faces-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; min-width: 0; }
   .faces-thumb { position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 10px; overflow: hidden; background: var(--panel-2, rgba(255,255,255,.04)); border: 1px solid var(--border, rgba(255,255,255,.1)); display: flex; align-items: center; justify-content: center; cursor: zoom-in; }
   .faces-thumb:hover { border-color: var(--cyan, #00f2fe); }
   .faces-thumb-img { width: 100%; height: 100%; object-fit: cover; }
@@ -15023,8 +15023,14 @@ ${this._renderExcludedEntities(d)}
   .faces-ref-auto { margin-left: 6px; font-size: 8px; letter-spacing: .06em; padding: 1px 5px; border-radius: 6px; font-family: var(--font-mono); background: rgba(170,120,230,.18); color: var(--purple, #b488e6); vertical-align: middle; }
   /* On-the-fly labeling (#140) */
   .faces-cap { background: transparent; margin-left: 6px; font-family: inherit; }
-  .faces-card-snap { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .faces-card-snap { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
   .faces-snap-cam { max-width: 140px; }
+  /* The camera <select> carries both .faces-assign-sel and .faces-snap-cam; since
+     .faces-assign-sel's max-width:100% is declared later at equal specificity it
+     beat the 140px cap, so Firefox/Edge sized the control to its longest camera
+     name and it spilled out of the card (#717). Re-assert the cap with a higher-
+     specificity selector; min() keeps it inside very narrow mobile columns. */
+  .faces-card-snap select.faces-snap-cam { min-width: 0; max-width: min(140px, 100%); box-sizing: border-box; }
   .faces-snapnow { margin-left: 0; }
   .faces-assign-sel {
     font-size: 10px; font-family: var(--font-mono);
@@ -15494,8 +15500,12 @@ ${this._renderExcludedEntities(d)}
     /* masthead compact */
     .masthead { padding: 9px 10px; gap: 8px; }
     .ld-state { display: none; }
-    .brand { font-size: 13px; letter-spacing: 0.2em; }
-    .greeting { font-size: 10px; }
+    /* Let the brand row wrap and ellipsize instead of spilling the version badge
+       off the right edge on a phone (#717 "version doesn't fit the screen"). */
+    .brand { font-size: 13px; letter-spacing: 0.2em; gap: 8px; flex-wrap: wrap; row-gap: 2px; }
+    .brand > span:not(.status-badge) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .status-badge { margin-left: 0; padding: 2px 6px; font-size: 0.58rem; letter-spacing: 0.5px; }
+    .greeting { font-size: 10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .clock .time { font-size: 16px; }
     /* hide the search box on phones — too little room beside the clock/lockdown */
     .masthead-right { gap: 8px; }
