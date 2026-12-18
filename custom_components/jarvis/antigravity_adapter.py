@@ -63,7 +63,9 @@ class AntigravityAdapterConfig:
 def _workspace_tools(root: str) -> list[Any]:
     """Create read-only tools whose path arguments cannot escape root."""
     base = Path(root).resolve(strict=True)
-    excluded = {".git", ".venv", "venv", "node_modules", "__pycache__"}
+    excluded = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".aws", ".config"}
+    sensitive_names = {".env", ".netrc", ".npmrc", ".pypirc", "secrets.yaml", "secret.yaml"}
+    sensitive_suffixes = {".pem", ".key", ".p12", ".pfx"}
     max_file_bytes = 256 * 1024
 
     def resolve_inside(path: str, *, must_exist: bool = True) -> Path:
@@ -73,9 +75,13 @@ def _workspace_tools(root: str) -> list[Any]:
             raise ValueError("Use a workspace-relative path.")
         target = (base / candidate).resolve(strict=must_exist)
         try:
-            target.relative_to(base)
+            relative = target.relative_to(base)
         except ValueError:
             raise ValueError("Requested path is outside the configured workspace.") from None
+        if any(part in excluded or part.lower() in sensitive_names for part in relative.parts):
+            raise ValueError("Requested path is excluded from delegated workspace access.")
+        if target.suffix.lower() in sensitive_suffixes:
+            raise ValueError("Credential and private-key files are excluded from delegated workspace access.")
         return target
 
     def list_workspace(path: str = ".") -> str:
