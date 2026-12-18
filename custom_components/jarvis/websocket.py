@@ -2360,10 +2360,8 @@ async def ws_update_config(
     if key == "antigravity_enabled" and value is True:
         from . import ha_secrets
         from pathlib import Path
-        data_cfg = hass.data.get(DOMAIN, {})
         entry_for_check = _get_entry(hass)
-        runtime_for_check = (data_cfg.get(entry_for_check.entry_id, {}) or {}).get("runtime_config", {}) if entry_for_check else {}
-        workspace = str(runtime_for_check.get("antigravity_workspace") or "")
+        workspace = str(_runtime_opt(hass, entry_for_check, "antigravity_workspace", "") or "")
         workspace_path = Path(os.path.expandvars(workspace)).expanduser() if workspace else None
         if not workspace_path or not workspace_path.is_absolute() or not await hass.async_add_executor_job(workspace_path.is_dir):
             connection.send_error(msg["id"], "antigravity_workspace_required", "Set an existing absolute workspace directory first.")
