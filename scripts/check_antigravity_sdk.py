@@ -5,22 +5,26 @@ object but does not launch localharness or make a model/API request.
 """
 from __future__ import annotations
 
+import importlib.util
 import sys
 import tempfile
 from pathlib import Path
 
-# Executing this file sets sys.path[0] to scripts/, not the repository root.
-# Add the checkout root so the Home Assistant custom_components package is importable.
-REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-
 from google import antigravity
 
-from custom_components.jarvis.antigravity_adapter import (
-    AntigravityAdapter,
-    AntigravityAdapterConfig,
-)
+# Load the standalone adapter module directly. Importing it through
+# custom_components.jarvis would execute the integration __init__.py and pull
+# in Home Assistant dependencies that this isolated SDK contract job does not
+# install or need.
+ADAPTER_PATH = Path(__file__).resolve().parents[1] / "custom_components" / "jarvis" / "antigravity_adapter.py"
+SPEC = importlib.util.spec_from_file_location("jarvis_antigravity_adapter_contract", ADAPTER_PATH)
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError("Unable to load the JARVIS Antigravity adapter module.")
+ADAPTER_MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = ADAPTER_MODULE
+SPEC.loader.exec_module(ADAPTER_MODULE)
+AntigravityAdapter = ADAPTER_MODULE.AntigravityAdapter
+AntigravityAdapterConfig = ADAPTER_MODULE.AntigravityAdapterConfig
 
 
 def main() -> None:
