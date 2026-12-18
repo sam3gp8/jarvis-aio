@@ -13,6 +13,20 @@ def hs(load):
     return load("ha_secrets")
 
 
+def test_set_secret_sync_restricts_secret_and_backup_permissions(hs, tmp_path):
+    import os
+    p = tmp_path / "secrets.yaml"
+    p.write_text("existing: value\\n")
+    p.chmod(0o644)
+
+    assert hs.set_secret_sync("jarvis_antigravity_api_key", "test-key", path=p) is True
+    backup = tmp_path / "secrets.yaml.jarvis.bak"
+    assert "jarvis_antigravity_api_key" in p.read_text()
+    assert backup.read_text() == "existing: value\\n"
+    assert os.stat(p).st_mode & 0o777 == 0o600
+    assert os.stat(backup).st_mode & 0o777 == 0o600
+
+
 def test_read_missing_file_is_empty(hs, tmp_path):
     assert hs._read_secrets(tmp_path / "nope.yaml") == {}
 
