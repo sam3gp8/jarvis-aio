@@ -1860,6 +1860,46 @@ setTimeout(async () => {
     );
   }
 
+  // ── #747: basement exterior walk-out doors / egress windows must anchor to
+  //    the basement's FLOOR elevation (not render at grade on the first floor),
+  //    honor custom z_ft, and also appear in the isolated basement view.
+  {
+    const J = window.JARVIS3D;
+    const plan = {
+      '1f':   [ { name: 'Living', x: 0, y: 0, w: 40, d: 30 } ],
+      'bsmt': [ { name: 'Cellar', x: 0, y: 0, w: 40, d: 30 } ],
+    };
+    const bd = { id: 'bd', type: 'door',   kind: 'exterior', wall: 'front', pos: 0.4, w: 3, open: false };
+    const bw = { id: 'bw', type: 'window', kind: 'exterior', wall: 'back',  pos: 0.6, w: 4 };
+    const zrange = (faces) => { let lo = 1e9, hi = -1e9; faces.forEach(f => (f.p || []).forEach(p => { if (p[2] < lo) lo = p[2]; if (p[2] > hi) hi = p[2]; })); return [lo, hi]; };
+    const doorFaces = (faces) => faces.filter(f => f.cls && /(^|\s)door(\s|$)/.test(f.cls));
+
+    const all = J.build({ plan, elements: { bsmt: [bd, bw] }, floor: 'all' });
+    const allDoor = doorFaces(all.faces);
+    const [adLo, adHi] = allDoor.length ? zrange(allDoor) : [NaN, NaN];
+
+    const bsmt   = J.build({ plan, elements: { bsmt: [bd, bw] }, floor: 'bsmt' });
+    const bsmtNo = J.build({ plan, elements: { bsmt: [] },       floor: 'bsmt' });
+    const bsmtD  = J.build({ plan, elements: { bsmt: [bd] },     floor: 'bsmt' });
+    const [bLo, bHi] = zrange(bsmt.faces);
+
+    const custom = J.build({ plan, elements: { bsmt: [bd] }, floor: 'all', spec: { floorZ: { b: [-9, -0.6] } } });
+    const cDoor = doorFaces(custom.faces);
+    const cLo = cDoor.length ? zrange(cDoor)[0] : NaN;
+
+    checks.push(
+      ["#747 JARVIS3D geometry module is reachable for testing", !!(J && typeof J.build === 'function')],
+      ["#747 whole-house: basement ext door renders below grade (basement level, not 1st floor)",
+        allDoor.length === 1 && adHi < 0 && adLo > -7 && adLo < -5],
+      ["#747 basement-only view now includes exterior openings (used to be omitted)",
+        doorFaces(bsmt.faces).length === 1 && bsmtD.faces.length > bsmtNo.faces.length && bsmt.faces.length > bsmtD.faces.length],
+      ["#747 basement-only openings stay within the basement band (never at grade)",
+        bHi <= 0.05 && bLo >= -7.01],
+      ["#747 opening Z honors custom basement z_ft (floor dropped to -9)",
+        Math.abs(cLo - (-8.7)) < 0.01],
+    );
+  }
+
   let ok = true;
   for (const [n, p] of checks) { console.log((p ? "  PASS  " : "  FAIL  ") + n); if (!p) ok = false; }
   if (typeof el._stopIntervals === "function") el._stopIntervals();

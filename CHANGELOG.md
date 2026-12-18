@@ -1,3 +1,27 @@
+## [9.268.0] — Basement exterior doors/windows render at basement level, not the first floor
+
+On the Residence 3D view, exterior doors and windows placed on the **basement**
+floor rendered at first-floor (grade) height — a basement walk-up door looked
+like an exterior door in the room directly above it, even though it was correctly
+assigned to `bsmt`. The basement-only 3D view also dropped those openings entirely
+(#747, reported by @jwrdavis).
+
+- **Basement openings now sit at the basement's floor elevation.** The basement
+  walk-out doors and egress windows are anchored to the resolved basement floor
+  (`_planZ('bsmt')`) instead of absolute grade heights, so they render at the same
+  vertical level as the basement room. Custom storey heights (`z_ft`) are honored,
+  and the opening is clamped under the basement ceiling. The sloped cellar/bulkhead
+  behavior is unchanged (it sits at grade by design), and door open/closed state
+  still follows the mapped contact sensor.
+- **The isolated Basement view shows its exterior openings too.** Selecting
+  **Basement** now draws the same walk-out doors / egress windows placed through
+  `floor_plan_elements`, which the single-floor path previously omitted.
+- Internal: the whole-house and basement-only paths now share one
+  `basementExtOpenings` helper so their geometry can't drift, and the `JARVIS3D`
+  geometry module is published to `window`/`module.exports` (as its header already
+  documented) so the render geometry can be unit-tested directly. Five new
+  geometry assertions cover the fix in `scripts/smoke_panel.js`.
+
 ## [9.267.0] — Stop a camera narrating where you are, and surface the toggle
 
 v9.263.0 silenced the per-person "who's where" clause in the reasoning/reply
