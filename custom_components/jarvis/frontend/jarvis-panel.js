@@ -3201,6 +3201,38 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     });
   }
 
+  _wireAntigravityControls() {
+    const model = this.shadowRoot?.getElementById("antigravity-model");
+    const workspace = this.shadowRoot?.getElementById("antigravity-workspace");
+    const key = this.shadowRoot?.getElementById("antigravity-api-key");
+    const saveKey = this.shadowRoot?.getElementById("antigravity-save-key");
+    for (const [input, cfgKey] of [[model, "antigravity_model"], [workspace, "antigravity_workspace"]]) {
+      if (!input || input._wired) continue;
+      input._wired = true;
+      input.addEventListener("change", async () => {
+        const value = input.value.trim();
+        if (!value) { this._toast("✗ A value is required", "err"); return; }
+        await this._saveConfig(cfgKey, value);
+        await this._fetchAndRender();
+      });
+    }
+    if (saveKey && !saveKey._wired) {
+      saveKey._wired = true;
+      saveKey.addEventListener("click", async () => {
+        const value = key?.value.trim() || "";
+        if (!value || !this._hass) { this._toast("Enter a Gemini Developer API key first.", "err"); return; }
+        saveKey.disabled = true;
+        try {
+          await this._hass.callWS({ type: "jarvis/set_antigravity_key", api_key: value });
+          if (key) key.value = "";
+          this._toast("✓ Antigravity API key saved to secrets.yaml", "ok");
+        } catch (err) {
+          this._toast("✗ API key was not saved — " + (err?.message || err), "err");
+        } finally { saveKey.disabled = false; }
+      });
+    }
+  }
+
   // ── Governance tab: the kernel enforce kill-switches ──────────────────────
   // Fetches jarvis/get_enforcement and renders a toggle + explanation per
   // switch into #gov-body. Called when the Settings tab renders and when the
@@ -6900,6 +6932,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
               ${(d.config?.host_telemetry !== false) ? 'ON' : 'OFF'}
             </button>
           </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>Antigravity delegated backend<span class="cfg-hint">Optional Gemini API backend. JARVIS retains all permissions and approval authority.</span></label>
+            <button class="toggle-btn \${d.config?.antigravity_enabled ? 'on' : 'off'}" data-cfg-key="antigravity_enabled" data-cfg-val="\${d.config?.antigravity_enabled ? 'false' : 'true'}">\${d.config?.antigravity_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="antigravity-model">Model</label><input id="antigravity-model" class="cfg-field" type="text" maxlength="200" value="\${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}" placeholder="gemini-4-hydrogen"></div>
+          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">One existing directory. Read-only text access is confined to this directory.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="\${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="antigravity-api-key">Gemini Developer API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="antigravity-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="antigravity-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-hint">No built-in filesystem tools, shell, file writes, web access, MCP servers, subagents, or Home Assistant actions.</div>
         </div>
       </div>
 
@@ -8858,6 +8899,7 @@ ${this._renderExcludedEntities(d)}
     this._wirePickers();
 
     this._wireConfigToggles(this.shadowRoot);
+    this._wireAntigravityControls();
 
     // Voice Confirmation: announce test (v7.94.0)
     // Manual "Analyze Now" — force a pattern-analysis pass (bypasses only the
