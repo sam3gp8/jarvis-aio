@@ -285,7 +285,7 @@ def _emit_privacy_shadow(facts: list) -> None:
             if not isinstance(f, dict):
                 continue
             subj = str(f.get("subject") or DEFAULT_SUBJECT).strip().lower()
-            personal = bool(subj) and subj != DEFAULT_SUBJECT
+            personal = bool(subj) and not is_shared_subject(subj)
             items.append(PV.DataItem(
                 classification=(PV.PERSONAL if personal else PV.HOUSEHOLD),
                 subject=(subj if personal else "")))
@@ -326,7 +326,7 @@ def _emit_privacy_parity(facts: list, requester: Optional[str]) -> None:
             if not isinstance(f, dict):
                 continue
             subj = str(f.get("subject") or DEFAULT_SUBJECT).strip().lower()
-            personal = bool(subj) and subj != DEFAULT_SUBJECT
+            personal = bool(subj) and not is_shared_subject(subj)
             items.append(PV.DataItem(
                 classification=(PV.PERSONAL if personal else PV.HOUSEHOLD),
                 subject=(subj if personal else "")))
@@ -379,7 +379,7 @@ def _privacy_enforce_filter(facts: list, requester: Optional[str]) -> list:
                 out.append(f)                 # never drop a row we can't classify
                 continue
             subj = str(f.get("subject") or DEFAULT_SUBJECT).strip().lower()
-            personal = bool(subj) and subj != DEFAULT_SUBJECT
+            personal = bool(subj) and not is_shared_subject(subj)
             item = PV.DataItem(
                 classification=(PV.PERSONAL if personal else PV.HOUSEHOLD),
                 subject=(subj if personal else ""))
@@ -467,6 +467,48 @@ DB_PATH = config_path_str("jarvis", "knowledge.db")
 KINDS = ("fact", "preference", "event", "profile")
 SOURCES = ("stated", "observed", "inferred")
 DEFAULT_SUBJECT = "household"
+# A dedicated topic for the people in the home's life — residents, guests,
+# neighbours, family (#717). Whether it is a SHARED household directory or kept
+# PER-PERSON is an owner choice (`people_topic_shared`, default shared): see
+# :func:`people_topic_shared`, :func:`is_shared_subject` and
+# :func:`people_subject_for`.
+PEOPLE_SUBJECT = "people"
+
+
+def people_topic_shared() -> bool:
+    """Is the ``people`` topic a shared, household-wide directory (True, default)
+    or kept per-person (False)? Read live from config so a panel toggle takes
+    effect without a reload. Fail-safe to shared on any fault."""
+    try:
+        from . import jarvis_config
+        return bool(jarvis_config.get("people_topic_shared", True))
+    except Exception:   # pragma: no cover - defensive
+        return True
+
+
+def is_shared_subject(subj: Optional[str]) -> bool:
+    """Whether a subject is classified as SHARED (household-wide) rather than
+    personal/per-resident. ``household`` is always shared; ``people`` is shared
+    only while the owner keeps the people topic shared (the default)."""
+    s = (subj or "").strip().lower()
+    if not s:
+        return True                       # a blank subject means household-wide
+    if s == DEFAULT_SUBJECT:
+        return True
+    if s == PEOPLE_SUBJECT and people_topic_shared():
+        return True
+    return False
+
+
+def people_subject_for(recorder_subject: Optional[str] = None) -> str:
+    """The subject a people-topic note should be STORED under, given who is
+    recording it. Shared mode → the one ``people`` bucket (everyone sees it).
+    Per-person mode → the recording resident's own subject, so the note stays
+    that resident's private knowledge (``primary`` when the recorder is unknown)."""
+    if people_topic_shared():
+        return PEOPLE_SUBJECT
+    s = (recorder_subject or "").strip().lower()
+    return s or "primary"
 
 _STOPWORDS = {
     "the", "a", "an", "is", "are", "was", "were", "of", "to", "in", "on", "at",
@@ -875,7 +917,8 @@ def recall(
 
 # ── prompt injection ─────────────────────────────────────────────────────────
 
-_SUBJECT_LABEL = {"household": "Household", "primary": "About the primary resident"}
+_SUBJECT_LABEL = {"household": "Household", "primary": "About the primary resident",
+                  "people": "People in the home's life"}
 
 
 def prompt_block(query: str = "", *, subject: Optional[str] = None,
