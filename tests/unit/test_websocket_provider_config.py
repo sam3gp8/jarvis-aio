@@ -1078,6 +1078,8 @@ async def test_knowledge_and_cognitive_commands_return_results(fake_hass, monkey
     connection = _Conn()
     knowledge = _install_jc_module(monkeypatch, "knowledge", types.SimpleNamespace(
         DEFAULT_SUBJECT="home",
+        PEOPLE_SUBJECT="people",
+        people_subject_for=lambda recorder=None: "people",
         all_facts=lambda subject=None: [{"subject": subject}],
         stats=lambda: {"total": 1},
         remember=lambda *args, **kwargs: True,
