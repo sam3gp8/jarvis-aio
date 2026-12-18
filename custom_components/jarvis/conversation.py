@@ -169,6 +169,50 @@ _FILLER = {
 }
 
 
+# Unambiguous "stop / cancel / be quiet" tokens across the supported languages.
+# A command built from these is a barge-in: the user wants JARVIS, or whatever is
+# playing, to stop NOW. Deliberately narrow — only words that read as a stop/
+# cancel/silence intent on their own, never generic ones like German "aus" (off)
+# or Spanish "para" (also "for"), which appear in ordinary commands and ambient
+# speech. Used by :func:`_is_stop_command` as an any-position signal, bounded to a
+# short utterance so a long sentence that merely contains "stop" isn't force-passed.
+_STOP_TOKENS = {
+    # English
+    "stop", "cancel", "halt", "abort", "enough", "quiet", "silence", "shush",
+    # German
+    "stopp", "ruhe", "schluss", "abbrechen",
+    # French
+    "arrête", "arretez", "arrêtez", "chut", "assez",
+    # Spanish
+    "basta", "silencio", "cállate", "callate",
+    # Italian
+    "ferma", "fermati", "zitto", "silenzio",
+}
+
+
+def _is_stop_command(text: str) -> bool:
+    """A short utterance that reads as a stop / cancel / be-quiet barge-in.
+
+    "stop"/"halt" are already first-word command verbs, so the point of this is to
+    catch a stop token that is NOT the first word — "musik stop", "please stop",
+    "ok jarvis stop" — which the first-word check misses. During media playback the
+    relevance gate runs STRICT and drops anything carrying no positive signal, so
+    "MUSIK STOP!" shouted over a playing speaker was being binned as ambient (#717).
+    A stop command must always win over that gate.
+
+    Bounded to <=4 words so a long ambient/TV sentence that merely contains the
+    word "stop" ("…he just wouldn't stop talking…") is NOT force-passed; a genuine
+    barge-in is short. Returns True = treat as addressed to JARVIS."""
+    t = (text or "").strip().lower()
+    if not t:
+        return False
+    words = [w.strip(".,!?¡¿;:'\"") for w in t.split()]
+    words = [w for w in words if w]
+    if not words or len(words) > 4:
+        return False
+    return any(w in _STOP_TOKENS for w in words)
+
+
 def _is_addressed_to_jarvis(text: str, strict: bool = False) -> bool:
     """
     Relevance gate: does this utterance look like it's actually addressed to
@@ -194,6 +238,8 @@ def _is_addressed_to_jarvis(text: str, strict: bool = False) -> bool:
     # ── Positive signals — any one means: definitely process ──
     if "jarvis" in words:
         return True
+    if _is_stop_command(t):
+        return True          # barge-in: "stop"/"musik stop"/"be quiet" always wins
     if words[0].strip(".,!?") in _COMMAND_VERBS:
         return True          # imperative — also protects compound commands
     if words[0].strip(".,!?") in _QUESTION_STARTS:
