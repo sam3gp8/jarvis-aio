@@ -129,6 +129,20 @@ def test_workspace_tools_reject_traversal_and_symlink_escape(load, tmp_path):
         by_name["read_workspace_file"]("escape/secret.txt")
 
 
+def test_workspace_tools_block_common_credential_paths(load, tmp_path):
+    adapter = _adapter(load, tmp_path, _FakeSDK())
+    tools = adapter._build_sdk_config(adapter._load_sdk()).tools
+    read = next(tool for tool in tools if tool.__name__ == "read_workspace_file")
+    (tmp_path / ".env").write_text("API_KEY=do-not-read")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("[remote]")
+    (tmp_path / "private.pem").write_text("private key")
+
+    for path in (".env", ".git/config", "private.pem"):
+        with pytest.raises(ValueError, match="excluded"):
+            read(path)
+
+
 def test_workspace_tools_enforce_file_size_and_utf8(load, tmp_path):
     adapter = _adapter(load, tmp_path, _FakeSDK())
     tools = adapter._build_sdk_config(adapter._load_sdk()).tools
