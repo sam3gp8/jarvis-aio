@@ -155,6 +155,53 @@ def test_manual_always_reports(cam):
                                   gate_announce=False, level="off") == "Someone unknown is at the front door."
 
 
+# ── Resident whereabouts: a recognised resident is not a spoken alert (9.267.0) ──
+def _jr(severity, speak="Sam is in the kitchen.", notable=None):
+    """A ``known_resident`` judgment — a recognised resident in their own home."""
+    if notable is None:
+        notable = severity in ("urgent", "notable")
+    return {"severity": severity, "notable": notable, "category": "known_resident",
+            "speak": speak, "summary": "Sam is at the counter."}
+
+
+def test_known_resident_silent_by_default_even_if_overrated(cam):
+    # The vision model over-rates a resident at night (urgent/notable). With
+    # narrate_whereabouts off (default) it must stay silent at any alert level.
+    for lvl in ("urgent", "important", "all"):
+        for sev in ("urgent", "notable", "routine"):
+            assert cam._announce_decision(
+                _jr(sev), "d", gate_announce=True, level=lvl,
+                narrate_whereabouts=False) is None
+
+
+def test_known_resident_spoken_when_owner_opts_in(cam):
+    # Opt into location narration → a resident scene may speak again, still
+    # subject to the normal severity/level gate.
+    assert cam._announce_decision(
+        _jr("urgent"), "d", gate_announce=True, level="urgent",
+        narrate_whereabouts=True) == "Sam is in the kitchen."
+    # ...but a routine resident scene still won't speak at 'urgent' level.
+    assert cam._announce_decision(
+        _jr("routine", speak=""), "d", gate_announce=True, level="urgent",
+        narrate_whereabouts=True) is None
+
+
+def test_known_resident_manual_request_still_reports(cam):
+    # A manual "what do you see?" (gate_announce False) always reports, even for
+    # a resident with narration off — the user explicitly asked.
+    assert cam._announce_decision(
+        _jr("routine"), "full analysis", gate_announce=False, level="urgent",
+        narrate_whereabouts=False) == "Sam is in the kitchen."
+
+
+def test_unknown_person_unaffected_by_whereabouts_gate(cam):
+    # A non-resident (genuine concern) still speaks at urgent — the gate is
+    # scoped to known_resident only.
+    assert cam._announce_decision(
+        _j("urgent"), "d", gate_announce=True, level="urgent",
+        narrate_whereabouts=False) == "Someone unknown is at the front door."
+
+
 def test_failed_or_empty_judgment_is_silent_on_auto(cam):
     # The fail-quiet fallback shape must never announce on an auto review.
     fb = {"notable": False, "severity": "routine", "category": "motion", "summary": "", "speak": None}

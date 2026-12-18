@@ -985,6 +985,7 @@ async def ws_get_panel_data(
                 "adaptive_suggestion_threshold": bool(_runtime_opt(hass, entry, "adaptive_suggestion_threshold", False)),
                 "adaptive_cognition_threshold": bool(_runtime_opt(hass, entry, "adaptive_cognition_threshold", False)),
                 "tts_use_ha_voice": bool(_runtime_opt(hass, entry, "tts_use_ha_voice", False)),
+                "narrate_whereabouts": bool(_runtime_opt(hass, entry, "narrate_whereabouts", False)),
                 "arrival_greeting_enabled": bool(_runtime_opt(hass, entry, "arrival_greeting_enabled", False)),
                 "arrival_greeting_doors": _get_runtime_json(hass, entry, "arrival_greeting_doors", []),
                 "arrival_greeting_start": str(_runtime_opt(hass, entry, "arrival_greeting_start", "") or ""),
@@ -1842,6 +1843,7 @@ PANEL_WRITABLE_KEYS = {
     "adaptive_suggestion_threshold", # bool: tune the suggestion confidence bar from how welcome recent suggestions were
     "adaptive_cognition_threshold",  # bool: tune the cognition/anticipation salience bar from how welcome recent alerts were
     "tts_use_ha_voice",              # bool: use Home Assistant's configured TTS voice instead of the JARVIS Piper voice
+    "narrate_whereabouts",           # bool: speak a resident's room-level whereabouts / let a camera call out a recognised resident (opt-in; default off, 9.267.0)
     "arrival_greeting_enabled",      # bool: greet a resident by name on arrival through a chosen door (opt-in; v9.84.0)
     "arrival_greeting_doors",        # list: binary_sensor door entity_ids that trigger an arrival greeting
     "arrival_greeting_start",        # str: "HH:MM" start of the greeting window (blank = no start bound)

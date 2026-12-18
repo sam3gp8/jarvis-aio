@@ -6962,6 +6962,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <label>Use Home Assistant's TTS voice<span class="cfg-hint">briefings &amp; announcements use the voice selected in your HA Assist pipeline instead of JARVIS's built-in Piper voice &mdash; change voices in HA &rarr; Settings &rarr; Voice assistants, no config editing needed</span></label>
             <button class="toggle-btn ${(d.config?.tts_use_ha_voice) ? 'on' : 'off'}" data-cfg-key="tts_use_ha_voice" data-cfg-val="${(d.config?.tts_use_ha_voice) ? 'false' : 'true'}">${(d.config?.tts_use_ha_voice) ? 'ON' : 'OFF'}</button>
           </div>
+          <div class="cfg-row">
+            <label>Narrate where residents are<span class="cfg-hint">speak a running read-out of which room each resident is in ("Sam is in the kitchen") &mdash; and let a camera call out a recognised resident. OFF (default) keeps JARVIS quiet about your whereabouts; the follow-you lights and room-aware audio still work either way.</span></label>
+            <button class="toggle-btn ${(d.config?.narrate_whereabouts) ? 'on' : 'off'}" data-cfg-key="narrate_whereabouts" data-cfg-val="${(d.config?.narrate_whereabouts) ? 'false' : 'true'}">${(d.config?.narrate_whereabouts) ? 'ON' : 'OFF'}</button>
+          </div>
           <div class="cfg-row" style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">
             <label>Arrival greeting <span class="cfg-hint">greet a resident by name when they come through a chosen door &mdash; identified by face (if the door has a camera) or by their phone/tracker arriving home; stays silent if it can't tell who. Opt-in.</span></label>
             <button class="toggle-btn ${(d.config?.arrival_greeting_enabled) ? 'on' : 'off'}" data-cfg-key="arrival_greeting_enabled" data-cfg-val="${(d.config?.arrival_greeting_enabled) ? 'false' : 'true'}">${(d.config?.arrival_greeting_enabled) ? 'ON' : 'OFF'}</button>
