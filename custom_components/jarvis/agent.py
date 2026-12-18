@@ -5044,7 +5044,7 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
             adapter = AntigravityAdapter(AntigravityAdapterConfig(
                 workspaces=(workspace,),
                 api_key=str(api_key),
-                model=str(config.get("antigravity_model") or "gemini-2.5-pro"),
+                model=str(config.get("antigravity_model") or "gemini-4-hydrogen"),
                 timeout_s=180.0,
                 max_response_chars=60_000,
             ))
