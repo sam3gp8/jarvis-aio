@@ -1,3 +1,29 @@
+## [9.267.0] — Stop a camera narrating where you are, and surface the toggle
+
+v9.263.0 silenced the per-person "who's where" clause in the reasoning/reply
+context, but residents still heard JARVIS call out their location at night — and
+in Home Assistant's default voice, not the JARVIS voice. The read-out was coming
+from a different mouth (the camera auto-analysis), and the toggle people went
+looking for had no panel control.
+
+- **A recognised resident is no longer a spoken camera alert.** On automatic
+  camera review, a `known_resident` scene ("Sam is in the kitchen…") now stays
+  silent unless you opt into location narration — regardless of the alert level.
+  The vision model occasionally over-rates a resident moving around at night, and
+  without this that slipped past even the `urgent` alert level as a false
+  "someone is in the <room>". A genuine intrusion (unknown person / armed-away) is
+  a separate always-on path and never classifies as `known_resident`, so it is
+  unaffected; a manual "what do you see?" and `all` narration mode also still
+  report in full.
+- **The narration toggle now has a panel control.** "Narrate where residents are"
+  (Settings, default OFF) is the single switch for both the ambient whereabouts
+  read-out and a camera calling out a recognised resident. Follow-you lighting and
+  room-aware audio keep working with it off — only the spoken read-out is gated.
+- Note on voice: if announcements come out in Home Assistant's default voice
+  instead of the JARVIS voice, that is the separate **"Use Home Assistant's TTS
+  voice"** setting being ON — turn it off to put the JARVIS voice back on
+  announcements. No defaults changed here.
+
 ## [9.266.0] — A "People" memory topic: shared or per-person
 
 JARVIS could remember facts under **Household** or **About me**, but there was no
