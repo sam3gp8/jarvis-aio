@@ -1716,6 +1716,12 @@ class JarvisPanel extends HTMLElement {
     this._rot3dX = -18;            // 3D house rotation X (gentle, so the gable reads as a mass)
     this._zoom3d = 1;              // 3D house zoom level
     this._zoomAuto = true;         // auto-fit house to column until user zooms
+    this._viewLock = { residence: false, editor: false };  // #717: freeze wheel/drag view manipulation
+    try {
+      const _vl = JSON.parse(window.localStorage.getItem('jarvis_view_lock') || '{}');
+      this._viewLock.residence = !!(_vl && _vl.residence);
+      this._viewLock.editor = !!(_vl && _vl.editor);
+    } catch (_) {}
     this._pendingRender = false;   // owed full render deferred during editing
     this._lastLogSig = null;       // signature of currently-rendered log
     this._lastLogFilter = null;    // filter the log was last rendered under
@@ -3455,12 +3461,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap;align-items:center;">
         <input id="su-set-person" type="text" autocomplete="off" placeholder="person (blank = household)" style="${inp}">
         <input id="su-set-pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="new PIN (blank clears)" style="${inp}">
-        <button id="su-set-btn" class="toggle-btn off" style="flex:0 0 auto;">Set PIN</button>
+        <button id="su-set-btn" class="toggle-btn off no-knob" style="flex:0 0 auto;">Set PIN</button>
       </div>
       <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap;align-items:center;">
         <input id="su-auth-person" type="text" autocomplete="off" placeholder="person" style="${inp}">
         <input id="su-auth-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" style="${inp}">
-        <button id="su-auth-btn" class="toggle-btn on" style="flex:0 0 auto;">Authenticate</button>
+        <button id="su-auth-btn" class="toggle-btn on no-knob" style="flex:0 0 auto;">Authenticate</button>
       </div>`;
   }
 
@@ -4674,9 +4680,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _navOverlay(scope) {
     const ic = (d) => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
     const b = (act, title, d) => '<button class="nav-b" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
+    const locked = !!(this._viewLock && this._viewLock[scope]);
     return '<div class="nav3d" data-scope="' + scope + '">' +
       '<svg class="viewcube" data-scope="' + scope + '" viewBox="-52 -52 104 104"></svg>' +
       '<div class="navbar">' +
+        // #717: lock toggle at the head of the toolbar — 🔒 freezes wheel/drag
+        // on this view, 🔓 releases it; state persists in localStorage.
+        '<button class="nav-b nav-lock' + (locked ? ' on' : '') + '" data-lock="1" data-zscope="' + scope + '"' +
+          ' title="' + (locked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
+          (locked ? '🔒' : '🔓') + '</button>' +
         b('orbl', 'Orbit left', '<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/>') +
         b('home', 'Home view', '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>') +
         '<span class="nav-sep"></span>' +
@@ -4783,6 +4795,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         if (t) { const dp = t.getAttribute('data-p'); return this._animateTheta(scope, parseFloat(t.getAttribute('data-t')), dp == null ? null : parseFloat(dp)); }
         if (!b) return;
         const a = b.getAttribute('data-nav');
+        if (this._viewLock && this._viewLock[scope] && a !== 'roof') return;   // #717: locked view ignores orbit/tilt/zoom
         if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
         else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
         else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35, 30); }
@@ -4825,12 +4838,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const el = this.shadowRoot && this.shadowRoot.querySelector('#fp-3d-preview');
     if (!el || el._dragWired) return;
     el._dragWired = true;
-    el.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+    el.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.editor) return; e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     let dragging = false, lastX = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
     const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
     const up = () => { dragging = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
-    const down = (e) => { dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    const down = (e) => { if (this._viewLock && this._viewLock.editor) return; dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
     el.addEventListener('mousedown', down); el.addEventListener('touchstart', down, { passive: true });
   }
 
@@ -5412,7 +5425,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const scene = this.shadowRoot?.querySelector('#house3d-scene');
     if (!scene || scene._house3dWired) return;
     scene._house3dWired = true;
-    scene.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomBy('residence', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+    scene.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.residence) return; e.preventDefault(); this._zoomBy('residence', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     // Lamps react on mousedown (capture): the SVG is re-rendered often, which can
     // swallow the click between press and release; it also keeps the drag from starting.
     const lampDown = (e) => {
@@ -5455,6 +5468,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up);
     };
     const down = (e) => {
+      if (this._viewLock && this._viewLock.residence) return;   // #717: locked view ignores drag-rotation
       const p = pt(e);
       dragging = true; axis = null; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
       scene.classList.add('dragging');
@@ -5496,11 +5510,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       html += '<button class="floor-tab fp-ed-floor ' + (fk === floor ? 'active' : '') + '" data-ed-floor="' + fk + '">' + plan[fk].label + '</button>';
     }
     html += '</div>';
-    html += '<div style="display:flex;gap:6px;align-items:center;">';
+    html += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px;">';
     html += '<label class="ctrl" style="padding:5px 10px;font-size:9px;cursor:pointer;">Import BG <input type="file" accept="image/*" class="fp-import-img" style="display:none"/></label>';
     // Import a floor plan straight from a vacuum-robot map / dashboard image
     // entity — no manual upload (#405). Populated from jarvis/floorplan_sources.
-    html += '<select class="fp-import-entity ctrl" title="Import a floor plan from a vacuum map or image entity" style="padding:5px 8px;font-size:9px;max-width:170px;"><option value="">Map/vacuum…</option></select>';
+    html += '<select class="fp-import-entity ctrl" title="Import a floor plan from a vacuum map or image entity" style="padding:5px 8px;font-size:9px;max-width:100%;min-width:0;flex:0 1 170px;"><option value="">Map/vacuum…</option></select>';
     html += '<button class="ctrl" id="fp-import-entity-btn" style="padding:5px 10px;font-size:9px;">Import Map</button>';
     // Auto-detect room SHAPES from the selected vacuum/map entity (#405 follow-up)
     // — segments the map's room colours into polygons you review, then Save.
@@ -5529,7 +5543,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
 
     // Floor plan canvas (full width)
     html += '<div class="nav-host"><div class="fp-3d-preview" id="fp-3d-preview">' + this._renderEditorPreview() + '</div>' + this._navOverlay('editor') + '</div>';
-    html += '<div class="fp-zoom-bar" style="display:flex;align-items:center;gap:8px;margin:4px 0 6px;">'
+    const _fpLocked = !!(this._viewLock && this._viewLock.editor);
+    html += '<div class="fp-zoom-bar" style="display:flex;align-items:center;gap:8px;margin:4px 0 6px;flex-wrap:wrap;">'
+      + '<button class="zoom-btn nav-lock' + (_fpLocked ? ' on' : '') + '" id="fp-lock" data-lock="1" data-zscope="editor"' +
+        ' title="' + (_fpLocked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
+        (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom \u00b7 middle-drag or drag empty space to pan</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas" style="min-height:820px;">';
@@ -8477,16 +8495,34 @@ ${this._renderExcludedEntities(d)}
     this.shadowRoot.querySelectorAll(".view-btn").forEach(btn => {
       btn.addEventListener("click", (e) => {
         const t = e.currentTarget, scope = t.getAttribute("data-vscope"), theta = parseFloat(t.getAttribute("data-vtheta"));
+        if (this._viewLock && this._viewLock[scope]) return;   // #717: locked view ignores presets
         this._setView(scope, theta);
         t.parentElement.querySelectorAll(".view-btn").forEach(b => b.classList.remove("active"));
         t.classList.add("active");
       });
     });
     this._wireNav();
-    this.shadowRoot.querySelectorAll(".zoom-btn").forEach(btn => {
+    this.shadowRoot.querySelectorAll(".zoom-btn, .nav-lock").forEach(btn => {
       btn.addEventListener("click", (e) => {
-        const t = e.currentTarget, z = t.getAttribute("data-zoom");
-        this._zoomBy(t.getAttribute("data-zscope"), z === 'in' ? 1.25 : z === 'out' ? 0.8 : 0);
+        const t = e.currentTarget;
+        const sc = t.getAttribute("data-zscope");
+        if (t.getAttribute("data-lock")) {
+          // #717: lock toggle — freezes wheel-zoom/drag-rotation on this view.
+          if (!this._viewLock) this._viewLock = { residence: false, editor: false };
+          this._viewLock[sc] = !this._viewLock[sc];
+          try { window.localStorage.setItem('jarvis_view_lock', JSON.stringify(this._viewLock)); } catch (_) {}
+          // keep every lock button for this view in sync (navbar + 2D toolbar)
+          (this.shadowRoot ? this.shadowRoot.querySelectorAll('[data-lock]') : []).forEach(b => {
+            const bon = !!(this._viewLock && this._viewLock[b.getAttribute('data-zscope')]);
+            b.classList.toggle('on', bon);
+            b.textContent = bon ? '🔒' : '🔓';
+            b.title = bon ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)';
+          });
+          return;
+        }
+        if (this._viewLock && this._viewLock[sc]) return;   // locked: view manipulation frozen
+        const z = t.getAttribute("data-zoom");
+        this._zoomBy(sc, z === 'in' ? 1.25 : z === 'out' ? 0.8 : 0);
       });
     });
     this._wireEditorPreviewDrag();
@@ -9421,6 +9457,26 @@ ${this._renderExcludedEntities(d)}
       await this._saveConfig(key, obj);
       await this._fetchAndRender();
     };
+    // #717 follow-up: map editors keep in-progress rows in the DOM. A full
+    // re-render after every change wiped a half-filled row (pick the camera
+    // first, type the value second -> the row snapped away before it could be
+    // finished), so only re-render when nothing is half-filled; otherwise save
+    // the config silently and let the rows stand until they are complete.
+    const mapComplete = (cont) => {
+      let rows = 0, complete = 0;
+      cont.querySelectorAll('.jx-map-row').forEach(row => {
+        rows++;
+        const k = (row.querySelector('.jx-mk')?.value || '').trim();
+        const v = (row.querySelector('.jx-mv')?.value || '').trim();
+        if (k && v) complete++;
+      });
+      return rows === complete;
+    };
+    const saveMapDraft = async (key, obj, cont) => {
+      if (this._liveData && this._liveData.config) this._liveData.config[key] = obj;
+      await this._saveConfig(key, obj);
+      if (mapComplete(cont)) await this._fetchAndRender();
+    };
 
     // ── Entity multi-select: type-to-search add + removable chips ──
     sr.querySelectorAll('.jx-emulti').forEach(cont => {
@@ -9486,13 +9542,13 @@ ${this._renderExcludedEntities(d)}
         return out;
       };
       cont.addEventListener('change', (e) => {
-        if (e.target.closest && (e.target.closest('.jx-mk') || e.target.closest('.jx-mv'))) saveMap(key, collect());
+        if (e.target.closest && (e.target.closest('.jx-mk') || e.target.closest('.jx-mv'))) saveMapDraft(key, collect(), cont);
       });
       cont.addEventListener('click', (e) => {
         const t = e.target;
         if (t.closest && t.closest('.jx-mdel')) {
           const row = t.closest('.jx-map-row'); if (row) row.remove();
-          saveMap(key, collect()); return;
+          saveMapDraft(key, collect(), cont); return;
         }
         if (t.closest && t.closest('.jx-madd')) {
           const rowsWrap = cont.querySelector('.jx-map-rows');
@@ -9525,13 +9581,33 @@ ${this._renderExcludedEntities(d)}
         });
         return out;
       };
+      // #717 follow-up: same half-filled-row protection as the kv map editor.
+      const streamsComplete = () => {
+        let cams = 0, complete = 0;
+        cont.querySelectorAll('.jx-stream-cam').forEach(camEl => {
+          cams++;
+          const cam = (camEl.querySelector('.jx-stream-key')?.value || '').trim();
+          const subs = camEl.querySelectorAll('.jx-stream-sub');
+          let ok = 0;
+          subs.forEach(sub => {
+            if ((sub.querySelector('.jx-stream-src')?.value || '').trim()) ok++;
+          });
+          if (cam && (!subs.length || ok === subs.length)) complete++;
+        });
+        return cams === complete;
+      };
+      const saveStreamsDraft = async () => {
+        if (this._liveData && this._liveData.config) this._liveData.config[key] = collect();
+        await this._saveConfig(key, collect());
+        if (streamsComplete()) await this._fetchAndRender();
+      };
       cont.addEventListener('change', (e) => {
-        if (e.target.closest && (e.target.closest('.jx-stream-key') || e.target.closest('.jx-stream-src') || e.target.closest('.jx-stream-label'))) saveMap(key, collect());
+        if (e.target.closest && (e.target.closest('.jx-stream-key') || e.target.closest('.jx-stream-src') || e.target.closest('.jx-stream-label'))) saveStreamsDraft();
       });
       cont.addEventListener('click', (e) => {
         const t = e.target;
-        if (t.closest && t.closest('.jx-stream-del')) { const sub = t.closest('.jx-stream-sub'); if (sub) sub.remove(); saveMap(key, collect()); return; }
-        if (t.closest && t.closest('.jx-cam-del')) { const cam = t.closest('.jx-stream-cam'); if (cam) cam.remove(); saveMap(key, collect()); return; }
+        if (t.closest && t.closest('.jx-stream-del')) { const sub = t.closest('.jx-stream-sub'); if (sub) sub.remove(); saveStreamsDraft(); return; }
+        if (t.closest && t.closest('.jx-cam-del')) { const cam = t.closest('.jx-stream-cam'); if (cam) cam.remove(); saveStreamsDraft(); return; }
         if (t.closest && t.closest('.jx-stream-add')) {
           const camEl = t.closest('.jx-stream-cam'); const subs = camEl && camEl.querySelector('.jx-stream-subs');
           if (subs) { const div = document.createElement('div'); div.innerHTML = this._streamSubRow({}); if (div.firstChild) subs.appendChild(div.firstChild); }
@@ -10544,6 +10620,7 @@ ${this._renderExcludedEntities(d)}
     if (self._fpSelIdx != null && rooms[self._fpSelIdx]) updateInfo(rooms[self._fpSelIdx]);
     // Zoom (wheel, cursor-centered) + pan (middle-drag, or left-drag on empty space)
     svgEl.addEventListener("wheel", (e) => {
+      if (self._viewLock && self._viewLock.editor) return;   // #717: locked 2D view — let the page scroll
       e.preventDefault();
       const v = self._editVB || vbFromAttr();
       const p = svgPoint(e);
@@ -10554,6 +10631,7 @@ ${this._renderExcludedEntities(d)}
       self._applyEditVB(svgEl);
     }, { passive: false });
     svgEl.addEventListener("mousedown", (e) => {
+      if (self._viewLock && self._viewLock.editor) return;   // #717: locked 2D view ignores pan
       if (dragging) return;   // an object drag started first (its handler ran)
       const mid = e.button === 1;
       const bg = e.button === 0 && !e.target.closest('.fp-drag-room, .fp-cam, .fp-zone, .fp-prop-vtx, .fp-prop-mid, .fp-zone-vtx, .fp-zone-mid, .fp-zone-path, .fp-resize-handle, .fp-op, .fp-ent');
@@ -12177,15 +12255,16 @@ ${this._renderExcludedEntities(d)}
     }
     const cls = (st) => ({ ok: "diag-ok", warn: "diag-warn", idle: "diag-idle", down: "diag-down", off: "diag-off" }[st] || "diag-off");
     const label = (st) => ({ ok: "OK", warn: "WARN", idle: "IDLE", down: "DOWN", off: "OFF" }[st] || "?");
-    const dot = (st) => `<span class="diag-dot ${cls(st)}">◉</span><span class="diag-st ${cls(st)}">${label(st)}</span>`;
     if (overallEl) {
       const ov = d.overall || "off";
       overallEl.innerHTML = `<span class="${cls(ov)}">${(d.summary || ov).toUpperCase()}</span>`;
     }
     const svcs = d.services || [];
     body.innerHTML = `<div class="diag-list">` + svcs.map(s =>
+      // #717 audit round 3: status dot leads the row (right at the start,
+      // next to the service name); the OK/WARN status stays on the right.
       `<div class="diag-row">
-         <div class="diag-row-head"><span class="diag-name">${this._esc(s.name)}</span>${dot(s.status)}</div>
+         <div class="diag-row-head"><span class="diag-dot ${cls(s.status)}">◉</span><span class="diag-name">${this._esc(s.name)}</span><span class="diag-st ${cls(s.status)}">${label(s.status)}</span></div>
          <div class="diag-detail">${this._esc(s.detail || "")}</div>
        </div>`
     ).join("") + `</div>` + this._renderCalibration();
@@ -13340,7 +13419,10 @@ ${this._renderExcludedEntities(d)}
   /* STATUS */
   .status-list { display: flex; flex-direction: column; gap: 10px; }
   .status-row {
-    display: grid; grid-template-columns: 1fr auto;
+    /* #717: minmax(0,1fr) so a long translated label (e.g. German
+       "BENACHRICHTIGUNG") can shrink/wrap instead of pushing the value
+       column out of the row; the value stays right and unbroken. */
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     padding: 10px 12px;
     background: var(--bg-elev);
@@ -13357,12 +13439,18 @@ ${this._renderExcludedEntities(d)}
     text-transform: uppercase;
     font-size: 11px;
     letter-spacing: 0.22em;
+    /* long German compounds have no break opportunities: allow wrapping
+       anywhere so the label stays inside its column in every language */
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .status-row .v {
     font-family: var(--font-mono);
     color: var(--text);
     font-size: 12px;
     letter-spacing: 0.1em;
+    white-space: nowrap;
+    text-align: right;
   }
   .status-row.live .v { color: var(--green); }
   .status-row.warn .v { color: var(--amber); }
@@ -14475,7 +14563,9 @@ ${this._renderExcludedEntities(d)}
        miscalculates column balancing on desktop/WebKit and drops cards. Grid
        removes hidden items from flow cleanly, so sub-nav switching is reliable. */
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+    /* #717: min(400px,100%) so the grid can never force a 400px track on a
+       narrow viewport (Firefox does not clamp it -> cut-off cards). */
+    grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr));
     gap: 16px;
     align-items: start;
   }
@@ -15306,6 +15396,25 @@ ${this._renderExcludedEntities(d)}
   .toast.err { border-color: var(--red); color: var(--red); box-shadow: 0 0 20px rgba(255,59,59,0.4); }
   .toast.out { opacity: 0; transform: translateX(20px); }
 
+  /* #717 audit round 3: the same squeeze happens inside NARROW SETTINGS CARDS
+     on wide viewports (the settings grid is container-sized, the media query
+     below is viewport-sized). Guarantee the label a usable minimum and let the
+     time pair shrink into whatever room is left — at every width. */
+  .cfg-row:has(input[type="time"]) { grid-template-columns: minmax(130px, 1fr) auto; }
+  .cfg-row:has(input[type="time"]) > span { min-width: 0; }
+  .cfg-row:has(input[type="time"]) > span > span { flex: 0 0 auto; }
+  .cfg-row:has(input[type="time"]) input[type="time"] { min-width: 0; flex: 1 1 0; }
+
+  /* #717: rows pairing a label with two time inputs overflow narrow phones
+     (.cfg-field carries min-width:140px). Stack them under 600px and let the
+     time fields share the row width instead. */
+  @media (max-width: 600px) {
+    .cfg-row:has(input[type="time"]) { grid-template-columns: 1fr; gap: 5px; }
+    .cfg-row:has(input[type="time"]) > label { grid-column: 1; }
+    .cfg-row:has(input[type="time"]) > span { grid-column: 1; }
+    .cfg-row:has(input[type="time"]) input[type="time"] { min-width: 0; flex: 1 1 0; }
+  }
+
   /* MOBILE */
   @media (max-width: 900px) {
     .menu-btn { display: flex; }
@@ -15374,7 +15483,10 @@ ${this._renderExcludedEntities(d)}
     background: linear-gradient(rgba(0,0,0,0) 50%, rgba(0,0,0,0.22) 50%),
                 linear-gradient(90deg, rgba(255,0,0,0.05), rgba(0,255,0,0.02), rgba(0,0,255,0.05));
     background-size: 100% 3px, 7px 100%; }
-  .cam-tag { position: absolute; top: 8px; left: 10px; z-index: 6; font-family: var(--font-mono);
+  /* #717 audit round 3: scoped to the camera-feed overlay tag — unscoped it
+     also hit the "CAM n" chips in the editor's camera rows, which then flew
+     out of their row and stacked over the card heading. */
+  .cam-feed .cam-tag { position: absolute; top: 8px; left: 10px; z-index: 6; font-family: var(--font-mono);
     font-size: 9px; letter-spacing: 0.08em; color: rgba(0,242,254,0.7); }
   .cam-focus { position: absolute; top: 8px; right: 10px; z-index: 6; font-family: var(--font-mono);
     font-size: 9px; letter-spacing: 0.08em; color: var(--red); display: flex; align-items: center; gap: 5px;
@@ -15451,11 +15563,12 @@ ${this._renderExcludedEntities(d)}
   .doclib-hit-txt { font-size: 11px; color: var(--text); line-height: 1.5; }
   .diag-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
   .diag-row { padding: 7px 9px; border: 1px solid var(--line); border-radius: 5px; background: rgba(0,0,0,0.2); }
-  .diag-row-head { display: flex; justify-content: space-between; align-items: center; }
+  /* #717 audit round 3: dot leads, name follows, status pinned right */
+  .diag-row-head { display: flex; align-items: center; gap: 6px; }
   .diag-name { font-size: 11px; color: var(--text); font-family: var(--font-display); font-weight: 600; }
   .diag-detail { font-size: 9.5px; color: var(--text-dim); margin-top: 2px; line-height: 1.4; }
   .diag-dot { font-size: 9px; margin-right: 4px; }
-  .diag-st { font-size: 9px; font-family: var(--font-mono); letter-spacing: 0.06em; }
+  .diag-st { font-size: 9px; font-family: var(--font-mono); letter-spacing: 0.06em; margin-left: auto; }
   .ilog-learned { font-size: 10.5px; color: var(--green); margin-bottom: 10px; font-family: var(--font-mono); }
   .ilog-item { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: rgba(0,0,0,0.18); }
   .ilog-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -15583,13 +15696,26 @@ ${this._renderExcludedEntities(d)}
        full without clipping or overlap. */
     .log-entry { grid-template-columns: 56px 1fr; gap: 4px 8px; }
     .log-msg { grid-column: 1 / -1; }
+  }
+
+  /* #717 audit: the rules below are generic component styles (mode bindings,
+     config pickers, 3D-view controls). They sat inside the @media
+     (max-width: 600px) block above because that block was never closed
+     (since 9.244.0) - on desktop every one of them was dead: map-editor
+     rows fell back to the fat base .ctrl buttons, Betriebsmodus rows lost
+     their spacing, the view-lock button was unstyled. Close the mobile
+     block here; the residence overlays further down get their own
+     @media (max-width: 600px) wrapper again. */
 
   .mode-auto-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0 10px; }
   .mode-auto-label { font-size: 10px; line-height: 1.4; color: var(--text-dim); letter-spacing: 0.02em; }
   .mode-bindings { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
   .mode-bind-head { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.1em; color: var(--cyan-dim); margin-bottom: 8px; }
-  .mode-bind-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
-  .mode-bind-row > label { font-size: 10px; color: var(--text-dim); min-width: 92px; }
+  /* #717 audit: Betriebsmodus/Film rows — the long entity selects used to
+     overflow the card edge; keep them inside the row with even spacing. */
+  .mode-bind-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; row-gap: 8px; }
+  .mode-bind-row > label { font-size: 10px; color: var(--text-dim); min-width: 92px; flex: 0 0 auto; }
+  .mode-bind-row select, .mode-bind-row input { min-width: 0; max-width: 100%; flex: 1 1 140px; box-sizing: border-box; }
   .mode-bind-sub { opacity: 0.55; }
   .mode-bind-empty { font-size: 10px; color: var(--text-dim); opacity: 0.6; }
   .area-chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
@@ -15598,26 +15724,45 @@ ${this._renderExcludedEntities(d)}
   /* Config pickers (9.244.0): entity/enum/map controls in the Settings tabs. */
   .jx-map, .jx-streams, .jx-emulti, .jx-enum { width: 100%; }
   .jx-map-rows, .jx-streams-rows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-  .jx-map-row { display: flex; align-items: center; gap: 6px; }
-  .jx-map-row .jx-mk, .jx-map-row .jx-mv { flex: 1; min-width: 0; }
+  /* #717 audit: map-editor rows — symmetric, slim controls; the delete
+     button sits beside the value field at the same height and turns red on
+     hover; add-buttons are slim inline pills instead of wide blocks. */
+  .jx-map-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; row-gap: 6px; }
+  .jx-map-row .jx-mk, .jx-map-row .jx-mv { flex: 1 1 130px; min-width: 0; max-width: 100%; box-sizing: border-box; height: 30px; }
   .jx-arrow { color: var(--text-dim); font-family: var(--font-mono); font-size: 11px; flex: 0 0 auto; }
-  .jx-mdel, .jx-cam-del, .jx-stream-del { flex: 0 0 auto; }
+  .jx-mdel, .jx-cam-del, .jx-stream-del { flex: 0 0 30px; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; box-sizing: border-box; }
+  .jx-mdel:hover, .jx-cam-del:hover, .jx-stream-del:hover { color: var(--red, #ff5a5a); border-color: var(--red, #ff5a5a); background: rgba(255, 90, 90, 0.08); }
+  /* slim inline pills for the add-buttons (NOT the del-buttons: a generic
+     .jx-map .ctrl would out-specify .jx-mdel and fatten it back up) */
+  .jx-madd, .jx-cam-add, .jx-stream-add { padding: 5px 12px; font-size: 9.5px; letter-spacing: 0.1em; border-radius: 6px; width: auto; flex: 0 0 auto; align-self: flex-start; }
+  .jx-stream-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; row-gap: 6px; }
+  .jx-stream-head .jx-stream-key { flex: 1 1 130px; min-width: 0; max-width: 100%; height: 30px; box-sizing: border-box; }
+  .jx-stream-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; row-gap: 6px; }
+  .jx-stream-sub .jx-stream-label { flex: 0 0 90px; min-width: 0; height: 30px; box-sizing: border-box; }
+  .jx-stream-sub .jx-stream-src { flex: 1 1 130px; min-width: 0; max-width: 100%; height: 30px; box-sizing: border-box; }
   .jx-map-empty { padding: 2px 0; }
   .jx-stream-cam { border: 1px solid var(--cyan-dim); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-  .jx-stream-head { display: flex; align-items: center; gap: 6px; }
-  .jx-stream-head .jx-stream-key { flex: 1; min-width: 0; }
+  /* #717 audit: the older duplicate head/sub/key/label/src rules that used to
+     sit here (which out-ranked and partially overrode the slim versions
+     above) are removed; only the subs container stays. */
   .jx-stream-subs { display: flex; flex-direction: column; gap: 5px; padding-left: 10px; }
-  .jx-stream-sub { display: flex; align-items: center; gap: 6px; }
-  .jx-stream-sub .jx-stream-label { flex: 0 0 90px; min-width: 0; }
-  .jx-stream-sub .jx-stream-src { flex: 1; min-width: 0; }
   .view-presets { display: flex; align-items: center; gap: 4px; margin: 0 0 8px; flex-wrap: wrap; }
   .view-btn { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em; padding: 3px 9px; background: rgba(0,242,254,0.06); border: 1px solid var(--cyan-dim); color: var(--text-dim); border-radius: 4px; cursor: pointer; }
   .zoom-btn { font-family: var(--font-mono); font-size: 10px; padding: 2px 8px; background: rgba(0,242,254,0.06); border: 1px solid var(--cyan-dim); color: var(--text-dim); border-radius: 4px; cursor: pointer; }
+  /* #717: lock toggle on the view preset bar — 🔒 = view frozen, 🔓 = zoomable */
+  .zoom-btn.lock-btn { font-size: 11px; padding: 2px 7px; line-height: 1; }
+  .zoom-btn.lock-btn.on { color: var(--green); border-color: var(--green); background: rgba(0, 245, 160, 0.10); }
+  /* #717: lock button inside the round 3D navbar (same toggle as above) */
+  .nav-lock { font-size: 13px; }
+  .nav-lock.on { color: var(--green); background: rgba(0, 245, 160, 0.12); }
   .zoom-btn:hover { color: var(--cyan); border-color: var(--cyan); }
   .view-btn:hover, .view-btn.active { color: var(--cyan); border-color: var(--cyan); background: rgba(0,242,254,0.14); }
   .view-hint { font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; color: var(--text-dim); opacity: 0.6; margin-left: 4px; }
   #fp-3d-preview { cursor: grab; }
   #fp-3d-preview.dragging { cursor: grabbing; }
+
+  /* residence overlays/controls stay compact on a narrow scene (mobile only) */
+  @media (max-width: 600px) {
     .house3d-scene, .res-wrap-big .house3d-scene { height: 340px; }
 
     /* residence overlays: compact, avoid banner/stat collision on a narrow scene */
@@ -15935,13 +16080,19 @@ ${this._renderExcludedEntities(d)}
     font-family: var(--font-mono, 'JetBrains Mono', monospace);
     font-size: 9.5px; font-weight: 500; letter-spacing: 0.12em; color: #00f2fe;
   }
+  /* #717 audit: annotation blocks read as one coherent card at every zoom
+     and width (faint full perimeter + left accent) instead of a stray
+     floating vertical line next to the text. */
   .settings-page .mem-sub,
   .settings-page .appliance-intro,
   .settings-page .dbt-intro,
   .settings-page .home-cfg-hint {
     font-size: 11.5px; line-height: 1.5; color: rgba(168,206,224,0.82);
-    background: rgba(0,20,34,0.45); border-left: 2px solid rgba(0,242,254,0.42);
-    padding: 7px 10px; border-radius: 0 4px 4px 0; margin-bottom: 12px;
+    background: rgba(0,20,34,0.45);
+    border: 1px solid rgba(0,242,254,0.10);
+    border-left: 2px solid rgba(0,242,254,0.42);
+    padding: 7px 10px; border-radius: 0 6px 6px 0; margin-bottom: 12px;
+    box-sizing: border-box;
   }
 
   /* Tactile pill switch (.toggle-btn) — one shape for every settings toggle */
@@ -15973,6 +16124,11 @@ ${this._renderExcludedEntities(d)}
     border-color: #ff9d2e; color: #ffe3be; box-shadow: 0 0 12px rgba(255,157,46,0.32);
   }
   .settings-page .toggle-btn[data-confirm].on::before { background: #ff9d2e; box-shadow: 0 0 8px #ff9d2e; }
+  /* #717 audit round 3: action buttons with longer labels ("Set PIN",
+     "Authenticate") must not wear the sliding switch knob — on them it
+     landed mid-word. no-knob = plain centred pill, no knob. */
+  .settings-page .toggle-btn.no-knob::before { content: none; }
+  .settings-page .toggle-btn.no-knob { justify-content: center; padding: 0 12px; }
 
   /* Rows: label (+ description) on the left, control on the right */
   .settings-page .toggle-list,
