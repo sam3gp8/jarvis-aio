@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import aiohttp
@@ -26,6 +26,22 @@ from homeassistant.helpers.network import get_url
 _LOGGER = logging.getLogger(__name__)
 
 MIN_IMAGE_SIZE = 2_000
+EVENT_FRESH_SECONDS = 120   # matches camera.EVENT_FRESH_SECONDS — never serve stale event frames
+
+
+def _is_fresh(cached: dict) -> bool:
+    """True when a cached event snapshot is within EVENT_FRESH_SECONDS (or has
+    no timestamp, preserving compatibility with minimal test stubs)."""
+    ts = cached.get("ts")
+    if ts is None:
+        return True
+    try:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if getattr(ts, "tzinfo", None) is not None:
+            ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+        return (now - ts).total_seconds() < EVENT_FRESH_SECONDS
+    except Exception:
+        return False
 
 
 # ─── Base class ──────────────────────────────────────────────────────────────
@@ -73,7 +89,7 @@ class FrigateBackend(CameraBackend):
             base_url = "http://127.0.0.1:8123"
 
         cached = event_cache.get(entity_id)
-        if cached and cached.get("source") == "frigate":
+        if cached and cached.get("source") == "frigate" and _is_fresh(cached):
             event_id = cached.get("event_id")
             if event_id:
                 url = f"{base_url}/api/frigate/notifications/{event_id}/snapshot.jpg"
@@ -102,7 +118,7 @@ class NestBackend(CameraBackend):
 
     async def fetch_best_image(self, hass, entity_id, event_cache):
         cached = event_cache.get(entity_id)
-        if not cached or cached.get("source") != "nest":
+        if not cached or cached.get("source") != "nest" or not _is_fresh(cached):
             return None
 
         device_id = cached.get("device_id")

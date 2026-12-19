@@ -1271,20 +1271,33 @@ def resolve_camera_source(hass: HomeAssistant, entity_id: str) -> str:
     return entity_id
 
 
-async def _get_best_image(hass: HomeAssistant, entity_id: str) -> Optional[bytes]:
+async def _get_best_image(
+    hass: HomeAssistant,
+    entity_id: str,
+    *,
+    prefer_live: bool = False,
+) -> Optional[bytes]:
     """
     Try the best source for this camera type, fall back to standard snapshot.
     Returns raw JPEG bytes or None if nothing worked.
 
     Uses the camera_backends registry so new camera systems (UniFi, Reolink,
     Blue Iris, anything future) can be added without modifying this function.
+
+    When ``prefer_live=True`` (used by package monitoring, which inspects
+    current porch state and compares independent frames across a confirmation
+    beat), a live HA snapshot is tried BEFORE any cached backend event image so
+    a frozen Frigate/Nest event snapshot isn't re-read across checks. Idle
+    on-demand cameras (Nest WebRTC) still fall back to fresh event media if the
+    live snapshot is blank or unavailable.
     """
     # 0. Source override (v6.47.0) — restreamed twins take over frame duty.
     entity_id = resolve_camera_source(hass, entity_id)
 
-    # 1. Try the appropriate specialised backend (Frigate, Nest, etc.)
-    backend = find_backend(hass, entity_id)
-    if backend:
+    async def _try_backend() -> Optional[bytes]:
+        backend = find_backend(hass, entity_id)
+        if not backend:
+            return None
         try:
             data = await backend.fetch_best_image(hass, entity_id, _EVENT_CACHE)
             if data:
@@ -1302,6 +1315,14 @@ async def _get_best_image(hass: HomeAssistant, entity_id: str) -> Optional[bytes
                 "JARVIS: backend '%s' error: %s — falling back",
                 backend.name, exc,
             )
+        return None
+
+    # 1. Try the appropriate specialised backend (Frigate, Nest, etc.) unless
+    #    the caller specifically wants the current live frame first.
+    if not prefer_live:
+        data = await _try_backend()
+        if data:
+            return data
 
     # 2. Standard HA snapshot. On-demand streams (Nest WebRTC) return black when
     #    idle, so: grab → if blank/too-small, wake the stream and retry once.
@@ -1325,6 +1346,13 @@ async def _get_best_image(hass: HomeAssistant, entity_id: str) -> Optional[bytes
     if good:
         return good
     tiny_first = _usable(image) if image else None   # small-but-nonblank fallback
+
+    # When prefer_live missed (e.g. idle Nest WebRTC returning blank), give the
+    # fresh backend event media a chance before paying a stream-wake delay.
+    if prefer_live:
+        data = await _try_backend()
+        if data and not _looks_blank(data):
+            return data
 
     # Blank, empty, tiny, or errored — wake the on-demand stream, try once more.
     _LOGGER.info(

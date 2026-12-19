@@ -673,10 +673,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # vision. A mailbox opening announces mail directly (no vision call).
     _pkg_event_cd: dict[str, float] = {}
     _pkg_mailbox_ids: set[str] = set()
+    _pkg_last_sweep_ts = float("-inf")
+    _pkg_followup_unsub = None
     PKG_EVENT_DEBOUNCE = 120.0
+    PKG_SWEEP_DEBOUNCE = 45.0   # shared across sibling Frigate sensors so one passing car can't launch 4 sweeps
     PKG_FOLLOWUP_DELAY = 60.0   # carriers drop the package a few seconds after the motion
 
     async def _pkg_on_motion(event) -> None:
+        nonlocal _pkg_last_sweep_ts, _pkg_followup_unsub
         if not _auto_flag("package_detection", True):
             return
         try:
@@ -684,12 +688,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             old = event.data.get("old_state")
             if not new or str(new.state) != "on":
                 return
-            if old is not None and str(old.state) == "on":
-                return                      # only the off→on (or unknown→on) edge
+            if old is None or str(old.state) in ("on", "unknown", "unavailable"):
+                return                      # genuine off→on edge only (ignore startup/reconnect churn)
             eid = event.data.get("entity_id")
             import time as _t
             now = _t.monotonic()
-            if now - _pkg_event_cd.get(eid, 0.0) < PKG_EVENT_DEBOUNCE:
+            if now - _pkg_event_cd.get(eid, float("-inf")) < PKG_EVENT_DEBOUNCE:
                 return
             _pkg_event_cd[eid] = now
             from . import package_monitor
@@ -709,26 +713,55 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if confirmed or confirmed is None:
                     await package_monitor.announce_mail(hass, honorific, tts, spk, eid)
                 return
+            # Multiple sibling Frigate sensors (motion + all_occupancy +
+            # car_occupancy across front_yard/driveway) trip within milliseconds
+            # of one passing car. Share a sweep-level debounce and coalesce the
+            # +60s follow-up so a burst never collapses _STABLE_CYCLES into one
+            # instant or fans out duplicate vision calls.
+            if now - _pkg_last_sweep_ts < PKG_SWEEP_DEBOUNCE:
+                return
+            _pkg_last_sweep_ts = now
             await package_monitor.periodic_check(
-                hass, _current_client(), honorific, tts, spk, configured_camera=None)
+                hass, _current_client(), honorific, tts, spk,
+                configured_camera=None, source="motion")
 
             # Motion usually fires as the carrier ARRIVES; the package lands a few
             # seconds later and the leaving motion is inside the debounce. Look
-            # once more after they've likely gone. The per-camera state machine
-            # de-dupes, so this can never announce the same delivery twice.
+            # once more after they've likely gone. Coalesce so at most one
+            # follow-up timer is pending at a time.
+            if _pkg_followup_unsub is not None:
+                try:
+                    _pkg_followup_unsub()
+                except Exception:
+                    pass
+                _pkg_followup_unsub = None
+
             async def _followup(_now) -> None:
+                nonlocal _pkg_followup_unsub
+                _pkg_followup_unsub = None
                 try:
                     if not _auto_flag("package_detection", True):
                         return
                     await package_monitor.periodic_check(
                         hass, _current_client(), honorific, tts, spk,
-                        configured_camera=None)
+                        configured_camera=None, source="motion-followup")
                 except Exception as exc:
                     _LOGGER.debug("JARVIS package follow-up check error: %s", exc)
 
-            async_call_later(hass, PKG_FOLLOWUP_DELAY, _followup)
+            _pkg_followup_unsub = async_call_later(hass, PKG_FOLLOWUP_DELAY, _followup)
         except Exception as exc:
             _LOGGER.debug("JARVIS package motion trigger error: %s", exc)
+
+    def _cancel_pkg_followup() -> None:
+        nonlocal _pkg_followup_unsub
+        if _pkg_followup_unsub is not None:
+            try:
+                _pkg_followup_unsub()
+            except Exception:
+                pass
+            _pkg_followup_unsub = None
+
+    camera_unsubs.append(_cancel_pkg_followup)
 
     try:
         from . import package_monitor as _pm
@@ -1678,7 +1711,8 @@ def _register_services(
         from . import package_monitor
         cam = call.data.get("entity_id")
         report = await package_monitor.periodic_check(
-            hass, client_getter(), honorific, tts, spk, configured_camera=cam
+            hass, client_getter(), honorific, tts, spk,
+            configured_camera=cam, source="manual", force=True,
         )
         _LOGGER.info("JARVIS manual package check: %s", report)
 

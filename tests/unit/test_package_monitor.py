@@ -460,3 +460,245 @@ def test_mailbox_sensors_excludes_occupancy(pm, fake_hass):
     ids = pm.mailbox_sensors(h)
     assert "binary_sensor.mailbox" in ids
     assert "binary_sensor.mail_all_occupancy" not in ids
+
+
+# ── strict JSON parsing & no keyword-scan fallback on vision replies ─────────
+
+def test_parse_detection_coerces_string_false_safely(pm):
+    # Python's bare bool("false") is True — previously a string-typed negative
+    # JSON response turned into (pkg=True, mail=True, n=1).
+    det = pm._parse_detection(
+        '{"package": "false", "mail": "false", "carrier": "no", "count": 0, '
+        '"description": "empty dark porch"}'
+    )
+    assert det is not None
+    assert det["package"] is False
+    assert det["mail"] is False
+    assert det["carrier"] is False
+    assert det["count"] == 0
+
+    pos = pm._parse_detection('{"package": "true", "mail": "0", "carrier": "yes", "count": 2}')
+    assert pos["package"] is True
+    assert pos["mail"] is False
+    assert pos["carrier"] is True
+    assert pos["count"] == 2
+
+
+def test_parse_detection_strips_think_tags_and_rejects_truncated_json(pm):
+    # <think> with braces before JSON must not poison extraction.
+    with_think = (
+        '<think>Inspecting {front porch} for package or mail...</think>\n'
+        '```json\n{"package": false, "mail": false, "carrier": false, '
+        '"count": 0, "description": "empty"}\n```'
+    )
+    det = pm._parse_detection(with_think)
+    assert det is not None and det["package"] is False and det["mail"] is False
+
+    # Template-prefilled thinking (closing </think> only) still parses trailing JSON.
+    tail_close = 'checking porch for package and mail\n</think>\n{"package": false, "mail": false}'
+    det2 = pm._parse_detection(tail_close)
+    assert det2 is not None and det2["package"] is False and det2["mail"] is False
+
+    # Truncated JSON or unclosed <think> must return None — never fabricate True.
+    assert pm._parse_detection(
+        '{"package": false, "mail": false, "carrier": false, "count": 0, "description": "cut off'
+    ) is None
+    assert pm._parse_detection(
+        '<think>Looking at the doorbell camera for any package or mail...'
+    ) is None
+    assert pm._parse_detection('{"error": "model busy"}') is None
+
+
+@pytest.mark.parametrize("bad_reply", [
+    '{"package": false, "mail": false, "carrier": false, "count": 0, "description": "Foggy dark porch',
+    '<think>Let me check if there is a package or mail on the porch...',
+    'I cannot determine if there is a package or mail because the night image is foggy.',
+])
+async def test_detect_on_camera_ignores_unparseable_vision_reply(
+    pm, load, fake_hass, monkeypatch, bad_reply
+):
+    # Reproduces the live diagnostics fault: a truncated JSON / <think> / prose
+    # reply previously fell back to detection_from_text() and manufactured
+    # (pkg=True, mail=True, n=1) on an empty dark porch.
+    cam = load("camera")
+    seen_kwargs = []
+
+    class _FakeClient:
+        def chat(self, **kwargs):
+            seen_kwargs.append(kwargs)
+            return {"text": bad_reply}
+
+    async def _fake_img(hass, eid, prefer_live=False):
+        return b"\xff\xd8" + b"\x80" * 5000
+
+    async def _fake_make_client(hass, provider, model, fallback):
+        return _FakeClient()
+
+    monkeypatch.setattr(cam, "_get_best_image", _fake_img)
+    monkeypatch.setattr(cam, "_looks_blank", lambda b: False)
+    monkeypatch.setattr(cam, "_downscale_jpeg", lambda b: b)
+    monkeypatch.setattr(cam, "frame_stats", lambda b: (80.0, 35.0, 640, 480))
+    monkeypatch.setattr(cam, "async_make_client", _fake_make_client)
+    monkeypatch.setattr(
+        cam, "_cfg_opt",
+        lambda h, k, d=None: {
+            "vision_provider": "ollama",
+            "vision_model": "qwen4-ha-vision:latest",
+            "vision_thinking_enabled": False,
+        }.get(k, d),
+    )
+
+    det = await pm.detect_on_camera(fake_hass, None, "camera.front_doorbell_2")
+    assert det is None
+    assert seen_kwargs
+    assert seen_kwargs[0]["temperature"] == 0.0
+    assert seen_kwargs[0]["thinking"] is False
+    user_parts = seen_kwargs[0]["messages"][1]["content"]
+    assert "/no_think" in user_parts[1]["text"]
+
+
+async def test_detect_on_camera_retries_larger_budget_when_think_truncates(
+    pm, load, fake_hass, monkeypatch
+):
+    cam = load("camera")
+    budgets = []
+    replies = [
+        "<think>Looking at the front porch for any package or mail...",
+        '{"package": false, "mail": false, "carrier": false, "count": 0, "description": "empty"}',
+    ]
+
+    class _FakeClient:
+        def chat(self, **kwargs):
+            budgets.append(kwargs["max_tokens"])
+            return {"text": replies.pop(0)}
+
+    async def _fake_img(hass, eid, prefer_live=False):
+        return b"\xff\xd8" + b"\x80" * 5000
+
+    async def _fake_make_client(hass, provider, model, fallback):
+        return _FakeClient()
+
+    monkeypatch.setattr(cam, "_get_best_image", _fake_img)
+    monkeypatch.setattr(cam, "_looks_blank", lambda b: False)
+    monkeypatch.setattr(cam, "_downscale_jpeg", lambda b: b)
+    monkeypatch.setattr(cam, "frame_stats", lambda b: (80.0, 35.0, 640, 480))
+    monkeypatch.setattr(cam, "async_make_client", _fake_make_client)
+    monkeypatch.setattr(
+        cam, "_cfg_opt",
+        lambda h, k, d=None: {
+            "vision_provider": "ollama",
+            "vision_model": "qwen4-ha-vision:latest",
+            "vision_thinking_enabled": False,
+            "vision_thinking_max_tokens": 1024,
+        }.get(k, d),
+    )
+
+    det = await pm.detect_on_camera(fake_hass, None, "camera.front_doorbell_2")
+    assert det is not None
+    assert det["package"] is False and det["mail"] is False
+    assert len(budgets) == 2 and budgets[1] > budgets[0]
+
+
+def test_text_detection_ignores_porch_fixtures_and_kv_negatives(pm):
+    for text in (
+        "A visitor stands near the porch post beside the wooden planter box",
+        "Dark foggy image; cannot tell if there is a package or mail on the step",
+        '{"package": false, "mail": false, "carrier": false, "count": 0}',
+        "<think>Checking for package or mail</think> Empty quiet porch by the lamp post",
+    ):
+        det = pm.detection_from_text(text)
+        assert det["package"] is False, text
+        assert det["mail"] is False, text
+
+
+async def test_confirm_new_positive_still_runs_on_committing_cycle(
+    pm, fake_hass, monkeypatch
+):
+    # Cycle 1 recorded raw package=True while announced_package stayed False
+    # (pkg_pending=1). On cycle 2 (the committing cycle), _confirm_new_positive
+    # must STILL take the second look so an unconfirmed glitch cannot commit.
+    monkeypatch.setattr(pm, "_CONFIRM_BEAT_S", 0)
+    calls = {"n": 0}
+
+    async def _disagree(hass, client, eid):
+        calls["n"] += 1
+        return {"package": False, "mail": False, "count": 0, "resolvable": True}
+
+    monkeypatch.setattr(pm, "detect_on_camera", _disagree)
+    prev = {
+        "package": True, "mail": False,
+        "announced_package": False, "announced_mail": False,
+        "pkg_pending": 1, "mail_pending": 0,
+    }
+    det = {"package": True, "mail": False, "count": 1, "resolvable": True}
+    out = await pm._confirm_new_positive(fake_hass, None, "camera.front_doorbell_2", prev, det)
+    assert calls["n"] == 1
+    assert out["package"] is False and out["count"] == 0
+
+
+async def test_periodic_check_coalesces_concurrent_and_rapid_burst_sweeps(
+    pm, load, fake_hass, monkeypatch
+):
+    # Reproduces a passing car firing sibling Frigate sensors within milliseconds:
+    # concurrent calls and back-to-back calls inside _MIN_SWEEP_INTERVAL_S must
+    # not stack into _STABLE_CYCLES=2 and announce in 4 seconds.
+    import asyncio
+    tts = load("tts_helper")
+    spoken = []
+
+    async def _announce(hass, msg, *a, **k):
+        spoken.append(msg)
+
+    monkeypatch.setattr(tts, "async_announce", _announce)
+    monkeypatch.setattr(pm, "_in_quiet_hours", lambda h: False)
+    monkeypatch.setattr(pm, "_announcements_on", lambda h: True)
+    monkeypatch.setattr(pm, "_CONFIRM_BEAT_S", 0)
+    fake_hass.states.set("camera.front_doorbell_2", "idle")
+
+    calls = {"n": 0}
+
+    async def _slow_pos(hass, client, eid):
+        calls["n"] += 1
+        await asyncio.sleep(0.02)
+        return {"package": True, "mail": False, "count": 1, "resolvable": True}
+
+    monkeypatch.setattr(pm, "detect_on_camera", _slow_pos)
+
+    # Two concurrent triggers → only ONE sweep runs (the other sees _IN_FLIGHT).
+    r1, r2 = await asyncio.gather(
+        pm.periodic_check(fake_hass, None, "Sir", "tts.x", ["media_player.y"],
+                          configured_camera="camera.front_doorbell_2", source="motion"),
+        pm.periodic_check(fake_hass, None, "Sir", "tts.x", ["media_player.y"],
+                          configured_camera="camera.front_doorbell_2", source="motion"),
+    )
+    assert r1["checked"] + r2["checked"] == 1
+    assert spoken == []   # pkg_pending=1 (< _STABLE_CYCLES=2)
+
+    # An immediate third call (< _MIN_SWEEP_INTERVAL_S) is throttled too.
+    r3 = await pm.periodic_check(fake_hass, None, "Sir", "tts.x", ["media_player.y"],
+                                 configured_camera="camera.front_doorbell_2", source="motion")
+    assert r3["checked"] == 0
+    assert spoken == []
+
+    # A forced manual check bypasses the interval and commits cycle 2.
+    r4 = await pm.periodic_check(fake_hass, None, "Sir", "tts.x", ["media_player.y"],
+                                 configured_camera="camera.front_doorbell_2",
+                                 source="manual", force=True)
+    assert r4["checked"] == 1
+    assert len(spoken) == 1
+
+
+def test_delivery_motion_sensors_excludes_animal_occupancy(pm, fake_hass):
+    h = fake_hass
+    h.states.set("binary_sensor.driveway_dog_occupancy", "off", device_class="occupancy")
+    h.states.set("binary_sensor.front_yard_bird_occupancy", "off", device_class="occupancy")
+    h.states.set("binary_sensor.porch_cat_occupancy", "off", device_class="occupancy")
+    h.states.set("binary_sensor.driveway_person_occupancy", "off", device_class="occupancy")
+    h.states.set("binary_sensor.front_doorbell_motion", "off", device_class="motion")
+    ids = pm.delivery_motion_sensors(h)
+    assert "binary_sensor.driveway_dog_occupancy" not in ids
+    assert "binary_sensor.front_yard_bird_occupancy" not in ids
+    assert "binary_sensor.porch_cat_occupancy" not in ids
+    assert "binary_sensor.driveway_person_occupancy" in ids
+    assert "binary_sensor.front_doorbell_motion" in ids
+
