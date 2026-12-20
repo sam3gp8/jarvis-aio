@@ -104,10 +104,17 @@ class IdentityAssertion:
     expires_ts: Optional[float] = None
     evidence: Tuple[str, ...] = ()
     scope: Tuple[str, ...] = ()
+    assertion_id: str = ""
 
     def __post_init__(self) -> None:
         # Freeze-safe normalization of the confidence into [0, 1].
         object.__setattr__(self, "confidence", _clamp01(self.confidence))
+
+    def corroboration_key(self) -> Tuple[str, str]:
+        """Independence bucket for corroboration: duplicate assertions from the
+        same ``(source, authentication_method)`` take ``max`` rather than
+        double-counting via noisy-OR (#M2)."""
+        return (self.source, self.authentication_method)
 
     def is_expired(self, now: Optional[float] = None) -> bool:
         """True once ``expires_ts`` has passed. No expiry never expires."""
@@ -143,7 +150,7 @@ class IdentityAssertion:
         )
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "subject": self.subject,
             "source": self.source,
             "authentication_method": self.authentication_method,
@@ -153,6 +160,9 @@ class IdentityAssertion:
             "evidence": list(self.evidence),
             "scope": list(self.scope),
         }
+        if self.assertion_id:
+            out["assertion_id"] = self.assertion_id
+        return out
 
     @classmethod
     def from_dict(cls, d: Mapping) -> "IdentityAssertion":
@@ -166,6 +176,7 @@ class IdentityAssertion:
             expires_ts=(float(exp) if exp is not None else None),
             evidence=tuple(str(e) for e in (d.get("evidence") or ())),
             scope=tuple(str(s) for s in (d.get("scope") or ())),
+            assertion_id=str(d.get("assertion_id", "") or ""),
         )
 
 
@@ -179,6 +190,7 @@ def assert_identity(
     ttl: Optional[float] = None,
     evidence: Iterable[str] = (),
     scope: Iterable[str] = (),
+    assertion_id: str = "",
 ) -> IdentityAssertion:
     """Build an :class:`IdentityAssertion`, stamping ``asserted_ts`` from ``now``.
 
@@ -198,6 +210,7 @@ def assert_identity(
         expires_ts=expires,
         evidence=tuple(str(e) for e in evidence),
         scope=tuple(str(s) for s in scope),
+        assertion_id=str(assertion_id or ""),
     )
 
 
@@ -230,11 +243,15 @@ def presence_signal(
 def corroborate(a: IdentityAssertion, b: IdentityAssertion) -> float:
     """Combined confidence that two assertions about the *same* subject agree.
 
-    Noisy-OR: ``1 - (1 - ca)(1 - cb)`` — independent evidence reinforces, never
-    weakens. Returns ``0.0`` if the subjects differ (nothing to corroborate).
+    Independent ``(source, authentication_method)`` pairs combine via noisy-OR
+    ``1 - (1 - ca)(1 - cb)``; duplicate evidence from the same ``(source, method)``
+    takes ``max(ca, cb)`` without double-counting (#M2). Returns ``0.0`` if the
+    subjects differ (nothing to corroborate).
     """
     if a.subject != b.subject or not a.subject:
         return 0.0
+    if a.corroboration_key() == b.corroboration_key():
+        return _clamp01(max(a.confidence, b.confidence))
     return _clamp01(1.0 - (1.0 - a.confidence) * (1.0 - b.confidence))
 
 
@@ -249,15 +266,50 @@ class IdentityResolution:
     supporting: Tuple[IdentityAssertion, ...] = field(default_factory=tuple)
     runner_up: Optional[str] = None
 
+    @property
+    def effective_subject(self) -> Optional[str]:
+        """The established subject, or None when unestablished/contested (#M2)."""
+        return self.subject if self.established else None
+
+    @property
+    def require_confirmation(self) -> bool:
+        """True whenever identity is not cleanly established (#M2)."""
+        return not self.established
+
     def to_dict(self) -> dict:
         return {
             "subject": self.subject,
+            "effective_subject": self.effective_subject,
             "confidence": self.confidence,
             "established": self.established,
             "contested": self.contested,
+            "require_confirmation": self.require_confirmation,
             "runner_up": self.runner_up,
             "supporting": [a.to_dict() for a in self.supporting],
         }
+
+
+def _safe_float(val, default: float = 0.0) -> float:
+    try:
+        return float(val) if val is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _is_revoked(
+    a: IdentityAssertion,
+    revoked_subjects: Optional[Mapping[str, float]],
+    revoked_ids: Optional[Iterable[str]],
+) -> bool:
+    if revoked_ids and a.assertion_id and a.assertion_id in revoked_ids:
+        return True
+    if revoked_subjects:
+        global_cut = _safe_float(revoked_subjects.get("*", 0.0), 0.0)
+        subj_cut = _safe_float(revoked_subjects.get(a.subject, 0.0), 0.0)
+        cutoff = max(global_cut, subj_cut)
+        if cutoff > 0.0 and _safe_float(a.asserted_ts, 0.0) <= cutoff:
+            return True
+    return False
 
 
 def resolve(
@@ -266,18 +318,25 @@ def resolve(
     now: Optional[float] = None,
     min_confidence: float = DEFAULT_MIN_CONFIDENCE,
     contest_margin: float = DEFAULT_CONTEST_MARGIN,
+    revoked_subjects: Optional[Mapping[str, float]] = None,
+    revoked_ids: Optional[Iterable[str]] = None,
 ) -> IdentityResolution:
     """Fold assertions into one identity verdict, failing toward confirmation.
 
-    Only identifying, unexpired assertions are considered (presence/unknown are
-    dropped). Assertions for the same subject are corroborated (noisy-OR across
-    their confidences). The highest-confidence subject wins — but if a different
-    subject is within ``contest_margin`` of it, the result is **contested** and
-    ``established`` stays False: an ambiguous identity must defer to a
-    confirmation step, never silently pick one. ``established`` is True only when
-    a single subject clears ``min_confidence`` uncontested. Pure and total.
+    Only identifying, unexpired, unrevoked assertions are considered
+    (presence/unknown are dropped). Duplicate assertions from the same
+    ``(source, authentication_method)`` take ``max(confidence)`` so a single
+    recognizer cannot double-count itself; independent ``(source, method)``
+    buckets for the same subject are then corroborated via noisy-OR (#M2).
+
+    The highest-confidence subject wins — but if a different subject is within
+    ``contest_margin`` of it, the result is **contested** and ``established``
+    stays False: an ambiguous identity must defer to a confirmation step, never
+    silently pick one. ``established`` is True only when a single subject clears
+    ``min_confidence`` uncontested. Pure and total.
     """
     clock = now if now is not None else time.time()
+    rev_id_set = set(revoked_ids) if revoked_ids else None
     valid = [
         a
         for a in assertions
@@ -285,17 +344,28 @@ def resolve(
         and a.is_identifying()
         and a.subject
         and not a.is_expired(clock)
+        and not _is_revoked(a, revoked_subjects, rev_id_set)
     ]
     if not valid:
         return IdentityResolution()
 
-    # Corroborate per subject via noisy-OR over that subject's assertions.
-    by_subject: dict[str, float] = {}
+    # Deduplicate per (subject, source, method) -> max confidence, then
+    # corroborate independent (source, method) buckets via noisy-OR.
+    buckets: dict[str, dict[Tuple[str, str], float]] = {}
     support: dict[str, List[IdentityAssertion]] = {}
     for a in valid:
-        prev = by_subject.get(a.subject, 0.0)
-        by_subject[a.subject] = _clamp01(1.0 - (1.0 - prev) * (1.0 - a.confidence))
+        key = a.corroboration_key()
+        sb = buckets.setdefault(a.subject, {})
+        if a.confidence > sb.get(key, -1.0):
+            sb[key] = a.confidence
         support.setdefault(a.subject, []).append(a)
+
+    by_subject: dict[str, float] = {}
+    for subj, sb in buckets.items():
+        combined = 0.0
+        for conf in sb.values():
+            combined = _clamp01(1.0 - (1.0 - combined) * (1.0 - conf))
+        by_subject[subj] = combined
 
     ranked = sorted(by_subject.items(), key=lambda kv: kv[1], reverse=True)
     top_subject, top_conf = ranked[0]

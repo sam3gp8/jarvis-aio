@@ -91,7 +91,7 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
 | `event_bus` | ◐ shadow | `__init__` |
 | `graph` | ● enforce | `knowledge` |
 | `household` | ● enforce | `proactive_audio` |
-| `identity_fabric` | ● enforce | `identity` |
+| `identity_fabric` | ● enforce | `identity`, `step_up_auth` |
 | `inquiry` | · pure | — *(staged ahead)* |
 | `integration` | ● enforce | `cognitive_core` |
 | `journal` | ◐ shadow | `continuity`, `goals` |

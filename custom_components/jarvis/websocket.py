@@ -2208,6 +2208,21 @@ async def ws_get_knowledge(
         connection.send_error(msg["id"], "knowledge_failed", str(exc))
 
 
+def _connection_requester(hass: HomeAssistant, connection: websocket_api.ActiveConnection) -> Optional[str]:
+    """Resolve an authenticated WS connection's HA user to a normalized person
+    subject via ``identity.resolve_assertions``, or None if unmapped (#M2)."""
+    try:
+        user = getattr(connection, "user", None)
+        uid = getattr(user, "id", None) if user is not None else None
+        if not uid:
+            return None
+        from . import identity as _identity
+        res = _identity.resolve_assertions(hass, user_id=uid, include_ambient=False)
+        return res.effective_subject
+    except Exception:
+        return None
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/add_knowledge",
@@ -2226,11 +2241,11 @@ async def ws_add_knowledge(
     try:
         from . import knowledge
         subject = msg.get("subject", knowledge.DEFAULT_SUBJECT)
-        # #717: the "People" topic stores under the shared `people` bucket when the
-        # topic is shared, else under the resident's own store (the panel speaks for
-        # the primary resident) so a per-person note stays private to them.
+        # #717 / M2: resolve the authenticated WS user's person subject before
+        # falling back to "primary" so per-person notes attribute to the caller.
         if subject == knowledge.PEOPLE_SUBJECT:
-            subject = knowledge.people_subject_for("primary")
+            who = _connection_requester(hass, connection) or "primary"
+            subject = knowledge.people_subject_for(who)
         f = await hass.async_add_executor_job(
             lambda: knowledge.remember(
                 msg["key"], msg["value"],

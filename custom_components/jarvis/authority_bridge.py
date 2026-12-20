@@ -364,26 +364,90 @@ def record_control_parity(hass, domain: str, service: str, *, allowed: bool,
 ASSERTION_AUTHENTICATION_ENFORCE = False
 
 
+def _extract_requester(identity, fallback_confidence: float = 1.0):
+    """Extract ``(subject_str_or_None, confidence, method_or_None)`` from a
+    caller-supplied requester (``None``, ``str``, ``Identification``, or
+    ``IdentityResolution``) (#M2). Never raises."""
+    if identity is None:
+        return None, fallback_confidence, None
+    if isinstance(identity, str):
+        return identity, fallback_confidence, None
+    try:
+        from . import identity as _identity
+        from .kernel import authority as A
+        if hasattr(identity, "effective_subject") and hasattr(identity, "supporting"):
+            who = identity.effective_subject
+            if not who:
+                return None, fallback_confidence, ""
+            conf = float(getattr(identity, "confidence", 0.0) or 0.0)
+            best_method = ""
+            best_rank = -1
+            for a in (getattr(identity, "supporting", None) or ()):
+                m = getattr(a, "authentication_method", "") or ""
+                tier = A.ASSERTION_AUTHENTICATION if m == "pin" else A.assertion_tier(m)
+                r = A.assertion_rank(tier)
+                if r > best_rank:
+                    best_rank = r
+                    best_method = m
+            return who, conf, best_method
+        if hasattr(identity, "person") and hasattr(identity, "method"):
+            who = _identity.requester_subject(identity)
+            if not who:
+                return None, fallback_confidence, ""
+            conf = float(getattr(identity, "confidence", 0.0) or 0.0)
+            method = getattr(identity, "method", "") or ""
+            return who, conf, method
+    except Exception:  # pragma: no cover - fail-safe
+        pass
+    return None, fallback_confidence, None
+
+
 def _require_authentication(hass, cap, ok, identity=None):
     """Tighten a SECURITY capability's outcome to a hold when the live principal is
     below the AUTHENTICATION tier and a step-up PIN is configured for them. Returns the
     (possibly tightened) ``ok`` — only ever True→False, never loosens, never raises.
-    No-op unless :data:`ASSERTION_AUTHENTICATION_ENFORCE` is on. Scoped to the
-    identity-blind path (``identity is None``) so it enforces exactly what the shadow
-    measures. Fails OPEN when no PIN is configured, so it can never lock anyone out of a
-    home that never set one up."""
-    if not ASSERTION_AUTHENTICATION_ENFORCE or not ok or identity is not None:
+    No-op unless :data:`ASSERTION_AUTHENTICATION_ENFORCE` is on. Supports both the
+    identity-blind path (``identity is None``) and caller-supplied
+    ``Identification`` / ``IdentityResolution`` objects (#M2). Fails OPEN when no
+    PIN is configured, so it can never lock anyone out of a home that never set one up."""
+    if not ASSERTION_AUTHENTICATION_ENFORCE or not ok:
         return ok
     try:
         from .kernel import authority as A
         if A.sensitivity(cap) != A.SECURITY:
             return ok
         from . import identity as _identity, step_up_auth
-        ident = _identity.quick_identify(hass)
-        if not (ident and ident.known):
-            return ok                       # unidentified — identity-blind gate stands
-        who = _identity.normalize(ident.person)
-        method = getattr(ident, "method", "") or ""
+        if identity is None:
+            ident = _identity.quick_identify(hass)
+            if not (ident and ident.known):
+                return ok                       # unidentified — identity-blind gate stands
+            who = _identity.normalize(ident.person)
+            method = getattr(ident, "method", "") or ""
+        else:
+            if getattr(identity, "contested", False):
+                _LOGGER.warning(
+                    "assertion-auth ENFORCE: %s held — requester identity is contested; "
+                    "explicit confirmation required", cap)
+                return False
+            who, _conf, method = _extract_requester(identity)
+            if method is None:
+                # Plain string identity passed by legacy callers/tests (no method tier).
+                return ok
+            if not who:
+                return ok
+        if method == "pin":
+            # Verify mid-turn revocation has not invalidated this PIN assertion (#M2).
+            pin_ts = None
+            for a in (getattr(identity, "supporting", None) or ()):
+                if getattr(a, "authentication_method", "") == "pin":
+                    pin_ts = max(pin_ts or 0.0, float(getattr(a, "asserted_ts", 0.0) or 0.0))
+            rev_cut = _identity.revocation_cutoff(who, hass=hass)
+            if rev_cut > 0.0 and (pin_ts is None or pin_ts <= rev_cut):
+                _LOGGER.warning(
+                    "assertion-auth ENFORCE: %s held — step-up PIN for %s was revoked",
+                    cap, who)
+                return False
+            return ok                           # explicit step-up PIN assertion (#M2)
         if A.assertion_rank(step_up_auth.effective_tier(hass, who, method)) >= \
                 A.assertion_rank(A.ASSERTION_AUTHENTICATION):
             return ok                       # already authenticated — passes
@@ -411,9 +475,11 @@ def enforced_decision(hass, domain: str, service: str, *, legacy_ok: bool,
     FAIL-SAFE: a kernel fault (decision is None) leaves ``legacy_ok`` unchanged —
     an engine error can never block a legitimate action. KILL-SWITCH: outside
     enforcement the legacy outcome is returned verbatim (pure parity)."""
+    is_resolution = hasattr(identity, "effective_subject") and hasattr(identity, "supporting")
+    who, eff_conf, _method = _extract_requester(identity, confidence)
     decision = record_control_parity(
-        hass, domain, service, allowed=legacy_ok, identity=identity,
-        confidence=confidence, situation=situation, scope=scope, intent=intent,
+        hass, domain, service, allowed=legacy_ok, identity=who,
+        confidence=eff_conf, situation=situation, scope=scope, intent=intent,
         token=token, context=context)
     cap = f"{domain}.{service}"
     # General enforce (G4b): every capability is enforced; with AUTHORITY_ENFORCE_ALL
@@ -431,11 +497,17 @@ def enforced_decision(hass, domain: str, service: str, *, legacy_ok: bool,
     except Exception:   # pragma: no cover - defensive, fail-safe
         return _require_authentication(hass, cap, legacy_ok, identity), decision
     effective_ok = bool(legacy_ok) and engine_allows
-    # identity -> authz ENFORCE (Tranche 1): when the caller resolved no requester,
-    # also tighten by the live principal. Only runs when the identity-blind gate
-    # would ALLOW (effective_ok) — a held action can't be tightened further — and
-    # only ever turns that ALLOW into a hold (tighten-only / fail-safe; see
-    # _identity_aware_decision). The identity-blind parity record above is unchanged.
+    # Contested identity resolution (#M2): never allow a sensitive/security action
+    # without explicit confirmation and never fall back to legacy presence.
+    if effective_ok and is_resolution and getattr(identity, "contested", False):
+        if A.sensitivity(cap) in (A.SENSITIVE, A.SECURITY):
+            effective_ok = False
+            _LOGGER.warning(
+                "identity->authz ENFORCE: %s held for confirmation — requester "
+                "identity is contested", cap)
+    # identity -> authz ENFORCE (Tranche 1): when the caller resolved no requester
+    # (identity-blind path), also tighten by the live principal. Do not fall back
+    # to legacy quick_identify when an explicit IdentityResolution was supplied (#M2).
     held_by_identity = False
     if effective_ok and identity is None:
         aware = _identity_aware_decision(
