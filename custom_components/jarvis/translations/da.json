@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Samtalemodel",
         "data": {
-          "model": "Conversation model"
+          "model": "Samtalemodel"
         }
       }
     },
@@ -72,7 +72,7 @@
       "invalid_auth": "API-nøglen blev afvist. Kontrollér nøglen, og prøv igen.",
       "unknown": "Kunne ikke validere LLM-forbindelsen. Kontrollér indstillingerne, og prøv igen.",
       "no_models": "No models are available for this provider. Check the provider endpoint and try again.",
-      "no_providers": "No LLM providers are configured. Add a provider key or endpoint in the LLM section first."
+      "no_providers": "Ingen LLM-udbydere er konfigureret. Tilføj først en udbydernøgle eller et endpoint i LLM-sektionen."
     },
     "abort": {
       "already_configured": "JARVIS er allerede konfigureret.",
@@ -90,7 +90,7 @@
           "observer": "Observatør — proaktiv opmærksomhed (bruger konfigurerede LLM-udbydere)",
           "identity": "Identitet — genkendelse pr. person",
           "email": "E-mail — skrivebeskyttet indbakke (adgangskode via secrets.yaml)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Agenter — specialiserede underagenter (FRIDAY/HOMER), autonomi-toggles",
           "follow": "Følg dig — hvilke lys og højttalere huset bruger"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "Tiltal mig som",
           "directive_preset": "Direktiv-forudindstilling",
           "directive": "Brugerdefineret direktiv (valgfrit, tilsidesætter forudindstilling)",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "Samtalemodeludbyder",
           "use_hass_api": "Aktivér hjemmestyring (lys, klima, låse osv.)",
           "extra_llm_apis": "Ekstra Home Assistant LLM-API'er (f.eks. MCP Client, HACS-værktøjsintegrationer)",
           "web_research_llm_fallback": "Lad websøgning eskalere til LLM'ens egen websøgning, når standardbackendet ikke finder noget"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Samtalemodel",
         "data": {
-          "model": "Conversation model"
+          "model": "Samtalemodel"
         }
       },
       "routing": {
@@ -181,55 +181,55 @@
         "title": "JARVIS — Observatørtilstand",
         "description": "proaktiv opmærksomhed. JARVIS holder øje med dit hjem og siger til, når noget er værd at bemærke.",
         "menu_options": {
-          "classifier": "Classifier (Tier 1 — cheap)",
-          "reasoning": "Reasoning (Tier 2 — main)",
+          "classifier": "Klassifikator (Tier 1 — billig)",
+          "reasoning": "Ræsonnement (Tier 2 — hoved)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Observerindstillinger",
           "back": "Tilbage til konfigurationsmenuen"
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — Klassifikatorudbyder",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "Klassifikatomeludbyder"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — Klassifikatomodel",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "Klassifikatomodel"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — Ræsonnement Leverandør",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "Ræsonnementsmodel leverandør"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — Ræsonnementsmodel",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "Ræsonnementsmodel"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — Gennemgang Leverandør",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "Gennemgangsmodel leverandør"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — Gennemgangsmodel",
         "data": {
-          "review_model": "Review model"
+          "review_model": "Gennemgangsmodel"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Observatør Indstillinger",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Aktiver observatør tilstand",
+          "observer_quiet_start": "Stille tid starter (HH:MM)",
+          "observer_quiet_end": "Stille tid slutter (HH:MM)"
         }
       },
       "identity": {
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — Agenter",
+        "description": "Specialiserede underagenter og autonomi.\n\n⚠️ FRIDAY (baggrundsautomatiserer) kan KONTROLERE ENHEDER, køre scener og køre scripts selv — i modsætning til alle andre underagenter, som er kun læse-til. Lad den stå FRA, medmindre du forstår, at den kan aktivere dit hjem autonomt. For at aktivere den skal du også sætte flueben i anerkendelsesboksen.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "Aktiver FRIDAY automatiserer (kan styre enheder) — avanceret",
+          "friday_confirm": "Jeg forstår, at FRIDAY kan aktivere mit hjem; aktiver det",
+          "proximity_volume": "Dæmp TTS-volumen, når jeg er tæt på højttaleren (kræver mmWave afstandssensorer)",
+          "host_telemetry": "Overvåg værtshardware (CPU-temp, hukommelsespres, NVMe I/O)"
         }
       },
       "follow": {
         "title": "JARVIS — Følg dig",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Vælg, hvilke lys og højttalere \"huset følger dig\" må bruge. Lad et felt stå tomt for at bruge alle lys/højttalere i hvert rum (standard). Dette styrer tænding af et rooms lys, når du træder ind, flytning af dit medie med dig, slukning af et rooms lys, når du forlader det, og slukning af lysene, når alle forlader hjemmet.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Lys følger dig kan styre",
+          "follow_speakers": "Højttalere følger dig kan bruge"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Tom = alle lys i rummet. Ellers tændes/slukkes kun disse.",
+          "follow_speakers": "Tom = alle højttalere i rummet. Ellers flyttes dit medie kun til disse."
         }
       }
     },
@@ -290,8 +290,8 @@
       "invalid_auth": "API-nøglen blev afvist. Kontrollér nøglen, og prøv igen.",
       "unknown": "Kunne ikke validere LLM-forbindelsen. Kontrollér indstillingerne, og prøv igen.",
       "no_models": "No models are available for this provider. Check the provider endpoint and try again.",
-      "no_providers": "No LLM providers are configured. Add a provider key or endpoint in the LLM section first.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "no_providers": "Ingen LLM-udbydere er konfigureret. Tilføj først en udbydernøgle eller et endpoint i LLM-sektionen.",
+      "friday_confirm_required": "Du aktiverede FRIDAY, men satte ikke flueben i anerkendelsesboksen. FRIDAY kan aktivere dit hjem, så den forbliver slukket, indtil du bekræfter."
     }
   },
   "issues": {
