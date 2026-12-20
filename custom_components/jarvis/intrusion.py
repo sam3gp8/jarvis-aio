@@ -11,9 +11,12 @@ Two additions to the existing SafetyManager intrusion flow:
      active investigation, suppresses further escalation for a cooldown, and
      records the false alarm so repeated benign triggers can be learned from.
 
-Snapshots are written under /config/www/jarvis/intrusion (served at
-/local/jarvis/intrusion/...) so HA can render them in notifications and the
-panel. Everything here is defensive and never raises to the caller.
+Snapshots are written privately under ``<config>/jarvis/intrusion_snaps``
+(NOT under ``www/``, so they are never served unauthenticated at ``/local``)
+and served via the authenticated ``/api/jarvis/intrusion_snapshot/{filename}``
+view (signed for mobile push notifications) and the ``jarvis/intrusion_snapshot``
+websocket command for the panel (#751). Everything here is defensive and never
+raises to the caller.
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ import asyncio
 import functools
 import logging
 import os
+import re
 import time
 import json
 from pathlib import Path
@@ -30,10 +34,22 @@ from .paths import config_path, config_path_str, has_hass_config_path
 
 _LOGGER = logging.getLogger(__name__)
 
-# Servable snapshot dir: /config/www/... is exposed at /local/...
-SNAPSHOT_DIR = config_path_str("www", "jarvis", "intrusion")
-SNAPSHOT_URL_BASE = "/local/jarvis/intrusion"
+# Private snapshot dir outside www/ (#751); served only behind HA auth.
+SNAPSHOT_DIR = config_path_str("jarvis", "intrusion_snaps")
+_DEFAULT_SNAPSHOT_DIR = SNAPSHOT_DIR
+SNAPSHOT_URL_BASE = "/api/jarvis/intrusion_snapshot"
+_SAFE_SNAPSHOT_RE = re.compile(r"^[a-zA-Z0-9_-]+\.jpg$")
 _MAX_SNAPSHOTS = 40           # keep the last N, prune older
+
+
+def _snapshot_dir(hass=None) -> str:
+    """Resolve the private intrusion-snapshot directory dynamically (after
+    ``paths.set_config_dir_from_hass`` on non-``/config`` installs), while
+    still honoring test monkeypatches to ``SNAPSHOT_DIR``."""
+    if SNAPSHOT_DIR != _DEFAULT_SNAPSHOT_DIR:
+        return SNAPSHOT_DIR
+    from . import paths as _paths
+    return _paths.config_path_str("jarvis", "intrusion_snaps", hass=hass)
 
 # Call-off state (module-level; the investigation itself lives in SafetyManager)
 _called_off_until = 0.0       # suppress escalation until this ts
@@ -414,29 +430,148 @@ def is_acknowledged() -> bool:
     return (time.time() - _acknowledged_ts) < _ACK_WINDOW
 
 
+def snapshot_path(filename: str, hass=None) -> Optional[str]:
+    """Resolve an intrusion snapshot filename inside the private snapshot dir,
+    or None if invalid, outside the snapshot dir, or missing (#751)."""
+    if not filename or not isinstance(filename, str):
+        return None
+    if not _SAFE_SNAPSHOT_RE.match(filename):
+        return None
+    try:
+        snap_dir = _snapshot_dir(hass=hass)
+        base_real = os.path.realpath(snap_dir)
+        cand_real = os.path.realpath(os.path.join(snap_dir, filename))
+        if os.path.commonpath([base_real, cand_real]) == base_real and os.path.isfile(cand_real):
+            return cand_real
+    except Exception:
+        pass
+    return None
+
+
+def _read_snapshot_bytes(filename: str, hass=None) -> Optional[bytes]:
+    """Resolve and read an intrusion snapshot file. Executor-only; never raises."""
+    path = snapshot_path(filename, hass=hass)
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        return raw or None
+    except Exception:
+        return None
+
+
+def migrate_legacy_www_snapshots(hass=None) -> int:
+    """Move any legacy intrusion snapshots out of ``<config>/www/jarvis/intrusion``
+    into ``<config>/jarvis/intrusion_snaps`` and remove empty legacy directories
+    so ``/local/jarvis/`` is no longer exposed (#751). Executor-only; never raises."""
+    moved = 0
+    try:
+        from . import paths as _paths
+        legacy_dir = _paths.config_path_str("www", "jarvis", "intrusion", hass=hass)
+        if not os.path.isdir(legacy_dir):
+            return 0
+        private_dir = _paths.config_path_str("jarvis", "intrusion_snaps", hass=hass)
+        os.makedirs(private_dir, exist_ok=True)
+        for fname in list(os.listdir(legacy_dir)):
+            src = os.path.join(legacy_dir, fname)
+            if not os.path.isfile(src):
+                continue
+            if _SAFE_SNAPSHOT_RE.match(fname):
+                dst = os.path.join(private_dir, fname)
+                try:
+                    if not os.path.exists(dst):
+                        os.replace(src, dst)
+                    else:
+                        os.remove(src)
+                    moved += 1
+                except Exception:
+                    pass
+        for d in (legacy_dir, os.path.dirname(legacy_dir)):
+            try:
+                if os.path.isdir(d) and not os.listdir(d):
+                    os.rmdir(d)
+            except Exception:
+                pass
+    except Exception as exc:
+        _LOGGER.debug("legacy intrusion snapshot migration note: %s", exc)
+    return moved
+
+
+def build_snapshot_view_class():
+    """Return the authenticated ``HomeAssistantView`` class serving private
+    intrusion snapshots at ``/api/jarvis/intrusion_snapshot/{filename}`` (#751).
+    Signed paths from ``async_sign_path`` are authenticated automatically by
+    Home Assistant's HTTP auth middleware."""
+    try:
+        from homeassistant.components.http import HomeAssistantView as _BaseView
+    except Exception:
+        class _BaseView:  # type: ignore[no-redef]
+            pass
+
+    class JarvisIntrusionSnapshotView(_BaseView):
+        url = f"{SNAPSHOT_URL_BASE}/{{filename}}"
+        name = "api:jarvis:intrusion_snapshot"
+        requires_auth = True
+
+        async def get(self, request, filename: str):
+            from aiohttp import web
+            hass = request.app.get("hass")
+            if hass is not None:
+                raw = await hass.async_add_executor_job(_read_snapshot_bytes, filename, hass)
+            else:
+                raw = _read_snapshot_bytes(filename)
+            if not raw:
+                return web.Response(status=404)
+            return web.Response(
+                body=raw,
+                content_type="image/jpeg",
+                headers={"Cache-Control": "private, max-age=300"},
+            )
+
+    return JarvisIntrusionSnapshotView
+
+
+def register_snapshot_view(hass) -> bool:
+    """Register the authenticated intrusion snapshot HTTP view on ``hass.http``
+    (idempotent, best-effort, never raises)."""
+    try:
+        http = getattr(hass, "http", None)
+        if http is None or not hasattr(http, "register_view"):
+            return False
+        view_cls = build_snapshot_view_class()
+        http.register_view(view_cls())
+        return True
+    except Exception as exc:
+        _LOGGER.debug("intrusion snapshot view register note: %s", exc)
+        return False
+
+
 async def capture_snapshot(hass, camera_entity: str,
                            tag: str = "intrusion") -> Optional[dict]:
-    """Grab a still from camera_entity and write it to the servable dir. Returns
-    {path, url, camera, ts} or None. Never raises."""
+    """Grab a still from camera_entity and write it to the private snapshot dir.
+    Returns {path, url, filename, camera, ts} or None. Never raises."""
     if not camera_entity:
         return None
     try:
         global SNAPSHOT_DIR
         if has_hass_config_path(hass):
-            SNAPSHOT_DIR = config_path_str("www", "jarvis", "intrusion", hass=hass)
+            SNAPSHOT_DIR = config_path_str("jarvis", "intrusion_snaps", hass=hass)
         from homeassistant.components.camera import async_get_image as _get_image
         image = await _get_image(hass, camera_entity, timeout=10)
         content = getattr(image, "content", None)
         if not content:
             return None
         ts = int(time.time())
-        slug = camera_entity.split(".", 1)[-1]
-        fname = f"{tag}_{slug}_{ts}.jpg"
+        safe_tag = re.sub(r"[^a-zA-Z0-9_-]", "_", str(tag or "intrusion"))[:32] or "intrusion"
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", camera_entity.split(".", 1)[-1])[:64] or "cam"
+        fname = f"{safe_tag}_{safe_slug}_{ts}.jpg"
         path = os.path.join(SNAPSHOT_DIR, fname)
         await hass.async_add_executor_job(_store_snapshot, path, content)
         info = {
             "path": path,
             "url": f"{SNAPSHOT_URL_BASE}/{fname}",
+            "filename": fname,
             "camera": camera_entity,
             "ts": ts,
         }
@@ -653,6 +788,19 @@ def _load_log() -> list:
                 data = json.load(f)
             if isinstance(data, list):
                 _log = data[-_MAX_LOG:]
+                for ev in _log:
+                    if not isinstance(ev, dict):
+                        continue
+                    url = ev.get("snapshot_url") or ""
+                    fname = ev.get("snapshot_filename") or ""
+                    if not fname and url:
+                        cand = os.path.basename(url.split("?", 1)[0])
+                        if _SAFE_SNAPSHOT_RE.match(cand):
+                            fname = cand
+                    if fname:
+                        ev["snapshot_filename"] = fname
+                        if url.startswith("/local/jarvis/intrusion/"):
+                            ev["snapshot_url"] = f"{SNAPSHOT_URL_BASE}/{fname}"
     except Exception as exc:
         _LOGGER.debug("intrusion log: load failed: %s", exc)
         _log = []
@@ -705,6 +853,11 @@ def record_event(kind: str, reason: str = "", breach: Optional[str] = None,
     Event-loop callers use :func:`async_record_event`."""
     _load_log()
     ts = time.time()
+    snap = snapshot or {}
+    snap_url = snap.get("url") or ""
+    snap_fname = snap.get("filename") or (
+        os.path.basename(snap_url.split("?", 1)[0]) if snap_url else ""
+    )
     ev = {
         "id": f"evt_{int(ts)}_{len(_log)}",
         "ts": ts,
@@ -712,9 +865,10 @@ def record_event(kind: str, reason: str = "", breach: Optional[str] = None,
         "reason": reason or "",
         "breach": breach or "",
         "breach_area": breach_area or "",
-        "camera": camera or (snapshot or {}).get("camera") or "",
-        "snapshot_url": (snapshot or {}).get("url") or "",
-        "snapshot_path": (snapshot or {}).get("path") or "",
+        "camera": camera or snap.get("camera") or "",
+        "snapshot_url": snap_url,
+        "snapshot_filename": snap_fname,
+        "snapshot_path": snap.get("path") or "",
         "zones": list(zones or []),
         "max_depth": max_depth,
         "label": None,

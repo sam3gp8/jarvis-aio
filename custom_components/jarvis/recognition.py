@@ -57,17 +57,41 @@ CONFIDENCE_THRESHOLD = 60  # anything below this is considered uncertain
 # a brief "unknown" frame on the same camera for this long (#41 Phase 1).
 _NAMED_PROTECT_SECS = 90.0
 
-# ── Pinned recognition-time face snapshots (#140 Phase 2) ───────────────────────
+# ── Pinned recognition-time face snapshots (#140 Phase 2, #751) ────────────────
 # When a face is recognized confidently, JARVIS grabs the camera frame AT THAT
 # MOMENT and pins it, so the Faces panel shows the person as they were when seen
 # — not a live view that may now be empty. One stable file per normalized name
-# (latest recognition overwrites), served from /config/www → /local. Best-effort
+# (latest recognition overwrites), stored privately under <config>/jarvis/faces_snap
+# (NOT under www/ — never served at an unauthenticated /local URL). The Faces
+# panel fetches them over the authenticated jarvis/face_snapshot websocket as
+# inline data URLs, matching enrolled reference photos (#394). Best-effort
 # throughout: a capture failure never affects recognition. Cache:
-#   {norm_name: {"url": "/local/...", "path": str, "ts": epoch, "camera_entity": str}}
+#   {norm_name: {"key": str, "path": str, "ts": epoch, "camera_entity": str}}
 _FACE_SNAPSHOTS: dict[str, dict] = {}
-FACE_SNAPSHOT_URL_BASE = "/local/jarvis/faces"
+FACE_SNAP_DIR = config_path_str("jarvis", "faces_snap")
+_DEFAULT_FACE_SNAP_DIR = FACE_SNAP_DIR
 _FACE_SNAP_THROTTLE = 300.0   # re-pin a given person at most this often (secs)
 _MAX_FACE_SNAPSHOTS = 60      # prune beyond this many files
+
+
+def _face_snap_dir(hass=None) -> str:
+    """Resolve the private face-snapshot directory dynamically (after
+    ``paths.set_config_dir_from_hass`` runs on non-``/config`` installs), while
+    still honoring direct monkeypatches to ``FACE_SNAP_DIR`` in tests."""
+    if FACE_SNAP_DIR != _DEFAULT_FACE_SNAP_DIR:
+        return FACE_SNAP_DIR
+    from . import paths as _paths
+    return _paths.config_path_str("jarvis", "faces_snap", hass=hass)
+
+
+def _is_within_dir(path: str, base_dir: str) -> bool:
+    """True when ``path`` resolves inside ``base_dir`` (symlink-safe)."""
+    try:
+        base_real = os.path.realpath(base_dir)
+        cand_real = os.path.realpath(path)
+        return os.path.commonpath([base_real, cand_real]) == base_real
+    except Exception:
+        return False
 
 # ── Best-effort LLM resident recognition (#140 Phase 3) ─────────────────────────
 # For households with NO dedicated face backend (Frigate/DoubleTake/CompreFace) —
@@ -139,7 +163,7 @@ def _persist_build(force: bool = False):
         snaps = {}
         for key, snap in list(_FACE_SNAPSHOTS.items()):
             snaps[key] = {
-                "url": snap.get("url", ""),
+                "key": snap.get("key") or key,
                 "path": snap.get("path", ""),
                 "ts": snap.get("ts", 0.0),
                 "camera_entity": snap.get("camera_entity", ""),
@@ -240,13 +264,24 @@ def _persist_load() -> None:
                 "source": rec.get("source"),
                 "restored": True,   # SAFETY: never stands intrusion down
             }
+        from . import paths as _paths
+        www_dir = _paths.config_path_str("www")
+        snap_dir = _face_snap_dir()
         for key, snap in (data.get("snapshots") or {}).items():
             try:
-                path = snap.get("path")
+                safe_key = _face_norm(snap.get("key") or key)
+                if not safe_key or safe_key in _FACE_SNAPSHOTS:
+                    continue
+                path = snap.get("path") or ""
+                # If a pre-#751 cache pointed into <config>/www, prefer the
+                # migrated private path under jarvis/faces_snap.
+                if path and _is_within_dir(path, www_dir):
+                    migrated = os.path.join(snap_dir, f"{safe_key}.jpg")
+                    path = migrated if os.path.exists(migrated) else ""
                 # Only restore a pin whose frame still exists on disk.
-                if path and os.path.exists(path) and key not in _FACE_SNAPSHOTS:
-                    _FACE_SNAPSHOTS[key] = {
-                        "url": str(snap.get("url", "")),
+                if path and os.path.exists(path):
+                    _FACE_SNAPSHOTS[safe_key] = {
+                        "key": safe_key,
                         "path": path,
                         "ts": float(snap.get("ts", 0.0) or 0.0),
                         "camera_entity": str(snap.get("camera_entity", "")),
@@ -257,9 +292,51 @@ def _persist_load() -> None:
         _LOGGER.debug("recognition cache restore failed: %s", exc)
 
 
+def migrate_legacy_www_snapshots(hass=None) -> int:
+    """Move any legacy face snapshots out of ``<config>/www/jarvis/faces`` into
+    the private ``<config>/jarvis/faces_snap`` directory and prune empty legacy
+    folders so ``/local/jarvis/`` is no longer exposed (#751). Executor-only;
+    best-effort, never raises. Returns the number of files moved/cleaned."""
+    moved = 0
+    try:
+        from . import paths as _paths
+        legacy_dir = _paths.config_path_str("www", "jarvis", "faces", hass=hass)
+        if not os.path.isdir(legacy_dir):
+            return 0
+        private_dir = _paths.config_path_str("jarvis", "faces_snap", hass=hass)
+        os.makedirs(private_dir, exist_ok=True)
+        for fname in list(os.listdir(legacy_dir)):
+            src = os.path.join(legacy_dir, fname)
+            if not os.path.isfile(src):
+                continue
+            if fname.lower().endswith(".jpg"):
+                stem = _face_norm(os.path.splitext(fname)[0])
+                if stem:
+                    dst = os.path.join(private_dir, f"{stem}.jpg")
+                    try:
+                        if not os.path.exists(dst):
+                            os.replace(src, dst)
+                        else:
+                            os.remove(src)
+                        moved += 1
+                    except Exception:
+                        pass
+        # Remove empty legacy directories so Spook's /local/jarvis/ check clears.
+        for d in (legacy_dir, os.path.dirname(legacy_dir)):
+            try:
+                if os.path.isdir(d) and not os.listdir(d):
+                    os.rmdir(d)
+            except Exception:
+                pass
+    except Exception as exc:
+        _LOGGER.debug("legacy face snapshot migration note: %s", exc)
+    return moved
+
+
 def warm_start() -> None:
     """Restore the persisted Faces caches at integration startup (issue #331).
     Run on the executor — does a small one-time JSON read. Never raises."""
+    migrate_legacy_www_snapshots()
     _persist_load()
 
 
@@ -546,9 +623,34 @@ def _face_norm(name: str) -> str:
 
 
 def face_snapshot_url(name: str) -> Optional[str]:
-    """The pinned recognition-time snapshot URL for ``name``, or None."""
-    rec = _FACE_SNAPSHOTS.get(_face_norm(name))
-    return rec.get("url") if rec else None
+    """Deprecated (#751): face snapshots are no longer served at unauthenticated
+    ``/local`` URLs. Use :func:`face_snapshot_path` over the authenticated
+    ``jarvis/face_snapshot`` websocket instead."""
+    return None
+
+
+def face_snapshot_path(name_or_key: str) -> Optional[str]:
+    """Path to the private recognition-time snapshot for ``name_or_key`` (either
+    a resident/guest name or a ``snapshot_key`` like ``unknown_front_door``),
+    or None if no snapshot file exists inside the private snapshot dir (#751)."""
+    key = _face_norm(name_or_key)
+    if not key:
+        return None
+    snap_dir = _face_snap_dir()
+    rec = _FACE_SNAPSHOTS.get(key)
+    if rec:
+        p = rec.get("path")
+        if p and _is_within_dir(p, snap_dir) and os.path.isfile(p):
+            return p
+    for urec in _UNKNOWN_FACE_CACHE.values():
+        if urec.get("snapshot_key") == key:
+            p = urec.get("path")
+            if p and _is_within_dir(p, snap_dir) and os.path.isfile(p):
+                return p
+    candidate = os.path.join(snap_dir, f"{key}.jpg")
+    if _is_within_dir(candidate, snap_dir) and os.path.isfile(candidate):
+        return os.path.realpath(candidate)
+    return None
 
 
 def _store_face_snapshot(path: str, data: bytes) -> None:
@@ -587,7 +689,8 @@ def _should_capture_face(name: str) -> bool:
 async def capture_face_snapshot(hass, camera: str, name: str,
                                 confidence: float = 0.0) -> Optional[dict]:
     """Pin the frame from ``camera`` as the recognition-time snapshot for
-    ``name``. One stable file per normalized name (latest wins). Best-effort:
+    ``name``. One stable file per normalized name (latest wins), stored
+    privately under ``<config>/jarvis/faces_snap`` (#751). Best-effort:
     returns the record or None, never raises. Gated/throttled by the caller via
     :func:`_should_capture_face`; re-checked here so direct callers are safe.
 
@@ -628,11 +731,11 @@ async def capture_face_snapshot(hass, camera: str, name: str,
         except Exception:
             pass
         key = _face_norm(name)
-        snap_dir = config_path_str("www", "jarvis", "faces", hass=hass)
+        snap_dir = config_path_str("jarvis", "faces_snap", hass=hass)
         path = os.path.join(snap_dir, f"{key}.jpg")
         await hass.async_add_executor_job(_store_face_snapshot, path, content)
         rec = {
-            "url": f"{FACE_SNAPSHOT_URL_BASE}/{key}.jpg",
+            "key": key,
             "path": path,
             "ts": _time.time(),
             "camera_entity": camera_entity,
@@ -1574,19 +1677,22 @@ def remember_llm_guess(camera_name: str, name: str, confidence: float) -> None:
         pass
 
 
-def remember_unknown_face(camera_name: str, url: Optional[str] = None) -> None:
-    """Record that an UNNAMED person was seen on a camera (#140-b).
+def remember_unknown_face(camera_name: str, url: Optional[str] = None, *,
+                          snapshot_key: Optional[str] = None,
+                          path: Optional[str] = None) -> None:
+    """Record that an UNNAMED person was seen on a camera (#140-b, #751).
 
     Lets Recently Seen surface a labelable card on a backend-less / reference-less
     setup, where otherwise nothing ever appears. Kept in its own cache that
-    ``resident_present`` never reads, so it can't affect intrusion. ``url`` is an
-    optional pinned snapshot of the frame; one entry per camera (newest wins)."""
+    ``resident_present`` never reads, so it can't affect intrusion. One entry
+    per camera (newest wins)."""
     try:
         cam = str(camera_name or "")
         entity_id = cam if cam.startswith("camera.") else _camera_entity_from_name(cam)
         _UNKNOWN_FACE_CACHE[entity_id] = {
             "ts": datetime.now(timezone.utc).replace(tzinfo=None),
-            "url": url,
+            "snapshot_key": snapshot_key,
+            "path": path,
             "mono": _time.time(),
         }
     except Exception:
@@ -1595,19 +1701,24 @@ def remember_unknown_face(camera_name: str, url: Optional[str] = None) -> None:
 
 async def capture_unknown_snapshot(hass, camera: str, image_b64: str) -> Optional[str]:
     """Pin an already-captured frame as the latest 'unknown' snapshot for a
-    camera and record it in Recently Seen (#140-b). Returns the served URL or
-    None. Throttled per camera (disk writes only). Best-effort; never raises."""
+    camera under ``<config>/jarvis/faces_snap`` and record it in Recently Seen
+    (#140-b, #751). Returns the private snapshot key or None. Throttled per
+    camera (disk writes only). Best-effort; never raises."""
     try:
         cam0 = str(camera or "")
         entity_id = cam0 if cam0.startswith("camera.") else _camera_entity_from_name(cam0)
         prev = _UNKNOWN_FACE_CACHE.get(entity_id)
-        if (prev and prev.get("url")
+        if (prev and prev.get("snapshot_key")
                 and (_time.time() - prev.get("mono", 0)) < _UNKNOWN_SNAP_THROTTLE):
-            # Re-stamp freshness without rewriting the file, and keep the URL.
-            remember_unknown_face(entity_id, prev.get("url"))
-            return prev.get("url")
+            # Re-stamp freshness without rewriting the file, and keep the key.
+            remember_unknown_face(
+                entity_id,
+                snapshot_key=prev.get("snapshot_key"),
+                path=prev.get("path"),
+            )
+            return prev.get("snapshot_key")
         if not image_b64:
-            remember_unknown_face(entity_id, None)
+            remember_unknown_face(entity_id)
             return None
         import base64
         content = base64.b64decode(image_b64)
@@ -1618,16 +1729,15 @@ async def capture_unknown_snapshot(hass, camera: str, image_b64: str) -> Optiona
             pass
         from .paths import config_path_str as _cps
         key = f"unknown_{_face_norm(entity_id.split('.', 1)[-1])}" or "unknown"
-        snap_dir = _cps("www", "jarvis", "faces", hass=hass)
+        snap_dir = _cps("jarvis", "faces_snap", hass=hass)
         path = os.path.join(snap_dir, f"{key}.jpg")
         await hass.async_add_executor_job(_store_face_snapshot, path, content)
-        url = f"{FACE_SNAPSHOT_URL_BASE}/{key}.jpg"
-        remember_unknown_face(entity_id, url)
-        return url
+        remember_unknown_face(entity_id, snapshot_key=key, path=path)
+        return key
     except Exception as exc:
         _LOGGER.debug("capture_unknown_snapshot failed for %s: %s", camera, exc)
         try:
-            remember_unknown_face(camera, None)
+            remember_unknown_face(camera)
         except Exception:
             pass
         return None
@@ -1817,7 +1927,8 @@ def recent_faces(hass: HomeAssistant, limit: int = 20) -> list[dict]:
             if bool(low_conf) == bool(prior_low) and prior["age_seconds"] <= age_seconds:
                 return
         unknown = _is_unknown(name)
-        snap = None if unknown else _FACE_SNAPSHOTS.get(_face_norm(name))
+        norm_key = _face_norm(name)
+        snap = None if unknown else _FACE_SNAPSHOTS.get(norm_key)
         resident = bool(face_roster and not unknown and face_roster.is_resident(name))
         rows[key] = {
             "name": name,
@@ -1831,9 +1942,11 @@ def recent_faces(hass: HomeAssistant, limit: int = 20) -> list[dict]:
             # unknown (unidentified) — the panel badges and automations use this
             # single classification (issue #388).
             "relationship": "unknown" if unknown else ("resident" if resident else "guest"),
-            # Pinned recognition-time snapshot (Phase 2) — the frame from when
-            # JARVIS last saw this person; None falls back to the live camera view.
-            "snapshot_url": snap.get("url") if snap else None,
+            # Pinned recognition-time snapshot key (#140 Phase 2, #751) — fetched
+            # over the authenticated jarvis/face_snapshot websocket as a data URL
+            # (never exposed at an unauthenticated /local URL).
+            "snapshot_key": (snap.get("key") or norm_key) if snap else None,
+            "snapshot_url": None,
             # Phase 3: a best-effort LLM guess, not a backend recognition. The
             # panel badges these distinctly and they never drive intrusion.
             "is_low_confidence": bool(low_conf),
@@ -1908,7 +2021,8 @@ def recent_faces(hass: HomeAssistant, limit: int = 20) -> list[dict]:
                 "is_unknown": True,
                 "is_resident": False,
                 "relationship": "unknown",
-                "snapshot_url": rec.get("url"),
+                "snapshot_key": rec.get("snapshot_key"),
+                "snapshot_url": None,
                 "is_low_confidence": False,
                 "source": "best_effort_unknown",
             }

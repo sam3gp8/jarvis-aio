@@ -1359,14 +1359,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as exc:
         _LOGGER.warning("JARVIS voice recognition registration failed (non-fatal): %s", exc)
 
-    # ── Faces panel restart persistence (issue #331) ───────────────────────────
+    # ── Faces panel restart persistence (issue #331) & private snapshot setup (#751)
     # Restore the recognition + pinned-snapshot caches from the previous run so the
-    # Faces tab isn't empty after an HA/JARVIS restart. Executor — small file read.
+    # Faces tab isn't empty after an HA/JARVIS restart, migrate any legacy
+    # www/jarvis/{faces,intrusion} snapshots into private storage, and register
+    # the authenticated intrusion snapshot HTTP view.
     try:
         from . import recognition
         await hass.async_add_executor_job(recognition.warm_start)
     except Exception as exc:
         _LOGGER.debug("JARVIS recognition cache warm-start failed (non-fatal): %s", exc)
+    try:
+        from . import intrusion
+        intrusion.register_snapshot_view(hass)
+        await hass.async_add_executor_job(intrusion.migrate_legacy_www_snapshots, hass)
+    except Exception as exc:
+        _LOGGER.debug("JARVIS intrusion snapshot setup failed (non-fatal): %s", exc)
 
     try:   # reads routines.yaml — keep file I/O off the event loop
         _routines = await hass.async_add_executor_job(list_routines)

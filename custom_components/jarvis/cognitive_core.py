@@ -4791,12 +4791,26 @@ async def _push_notification(hass, config, message, action_type, snapshot_url=No
 def _notification_image_data(hass, snapshot_url):
     """Build the mobile_app notification `data` block that attaches an image.
     iOS uses `attachment.url`; Android uses `image`. We set both so whichever
-    platform receives it renders the snapshot. Returns {} if no snapshot."""
+    platform receives it renders the snapshot. Returns {} if no snapshot.
+
+    Authenticated ``/api/jarvis/...`` snapshot paths are signed with Home
+    Assistant's ``async_sign_path`` (24h TTL) so mobile apps can fetch them
+    without exposing snapshots unauthenticated under ``/local`` (#751)."""
     if not snapshot_url:
         return {}
-    # Make the /local path absolute so the companion app can fetch it off-LAN.
     url = snapshot_url
     try:
+        if url.startswith("/api/jarvis/"):
+            try:
+                from homeassistant.components.http.auth import async_sign_path
+                try:
+                    url = async_sign_path(
+                        hass, url, timedelta(hours=24), use_content_user=True
+                    )
+                except TypeError:
+                    url = async_sign_path(hass, url, timedelta(hours=24))
+            except Exception as exc:
+                _LOGGER.debug("notification image path signing skipped: %s", exc)
         if url.startswith("/"):
             base = ""
             try:
