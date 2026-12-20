@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Model de Conversație",
         "data": {
-          "model": "Conversation model"
+          "model": "Model de Conversație"
         }
       }
     },
@@ -90,7 +90,7 @@
           "observer": "Observator — conștientizare proactivă (folosește furnizorii LLM configurați)",
           "identity": "Identitate — recunoaștere per persoană",
           "email": "E-mail — căsuță doar pentru citire (parolă prin secrets.yaml)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Agenți — sub-agenți specializați (FRIDAY/HOMER), comutatoare de autonomie",
           "follow": "Te urmează — ce lumini și boxe folosește casa"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "Adresează-mi-te cu",
           "directive_preset": "Presetare directivă",
           "directive": "Directivă personalizată (opțional, suprascrie presetarea)",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "Furnizor de model de conversație",
           "use_hass_api": "Activează controlul casei (lumini, climat, încuietori etc.)",
           "extra_llm_apis": "API-uri LLM Home Assistant suplimentare (de ex. MCP Client, integrări de instrumente HACS)",
           "web_research_llm_fallback": "Permite cercetării web să treacă la căutarea web proprie a LLM-ului atunci când backend-ul implicit nu găsește nimic"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Model de Conversație",
         "data": {
-          "model": "Conversation model"
+          "model": "Model de Conversație"
         }
       },
       "routing": {
@@ -181,55 +181,55 @@
         "title": "JARVIS — Mod observator",
         "description": "conștientizare proactivă. JARVIS îți supraveghează casa și intervine când ceva merită semnalat.",
         "menu_options": {
-          "classifier": "Classifier (Tier 1 — cheap)",
-          "reasoning": "Reasoning (Tier 2 — main)",
+          "classifier": "Clasificator (Nivel 1 — ieftin)",
+          "reasoning": "Raisonare (Nivel 2 — principal)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Setări Observator",
           "back": "Înapoi la meniul de configurare"
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — Furnizor de Clasificator",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "Furnizor de model de clasificator"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — Model de Clasificator",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "Model de clasificator"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — Furnizor de Raisonare",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "Furnizor model de raționament"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — Model de Raționament",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "Model de raționament"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — Furnizor de Revizuire",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "Furnizor model de revizuire"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — Model de Revizuire",
         "data": {
-          "review_model": "Review model"
+          "review_model": "Model de revizuire"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Setări Observator",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Activați modul observator",
+          "observer_quiet_start": "Ore de liniște încep (HH:MM)",
+          "observer_quiet_end": "Ore de liniște se termină (HH:MM)"
         }
       },
       "identity": {
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — Agenți",
+        "description": "Sub-agenți specializați și autonomie.\n\n⚠️ FRIDAY (automatizator în fundal) poate CONTROLA DEVICE-URI, rula scene și scripturi singur — spre deosebire de orice alt sub-agent, care este doar de citire. Lăsați-l OPEVIT dacă nu înțelegeți că poate acționa autonom în casa dumneavoastră. Pentru a-l activa, trebuie să bifați și căsuța de recunoaștere.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "Activați automatizatorul FRIDAY (poate controla dispozitive) — avansat",
+          "friday_confirm": "Înțeleg că FRIDAY poate acționa în casa mea; activați-l",
+          "proximity_volume": "Reducți volumul TTS când sunt aproape de difuzor (necesită senzori de distanță mmWave)",
+          "host_telemetry": "Monitorizați hardware-ul gazdă (temp CPU, presiune memorie, I/O NVMe)"
         }
       },
       "follow": {
         "title": "JARVIS — Te urmează",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Alegeți ce lumini și difuzoare poate folosi \"casa care vă urmărește\". Lăsați un câmp gol pentru a folosi fiecare lumină/difuzor din fiecare cameră (implicit). Acest lucru controlează aprinderea luminii unei camere la intrare, mutarea mediului cu dumneavoastră, stingerea luminii unei camere după plecare și stingerea luminii când toată lumea pleacă de acasă.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Luminile care vă urmăresc pot controla",
+          "follow_speakers": "Difuzoarele care vă urmăresc pot folosi"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Gol = fiecare lumină din cameră. În caz contrar, doar acestea sunt aprinse/stinse.",
+          "follow_speakers": "Gol = fiecare difuzor din cameră. În caz contrar, mediul dumneavoastră se mută doar la acestea."
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "Nu s-a putut valida conexiunea LLM. Verifică setările și încearcă din nou.",
       "no_models": "Nu sunt disponibile modele pentru acest furnizor. Verificați endpoint-ul furnizorului și încercați din nou.",
       "no_providers": "Nu este configurat niciun furnizor LLM. Adăugați mai întâi o cheie de furnizor sau un endpoint în secțiunea LLM.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "Ați activat FRIDAY, dar nu ați bifat căsuța de recunoaștere. FRIDAY poate acționa în casa dumneavoastră, așa că rămâne oprit până când confirmați."
     }
   },
   "issues": {
