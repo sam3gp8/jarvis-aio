@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Модель диалога",
         "data": {
-          "model": "Conversation model"
+          "model": "Модель диалога"
         }
       }
     },
@@ -90,7 +90,7 @@
           "observer": "Наблюдатель — проактивная осведомлённость (использует настроенных провайдеров LLM)",
           "identity": "Личность — распознавание отдельных людей",
           "email": "Эл. почта — почтовый ящик только для чтения (пароль через secrets.yaml)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Агенты — специализированные под-агенты (FRIDAY/HOMER), переключатели автономии",
           "follow": "Следовать за вами — какие лампы и колонки использует дом"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "Обращаться ко мне",
           "directive_preset": "Предустановка директивы",
           "directive": "Своя директива (необязательно, переопределяет предустановку)",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "Поставщик модели диалога",
           "use_hass_api": "Включить управление домом (свет, климат, замки и т. д.)",
           "extra_llm_apis": "Дополнительные LLM API Home Assistant (например, MCP Client, интеграции инструментов HACS)",
           "web_research_llm_fallback": "Разрешить веб-поиску переходить к собственному веб-поиску LLM, если backend по умолчанию ничего не находит"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Модель диалога",
         "data": {
-          "model": "Conversation model"
+          "model": "Модель диалога"
         }
       },
       "routing": {
@@ -181,55 +181,55 @@
         "title": "JARVIS — Режим наблюдателя",
         "description": "проактивная осведомлённость. JARVIS следит за вашим домом и сообщает, когда что-то заслуживает внимания.",
         "menu_options": {
-          "classifier": "Classifier (Tier 1 — cheap)",
-          "reasoning": "Reasoning (Tier 2 — main)",
+          "classifier": "Классификатор (Уровень 1 — дешевый)",
+          "reasoning": "Рассуждение (Уровень 2 — основной)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Настройки наблюдателя",
           "back": "Назад в меню настройки"
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — Поставщик классификатора",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "Поставщик модели классификатора"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — Модель классификатора",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "Модель классификатора"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — Поставщик рассуждений",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "Поставщик модели рассуждений"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — Модель рассуждений",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "Модель рассуждений"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — Поставщик обзоров",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "Поставщик модели обзоров"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — Модель обзоров",
         "data": {
-          "review_model": "Review model"
+          "review_model": "Модель обзоров"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Настройки наблюдателя",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Включить режим наблюдателя",
+          "observer_quiet_start": "Начало тихого времени (ЧЧ:ММ)",
+          "observer_quiet_end": "Конец тихого времени (ЧЧ:ММ)"
         }
       },
       "identity": {
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — Агенты",
+        "description": "Специализированные под-агенты и автономность.\n\n⚠️ FRIDAY (фоновый автоматизатор) может УПРАВЛЯТЬ УСТРОЙСТВАМИ, запускать сцены и скрипты самостоятельно — в отличие от всех других под-агентов, которые только для чтения. Оставьте его ВЫКЛЮЧЕННЫМ, если вы не понимаете, что он может автономно управлять вашим домом. Чтобы включить его, вы также должны отметить поле подтверждения.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "Включить автоматизатор FRIDAY (может управлять устройствами) — расширенные",
+          "friday_confirm": "Я понимаю, что FRIDAY может управлять моим домом; включить",
+          "proximity_volume": "Снизить громкость TTS, когда я близко к динамику (требуются датчики расстояния mmWave)",
+          "host_telemetry": "Мониторинг оборудования хоста (температура CPU, нагрузка на память, NVMe I/O)"
         }
       },
       "follow": {
         "title": "JARVIS — Следовать за вами",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Выберите, какие лампы и динамики могут использовать \"дом, следующий за вами\". Оставьте поле пустым, чтобы использовать все лампы/динамики в каждой комнате (по умолчанию). Это регулирует включение света в комнате при входе, перемещение медиа с вами, выключение света в комнате после ухода и выключение света, когда все покинули дом.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Свет, следующий за вами, может управлять",
+          "follow_speakers": "Динамики, следующие за вами, могут использовать"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Пусто = все лампы в комнате. В противном случае включаются/выключаются только эти.",
+          "follow_speakers": "Пусто = все динамики в комнате. В противном случае ваше медиа перемещается только к этим."
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "Не удалось проверить подключение к LLM. Проверьте настройки и повторите попытку.",
       "no_models": "Для этого провайдера нет доступных моделей. Проверьте конечную точку провайдера и попробуйте снова.",
       "no_providers": "Не настроен ни один провайдер LLM. Сначала добавьте ключ провайдера или конечную точку в разделе LLM.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "Вы включили FRIDAY, но не отметили поле подтверждения. FRIDAY может управлять вашим домом, поэтому он остается выключенным до вашего подтверждения."
     }
   },
   "issues": {
