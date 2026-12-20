@@ -9,6 +9,7 @@ Use every relevant skill in `.agents/skills/` and delegate to subagents whenever
 - **Implement features / fixes:** use `tdd` (red → green vertical slices).
 - **Review before opening a PR:** use `code-review` (parallel Standards + Spec subagents against `main`).
 - **Write PR descriptions:** use `pr`.
+- **Merge PRs:** automatically squash-merge PRs opened by you/the agent once CI checks pass (`gh pr checks <num> --watch`, then `gh pr merge <num> --squash --delete-branch`, or `--auto` when branch protection enforces checks). Never auto-merge PRs submitted by other users — review them and wait for explicit approval.
 - **Edit skills, `AGENTS.md`, or `CLAUDE.md`:** use `writing-for-agents`.
 
 ## Agent skills
