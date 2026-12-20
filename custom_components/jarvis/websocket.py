@@ -2196,12 +2196,22 @@ async def ws_get_knowledge(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return the curated facts JARVIS knows, for the Memory panel."""
+    """Return the curated facts JARVIS knows, filtered to the authenticated WS
+    requester's privacy scope (#M3)."""
     try:
         from . import knowledge
         subject = msg.get("subject")
-        facts = await hass.async_add_executor_job(lambda: knowledge.all_facts(subject=subject))
-        kstats = await hass.async_add_executor_job(knowledge.stats)
+        req = _connection_requester(hass, connection)
+        raw_facts = await hass.async_add_executor_job(lambda: knowledge.all_facts(subject=subject))
+        priv_filter = getattr(knowledge, "_privacy_enforce_filter", None)
+        if callable(priv_filter):
+            facts = await hass.async_add_executor_job(
+                lambda: priv_filter(raw_facts, req, hass=hass, purpose="panel_knowledge")
+            )
+            kstats = {"total": len(facts)}
+        else:
+            facts = raw_facts
+            kstats = await hass.async_add_executor_job(knowledge.stats)
         connection.send_result(msg["id"], {"facts": facts, "stats": kstats})
     except Exception as exc:
         _LOGGER.exception("get_knowledge failed: %s", exc)
@@ -2241,11 +2251,11 @@ async def ws_add_knowledge(
     try:
         from . import knowledge
         subject = msg.get("subject", knowledge.DEFAULT_SUBJECT)
-        # #717 / M2: resolve the authenticated WS user's person subject before
-        # falling back to "primary" so per-person notes attribute to the caller.
+        # #717 / M2 / M3: resolve the authenticated WS user's person subject;
+        # when unmapped, stay in shared household scope instead of defaulting to owner.
         if subject == knowledge.PEOPLE_SUBJECT:
-            who = _connection_requester(hass, connection) or "primary"
-            subject = knowledge.people_subject_for(who)
+            who = _connection_requester(hass, connection)
+            subject = knowledge.people_subject_for(who) if who else knowledge.DEFAULT_SUBJECT
         f = await hass.async_add_executor_job(
             lambda: knowledge.remember(
                 msg["key"], msg["value"],
@@ -3191,12 +3201,16 @@ async def ws_search_memory(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Search long-term memory for relevant past conversations."""
+    """Search long-term memory scoped to the authenticated WS requester (#M3)."""
     try:
         from .memory import search_memory
-        results = await hass.async_add_executor_job(
-            lambda: search_memory(msg["query"], k=msg["k"])
-        )
+        req = _connection_requester(hass, connection) or ""
+        def _do_search():
+            try:
+                return search_memory(msg["query"], k=msg["k"], requester=req)
+            except TypeError:
+                return search_memory(msg["query"], k=msg["k"])
+        results = await hass.async_add_executor_job(_do_search)
         connection.send_result(msg["id"], {"results": results})
     except Exception as exc:
         _LOGGER.warning("ws_search_memory failed: %s", exc)

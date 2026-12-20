@@ -1229,15 +1229,28 @@ class JarvisAgent(conversation.ConversationEntity):
         history.append({"role": "user", "content": user_input.text})
         save_message("user", user_input.text, device_id=cid)
 
-        # v9.235.0 (audit §5C): resolve the speaker's subject once so each turn is
-        # STORED under its owner AND RECALLED scoped to that owner — one resident's
-        # recall no longer surfaces another identified resident's transcripts.
+        # #M2/#M3: resolve the standardized requester once before memory &
+        # knowledge recall so unknown/contested speakers stay restricted to
+        # household scope (never defaulting to "primary"/owner).
+        _turn_requester = None
         _mem_subject = ""
         try:
             from . import identity as _identity
-            _mem_subject = _identity.subject_for(_identity.resolve(
-                self.hass, device_id=getattr(user_input, "device_id", None)))
+            _uid = getattr(getattr(user_input, "context", None), "user_id", None)
+            _dev = getattr(user_input, "device_id", None)
+            _area = self._caller_area_name(user_input)
+            _turn_requester = _identity.resolve_assertions(
+                self.hass, user_id=_uid, device_id=_dev, area_id=_area,
+            )
+            _mem_subject = _turn_requester.effective_subject or ""
+            if _identity.IDENTITY_FABRIC_SHADOW:
+                _legacy_id = _identity.resolve(self.hass, device_id=_dev, area_id=_area)
+                _identity.compare_pipeline_parity(
+                    self.hass, _legacy_id,
+                    device_id=_dev, area_id=_area, user_id=_uid,
+                )
         except Exception:
+            _turn_requester = None
             _mem_subject = ""
 
         # v5.6.1: Store user message in long-term memory
@@ -1258,29 +1271,16 @@ class JarvisAgent(conversation.ConversationEntity):
         except Exception as exc:
             _LOGGER.debug("Memory store/retrieve: %s", exc)
 
-        # v6.25.0: Inject curated knowledge — durable facts/preferences JARVIS
-        # knows (distinct from the transcript recall above), scored against the
-        # current message so the most relevant facts lead.
-        # v6.29.0: scope to *this* person + household so one resident's private
-        # facts don't leak into another's context.
+        # v6.25.0 / #M3: Inject curated knowledge scoped strictly to the
+        # established requester (or household-only when unknown/contested).
         try:
-            from . import knowledge, identity
-            ident = identity.resolve(
-                self.hass, device_id=getattr(user_input, "device_id", None))
-            subjects = [identity.subject_for(ident), "household"]
-            # #717: when the "people" topic is a shared household directory, every
-            # resident recalls it. Kept per-person, people notes live under each
-            # resident's own subject (already in the scope above), so nothing is
-            # added here and one resident's notes stay out of another's context.
+            from . import knowledge
+            subjects = [_mem_subject, "household"] if _mem_subject else ["household"]
             if knowledge.is_shared_subject(knowledge.PEOPLE_SUBJECT):
                 subjects.append(knowledge.PEOPLE_SUBJECT)
-            # Semantic-aware when embeddings are on (meaning, not just keywords);
-            # falls back to keyword recall internally otherwise. `requester` is the
-            # resolved speaker — the live audience the privacy policy is checked
-            # against (parity, observe-only; Tranche 1 foundation-trust).
             kn_block = await knowledge.prompt_block_async(
                 self.hass, user_input.text, subjects=subjects,
-                requester=subjects[0])
+                requester=(_mem_subject or None))
             if kn_block:
                 turn_extra.append(kn_block)
         except Exception as exc:
@@ -1518,25 +1518,7 @@ class JarvisAgent(conversation.ConversationEntity):
                     except Exception:
                         pass
 
-                    _turn_requester = None
-                    try:
-                        from . import identity as _turn_id
-                        _uid = getattr(getattr(user_input, "context", None), "user_id", None)
-                        _dev = getattr(user_input, "device_id", None)
-                        _area = self._caller_area_name(user_input)
-                        _turn_requester = _turn_id.resolve_assertions(
-                            self.hass, user_id=_uid, device_id=_dev, area_id=_area,
-                        )
-                        if _turn_id.IDENTITY_FABRIC_SHADOW:
-                            _legacy_id = _turn_id.resolve(
-                                self.hass, device_id=_dev, area_id=_area
-                            )
-                            _turn_id.compare_pipeline_parity(
-                                self.hass, _legacy_id,
-                                device_id=_dev, area_id=_area, user_id=_uid,
-                            )
-                    except Exception:
-                        _turn_requester = None
+                    # _turn_requester was resolved before memory/knowledge recall above (#M2/#M3).
 
                     try:
                         response_text = await run_agent(

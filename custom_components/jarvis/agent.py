@@ -5089,6 +5089,19 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
         _actor = None
 
     try:
+        from . import privacy_guard as _pg
+        _scope_purpose = (profile or capability or "delegated").strip().lower()
+        _delegated_scope = _pg.narrow_delegated_scope(
+            _pg.requester_audience(requester),
+            allowed_purposes={"knowledge_recall", "memory_recall", _scope_purpose},
+            max_classification=_pg.PERSONAL,
+        )
+        _scope_tok = _pg.push_delegated_scope(_delegated_scope)
+    except Exception as _scope_exc:   # pragma: no cover - fail closed
+        _LOGGER.warning("delegation: failed to bind privacy scope: %s", _scope_exc)
+        return json.dumps({"error": "sub-agent privacy scope could not be established"})
+
+    try:
         if _actor is not None and actor_name:
             _ctx = _actor.scope(actor_name)
         else:
@@ -5115,6 +5128,9 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
     except Exception as exc:
         _emit_delegation_shadow(succeeded=False)
         return json.dumps({"error": "sub-agent failed: %s" % exc})
+    finally:
+        if _pg is not None and _scope_tok is not None:
+            _pg.reset_delegated_scope(_scope_tok)
 
 
 def _language_directive(hass, lang=None) -> str:

@@ -60,3 +60,17 @@ All paths resolve relative to `<config>` via `paths.config_path()` (when `db_sto
 3. **Retention configuration:**
    - Snapshot retention defaults to `min(db_retention_days, 30)` days (30 days by default) and can be customized via `snapshot_retention_days` in JARVIS config (`0` disables automatic snapshot pruning).
    - Running service `jarvis.database_purge` with `days: N` immediately purges expired private face and intrusion snapshots alongside old DB records and expired knowledge facts.
+
+## M2/M3 Identity & Privacy Enforcement Stores, Defaults & Kill-Switches
+
+- **Persisted stores (atomic writes via `paths.atomic_write_bytes()`):**
+  - `<config>/jarvis/identity_revocations.json` — subject-level revocation timestamps (`identity.py`), surviving HA restarts.
+  - `<config>/jarvis/privacy_consents.json` — purpose-specific cross-resident consent grants and revocations (`privacy_guard.py`), surviving HA restarts; revocations bump the in-process consent epoch to invalidate cached/delegated scopes immediately.
+- **Owner-approved defaults & kill-switches:**
+  - `knowledge.PRIVACY_ENFORCE = True` — fail-closed cross-subject & restricted-unknown filtering for knowledge recall and `ws_get_knowledge`.
+  - `memory.MEMORY_REQUESTER_SCOPE_ENFORCE = True` (registered in `enforcement.py` as `memory_requester_scope`) — fail-closed requester scoping for memory recall and `ws_search_memory` (unknown requester restricted to shared/unattributed memories).
+  - `authority_bridge.AUTHORITY_ENFORCE = True` / `AUTHORITY_ENFORCE_ALL = True` — kernel authority max-restriction belt (checks authority separately from identity).
+  - `authority_bridge.ASSERTION_AUTHENTICATION_ENFORCE = False` (owner opt-in via `enforcement.py` `assertion_authentication`, `bulk_safe=False`) — step-up PIN requirement for `SECURITY` actions (`lock.unlock`, `lock.open`, `cover.open_cover`, `cover.open`, `alarm_control_panel.alarm_disarm`, `alarm.disarm`, `lockdown.clear`, `intrusion.dismiss`, `delete`).
+  - `identity.IDENTITY_FABRIC_ENFORCE = False` (owner opt-in via `jarvis_config["identity_fabric_enforce"]`) — presence-only rejection in legacy `identity.resolve()`; M2/M3 `identity.resolve_assertions()` enforces presence != identity by design.
+- **Decision provenance:** Both `authority_bridge` (`recent_decision_provenance`) and `privacy_guard` (`recent_privacy_provenance`) record bounded `kernel.provenance.Provenance` rings (200 entries each) in `hass.data["jarvis"]`.
+

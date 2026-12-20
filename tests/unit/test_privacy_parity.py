@@ -94,10 +94,10 @@ async def test_prompt_block_async_runs_parity_without_changing_block(knowledge, 
         block_without = await knowledge.prompt_block_async(hass, now=2000.0)
     # the parity consult fired for the requester-aware call …
     assert any("privacy(parity)" in r.message for r in caplog.records)
-    # … and under enforce the requester-aware block withholds bob's fact, while
-    # the no-requester call (no enforce) still includes it.
+    # … and under M3 enforce both the cross-subject requester AND a missing
+    # requester withhold bob's private fact (missing requester never bypasses privacy).
     assert "apollo" not in block_with
-    assert "apollo" in block_without
+    assert "apollo" not in block_without
 
 
 async def test_prompt_block_async_no_requester_skips_parity(knowledge, caplog):
@@ -132,10 +132,10 @@ def test_enforce_kill_switch_keeps_everything(knowledge, monkeypatch):
     assert knowledge._privacy_enforce_filter(facts, "alice") == facts
 
 
-def test_enforce_blank_requester_unchanged(knowledge):
-    facts = [_fact("alice"), _fact("bob")]
-    assert knowledge._privacy_enforce_filter(facts, "") == facts
-    assert knowledge._privacy_enforce_filter(facts, None) == facts
+def test_enforce_blank_requester_restricts_to_shared(knowledge):
+    facts = [_fact("alice"), _fact("bob"), _fact("household")]
+    assert knowledge._privacy_enforce_filter(facts, "") == [_fact("household")]
+    assert knowledge._privacy_enforce_filter(facts, None) == [_fact("household")]
 
 
 def test_enforce_preserves_non_dict_rows(knowledge):
