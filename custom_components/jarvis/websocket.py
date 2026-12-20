@@ -2540,6 +2540,7 @@ async def ws_step_up_status(
         connection.send_error(msg["id"], "step_up_status_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/step_up_set_pin",
     vol.Optional("person"): str,
@@ -2555,6 +2556,8 @@ async def ws_step_up_set_pin(
     default, or a per-person PIN when ``person`` is given. The value is persisted
     but NEVER logged or echoed back (unlike the generic config setter). Returns the
     step-up status so the panel can reflect 'configured'."""
+    if _deny_non_admin(connection, msg):
+        return
     person = (msg.get("person") or "").strip()
     pin = msg.get("pin") or ""
     def _save():

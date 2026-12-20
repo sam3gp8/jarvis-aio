@@ -1070,6 +1070,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         logger.prune_old, pattern_days) or 0
             if days > 0:
                 total += await hass.async_add_executor_job(purge_old_records, days) or 0
+            try:
+                from . import recognition, intrusion
+                default_snap_days = min(days, 30) if days > 0 else 0
+                snap_days = _cfg_int("snapshot_retention_days", default_snap_days)
+                if snap_days > 0:
+                    total += await hass.async_add_executor_job(
+                        recognition.purge_old_snapshots, snap_days, hass) or 0
+                    total += await hass.async_add_executor_job(
+                        intrusion.purge_old_snapshots, snap_days, hass) or 0
+            except Exception as exc:
+                _LOGGER.debug("JARVIS snapshot retention sweep note: %s", exc)
             if total:
                 _LOGGER.info("JARVIS: DB retention sweep removed %d old row(s) "
                              "(logs %d day(s), learning source %d day(s))",
@@ -1366,7 +1377,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # the authenticated intrusion snapshot HTTP view.
     try:
         from . import recognition
-        await hass.async_add_executor_job(recognition.warm_start)
+        await hass.async_add_executor_job(recognition.warm_start, hass)
     except Exception as exc:
         _LOGGER.debug("JARVIS recognition cache warm-start failed (non-fatal): %s", exc)
     try:
@@ -1882,6 +1893,19 @@ def _register_services(
                              k_deleted)
         except Exception as exc:
             _LOGGER.debug("JARVIS DB purge: knowledge purge error: %s", exc)
+        try:
+            from . import recognition, intrusion
+            f_del = await hass.async_add_executor_job(
+                recognition.purge_old_snapshots, days, hass) or 0
+            i_del = await hass.async_add_executor_job(
+                intrusion.purge_old_snapshots, days, hass) or 0
+            if f_del or i_del:
+                _LOGGER.info(
+                    "JARVIS DB purge: %d face and %d intrusion snapshot(s) removed (>%d days)",
+                    f_del, i_del, days,
+                )
+        except Exception as exc:
+            _LOGGER.debug("JARVIS DB purge: snapshot purge error: %s", exc)
 
     _register_service(
         "database_purge",

@@ -464,24 +464,29 @@ def _read_snapshot_bytes(filename: str, hass=None) -> Optional[bytes]:
 def migrate_legacy_www_snapshots(hass=None) -> int:
     """Move any legacy intrusion snapshots out of ``<config>/www/jarvis/intrusion``
     into ``<config>/jarvis/intrusion_snaps`` and remove empty legacy directories
-    so ``/local/jarvis/`` is no longer exposed (#751). Executor-only; never raises."""
+    so ``/local/jarvis/`` is no longer exposed (#751, M1). Refuses symlinks so
+    a symlink under ``www/`` cannot pull external files into private storage.
+    Executor-only; never raises."""
     moved = 0
     try:
         from . import paths as _paths
         legacy_dir = _paths.config_path_str("www", "jarvis", "intrusion", hass=hass)
-        if not os.path.isdir(legacy_dir):
+        if os.path.islink(legacy_dir) or not os.path.isdir(legacy_dir):
             return 0
         private_dir = _paths.config_path_str("jarvis", "intrusion_snaps", hass=hass)
         os.makedirs(private_dir, exist_ok=True)
+        legacy_real = os.path.realpath(legacy_dir)
         for fname in list(os.listdir(legacy_dir)):
             src = os.path.join(legacy_dir, fname)
-            if not os.path.isfile(src):
+            if os.path.islink(src) or not os.path.isfile(src):
+                continue
+            if os.path.commonpath([legacy_real, os.path.realpath(src)]) != legacy_real:
                 continue
             if _SAFE_SNAPSHOT_RE.match(fname):
                 dst = os.path.join(private_dir, fname)
                 try:
-                    if not os.path.exists(dst):
-                        os.replace(src, dst)
+                    if not os.path.exists(dst) and not os.path.islink(dst):
+                        _paths.safe_move_file(src, dst)
                     else:
                         os.remove(src)
                     moved += 1
@@ -489,13 +494,66 @@ def migrate_legacy_www_snapshots(hass=None) -> int:
                     pass
         for d in (legacy_dir, os.path.dirname(legacy_dir)):
             try:
-                if os.path.isdir(d) and not os.listdir(d):
-                    os.rmdir(d)
+                if not os.path.islink(d) and os.path.isdir(d):
+                    leftover = os.listdir(d)
+                    if not leftover:
+                        os.rmdir(d)
+                    else:
+                        _LOGGER.debug(
+                            "legacy intrusion snapshot dir %s not empty after migration (%d item(s))",
+                            d, len(leftover),
+                        )
             except Exception:
                 pass
     except Exception as exc:
         _LOGGER.debug("legacy intrusion snapshot migration note: %s", exc)
     return moved
+
+
+def purge_old_snapshots(max_age_days: int, hass=None) -> int:
+    """Delete private intrusion snapshots in ``intrusion_snaps/`` older than
+    ``max_age_days`` by mtime, skipping symlinks, and clear ``_last_snapshot``
+    if its file was purged (M1 retention). ``max_age_days <= 0`` is a no-op.
+    Executor-only; never raises."""
+    global _last_snapshot
+    try:
+        days = int(max_age_days)
+    except (TypeError, ValueError):
+        return 0
+    if days <= 0:
+        return 0
+    removed = 0
+    try:
+        snap_dir = _snapshot_dir(hass=hass)
+        if os.path.islink(snap_dir) or not os.path.isdir(snap_dir):
+            return 0
+        base_real = os.path.realpath(snap_dir)
+        cutoff = time.time() - (days * 86400.0)
+        removed_paths: set[str] = set()
+        for fname in list(os.listdir(snap_dir)):
+            if not _SAFE_SNAPSHOT_RE.match(fname):
+                continue
+            p = os.path.join(snap_dir, fname)
+            if os.path.islink(p) or not os.path.isfile(p):
+                continue
+            real_p = os.path.realpath(p)
+            if os.path.commonpath([base_real, real_p]) != base_real:
+                continue
+            try:
+                if os.path.getmtime(p) < cutoff:
+                    os.remove(p)
+                    removed += 1
+                    removed_paths.add(p)
+                    removed_paths.add(real_p)
+            except Exception:
+                pass
+        if removed_paths and _last_snapshot:
+            lp = _last_snapshot.get("path")
+            if lp and (lp in removed_paths or os.path.realpath(lp) in removed_paths):
+                _last_snapshot = {}
+    except Exception as exc:
+        _LOGGER.debug("intrusion snapshot retention purge note: %s", exc)
+    return removed
 
 
 def build_snapshot_view_class():
@@ -566,7 +624,7 @@ async def capture_snapshot(hass, camera_entity: str,
         safe_tag = re.sub(r"[^a-zA-Z0-9_-]", "_", str(tag or "intrusion"))[:32] or "intrusion"
         safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", camera_entity.split(".", 1)[-1])[:64] or "cam"
         fname = f"{safe_tag}_{safe_slug}_{ts}.jpg"
-        path = os.path.join(SNAPSHOT_DIR, fname)
+        path = os.path.join(_snapshot_dir(hass=hass), fname)
         await hass.async_add_executor_job(_store_snapshot, path, content)
         info = {
             "path": path,
@@ -586,22 +644,23 @@ async def capture_snapshot(hass, camera_entity: str,
 
 
 def _write_bytes(path: str, data: bytes) -> None:
-    with open(path, "wb") as f:
-        f.write(data)
+    from . import paths as _paths
+    _paths.atomic_write_bytes(path, data)
 
 
 def _store_snapshot(path: str, data: bytes) -> None:
-    os.makedirs(SNAPSHOT_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     _write_bytes(path, data)
     _prune_old()
 
 
 def _prune_old() -> None:
     try:
+        snap_dir = _snapshot_dir()
         files = [
-            os.path.join(SNAPSHOT_DIR, f)
-            for f in os.listdir(SNAPSHOT_DIR)
-            if f.endswith(".jpg")
+            os.path.join(snap_dir, f)
+            for f in os.listdir(snap_dir)
+            if f.endswith(".jpg") and not os.path.islink(os.path.join(snap_dir, f))
         ]
         files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
         for old in files[_MAX_SNAPSHOTS:]:
