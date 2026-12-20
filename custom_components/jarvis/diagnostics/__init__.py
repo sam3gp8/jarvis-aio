@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 
 from .fault_log import FaultLog
 from .heartbeat import HeartbeatMonitor
@@ -25,8 +26,47 @@ _REDACT_KEYS = {
     "api_key", "groq_api_key", "gemini_api_key", "anthropic_api_key",
     "openai_api_key", "llm_api_key", "token", "access_token", "refresh_token",
     "client_secret", "client_id", "password", "secret", "notify_service",
-    "floor_plan_address", "imap_user", "step_up_pin",
+    "floor_plan_address", "floor_plan_bg", "imap_user", "imap_host",
+    "step_up_pin", "memory_pgvector_dsn", "camera_listen_source",
+    "camera_streams", "hazard_lat", "hazard_lon",
 }
+
+_VALUE_REDACT_PATTERNS = (
+    # URLs with embedded credentials: scheme://user:pass@host -> scheme://***@host
+    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+:[^/\s@]+)@"), r"\1***@"),
+    # Home Assistant signed URL tokens (?authSig=... or &authSig=...)
+    (re.compile(r"(?i)([?&]authSig=)[^&\s\"']+"), r"\1**REDACTED**"),
+    # Sensitive query params (?api_key=, ?token=, ?access_token=, ?password=, ?key=)
+    (re.compile(r"(?i)([?&](?:api_key|access_token|refresh_token|token|password|secret|key)=)[^&\s\"']+"), r"\1**REDACTED**"),
+    # Bearer tokens
+    (re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1**REDACTED**"),
+    # Common raw provider API key prefixes
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})\b"), "**REDACTED**"),
+)
+
+
+def _scrub_secrets_in_text(text: str) -> str:
+    """Scrub embedded URL credentials, signed-URL authSig tokens, Bearer
+    headers, and raw API keys from arbitrary diagnostic text strings (#M1)."""
+    out = text
+    for pat, repl in _VALUE_REDACT_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+def _scrub_strings(obj):
+    """Recursively scrub inline secrets from every string in a JSON-safe object
+    without altering non-secret dict keys like ``token_telemetry`` (#M1)."""
+    try:
+        if isinstance(obj, str):
+            return _scrub_secrets_in_text(obj)
+        if isinstance(obj, dict):
+            return {k: _scrub_strings(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [_scrub_strings(v) for v in obj]
+        return obj
+    except Exception:
+        return obj
 
 
 def _json_safe(obj, _depth: int = 0, _seen: frozenset = frozenset()):
@@ -95,7 +135,8 @@ def _json_safe(obj, _depth: int = 0, _seen: frozenset = frozenset()):
 
 
 def _redact(obj):
-    """Recursively redact sensitive values by key name. Never raises."""
+    """Recursively redact sensitive values by key name and scrub inline
+    credentials / signed-URL tokens from strings (#M1). Never raises."""
     try:
         if isinstance(obj, dict):
             out = {}
@@ -108,6 +149,8 @@ def _redact(obj):
             return out
         if isinstance(obj, (list, tuple)):
             return [_redact(v) for v in obj]
+        if isinstance(obj, str):
+            return _scrub_secrets_in_text(obj)
         return obj
     except Exception:
         return "**redaction-error**"
@@ -313,21 +356,21 @@ async def async_get_config_entry_diagnostics(hass, entry) -> dict:
     # straight from the download.
     try:
         from ..websocket import recent_debug_log
-        diag["recent_log"] = recent_debug_log(150)
+        diag["recent_log"] = _redact(recent_debug_log(150))
     except Exception as exc:
-        diag["recent_log_error"] = str(exc)
+        diag["recent_log_error"] = _scrub_secrets_in_text(str(exc))
 
     # Dedicated conversation/reply-routing log — survives observer/anomaly floods
     # that evict the reply-delivery decisions from the main log above.
     try:
         from ..websocket import recent_conversation_log
-        diag["conversation_log"] = recent_conversation_log(80)
+        diag["conversation_log"] = _redact(recent_conversation_log(80))
     except Exception as exc:
-        diag["conversation_log_error"] = str(exc)
+        diag["conversation_log_error"] = _scrub_secrets_in_text(str(exc))
 
     # Final guarantee: whatever the collectors handed back, the download must be a
     # valid, parseable JSON file. HA serialises this with json.dumps; a non-string
     # key or a NaN/Infinity from a live subsystem would otherwise fail the download
     # or produce a file a strict parser rejects. (v9.78.0)
-    return _json_safe(diag)
+    return _scrub_strings(_json_safe(diag))
 

@@ -105,6 +105,16 @@ def _is_within_dir(path: str, base_dir: str) -> bool:
 #   _LLM_GUESS_CACHE: {camera_entity: {"name": str, "confidence": float, "ts": datetime}}
 _LLM_GUESS_CACHE: dict[str, dict] = {}
 FACE_REF_DIR = config_path_str("jarvis", "faces_ref")
+_DEFAULT_FACE_REF_DIR = FACE_REF_DIR
+
+
+def _face_ref_dir(hass=None) -> str:
+    """Resolve the private face-reference directory dynamically while still
+    honoring direct monkeypatches to ``FACE_REF_DIR`` in tests (#M1)."""
+    if FACE_REF_DIR != _DEFAULT_FACE_REF_DIR:
+        return FACE_REF_DIR
+    from . import paths as _paths
+    return _paths.config_path_str("jarvis", "faces_ref", hass=hass)
 
 # Best-effort UNKNOWN sightings (#140-b): a person seen on a camera that no
 # backend / reference photo could name. Surfaced in Recently Seen so the Faces
@@ -278,11 +288,11 @@ def _persist_load() -> None:
                 if path and _is_within_dir(path, www_dir):
                     migrated = os.path.join(snap_dir, f"{safe_key}.jpg")
                     path = migrated if os.path.exists(migrated) else ""
-                # Only restore a pin whose frame still exists on disk.
-                if path and os.path.exists(path):
+                # Only restore a pin whose frame resolves inside the private snap dir.
+                if path and _is_within_dir(path, snap_dir) and os.path.isfile(path):
                     _FACE_SNAPSHOTS[safe_key] = {
                         "key": safe_key,
-                        "path": path,
+                        "path": os.path.realpath(path),
                         "ts": float(snap.get("ts", 0.0) or 0.0),
                         "camera_entity": str(snap.get("camera_entity", "")),
                     }
@@ -295,27 +305,30 @@ def _persist_load() -> None:
 def migrate_legacy_www_snapshots(hass=None) -> int:
     """Move any legacy face snapshots out of ``<config>/www/jarvis/faces`` into
     the private ``<config>/jarvis/faces_snap`` directory and prune empty legacy
-    folders so ``/local/jarvis/`` is no longer exposed (#751). Executor-only;
-    best-effort, never raises. Returns the number of files moved/cleaned."""
+    folders so ``/local/jarvis/`` is no longer exposed (#751, M1). Refuses
+    symlinks so a symlink under ``www/`` cannot pull external files into private
+    storage. Executor-only; best-effort, never raises."""
     moved = 0
     try:
         from . import paths as _paths
         legacy_dir = _paths.config_path_str("www", "jarvis", "faces", hass=hass)
-        if not os.path.isdir(legacy_dir):
+        if os.path.islink(legacy_dir) or not os.path.isdir(legacy_dir):
             return 0
         private_dir = _paths.config_path_str("jarvis", "faces_snap", hass=hass)
         os.makedirs(private_dir, exist_ok=True)
         for fname in list(os.listdir(legacy_dir)):
             src = os.path.join(legacy_dir, fname)
-            if not os.path.isfile(src):
+            if os.path.islink(src) or not os.path.isfile(src):
+                continue
+            if not _is_within_dir(src, legacy_dir):
                 continue
             if fname.lower().endswith(".jpg"):
                 stem = _face_norm(os.path.splitext(fname)[0])
                 if stem:
                     dst = os.path.join(private_dir, f"{stem}.jpg")
                     try:
-                        if not os.path.exists(dst):
-                            os.replace(src, dst)
+                        if not os.path.exists(dst) and not os.path.islink(dst):
+                            _paths.safe_move_file(src, dst)
                         else:
                             os.remove(src)
                         moved += 1
@@ -324,8 +337,15 @@ def migrate_legacy_www_snapshots(hass=None) -> int:
         # Remove empty legacy directories so Spook's /local/jarvis/ check clears.
         for d in (legacy_dir, os.path.dirname(legacy_dir)):
             try:
-                if os.path.isdir(d) and not os.listdir(d):
-                    os.rmdir(d)
+                if not os.path.islink(d) and os.path.isdir(d):
+                    leftover = os.listdir(d)
+                    if not leftover:
+                        os.rmdir(d)
+                    else:
+                        _LOGGER.debug(
+                            "legacy face snapshot dir %s not empty after migration (%d item(s))",
+                            d, len(leftover),
+                        )
             except Exception:
                 pass
     except Exception as exc:
@@ -333,10 +353,59 @@ def migrate_legacy_www_snapshots(hass=None) -> int:
     return moved
 
 
-def warm_start() -> None:
+def purge_old_snapshots(max_age_days: int, hass=None) -> int:
+    """Delete private face snapshots in ``faces_snap/`` older than
+    ``max_age_days`` by mtime, skipping symlinks, and evict deleted entries from
+    in-memory caches (M1 retention). ``max_age_days <= 0`` is a no-op.
+    Executor-only; never raises."""
+    try:
+        days = int(max_age_days)
+    except (TypeError, ValueError):
+        return 0
+    if days <= 0:
+        return 0
+    removed = 0
+    try:
+        snap_dir = _face_snap_dir(hass=hass)
+        if os.path.islink(snap_dir) or not os.path.isdir(snap_dir):
+            return 0
+        cutoff = _time.time() - (days * 86400.0)
+        removed_paths: set[str] = set()
+        for fname in list(os.listdir(snap_dir)):
+            if not fname.lower().endswith(".jpg"):
+                continue
+            p = os.path.join(snap_dir, fname)
+            if os.path.islink(p) or not os.path.isfile(p):
+                continue
+            if not _is_within_dir(p, snap_dir):
+                continue
+            try:
+                if os.path.getmtime(p) < cutoff:
+                    real_p = os.path.realpath(p)
+                    os.remove(p)
+                    removed += 1
+                    removed_paths.add(p)
+                    removed_paths.add(real_p)
+            except Exception:
+                pass
+        if removed_paths:
+            for k in list(_FACE_SNAPSHOTS):
+                rec_p = (_FACE_SNAPSHOTS.get(k) or {}).get("path")
+                if rec_p and (rec_p in removed_paths or os.path.realpath(rec_p) in removed_paths):
+                    _FACE_SNAPSHOTS.pop(k, None)
+            for cam in list(_UNKNOWN_FACE_CACHE):
+                urec_p = (_UNKNOWN_FACE_CACHE.get(cam) or {}).get("path")
+                if urec_p and (urec_p in removed_paths or os.path.realpath(urec_p) in removed_paths):
+                    _UNKNOWN_FACE_CACHE.pop(cam, None)
+    except Exception as exc:
+        _LOGGER.debug("face snapshot retention purge note: %s", exc)
+    return removed
+
+
+def warm_start(hass=None) -> None:
     """Restore the persisted Faces caches at integration startup (issue #331).
     Run on the executor — does a small one-time JSON read. Never raises."""
-    migrate_legacy_www_snapshots()
+    migrate_legacy_www_snapshots(hass=hass)
     _persist_load()
 
 
@@ -654,13 +723,17 @@ def face_snapshot_path(name_or_key: str) -> Optional[str]:
 
 
 def _store_face_snapshot(path: str, data: bytes) -> None:
-    """Write the pinned frame and prune old files. Runs on the executor."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(data)
+    """Atomically write the pinned frame (never following a pre-existing symlink)
+    and prune old files. Runs on the executor."""
+    from . import paths as _paths
+    d = os.path.dirname(path)
+    _paths.atomic_write_bytes(path, data)
     try:
-        d = os.path.dirname(path)
-        files = [os.path.join(d, f) for f in os.listdir(d) if f.endswith(".jpg")]
+        files = [
+            os.path.join(d, f)
+            for f in os.listdir(d)
+            if f.endswith(".jpg") and not os.path.islink(os.path.join(d, f))
+        ]
         files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
         for old in files[_MAX_FACE_SNAPSHOTS:]:
             try:
@@ -809,13 +882,17 @@ def set_face_reference(name: str, jpeg: bytes) -> bool:
 
 
 def face_reference_path(name: str) -> Optional[str]:
-    """Path to ``name``'s reference photo if enrolled, else None."""
+    """Path to ``name``'s reference photo if enrolled inside ``faces_ref/``,
+    else None (symlink-safe, #M1)."""
     try:
         key = _face_norm(name)
         if not key:
             return None
-        path = os.path.join(FACE_REF_DIR, f"{key}.jpg")
-        return path if os.path.exists(path) else None
+        ref_dir = _face_ref_dir()
+        path = os.path.join(ref_dir, f"{key}.jpg")
+        if _is_within_dir(path, ref_dir) and os.path.isfile(path):
+            return os.path.realpath(path)
+        return None
     except Exception:
         return None
 

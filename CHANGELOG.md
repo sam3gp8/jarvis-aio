@@ -1,3 +1,12 @@
+## [9.272.0] — M1 Privacy & Security Verification (`MCU-GCR-001`)
+
+Completes Milestone M1 security hardening, retention enforcement, diagnostics redaction, and data inventory documentation:
+
+- **Symlink escape & atomic-write hardening (`paths.py`, `recognition.py`, `intrusion.py`).** Added shared thread-safe `paths.atomic_write_bytes()` and `paths.safe_move_file()` (using `NamedTemporaryFile` + `os.replace` with cleanup on error and `EXDEV` fallback) so snapshot writes and legacy `www/jarvis/{faces,intrusion}` migrations never follow or overwrite symlinks. Added symlink containment and dynamic `_face_ref_dir()` resolution to `face_reference_path()`, and containment validation on `_persist_load()` restore.
+- **Time-based snapshot retention & purge (`recognition.py`, `intrusion.py`, `__init__.py`).** Added `purge_old_snapshots(max_age_days, hass)` for both `faces_snap/` and `intrusion_snaps/`, wired into the daily `_db_retention_tick` (`snapshot_retention_days`, default `min(db_retention_days, 30)`, independent of `db_retention_days == 0` when explicitly configured) and the `jarvis.database_purge` service.
+- **Admin guard & diagnostics/log redaction (`websocket.py`, `diagnostics/__init__.py`, `diagnostics/service_health.py`, `camera_listen.py`).** Added `@websocket_api.require_admin` + `_deny_non_admin` to `ws_step_up_set_pin`. Expanded `_REDACT_KEYS` (`memory_pgvector_dsn`, `camera_listen_source`, `camera_streams`, `hazard_lat/lon`, `floor_plan_bg`, `imap_host`), added recursive value-level scrubbing (`authSig=`, `Bearer`, `scheme://user:pass@`, API keys) across all exported diagnostics strings and logs, and redacted RTSP/Ollama URLs and exceptions in `service_health.py` and `camera_listen.py`.
+- **Documentation & verification (`docs/PRIVACY_AND_DATA_INVENTORY.md`, `tests/unit/test_m1_privacy_security.py`, `tests/integration/test_snapshot_security.py`).** Documented the complete on-disk personal-data inventory, retention/purge/audience rules, #751 verification summary, and HAOS upgrade migration notes, backed by unit tests and a real-HA PHACC HTTP auth test (`401` unauthenticated, `200` signed, `401` expired signature, `404` symlink/traversal).
+
 ## [9.271.0] — MCU Gap-Closure Roadmap & M0 Baseline Reconciliation (`MCU-GCR-001`)
 
 Establishes the version-controlled M0 baseline and reconciles documentation, kernel matrices, and runtime switch defaults against live code:

@@ -68,9 +68,11 @@ def test_recognition_cache_round_trips(recog):
     assert rec["restored"] is True   # restored entries are tagged
 
 
-def test_snapshot_index_restored_only_if_frame_exists(recog):
+def test_snapshot_index_restored_only_if_frame_exists(recog, monkeypatch):
     mod, _fr, tmp_path, _reset = recog
-    live = tmp_path / "faces_snap" / "sam.jpg"
+    snap_dir = tmp_path / "faces_snap"
+    monkeypatch.setattr(mod, "FACE_SNAP_DIR", str(snap_dir))
+    live = snap_dir / "sam.jpg"
     live.parent.mkdir(parents=True, exist_ok=True)
     live.write_bytes(b"\xff\xd8\xff")      # a frame that still exists on disk
     mod._FACE_SNAPSHOTS["sam"] = {
@@ -78,7 +80,7 @@ def test_snapshot_index_restored_only_if_frame_exists(recog):
         "ts": 1.0, "camera_entity": "camera.front_door"}
     mod._FACE_SNAPSHOTS["ghost"] = {
         "key": "ghost",
-        "path": str(tmp_path / "faces_snap" / "ghost.jpg"),   # no such file
+        "path": str(snap_dir / "ghost.jpg"),   # no such file
         "ts": 1.0, "camera_entity": "camera.driveway"}
     mod._persist_save(force=True)
 
