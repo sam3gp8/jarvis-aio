@@ -89,8 +89,10 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_voice_confirm_test)
         websocket_api.async_register_command(hass, ws_announce)
         websocket_api.async_register_command(hass, ws_intrusion)
+        websocket_api.async_register_command(hass, ws_intrusion_snapshot)
         websocket_api.async_register_command(hass, ws_faces)
         websocket_api.async_register_command(hass, ws_face_reference)
+        websocket_api.async_register_command(hass, ws_face_snapshot)
         websocket_api.async_register_command(hass, ws_voices)
         websocket_api.async_register_command(hass, ws_mutes)
         websocket_api.async_register_command(hass, ws_mode)
@@ -3923,6 +3925,23 @@ async def ws_faces(
         connection.send_error(msg["id"], "faces_failed", str(exc))
 
 
+def _read_jpeg_data_url(path: Optional[str]) -> Optional[str]:
+    """Read a private JPEG file on disk and return a ``data:image/jpeg;base64,…``
+    URL, or None if missing/empty. Blocking I/O — call on the executor."""
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        if not raw:
+            return None
+        import base64
+        return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
+    except Exception as exc:  # pragma: no cover - defensive
+        _LOGGER.debug("read jpeg data url failed for %s: %s", path, exc)
+        return None
+
+
 def _read_reference_data_url(name: str) -> Optional[str]:
     """Read a resident's enrolled reference photo and return it as a
     ``data:image/jpeg;base64,…`` URL, or None if there is no reference. Does
@@ -3934,17 +3953,31 @@ def _read_reference_data_url(name: str) -> Optional[str]:
     displays the photo the user uploaded without weakening that privacy (#394)."""
     try:
         from . import recognition
-        path = recognition.face_reference_path(name)
-        if not path:
-            return None
-        with open(path, "rb") as f:
-            raw = f.read()
-        if not raw:
-            return None
-        import base64
-        return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
+        return _read_jpeg_data_url(recognition.face_reference_path(name))
     except Exception as exc:  # pragma: no cover - defensive
         _LOGGER.debug("read reference failed for %s: %s", name, exc)
+        return None
+
+
+def _read_face_snapshot_data_url(key: str) -> Optional[str]:
+    """Read a private recognition-time face snapshot (``<config>/jarvis/faces_snap``)
+    and return it as an inline JPEG data URL (#751). Executor-only; never raises."""
+    try:
+        from . import recognition
+        return _read_jpeg_data_url(recognition.face_snapshot_path(key))
+    except Exception as exc:  # pragma: no cover - defensive
+        _LOGGER.debug("read face snapshot failed for %s: %s", key, exc)
+        return None
+
+
+def _read_intrusion_snapshot_data_url(filename: str) -> Optional[str]:
+    """Read a private intrusion snapshot (``<config>/jarvis/intrusion_snaps``)
+    and return it as an inline JPEG data URL (#751). Executor-only; never raises."""
+    try:
+        from . import intrusion
+        return _read_jpeg_data_url(intrusion.snapshot_path(filename))
+    except Exception as exc:  # pragma: no cover - defensive
+        _LOGGER.debug("read intrusion snapshot failed for %s: %s", filename, exc)
         return None
 
 
@@ -3969,6 +4002,48 @@ async def ws_face_reference(
     except Exception as exc:
         _LOGGER.exception("ws_face_reference failed: %s", exc)
         connection.send_error(msg["id"], "face_reference_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/face_snapshot",
+    vol.Required("key"): str,
+})
+@websocket_api.async_response
+async def ws_face_snapshot(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Return a private recognition-time face snapshot as an inline data URL
+    for the Faces panel (#751). Read-only behind Home Assistant auth."""
+    try:
+        data_url = await hass.async_add_executor_job(
+            _read_face_snapshot_data_url, msg["key"])
+        connection.send_result(msg["id"], {"image": data_url})
+    except Exception as exc:
+        _LOGGER.exception("ws_face_snapshot failed: %s", exc)
+        connection.send_error(msg["id"], "face_snapshot_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/intrusion_snapshot",
+    vol.Required("filename"): str,
+})
+@websocket_api.async_response
+async def ws_intrusion_snapshot(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Return a private intrusion snapshot as an inline data URL for the
+    Intrusion card and log (#751). Read-only behind Home Assistant auth."""
+    try:
+        data_url = await hass.async_add_executor_job(
+            _read_intrusion_snapshot_data_url, msg["filename"])
+        connection.send_result(msg["id"], {"image": data_url})
+    except Exception as exc:
+        _LOGGER.exception("ws_intrusion_snapshot failed: %s", exc)
+        connection.send_error(msg["id"], "intrusion_snapshot_failed", str(exc))
 
 
 @websocket_api.websocket_command({

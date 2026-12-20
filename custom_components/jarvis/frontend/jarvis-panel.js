@@ -11111,11 +11111,12 @@ ${this._renderExcludedEntities(d)}
         : `<span class="diag-ok">ARMED</span>`;
     }
     const snap = s.last_snapshot;
+    const snapFname = this._intrusionSnapFilename(snap);
     let html = "";
-    if (snap && snap.url) {
+    if (snap && snapFname) {
       const when = snap.ts ? new Date(snap.ts * 1000).toLocaleString() : "";
       html += `<div class="intr-snap">
-        <img src="${this._esc(snap.url)}" alt="intrusion snapshot" class="intr-img" />
+        <img data-intr-snap="${this._esc(snapFname)}" alt="intrusion snapshot" class="intr-img" style="display:none" />
         <div class="intr-snap-meta">${this._esc((snap.camera || "").replace("camera.", "").replace(/_/g, " "))} · ${this._esc(when)}</div>
       </div>`;
     } else {
@@ -11148,6 +11149,7 @@ ${this._renderExcludedEntities(d)}
       <button class="cam-diag-btn intr-dismiss">✕ CALL OFF (FALSE ALARM)</button>
     </div>`;
     body.innerHTML = html;
+    this._loadIntrusionSnaps(body);
     // This card is rendered after the main wiring pass, so its on/off toggles
     // (vision-confirm, require-confinement) need wiring here or they do nothing
     // when clicked (issue #111).
@@ -11180,6 +11182,45 @@ ${this._renderExcludedEntities(d)}
     });
   }
 
+  _intrusionSnapFilename(snapOrEvent) {
+    if (!snapOrEvent) return "";
+    const direct = snapOrEvent.filename || snapOrEvent.snapshot_filename || "";
+    if (direct) return String(direct);
+    const url = snapOrEvent.url || snapOrEvent.snapshot_url || "";
+    if (!url) return "";
+    const clean = String(url).split("?", 1)[0];
+    const parts = clean.split("/");
+    return parts[parts.length - 1] || "";
+  }
+
+  _loadIntrusionSnaps(container) {
+    if (!container || !this._hass) return;
+    this._intrSnaps = this._intrSnaps || {};
+    container.querySelectorAll("img[data-intr-snap]").forEach(async (img) => {
+      const fname = img.getAttribute("data-intr-snap");
+      if (!fname) return;
+      const show = (dataUrl) => {
+        if (!dataUrl || !img.isConnected) return;
+        img.src = dataUrl;
+        img.style.display = "";
+      };
+      const cached = this._intrSnaps[fname];
+      if (cached === null) return;
+      if (typeof cached === "string") { show(cached); return; }
+      try {
+        const res = await this._hass.callWS({ type: "jarvis/intrusion_snapshot", filename: fname });
+        if (res?.image) {
+          this._intrSnaps[fname] = res.image;
+          show(res.image);
+        } else {
+          this._intrSnaps[fname] = null;
+        }
+      } catch (_) {
+        this._intrSnaps[fname] = null;
+      }
+    });
+  }
+
   // ── Intrusion Log + training (v7.94.0) ──
   async _wireIntrusionLog() {
     await this._fetchIntrusionLog();
@@ -11203,6 +11244,7 @@ ${this._renderExcludedEntities(d)}
       const L = res?.learning || {};
       if (side) side.textContent = `${L.labeled || 0}/${L.events || 0} LABELLED`;
       body.innerHTML = this._renderIntrusionLog(res);
+      this._loadIntrusionSnaps(body);
       this._wireIntrusionLabels();
     } catch (err) {
       body.innerHTML = `<div class="mmwave-empty">Could not load the log.</div>`;
@@ -11224,13 +11266,14 @@ ${this._renderExcludedEntities(d)}
       const kindCls = { confirmed: "ilog-confirmed", unresolved: "ilog-unresolved",
                         investigating: "ilog-investigating" }[e.kind] || "ilog-investigating";
       const label = e.label || "";
+      const evFname = this._intrusionSnapFilename(e);
       html += `<div class="ilog-item" data-ev="${this._esc(e.id)}">
         <div class="ilog-row">
           <span class="ilog-kind ${kindCls}">${this._esc((e.kind || "").toUpperCase())}</span>
           <span class="ilog-when">${this._esc(when)}</span>
         </div>
         <div class="ilog-what">${this._esc(e.breach || e.camera || "activity")}${e.reason ? " — " + this._esc(e.reason) : ""}</div>
-        ${e.snapshot_url ? `<img class="ilog-snap" src="${this._esc(e.snapshot_url)}" alt="snapshot">` : ""}
+        ${evFname ? `<img class="ilog-snap" data-intr-snap="${this._esc(evFname)}" alt="snapshot" style="display:none">` : ""}
         <div class="ilog-actions">
           <button class="ilog-btn ilog-real ${label === "real" ? "ilog-on" : ""}" data-label="real">REAL</button>
           <button class="ilog-btn ilog-false ${label === "false" ? "ilog-on" : ""}" data-label="false">FALSE ALARM</button>
@@ -11622,6 +11665,7 @@ ${this._renderExcludedEntities(d)}
           camera: seen?.camera,
           confidence: seen?.confidence,
           age_seconds: seen ? seen.age_seconds : null,
+          snapshot_key: seen?.snapshot_key,
           snapshot_url: seen?.snapshot_url,
           relation: "resident",
           source: seen?.source,
@@ -11701,6 +11745,7 @@ ${this._renderExcludedEntities(d)}
         camera: r.camera,
         confidence: r.confidence,
         age_seconds: r.age_seconds,
+        snapshot_key: r.snapshot_key,
         snapshot_url: r.snapshot_url,
         relation: r.relationship || (r.is_unknown ? "unknown" : "guest"),
         low_conf: !!r.is_low_confidence,
@@ -11794,6 +11839,11 @@ ${this._renderExcludedEntities(d)}
         this._toast(`✗ ${err?.message || err}`, "err");
       }
     });
+    // Load pinned recognition-time face snapshots over the authenticated
+    // jarvis/face_snapshot websocket as inline data URLs (#751).
+    this._facePinnedSnaps = {};
+    body.querySelectorAll("img[data-faces-snapkey]").forEach(img =>
+      this._loadFacePinnedSnap(img.getAttribute("data-faces-snapkey"), img));
     // Fill each card's snapshot from the camera that saw the subject.
     body.querySelectorAll("img[data-faces-cam]").forEach(img =>
       this._loadFaceSnap(img.getAttribute("data-faces-cam"), img));
@@ -11986,7 +12036,7 @@ ${this._renderExcludedEntities(d)}
 
   // One face card: snapshot (or an initial placeholder) with the name under it.
   _faceCard({ name, camera_entity, camera, confidence, age_seconds, relation, actions,
-              snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
+              snapshot_key, snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
               labelable, can_capture, training, img_count }) {
     const safe = this._esc(name || "Unknown");
     const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
@@ -11999,18 +12049,21 @@ ${this._renderExcludedEntities(d)}
     // for an LLM guess (its badge already says so) or an unlabelled unknown.
     const srcLabel = low_conf ? "" : this._faceSourceLabel(source);
     const srcChip = srcLabel ? `<span class="faces-srcchip">${srcLabel}</span>` : "";
-    // Prefer the pinned recognition-time snapshot; else lazily pull a live frame
-    // from the camera that saw them; else an initial-letter avatar.
-    // Thumbnail priority: a pinned recognition-time sighting → the enrolled
+    // Thumbnail priority: a pinned recognition-time sighting (fetched over the
+    // authenticated jarvis/face_snapshot websocket, #751) → the enrolled
     // reference photo the user uploaded (#394: it must actually show up) → a
     // live frame from the camera that saw them → an initial-letter avatar.
-    const thumb = snapshot_url
-      ? `<img class="faces-thumb-img" src="${this._esc(snapshot_url)}" alt="${safe}"/>`
-      : (has_ref && ref_name)
-        ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(ref_name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
-        : camera_entity
-          ? `<img class="faces-thumb-img" data-faces-cam="${this._esc(camera_entity)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
-          : `<div class="faces-thumb-ph">${initial}</div>`;
+    const fbRef = (has_ref && ref_name) ? ` data-faces-fb-ref="${this._esc(ref_name)}"` : "";
+    const fbCam = camera_entity ? ` data-faces-fb-cam="${this._esc(camera_entity)}"` : "";
+    const thumb = snapshot_key
+      ? `<img class="faces-thumb-img" data-faces-snapkey="${this._esc(snapshot_key)}"${fbRef}${fbCam} alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+      : snapshot_url
+        ? `<img class="faces-thumb-img" src="${this._esc(snapshot_url)}" alt="${safe}"/>`
+        : (has_ref && ref_name)
+          ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(ref_name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+          : camera_entity
+            ? `<img class="faces-thumb-img" data-faces-cam="${this._esc(camera_entity)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+            : `<div class="faces-thumb-ph">${initial}</div>`;
     const meta = [];
     if (camera) meta.push(this._esc(String(camera).replace(/_/g, " ")));
     if (relation !== "unknown" && !low_conf && confidence) meta.push(`${Math.round(confidence)}%`);
@@ -12111,6 +12164,45 @@ ${this._renderExcludedEntities(d)}
     try {
       if (entity) window.localStorage.setItem("jarvis_faces_snap_cam", entity);
     } catch (_) { /* per-browser convenience; safe to ignore */ }
+  }
+
+  // Lazily pull a private recognition-time face snapshot over the authenticated
+  // websocket (NOT a public /local URL) and show it as the card thumbnail (#751).
+  // Falls back to enrolled reference or live camera frame if the file is missing.
+  async _loadFacePinnedSnap(key, img) {
+    if (!key || !img || !this._hass) return;
+    this._facePinnedSnaps = this._facePinnedSnaps || {};
+    const k = String(key);
+    const cached = this._facePinnedSnaps[k];
+    const show = (dataUrl) => {
+      if (!dataUrl || !img.isConnected) return;
+      img.src = dataUrl;
+      img.style.display = "";
+      const ph = img.parentElement?.querySelector(".faces-thumb-ph");
+      if (ph) ph.style.display = "none";
+    };
+    const fallback = () => {
+      if (!img.isConnected) return;
+      const fbRef = img.getAttribute("data-faces-fb-ref");
+      const fbCam = img.getAttribute("data-faces-fb-cam");
+      if (fbRef) this._loadFaceReference(fbRef, img);
+      else if (fbCam) this._loadFaceSnap(fbCam, img);
+    };
+    if (cached === null) { fallback(); return; }
+    if (typeof cached === "string") { show(cached); return; }
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/face_snapshot", key: k });
+      if (res?.image) {
+        this._facePinnedSnaps[k] = res.image;
+        show(res.image);
+      } else {
+        this._facePinnedSnaps[k] = null;
+        fallback();
+      }
+    } catch (_) {
+      this._facePinnedSnaps[k] = null;
+      fallback();
+    }
   }
 
   // Lazily pull an enrolled reference photo (served inline over the

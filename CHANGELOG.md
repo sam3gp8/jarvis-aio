@@ -1,3 +1,11 @@
+## [9.270.0] — Store face and intrusion snapshots privately outside `www/` (#751)
+
+Fixes a security/privacy exposure flagged by Spook ("Anyone can download the files in `/local/jarvis/`"):
+
+- **Private face snapshots (`<config>/jarvis/faces_snap/`).** `capture_face_snapshot()` and `capture_unknown_snapshot()` in `recognition.py` no longer write to `<config>/www/jarvis/faces/` or emit unauthenticated `/local/jarvis/faces/` URLs. Instead, snapshots are stored privately outside `www/` (matching enrolled reference photos since #394), exposed to the Faces panel via a new authenticated `jarvis/face_snapshot` WebSocket command as inline base64 data URLs, with automatic fallback to enrolled references or live camera frames if a file is missing.
+- **Private intrusion snapshots (`<config>/jarvis/intrusion_snaps/`) & signed notification URLs.** `intrusion.py` now writes snapshots privately outside `www/` and serves them only behind Home Assistant auth: via `jarvis/intrusion_snapshot` WebSocket data URLs in the panel (Intrusion card & log), and via an authenticated `HomeAssistantView` (`/api/jarvis/intrusion_snapshot/{filename}`, `requires_auth = True`) whose URLs are signed with `async_sign_path()` (24h TTL) in `_notification_image_data()` for Android/iOS Companion App push notifications.
+- **Automatic legacy cleanup.** On startup, existing `.jpg` files in `<config>/www/jarvis/faces/` and `<config>/www/jarvis/intrusion/` are migrated into the new private directories and empty legacy `www/jarvis/` folders are removed so Spook's repair clears automatically.
+
 ## [9.269.0] — Stop continual false package & mail alerts (vision parsing, live frames, burst throttling)
 
 Diagnostics from `camera.front_doorbell_2` revealed why false package and mail alerts
