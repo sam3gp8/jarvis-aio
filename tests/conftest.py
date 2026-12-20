@@ -285,7 +285,8 @@ def _reset_package_monitor():
         mod = sys.modules.get("jc.package_monitor")
         if mod is None:
             return
-        for attr in ("_STATE", "_ANNOUNCE_CD", "_SPOKEN_MSG_CD", "_MAILBOX_CD"):
+        for attr in ("_STATE", "_ANNOUNCE_CD", "_SPOKEN_MSG_CD", "_MAILBOX_CD",
+                     "_IN_FLIGHT", "_LAST_SWEEP_TS"):
             try:
                 getattr(mod, attr).clear()
             except Exception:

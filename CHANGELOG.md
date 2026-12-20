@@ -1,3 +1,47 @@
+## [9.269.0] — Stop continual false package & mail alerts (vision parsing, live frames, burst throttling)
+
+Diagnostics from `camera.front_doorbell_2` revealed why false package and mail alerts
+kept repeating even after v9.258.0's stability debounce — always logging the exact
+pair `delivered (pkg=True mail=True n=1)` and `mail (pkg=True mail=True n=1)` on an
+empty night-time porch, then flipping back to `removed (pkg=False mail=False n=0)`
+minutes later:
+
+- **Vision JSON failures no longer fabricate `(pkg=True, mail=True, n=1)`.**
+  `detect_on_camera()` previously fell back to free-text keyword scanning
+  (`detection_from_text()`) whenever JSON parsing failed — and called Ollama with
+  `max_tokens=120`, default `temperature=0.7`, and no `<think>` / `/no_think`
+  handling. Whenever a local vision model (`qwen4-ha-vision`, Gemma 4, …) emitted a
+  `<think>` trace or truncated `{"package": false, "mail": false, ...` at 120 tokens,
+  keyword matching saw both `"package"` and `"mail"` and turned the negative reply
+  into a phantom delivery + mail alert. `detect_on_camera()` now uses `temperature=0.0`,
+  honors `vision_thinking_enabled` / `/no_think` and `_vision_max_tokens` (256 base
+  with one larger-budget retry on `<think>` truncation), strips `<think>` tags before
+  JSON extraction, coerces string booleans (`"false"` → `False`), and ignores
+  unparseable replies instead of keyword-scanning them.
+- **Multi-sensor bursts can no longer defeat `_STABLE_CYCLES = 2` in seconds.**
+  A single car passing on the street tripped multiple sibling Frigate sensors at once
+  (`front_yard_*`, `driveway_*`), bypassing the per-sensor debounce in `__init__.py`
+  and launching concurrent/back-to-back `periodic_check()` sweeps seconds apart.
+  Motion triggers now share a sweep-level debounce (`45s`), coalesce the `+60s`
+  follow-up timer (cleaned up on unload), ignore startup `unknown`/`unavailable → on`
+  edges, and exclude animal-only occupancy sensors. `periodic_check()` also guards
+  against concurrent (`_IN_FLIGHT`) and rapid back-to-back (`< 30s`) sweeps on the
+  same camera (manual `jarvis.check_packages` bypasses via `force=True`).
+- **Second-frame confirmation now runs on the committing cycle too.**
+  `_confirm_new_positive()` / `_confirm_transitions()` now key off the committed
+  `announced_*` state instead of the raw cycle-1 reading, so cycle 2 of
+  `_STABLE_CYCLES` still requires two-frame agreement before announcing.
+- **Fresh live frames instead of stale frozen event snapshots.**
+  `FrigateBackend` and `NestBackend` in `camera_backends.py` now enforce
+  `EVENT_FRESH_SECONDS` (`120s`) on `_EVENT_CACHE` entries, and `detect_on_camera()`
+  requests `prefer_live=True` from `_get_best_image()` so Frigate cameras grab a fresh
+  live frame on every look rather than re-reading the same frozen event snapshot across
+  confirmation beats (idle Nest WebRTC cameras still fall back to fresh event media).
+- **Tighter free-text doorbell matching & clearer diagnostics.**
+  `detection_from_text()` no longer treats bare `"post"` (porch/lamp post) as mail or
+  `"planter box"` / `"utility box"` as a parcel, handles key-value negatives and
+  uncertainty clauses, and package-monitor logs now include the vision description.
+
 ## [9.268.0] — Basement exterior doors/windows render at basement level, not the first floor
 
 On the Residence 3D view, exterior doors and windows placed on the **basement**

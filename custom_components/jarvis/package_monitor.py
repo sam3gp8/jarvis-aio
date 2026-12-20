@@ -24,6 +24,7 @@ import base64
 import json
 import logging
 import re
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -130,9 +131,18 @@ _PKG_KEYWORDS = re.compile(
     r"\b(package|parcel|box|delivery|delivered|amazon|ups|fedex|usps|dhl|"
     r"carton|crate|cardboard)\b", re.I,
 )
+# Exclude bare "post" — porch posts, lamp posts, and fence posts are architectural
+# fixtures, not postal mail.
 _MAIL_KEYWORDS = re.compile(
     r"\b(mail|letter|letters|envelope|envelopes|mailman|mail\s*carrier|"
-    r"postal|postman|post)\b", re.I,
+    r"postal|postman|post\s*office)\b", re.I,
+)
+# Permanent architectural/utility fixtures whose name contains "box" must not
+# read as a delivered parcel when scanning free-text descriptions.
+_NON_DELIVERY_BOX = re.compile(
+    r"\b(?:planter|flower|electrical|utility|junction|fuse|breaker|meter|"
+    r"lock|key|storage|trash|mail|letter|post|cable|control|switch|outlet)\s+box(?:es)?\b",
+    re.I,
 )
 # A delivery/postal WORKER or their VEHICLE actively delivering — the evidence
 # that a delivery is happening (vs. a package that merely happens to be there).
@@ -143,65 +153,128 @@ _CARRIER_KEYWORDS = re.compile(
     r"(?:mail|delivery|postal)\s*(?:truck|van|vehicle|car))\b", re.I,
 )
 # Negated mentions — "no package visible", "not carrying a delivery",
-# "without any boxes", "no sign of packages or mail" — must not count as
-# sightings. The doorbell analysis text frequently *rules out* deliveries in
-# exactly these words, which raw keyword matching turned into false
-# "package delivered" announcements. Strip negated spans (including
-# or/and-connected chains) before keyword matching.
+# "without any boxes", "no sign of packages or mail", or key-value negative
+# flags (`"package": false`, `mail=false`) — must not count as sightings.
 _DELIVERY_WORD = (
     r"(?:package|packages|parcel|parcels|box|boxes|delivery|deliveries|"
     r"mail|letter|letters|envelope|envelopes)\w*"
 )
 _NEGATION = re.compile(
-    r"\b(?:no|not|without|isn'?t|aren'?t|doesn'?t|don'?t|nor|zero|none of|"
-    r"no sign of|no signs of|nobody|no one)\b"
-    r"(?:\s+\w+){0,3}?\s+"
+    r"\b(?:no|not|without|isn'?t|aren'?t|doesn'?t|don'?t|can'?t|cannot|"
+    r"unable\s+to|nor|neither|zero|none\s+of|nothing|absent|empty|never|"
+    r"lack(?:s|ing)?|no\s+sign\s+of|no\s+signs\s+of|nobody|no\s+one)\b"
+    r"(?:\s+(?!but\b)\w+){0,6}?\s+"
     + _DELIVERY_WORD
     + r"(?:\s*(?:,|\bor\b|\band\b|\bnor\b)\s*" + _DELIVERY_WORD + r")*",
     re.I,
 )
+_KV_FALSE = re.compile(
+    r'["\']?\b(?:package|parcel|box|delivery|mail|carrier)\b["\']?\s*[:=]\s*'
+    r'["\']?(?:false|no|0|none|null)\b["\']?',
+    re.I,
+)
+_THINK_CLOSED_RE = re.compile(r"<\|?think\|?>.*?<\|?/?think\|?>", re.S | re.I)
+_THINK_TAIL_CLOSE_RE = re.compile(r"^.*?</think>|^.*?<\|/think\|>", re.S | re.I)
+_THINK_OPEN_RE = re.compile(r"<\|?think\|?>.*$", re.S | re.I)
+_DETECTION_KEYS = ("package", "mail", "carrier")
 
 _PKG_PROMPT = (
     "You are inspecting a still frame from a doorway / front-porch / mailbox "
     "security camera. Report the delivery evidence visible RIGHT NOW.\n"
-    "• package = a parcel, box, or delivery item sitting on the ground, step, "
-    "porch, or by the door.\n"
+    "• package = a parcel, shipping box, or delivery bag sitting on the ground, "
+    "step, porch, or by the door.\n"
     "• mail = letters or envelopes left at the door or in an open mailbox.\n"
     "• carrier = a delivery or postal WORKER, or their VEHICLE, actively "
     "delivering right now: a uniformed mail/parcel carrier, or a mail truck, "
     "postal van, or a USPS / UPS / FedEx / Amazon / DHL delivery vehicle at the "
     "curb, driveway, or mailbox; or a person carrying or setting down a parcel.\n"
-    "Ignore the street, ordinary passing traffic, and people who are NOT "
-    "delivering. If the image is too dark, foggy, glared, or blurry to be sure, "
-    "answer false for every field — never guess. If unsure, say false.\n"
-    "Respond with ONLY a compact JSON object and no other text:\n"
-    '{"package": true|false, "mail": true|false, "carrier": true|false, '
-    '"count": <number of packages>, "description": "<=12 words"}'
+    "Ignore permanent fixtures (doormats, planters, porch furniture, posts, "
+    "railings, closed mailboxes, decorations, shadows, IR glare), the street, "
+    "ordinary passing traffic, and people who are NOT delivering. "
+    "If the image is too dark, foggy, glared, or blurry to be sure, or if you "
+    "are unsure, answer false for every field — never guess.\n"
+    "Respond with ONLY a compact JSON object using JSON booleans (true/false, "
+    "never quoted strings) and no other text:\n"
+    '{"package": false, "mail": false, "carrier": false, '
+    '"count": 0, "description": "<=12 words"}'
 )
 
 
 # ── Detection ────────────────────────────────────────────────────────────────
 
+def _strip_think_tags(text: str) -> str:
+    """Remove <think>…</think> (and dangling unclosed <think>…) reasoning
+    traces so JSON parsing / text analysis only sees the final answer."""
+    if not text:
+        return ""
+    t = _THINK_CLOSED_RE.sub("", text)
+    if "</think>" in t.lower() or "<|/think|>" in t.lower():
+        t = _THINK_TAIL_CLOSE_RE.sub("", t)
+    t = _THINK_OPEN_RE.sub("", t)
+    return t.strip()
+
+
+def _as_bool(v) -> bool:
+    """Coerce JSON boolean-like values safely: "false"/"no"/"0" → False
+    (Python's bare bool("false") is True, which turns string-typed negative
+    replies into phantom deliveries)."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    if isinstance(v, str):
+        return v.strip().lower() in ("true", "yes", "1")
+    return False
+
+
+def _extract_json_dict(text: str) -> Optional[dict]:
+    """Extract the detection JSON object from a model reply. Strips <think>
+    traces and code fences first, then uses JSONDecoder.raw_decode across `{`
+    offsets so stray braces in surrounding text cannot poison parsing."""
+    s = _strip_think_tags(text)
+    if not s:
+        return None
+    if s.startswith("```"):
+        s = re.sub(r"^```[a-zA-Z]*\s*", "", s)
+        s = re.sub(r"\s*```$", "", s).strip()
+    try:
+        obj = json.loads(s)
+        if isinstance(obj, dict) and any(k in obj for k in _DETECTION_KEYS):
+            return obj
+    except Exception:
+        pass
+    decoder = json.JSONDecoder()
+    pos = 0
+    while True:
+        idx = s.find("{", pos)
+        if idx < 0:
+            return None
+        try:
+            obj, end = decoder.raw_decode(s, idx)
+            if isinstance(obj, dict) and any(k in obj for k in _DETECTION_KEYS):
+                return obj
+            pos = end
+        except Exception:
+            pos = idx + 1
+
+
 def _parse_detection(text: str) -> Optional[dict]:
-    """Parse the model's JSON reply; tolerant of code fences / stray prose."""
+    """Parse the model's JSON reply; tolerant of code fences / stray prose /
+    <think> tags, strict about booleans and schema keys."""
     if not text:
         return None
-    m = re.search(r"\{.*\}", text, re.S)
-    if not m:
+    d = _extract_json_dict(text)
+    if d is None:
         return None
-    try:
-        d = json.loads(m.group(0))
-    except Exception:
-        return None
-    pkg = bool(d.get("package"))
+    pkg = _as_bool(d.get("package"))
     try:
         count = int(d.get("count") or (1 if pkg else 0))
     except Exception:
         count = 1 if pkg else 0
     return {
         "package": pkg,
-        "mail": bool(d.get("mail")),
-        "carrier": bool(d.get("carrier")),
+        "mail": _as_bool(d.get("mail")),
+        "carrier": _as_bool(d.get("carrier")),
         "count": max(count, 1) if pkg else 0,
         "description": str(d.get("description") or "")[:120],
     }
@@ -210,9 +283,13 @@ def _parse_detection(text: str) -> Optional[dict]:
 def detection_from_text(text: str) -> dict:
     """Keyword-based detection from an existing free-text analysis (e.g. the
     doorbell-press description). A cheap reuse — no extra vision call.
-    Negated mentions ("no package visible") are stripped first, so text that
-    rules a delivery OUT can never announce one (v6.46.0)."""
-    cleaned = _NEGATION.sub(" ", text or "")
+    Negated mentions ("no package visible", "package: false") and permanent
+    fixtures ("planter box") are stripped first, so text that rules a delivery
+    OUT can never announce one (v6.46.0)."""
+    cleaned = _strip_think_tags(text or "")
+    cleaned = _KV_FALSE.sub(" ", cleaned)
+    cleaned = _NEGATION.sub(" ", cleaned)
+    cleaned = _NON_DELIVERY_BOX.sub(" ", cleaned)
     has_pkg = bool(_PKG_KEYWORDS.search(cleaned))
     return {
         "package": has_pkg,
@@ -225,10 +302,14 @@ def detection_from_text(text: str) -> dict:
 
 
 async def detect_on_camera(hass, groq_client, entity_id: str) -> Optional[dict]:
-    """Focused package/mail vision classification on a fresh frame."""
+    """Focused package/mail vision classification on a fresh live frame."""
     from . import camera as cam  # lazy to avoid circular import
 
-    img = await cam._get_best_image(hass, entity_id)
+    try:
+        img = await cam._get_best_image(hass, entity_id, prefer_live=True)
+    except TypeError:
+        # Backward compatibility with minimal 2-arg test stubs for _get_best_image.
+        img = await cam._get_best_image(hass, entity_id)
     if not img:
         return None
     # v6.46.0: backend-sourced images (Nest event media, Frigate snapshots)
@@ -248,30 +329,86 @@ async def detect_on_camera(hass, groq_client, entity_id: str) -> Optional[dict]:
     img = cam._downscale_jpeg(img)
     provider = cam._cfg_opt(hass, "vision_provider", "groq") or "groq"
     model = cam._cfg_opt(hass, "vision_model", cam.VISION_MODEL) or cam.VISION_MODEL
+    thinking = bool(cam._cfg_opt(hass, "vision_thinking_enabled", False))
     client = await cam.async_make_client(hass, provider, model, groq_client)
+    if client is None:
+        return None
     b64 = base64.b64encode(img).decode()
+    no_think = ""
+    if not thinking:
+        no_think = " Do not output any reasoning, analysis, or <think> tags."
+        if "qwen" in (model or "").lower():
+            no_think += " /no_think"
+    messages = [
+        {"role": "system", "content": _PKG_PROMPT},
+        {"role": "user", "content": [
+            {"type": "image_url",
+             "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+            {"type": "text",
+             "text": "Classify per the instructions. JSON only." + no_think},
+        ]},
+    ]
+    _max_toks_fn = getattr(cam, "_vision_max_tokens", None)
+    max_toks = _max_toks_fn(hass, 256, thinking) if callable(_max_toks_fn) else 256
+
+    async def _call_vision(toks: int, think_flag: bool) -> str:
+        capped = getattr(cam, "_capped_camera_chat", None)
+        kwargs = {
+            "messages": messages,
+            "max_tokens": toks,
+            "temperature": 0.0,
+            "model_override": model or None,
+            "thinking": think_flag,
+        }
+        try:
+            if callable(capped):
+                res = await capped(hass, client, **kwargs)
+            else:
+                res = await hass.async_add_executor_job(lambda: client.chat(**kwargs))
+        except TypeError:
+            # Minimal test stubs may not accept thinking/temperature kwargs.
+            minimal = {
+                "messages": messages,
+                "max_tokens": toks,
+                "model_override": model or None,
+            }
+            res = await hass.async_add_executor_job(lambda: client.chat(**minimal))
+        return (res.get("text") or "").strip() if isinstance(res, dict) else ""
+
     try:
-        result = await hass.async_add_executor_job(
-            lambda: client.chat(
-                messages=[
-                    {"role": "system", "content": _PKG_PROMPT},
-                    {"role": "user", "content": [
-                        {"type": "image_url",
-                         "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-                        {"type": "text", "text": "Classify per the instructions. JSON only."},
-                    ]},
-                ],
-                max_tokens=120,
-                model_override=model or None,
-            )
-        )
-        text = (result.get("text") or "").strip()
+        text = await _call_vision(max_toks, thinking)
     except Exception as exc:
         _LOGGER.debug("JARVIS package vision error on %s: %s", entity_id, exc)
         return None
-    det = _parse_detection(text) or detection_from_text(text)
-    if det is not None:
-        det["resolvable"] = resolvable
+
+    det = _parse_detection(text)
+    if det is None and not thinking and callable(_max_toks_fn):
+        # Mirror camera._vision_describe (#520): a reasoning vision model (Qwen)
+        # can ignore /no_think on some turns and exhaust the tight budget on
+        # <think>, leaving no parseable JSON. Retry once with the larger budget
+        # so it has room to finish and emit the JSON object.
+        retry_toks = _max_toks_fn(hass, 256, True)
+        if retry_toks > max_toks:
+            try:
+                text = await _call_vision(retry_toks, False)
+                det = _parse_detection(text)
+            except Exception as exc:
+                _LOGGER.debug("JARVIS package vision retry error on %s: %s",
+                              entity_id, exc)
+                return None
+
+    # Never fall back to keyword-scanning (`detection_from_text`) on a failed
+    # JSON-prompt vision reply: truncated JSON (`{"package": false, "mail":
+    # false, ...`) or `<think>` text mentioning the prompt's field names matches
+    # both keyword regexes and fabricates a (pkg=True, mail=True, n=1) alert on
+    # an empty porch. Treat unparseable output as unusable (None).
+    if det is None:
+        _LOGGER.debug(
+            "JARVIS package: unparseable vision reply on %s (%r) — ignoring",
+            entity_id, text[:120],
+        )
+        return None
+    det["resolvable"] = resolvable
     return det
 
 
@@ -371,9 +508,11 @@ def watched_cameras(hass, configured=None) -> list[str]:
 def _log(hass, entity_id: str, kind: str, det: dict, source: str) -> None:
     try:
         from .websocket import jarvis_log
+        desc = (det.get("description") or "").strip()[:80]
+        tail = f" — {desc}" if desc else ""
         jarvis_log("CAMERA", f"{entity_id} package-monitor [{source}]: {kind} "
                              f"(pkg={det.get('package')} mail={det.get('mail')} "
-                             f"n={det.get('count')})")
+                             f"n={det.get('count')}){tail}")
     except Exception:
         pass
     try:
@@ -538,6 +677,18 @@ async def _evaluate_locked(hass, groq_client, honorific, tts_entity, speakers,
     return spoke
 
 
+def _is_announced(prev: dict, flag: str) -> bool:
+    """Whether ``flag`` ('package' or 'mail') is already committed/announced in
+    ``prev`` (falling back to the raw key for minimal dicts without
+    ``announced_*``). Using the committed state ensures EVERY cycle up to and
+    including the committing cycle of _STABLE_CYCLES takes the verification
+    beat, rather than skipping it on cycle 2."""
+    key = f"announced_{flag}"
+    if key in prev:
+        return bool(prev[key])
+    return bool(prev.get(flag))
+
+
 def _confirm_transitions(prev: dict, det: dict, det2: Optional[dict]) -> dict:
     """A flag newly flipping True (would announce) must be confirmed by the
     second look AND be resolvable on at least one of the two frames; unconfirmed
@@ -553,7 +704,7 @@ def _confirm_transitions(prev: dict, det: dict, det2: Optional[dict]) -> dict:
     delivery whose first frame happened to be the darker of the two."""
     out = dict(det)
     for flag in ("package", "mail"):
-        if det.get(flag) and not prev.get(flag):
+        if det.get(flag) and not _is_announced(prev, flag):
             confirmed = bool(det2 and det2.get(flag))
             measured = [d.get("resolvable") for d in (det, det2)
                         if d is not None and d.get("resolvable") is not None]
@@ -577,6 +728,15 @@ def _confirm_transitions(prev: dict, det: dict, det2: Optional[dict]) -> dict:
 # single-frame hallucination class; a real package persists across the beat.
 _CONFIRM_BEAT_S = 2.5
 
+# Per-camera in-flight guard and minimum spacing between non-forced sweeps.
+# Without this, a single car passing on the street trips several Frigate
+# sensors simultaneously (motion + all_occupancy + car_occupancy), launching
+# concurrent/back-to-back periodic_check() calls seconds apart that satisfy
+# _STABLE_CYCLES=2 in <5s instead of across distinct temporal checks.
+_IN_FLIGHT: set[str] = set()
+_LAST_SWEEP_TS: dict[str, float] = {}
+_MIN_SWEEP_INTERVAL_S = 30.0
+
 
 async def _confirm_new_positive(hass, groq_client, entity_id: str,
                                 prev: dict, det: dict) -> dict:
@@ -584,8 +744,8 @@ async def _confirm_new_positive(hass, groq_client, entity_id: str,
     beat, look again, and gate the positive on agreement + frame quality
     (``_confirm_transitions``). A negative or already-established detection is
     returned unchanged — no beat, no extra vision call (pickups stay instant)."""
-    is_new = (det.get("package") and not prev.get("package")) or \
-             (det.get("mail") and not prev.get("mail"))
+    is_new = (det.get("package") and not _is_announced(prev, "package")) or \
+             (det.get("mail") and not _is_announced(prev, "mail"))
     if not is_new:
         return det
     try:
@@ -597,27 +757,47 @@ async def _confirm_new_positive(hass, groq_client, entity_id: str,
 
 
 async def periodic_check(hass, groq_client, honorific, tts_entity, speakers,
-                         configured_camera=None) -> dict:
+                         configured_camera=None, *, source: str = "periodic",
+                         force: bool = False) -> dict:
     """Inspect each watched camera once. Skipped during quiet hours (nothing is
-    announced then anyway, and it saves vision calls overnight)."""
+    announced then anyway, and it saves vision calls overnight).
+
+    Concurrent and rapid back-to-back sweeps of the same camera are coalesced
+    (unless ``force=True``, used by the manual ``check_packages`` service) so
+    a burst of sibling motion sensors cannot collapse ``_STABLE_CYCLES`` into
+    a single instant."""
     if _in_quiet_hours(hass):
         return {"skipped": "quiet_hours"}
     cams = watched_cameras(hass, configured_camera)
     checked = 0
     for entity_id in cams:
-        det = await detect_on_camera(hass, groq_client, entity_id)
-        if det is None:
+        if entity_id in _IN_FLIGHT:
+            _LOGGER.debug("JARVIS package: sweep already in flight for %s — skipping",
+                          entity_id)
             continue
-        # A NEW positive takes a verification beat + a second look before it can
-        # announce (v6.46.0: re-capture; v9.253.0: beat + frame-quality gate).
-        # Two independent frames a moment apart, both agreeing on a resolvable
-        # frame, kill the single-frame hallucination class — at the cost of one
-        # extra vision call only when an announcement is on the line.
-        prev = _STATE.get(entity_id, {"package": False, "mail": False})
-        det = await _confirm_new_positive(hass, groq_client, entity_id, prev, det)
-        await evaluate(hass, groq_client, honorific, tts_entity, speakers,
-                       entity_id, det, source="periodic")
-        checked += 1
+        now = time.monotonic()
+        if not force and (now - _LAST_SWEEP_TS.get(entity_id, float("-inf"))) < _MIN_SWEEP_INTERVAL_S:
+            _LOGGER.debug("JARVIS package: sweep on %s throttled (<%.0fs since last)",
+                          entity_id, _MIN_SWEEP_INTERVAL_S)
+            continue
+        _IN_FLIGHT.add(entity_id)
+        try:
+            det = await detect_on_camera(hass, groq_client, entity_id)
+            if det is None:
+                continue
+            # A NEW positive takes a verification beat + a second look before it can
+            # announce (v6.46.0: re-capture; v9.253.0: beat + frame-quality gate).
+            # Two independent frames a moment apart, both agreeing on a resolvable
+            # frame, kill the single-frame hallucination class — at the cost of one
+            # extra vision call only when an announcement is on the line.
+            prev = _STATE.get(entity_id, {"package": False, "mail": False})
+            det = await _confirm_new_positive(hass, groq_client, entity_id, prev, det)
+            await evaluate(hass, groq_client, honorific, tts_entity, speakers,
+                           entity_id, det, source=source)
+            _LAST_SWEEP_TS[entity_id] = time.monotonic()
+            checked += 1
+        finally:
+            _IN_FLIGHT.discard(entity_id)
     return {"checked": checked, "cameras": cams}
 
 
@@ -658,6 +838,10 @@ _DELIVERY_BIGRAMS = {("front", "door"), ("front", "porch"), ("front", "yard"),
                      ("front", "gate"), ("front", "step"), ("front", "steps"),
                      ("front", "entry"), ("mail", "box"), ("mail", "slot"),
                      ("package", "box"), ("parcel", "box")}
+# Animal-specific object sensors (Frigate dog/cat/bird/deer occupancy) never
+# indicate a delivery.
+_ANIMAL_TOKENS = {"dog", "cat", "bird", "animal", "deer", "bear", "squirrel",
+                  "raccoon", "fox", "horse", "cow", "sheep", "pet"}
 # A camera's own package-detection sensor (UniFi Protect, Reolink, …) is often
 # exposed with no device_class — accept it when it names a package/delivery.
 _PKG_DETECT_TOKENS = {"package", "packages", "parcel", "delivery"}
@@ -683,6 +867,8 @@ def delivery_motion_sensors(hass) -> list[str]:
     try:
         for st in hass.states.async_all("binary_sensor"):
             toks, pairs = _name_tokens(st)
+            if toks & _ANIMAL_TOKENS:
+                continue
             if not (toks & _DELIVERY_TOKENS or pairs & _DELIVERY_BIGRAMS):
                 continue
             dc = st.attributes.get("device_class")
