@@ -1716,11 +1716,17 @@ class JarvisPanel extends HTMLElement {
     this._rot3dX = -18;            // 3D house rotation X (gentle, so the gable reads as a mass)
     this._zoom3d = 1;              // 3D house zoom level
     this._zoomAuto = true;         // auto-fit house to column until user zooms
-    this._viewLock = { residence: false, editor: false };  // #717: freeze wheel/drag view manipulation
+    this._viewLock = { residence: false, editor: false, editor3d: false };  // #717 + r7: 3D preview lock is independent of the 2D editor lock
+    this._fpEditMode = false;      // Grundriss r7: default = Pan (drag pans the map, click selects); orange button = edit (drag moves objects)
     try {
       const _vl = JSON.parse(window.localStorage.getItem('jarvis_view_lock') || '{}');
       this._viewLock.residence = !!(_vl && _vl.residence);
       this._viewLock.editor = !!(_vl && _vl.editor);
+      this._viewLock.editor3d = !!(_vl && _vl.editor3d);
+    } catch (_) {}
+    try {
+      const _em = window.localStorage.getItem('jarvis_fp_edit_mode');
+      this._fpEditMode = _em === null ? window.localStorage.getItem('jarvis_fp_pan_mode') !== '1' : _em === '1';  // migrate: old pan='0' meant edit active
     } catch (_) {}
     this._pendingRender = false;   // owed full render deferred during editing
     this._lastLogSig = null;       // signature of currently-rendered log
@@ -4677,16 +4683,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
 
   // ---------- 3D navigation: view cube + toolbar (Fusion-style) (#attic-floor) ----------
-  _navOverlay(scope) {
+  _navOverlay(scope, lockScope) {
     const ic = (d) => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
     const b = (act, title, d) => '<button class="nav-b" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
-    const locked = !!(this._viewLock && this._viewLock[scope]);
+    lockScope = lockScope || scope;  // r7: the 3D preview gets its own lock key (editor3d), decoupled from the 2D editor lock
+    const locked = !!(this._viewLock && this._viewLock[lockScope]);
     return '<div class="nav3d" data-scope="' + scope + '">' +
       '<svg class="viewcube" data-scope="' + scope + '" viewBox="-52 -52 104 104"></svg>' +
       '<div class="navbar">' +
         // #717: lock toggle at the head of the toolbar — 🔒 freezes wheel/drag
         // on this view, 🔓 releases it; state persists in localStorage.
-        '<button class="nav-b nav-lock' + (locked ? ' on' : '') + '" data-lock="1" data-zscope="' + scope + '"' +
+        '<button class="nav-b nav-lock' + (locked ? ' on' : '') + '" data-lock="1" data-zscope="' + lockScope + '"' +
           ' title="' + (locked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
           (locked ? '🔒' : '🔓') + '</button>' +
         b('orbl', 'Orbit left', '<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/>') +
@@ -4795,7 +4802,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         if (t) { const dp = t.getAttribute('data-p'); return this._animateTheta(scope, parseFloat(t.getAttribute('data-t')), dp == null ? null : parseFloat(dp)); }
         if (!b) return;
         const a = b.getAttribute('data-nav');
-        if (this._viewLock && this._viewLock[scope] && a !== 'roof') return;   // #717: locked view ignores orbit/tilt/zoom
+        const _lk = nav.querySelector('.nav-lock');
+        if (this._viewLock && this._viewLock[_lk ? _lk.getAttribute('data-zscope') : scope] && a !== 'roof') return;   // #717/r7: nav governed by its own lock key
         if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
         else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
         else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35, 30); }
@@ -4838,12 +4846,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const el = this.shadowRoot && this.shadowRoot.querySelector('#fp-3d-preview');
     if (!el || el._dragWired) return;
     el._dragWired = true;
-    el.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.editor) return; e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+    el.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.editor3d) return; e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     let dragging = false, lastX = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
     const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
     const up = () => { dragging = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
-    const down = (e) => { if (this._viewLock && this._viewLock.editor) return; dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
     el.addEventListener('mousedown', down); el.addEventListener('touchstart', down, { passive: true });
   }
 
@@ -5541,21 +5549,27 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // Instructions
     html += '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);letter-spacing:0.06em;margin-bottom:6px;">DRAG to move · Bottom-right handle to resize · Right-click to delete · Click to select · select a room → ◇ Reshape for L-shapes · drag door/window markers onto any wall</div>';
 
-    // Floor plan canvas (full width)
-    html += '<div class="nav-host"><div class="fp-3d-preview" id="fp-3d-preview">' + this._renderEditorPreview() + '</div>' + this._navOverlay('editor') + '</div>';
+    // Grundriss r4: map on the left, settings in a collapsible side column on the
+    // right (sticky, independently scrollable) instead of stacked below the map.
+    html += '<div class="fp-workbench"><div class="fp-main">';
+    html += '<div class="nav-host"><div class="fp-3d-preview" id="fp-3d-preview">' + this._renderEditorPreview() + '</div>' + this._navOverlay('editor', 'editor3d') + '</div>';
     const _fpLocked = !!(this._viewLock && this._viewLock.editor);
     html += '<div class="fp-zoom-bar" style="display:flex;align-items:center;gap:8px;margin:4px 0 6px;flex-wrap:wrap;">'
       + '<button class="zoom-btn nav-lock' + (_fpLocked ? ' on' : '') + '" id="fp-lock" data-lock="1" data-zscope="editor"' +
         ' title="' + (_fpLocked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
         (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
-      + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom \u00b7 middle-drag or drag empty space to pan</span></div>';
+      + '<button class="ctrl' + (this._fpEditMode ? ' primary' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Bearbeitungs-Modus: AN (orange) = ziehen verschiebt R\u00e4ume/Zonen/Kameras \u00b7 AUS = Pan-Modus (ziehen verschiebt die Karte, Klick w\u00e4hlt nur aus)">\u270d Bearbeiten</button>'
+      + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Bearbeiten (orange) = move objects</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas" style="min-height:820px;">';
     html += this._renderEditableSVG(plan, floor);
-    html += '</div>';
-    html += this._renderOpenings(floor);
-    html += this._renderCameras(floor);
-    html += this._renderPlanEntities(floor);
+    html += '</div></div>';  // close .fp-main
+    html += '<aside class="fp-side">'
+      + this._fpSideSection('bg', 'HINTERGRUND · IMPORTIERTE KARTE', this._renderBgSection(floor))
+      + this._fpSideSection('openings', '\u00d6FFNUNGEN · Fenster, T\u00fcr & Giebel', this._renderOpenings(floor))
+      + this._fpSideSection('cameras', 'KAMERAS · Sichtfeld', this._renderCameras(floor))
+      + this._fpSideSection('entities', 'GER\u00c4TE IM GRUNDRISS', this._renderPlanEntities(floor))
+      + '</aside></div>';  // close .fp-side + .fp-workbench
 
     // Selected room info
     html += '<div id="fp-selected-info" style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);padding:8px 0;min-height:22px;letter-spacing:0.08em;"></div>';
@@ -5720,26 +5734,81 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       return '<div class="cam-item">' + row + covLine + llmLine + '</div>';
     }).join('');
     return '<div class="fp-cameras">'
-      + '<div class="op-headr">CAMERAS \u00b7 field of view <span class="op-hint">drop a camera, bind its entity, aim it \u00b7 drag the dot on the plan to move \u00b7 indoor sees until walls, outdoor by range \u00b7 right-click a dot to delete</span></div>'
+      + '<div class="op-hint" style="margin-bottom:8px;">drop a camera, bind its entity, aim it \u00b7 drag the dot on the plan to move \u00b7 indoor sees until walls, outdoor by range \u00b7 right-click a dot to delete</div>'
       + '<div class="op-add"><button class="ctrl" id="cam-add">+ Camera</button>' + (cams.length ? '<button class="ctrl" id="cam-compute" title="AI: judge what each camera can confirm + describe it">Compute coverage</button>' : '') + '</div>'
       + (rows || '<div class="op-empty">No cameras placed on this floor yet \u2014 add one above.</div>')
       + '</div>';
   }
-  _renderPlanEntities(floor) {
-    const ents = this._entsFor(floor);
+  // Grundriss r4: collapsible side-panel section. Open state persists per key
+  // in localStorage so a long openings/camera list can be folded away.
+  _fpSideSection(key, title, body) {
+    let open = true;
+    try { open = window.localStorage.getItem('jarvis_fp_side_' + key) !== '0'; } catch (_) {}
+    return '<details class="fp-side-sec" data-sec="' + key + '"' + (open ? ' open' : '') + '><summary>' + title + '</summary><div class="fp-sec-body">' + body + '</div></details>';
+  }
+  _bgTransforms() {
+    try {
+      const raw = this._data().config?.floor_plan_bg_transform;
+      const t = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
+      return (t && typeof t === 'object') ? t : {};
+    } catch (_) { return {}; }
+  }
+  // Default placement for an imported plan: the rooms' bounding box (padded), in
+  // plan units — NOT the viewBox, so wheel-zoom/pan can never rescale or shift
+  // the image relative to the rooms (the old 100%-of-viewBox bug).
+  _bgDefaultTransform(floor) {
+    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+    if (rooms.length) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
+      if (isFinite(x0) && isFinite(x1)) {
+        const pad = Math.max(10, Math.max(x1 - x0, y1 - y0) * 0.08);
+        return { x: Math.round(x0 - pad), y: Math.round(y0 - pad), w: Math.round((x1 - x0) + 2 * pad), h: Math.round((y1 - y0) + 2 * pad), rot: 0 };
+      }
+    }
+    return { x: 0, y: 0, w: 320, h: 140, rot: 0 };
+  }
+  _bgTransform(floor) {
+    const saved = this._bgTransforms()[floor];
+    if (saved && isFinite(saved.x) && isFinite(saved.y) && saved.w > 0 && saved.h > 0)
+      return { x: saved.x, y: saved.y, w: saved.w, h: saved.h, rot: isFinite(saved.rot) ? ((saved.rot % 360) + 360) % 360 : 0 };
+    return this._bgDefaultTransform(floor);
+  }
+  async _saveBgTransform(floor, t) {
+    const map = this._bgTransforms();
+    if (t) map[floor] = t; else delete map[floor];
+    const val = JSON.stringify(map);
+    await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_bg_transform', value: val });
+    if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_bg_transform = map;
+  }
+  // Grundriss r4: imported-plan controls live in the side column (opacity,
+  // position/size, fit, delete) instead of a buried footer under the devices.
+  _renderBgSection(floor) {
     let _op = parseFloat(this._data().config?.floor_plan_bg_opacity);
     if (!(isFinite(_op) && _op >= 0 && _op <= 1)) _op = 0.2;
     let hasBg = false;
     try { const b = this._data().config?.floor_plan_bg; const bd = typeof b === 'string' ? JSON.parse(b || '{}') : (b || {}); hasBg = !!bd[floor]; } catch (_) {}
+    if (!hasBg) return '<div class="op-empty">No imported plan on this floor yet \u2014 use <b>Import BG</b> or <b>Import Map</b> (vacuum map) above.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Deckkraft <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '" disabled> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label></div>';
+    const t = this._bgTransform(floor);
+    const num = (k, label) => '<label class="cam-lbl">' + label + ' <input class="op-field fp-bg-coord" data-bg="' + k + '" type="number" step="1" value="' + t[k] + '"></label>';
+    return '<div class="op-hint" style="margin-bottom:8px;">Drag the image on the plan to move it, drag its corner handle to resize \u2014 it stays fixed to the rooms when you zoom/pan.</div>'
+      + '<div class="fp-bg-coord-grid">' + num('x', 'X') + num('y', 'Y') + num('w', 'W') + num('h', 'H') + '</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Deckkraft <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '"> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Drehung <input id="fp-bg-rot" type="range" min="0" max="360" step="5" value="' + (t.rot || 0) + '"> <span id="fp-bg-rot-val">' + Math.round(t.rot || 0) + '\u00b0</span></label>'
+      + '<button class="ctrl" id="fp-bg-rot-r" style="padding:5px 10px;font-size:9px;" title="90\u00b0 im Uhrzeigersinn drehen">+90\u00b0 \u27f3</button></div>'
+      + '<div class="fp-bg-row"><button class="ctrl" id="fp-bg-fit" style="padding:5px 10px;font-size:9px;">Fit to rooms</button>'
+      + '<button class="ctrl" id="fp-bg-del" style="padding:5px 10px;font-size:9px;color:#ff8a8a;">\u2715 Delete imported plan</button></div>';
+  }
+  _renderPlanEntities(floor) {
+    const ents = this._entsFor(floor);
     const chips = ents.length
       ? ents.map((e, i) => '<span class="pl-chip">' + this._esc(this._entMarkerStyle(e.e).name) + '<button class="ent-del" data-ei="' + i + '" title="Remove">\u00d7</button></span>').join('')
       : '<span class="pl-empty">No devices placed on this floor yet.</span>';
     return '<div class="fp-entities">'
-      + '<div class="op-headr">DEVICES ON PLAN <span class="op-hint">add a device, then drag its pin on the plan \u00b7 tap a pin to open its controls</span></div>'
+      + '<div class="op-hint" style="margin-bottom:8px;">add a device, then drag its pin on the plan \u00b7 tap a pin to open its controls</div>'
       + '<div class="pl-add"><input id="fp-ent-input" list="fp-ent-list" class="op-field pl-input" placeholder="type to find an entity\u2026" autocomplete="off"><datalist id="fp-ent-list">' + this._allEntityDatalist() + '</datalist><button class="ctrl" id="ent-add">+ Add</button></div>'
       + '<div class="pl-chips">' + chips + '</div>'
-      + '<div class="op-headr" style="margin-top:10px;">IMPORTED PLAN <span class="op-hint">' + (hasBg ? 'opacity of the uploaded floor-plan image behind the rooms' : 'upload a floor-plan image above, then set its opacity here') + '</span></div>'
-      + '<label class="cam-lbl">opacity <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '"> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label>'
       + '</div>';
   }
   _mediaPlayerOptions(selected) {
@@ -6079,7 +6148,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }).join('');
     const dBtns = floor === '2f' ? '<button class="ctrl" id="op-add-fdormer">+ Front Dormer</button><button class="ctrl" id="op-add-rdormer">+ Rear Dormer</button>' : '';
     return '<div class="fp-openings">'
-      + '<div class="op-headr">OPENINGS \u00b7 windows, doors &amp; dormers <span class="op-hint">drag a marker on the plan and it snaps onto the nearest wall \u2014 incl. L-room notch walls and detached buildings \u00b7 or pick the room + wall edge below \u00b7 a balcony door is full-height glass \u00b7 a cased opening is a doorway with no door \u00b7 dormers on the 2nd floor</span></div>'
+      + '<div class="op-hint" style="margin-bottom:8px;">drag a marker on the plan and it snaps onto the nearest wall \u2014 incl. L-room notch walls and detached buildings \u00b7 or pick the room + wall edge below \u00b7 a balcony door is full-height glass \u00b7 a cased opening is a doorway with no door \u00b7 dormers on the 2nd floor</div>'
       + '<div class="op-add"><button class="ctrl" id="op-add-window">+ Window</button><button class="ctrl" id="op-add-intwindow">+ Interior Window</button><button class="ctrl" id="op-add-extdoor">+ Exterior Door</button><button class="ctrl" id="op-add-frenchdoor">+ Balcony Door</button><button class="ctrl" id="op-add-cellar">+ Cellar Door</button><button class="ctrl" id="op-add-intdoor">+ Interior Door</button><button class="ctrl" id="op-add-cased">+ Cased Opening</button>' + dBtns + '</div>'
       + (rows || '<div class="op-empty">No openings placed on this floor yet \u2014 add one above.</div>')
       + '</div>';
@@ -6143,7 +6212,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         if (bgData[floor]) {
           let _bgOp = parseFloat(this._data().config?.floor_plan_bg_opacity);
           if (!(isFinite(_bgOp) && _bgOp >= 0 && _bgOp <= 1)) _bgOp = 0.2;
-          svg += '<image href="' + bgData[floor] + '" x="0" y="0" width="100%" height="100%" opacity="' + _bgOp + '" preserveAspectRatio="xMidYMid meet"/>';
+          // Grundriss r4: fixed rectangle in PLAN units (draggable, resizable),
+          // never 100% of the viewBox — zoom/pan used to rescale + shift it.
+          const _bt = this._bgTransform(floor);
+          svg += '<g transform="rotate(' + (_bt.rot || 0) + ' ' + (_bt.x + _bt.w / 2) + ' ' + (_bt.y + _bt.h / 2) + ')">'
+            + '<image class="fp-bg-img" href="' + bgData[floor] + '" x="' + _bt.x + '" y="' + _bt.y + '" width="' + _bt.w + '" height="' + _bt.h + '" opacity="' + _bgOp + '" preserveAspectRatio="xMidYMid meet" style="cursor:move"/>'
+            + '<rect class="fp-bg-handle" x="' + (_bt.x + _bt.w - 6) + '" y="' + (_bt.y + _bt.h - 6) + '" width="12" height="12" fill="#00f2fe" stroke="#0a0a0a" stroke-width="0.7" style="cursor:nwse-resize"/></g>';
         }
       } catch (_) {}
     }
@@ -8502,29 +8576,7 @@ ${this._renderExcludedEntities(d)}
       });
     });
     this._wireNav();
-    this.shadowRoot.querySelectorAll(".zoom-btn, .nav-lock").forEach(btn => {
-      btn.addEventListener("click", (e) => {
-        const t = e.currentTarget;
-        const sc = t.getAttribute("data-zscope");
-        if (t.getAttribute("data-lock")) {
-          // #717: lock toggle — freezes wheel-zoom/drag-rotation on this view.
-          if (!this._viewLock) this._viewLock = { residence: false, editor: false };
-          this._viewLock[sc] = !this._viewLock[sc];
-          try { window.localStorage.setItem('jarvis_view_lock', JSON.stringify(this._viewLock)); } catch (_) {}
-          // keep every lock button for this view in sync (navbar + 2D toolbar)
-          (this.shadowRoot ? this.shadowRoot.querySelectorAll('[data-lock]') : []).forEach(b => {
-            const bon = !!(this._viewLock && this._viewLock[b.getAttribute('data-zscope')]);
-            b.classList.toggle('on', bon);
-            b.textContent = bon ? '🔒' : '🔓';
-            b.title = bon ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)';
-          });
-          return;
-        }
-        if (this._viewLock && this._viewLock[sc]) return;   // locked: view manipulation frozen
-        const z = t.getAttribute("data-zoom");
-        this._zoomBy(sc, z === 'in' ? 1.25 : z === 'out' ? 0.8 : 0);
-      });
-    });
+    this._wireViewButtons();
     this._wireEditorPreviewDrag();
 
     this.shadowRoot.querySelectorAll(".floor-tab").forEach(btn => {
@@ -9630,6 +9682,39 @@ ${this._renderExcludedEntities(d)}
     if (!edWrap) return;
     edWrap.innerHTML = this._renderFloorPlanEditor(this._data());
     this._wireFloorPlanControls();
+    // Grundriss r6: the rebuild also recreates the 3D preview + its nav/lock
+    // buttons — re-wire them, otherwise the 3D lock/drag stay dead until a
+    // full page reload (same class of bug as the 2D #fp-lock in r5).
+    this._wireEditorPreviewDrag();
+    this._wireViewButtons();
+  }
+  // Zoom/lock buttons (.zoom-btn, .nav-lock) — extracted from _wire() so the
+  // editor preview's lock survives _rerenderFloorEditor. Guarded per element.
+  _wireViewButtons() {
+    (this.shadowRoot ? this.shadowRoot.querySelectorAll(".zoom-btn, .nav-lock") : []).forEach(btn => {
+      if (btn._vbWired) return;
+      btn._vbWired = true;
+      if (btn.getAttribute('id') === 'fp-lock') return;  // r5: wired in _wireFloorPlanControls
+      btn.addEventListener("click", (e) => {
+        const t = e.currentTarget;
+        const sc = t.getAttribute("data-zscope");
+        if (t.getAttribute("data-lock")) {
+          if (!this._viewLock) this._viewLock = { residence: false, editor: false, editor3d: false };
+          this._viewLock[sc] = !this._viewLock[sc];
+          try { window.localStorage.setItem('jarvis_view_lock', JSON.stringify(this._viewLock)); } catch (_) {}
+          (this.shadowRoot ? this.shadowRoot.querySelectorAll('[data-lock]') : []).forEach(b => {
+            const bon = !!(this._viewLock && this._viewLock[b.getAttribute('data-zscope')]);
+            b.classList.toggle('on', bon);
+            b.textContent = bon ? '\uD83D\uDD12' : '\uD83D\uDD13';
+            b.title = bon ? 'View fixed \u2014 click to unlock (wheel/drag work again)' : 'Fix view \u2014 click to lock (wheel/drag zoom frozen)';
+          });
+          return;
+        }
+        if (this._viewLock && this._viewLock[sc]) return;
+        const z = t.getAttribute("data-zoom");
+        this._zoomBy(sc, z === 'in' ? 1.25 : z === 'out' ? 0.8 : 0);
+      });
+    });
   }
 
   _wireFloorPlanControls() {
@@ -9643,6 +9728,88 @@ ${this._renderExcludedEntities(d)}
     });
     const fpFit = this.shadowRoot.querySelector("#fp-zoom-fit");
     if (fpFit) fpFit.addEventListener("click", () => { this._editVB = null; this._rerenderFloorEditor(); });
+    // Grundriss r5: view-lock (scroll/zoom freeze) — wired HERE so it survives
+    // every _rerenderFloorEditor (the main _wire() only runs on full renders).
+    const fpLock = this.shadowRoot.querySelector("#fp-lock");
+    if (fpLock) fpLock.addEventListener("click", () => {
+      if (!this._viewLock) this._viewLock = { residence: false, editor: false, editor3d: false };
+      this._viewLock.editor = !this._viewLock.editor;
+      try { window.localStorage.setItem('jarvis_view_lock', JSON.stringify(this._viewLock)); } catch (_) {}
+      (this.shadowRoot ? this.shadowRoot.querySelectorAll('[data-lock]') : []).forEach(b => {
+        const bon = !!(this._viewLock && this._viewLock[b.getAttribute('data-zscope')]);
+        b.classList.toggle('on', bon);
+        b.textContent = bon ? '\uD83D\uDD12' : '\uD83D\uDD13';
+        b.title = bon ? 'View fixed \u2014 click to unlock (wheel/drag work again)' : 'Fix view \u2014 click to lock (wheel/drag zoom frozen)';
+      });
+      this._rerenderFloorEditor();
+    });
+    // Grundriss r4: hand-tool (pan) and object-lock toggles — persisted, re-rendered.
+    // Grundriss r5: ONE mode switch — Pan (navigate) vs Bearbeiten (edit).
+    const fpPan = this.shadowRoot.querySelector("#fp-pan-mode");
+    if (fpPan) fpPan.addEventListener("click", () => {
+      this._fpEditMode = !this._fpEditMode;
+      try { window.localStorage.setItem('jarvis_fp_edit_mode', this._fpEditMode ? '1' : '0'); } catch (_) {}
+      this._rerenderFloorEditor();
+      this._toast(this._fpEditMode ? 'Bearbeitungs-Modus: ziehen verschiebt Objekte' : 'Pan-Modus: ziehen verschiebt die Karte, Klick w\u00e4hlt nur aus', 'ok');
+    });
+    // Collapsible side sections persist their open state.
+    this.shadowRoot.querySelectorAll('.fp-side-sec').forEach(d => {
+      d.addEventListener('toggle', () => {
+        try { window.localStorage.setItem('jarvis_fp_side_' + d.getAttribute('data-sec'), d.open ? '1' : '0'); } catch (_) {}
+      });
+    });
+    // Imported-plan placement: numeric X/Y/W/H, fit, delete.
+    const fpBgFit = this.shadowRoot.querySelector("#fp-bg-fit");
+    if (fpBgFit) fpBgFit.addEventListener("click", async () => {
+      try { await this._saveBgTransform(this._editorFloor || '1f', null); this._rerenderFloorEditor(); this._toast('Imported plan fitted to the rooms', 'ok'); }
+      catch (err) { this._toast('\u2717 ' + err, 'err'); }
+    });
+    const fpBgDel = this.shadowRoot.querySelector("#fp-bg-del");
+    if (fpBgDel) fpBgDel.addEventListener("click", async () => {
+      const floor = this._editorFloor || '1f';
+      if (!confirm('Delete the imported plan for this floor? Rooms and settings stay.')) return;
+      try {
+        let bgs = {};
+        try { const raw = this._data().config?.floor_plan_bg; if (raw) bgs = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (_) {}
+        delete bgs[floor];
+        await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_bg', value: JSON.stringify(bgs) });
+        if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_bg = bgs;
+        await this._saveBgTransform(floor, null);
+        this._rerenderFloorEditor();
+        this._toast('Imported plan deleted', 'ok');
+      } catch (err) { this._toast('\u2717 Delete failed — ' + err, 'err'); }
+    });
+    const fpBgRot = this.shadowRoot.querySelector("#fp-bg-rot");
+    if (fpBgRot) {
+      const _rv = this.shadowRoot.querySelector("#fp-bg-rot-val");
+      fpBgRot.addEventListener('input', () => { if (_rv) _rv.textContent = Math.round(parseFloat(fpBgRot.value)) + '\u00b0'; });
+      fpBgRot.addEventListener('change', async () => {
+        const floor = this._editorFloor || '1f';
+        try { const cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: cur.x, y: cur.y, w: cur.w, h: cur.h, rot: ((parseFloat(fpBgRot.value) % 360) + 360) % 360 }); this._rerenderFloorEditor(); }
+        catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Hintergrund konnte nicht gespeichert werden')), 'err'); }
+      });
+    }
+    const _rotBgErr = (err) => { const m = err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err))); return '\u2717 ' + (m || 'Hintergrund konnte nicht gespeichert werden'); };
+    const _rotBg90 = async () => {
+      const floor = this._editorFloor || '1f';
+      try { const cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: cur.x, y: cur.y, w: cur.w, h: cur.h, rot: (((cur.rot || 0) + 90) % 360 + 360) % 360 }); this._rerenderFloorEditor(); }
+      catch (err) { this._toast(_rotBgErr(err), 'err'); }
+    };
+    const fpBgRotR = this.shadowRoot.querySelector("#fp-bg-rot-r"); if (fpBgRotR) fpBgRotR.addEventListener('click', _rotBg90);
+    this.shadowRoot.querySelectorAll('.fp-bg-coord').forEach(inp => {
+      inp.addEventListener('change', async () => {
+        const floor = this._editorFloor || '1f';
+        const vals = {};
+        let ok = true;
+        this.shadowRoot.querySelectorAll('.fp-bg-coord').forEach(el => {
+          const v = parseFloat(el.value);
+          if (!isFinite(v)) ok = false; else vals[el.getAttribute('data-bg')] = v;
+        });
+        if (!ok || !(vals.w > 0) || !(vals.h > 0)) { this._toast('Position/size must be numbers, W/H > 0', 'err'); return; }
+        try { const _cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: vals.x, y: vals.y, w: vals.w, h: vals.h, rot: _cur.rot || 0 }); this._rerenderFloorEditor(); }
+        catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Koordinaten konnten nicht gespeichert werden')), 'err'); }
+      });
+    });
 
     // Save
     const fpSave = this.shadowRoot.querySelector("#fp-save");
@@ -9827,6 +9994,7 @@ ${this._renderExcludedEntities(d)}
           bgs[floor] = base64;
           try {
             await this._hass.callWS({ type: "jarvis/update_config", key: "floor_plan_bg", value: JSON.stringify(bgs) });
+            try { await this._saveBgTransform(floor, null); } catch (_) {}  // new image: default fit
             this._toast("\u2713 Background image set for " + floor, "ok");
             this._rerenderFloorEditor();
           } catch (err) { this._toast("\u2717 Image import failed \u2014 " + err, "err"); }
@@ -9870,6 +10038,7 @@ ${this._renderExcludedEntities(d)}
           await this._hass.callWS({ type: "jarvis/import_floorplan", entity_id, floor });
           this._toast("✓ Floor plan imported from " + entity_id + " for " + floor, "ok");
           await this._fetchAndRender();
+          try { await this._saveBgTransform(floor, null); } catch (_) {}  // new map: default fit
           this._rerenderFloorEditor();
         } catch (err) {
           this._toast("✗ Import failed — " + (err?.message || err), "err");
@@ -10108,7 +10277,11 @@ ${this._renderExcludedEntities(d)}
     let dragging = null;
     let panning = null;
     let _infoIdx = -1;
-    const infoEl = this.shadowRoot.querySelector("#fp-selected-info");
+    // Grundriss r4: in Pan mode or with objects locked, object drags are
+    // disabled — the SVG pan handler (below) then pans instead. A plain
+    // click still selects (room/zone selection in the pan handler).
+    const _editMode = () => !!self._fpEditMode;
+        const infoEl = this.shadowRoot.querySelector("#fp-selected-info");
 
     function svgPoint(e) {
       const pt = svgEl.createSVGPoint();
@@ -10253,6 +10426,7 @@ ${this._renderExcludedEntities(d)}
 
       // Left click — drag
       rect.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4: pan / locked — let the SVG pan
         if (e.button !== 0) return;
         e.preventDefault();
         const idx = parseInt(g.getAttribute("data-idx"));
@@ -10267,6 +10441,7 @@ ${this._renderExcludedEntities(d)}
 
       // Right click — delete
       g.addEventListener("contextmenu", (e) => {
+        if (!_editMode()) { e.preventDefault(); return; }   // r7: in Pan mode right-click does nothing
         e.preventDefault();
         const idx = parseInt(g.getAttribute("data-idx"));
         const rm = rooms[idx];
@@ -10283,6 +10458,7 @@ ${this._renderExcludedEntities(d)}
     // Outdoor zone polygons: drag body (move), drag corner (reshape), add/remove corners
     svgEl.querySelectorAll(".fp-zone-path").forEach(pth => {
       pth.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const zi = parseInt(pth.getAttribute("data-zone-idx"));
@@ -10296,6 +10472,7 @@ ${this._renderExcludedEntities(d)}
     });
     svgEl.querySelectorAll(".fp-zone-vtx").forEach(v => {
       v.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const zi = parseInt(v.getAttribute("data-zone-idx")), vi = parseInt(v.getAttribute("data-vtx"));
@@ -10329,6 +10506,7 @@ ${this._renderExcludedEntities(d)}
     });
     svgEl.querySelectorAll(".fp-zone-mid").forEach(m => {
       m.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const zi = parseInt(m.getAttribute("data-zone-idx")), ei = parseInt(m.getAttribute("data-edge"));
@@ -10350,6 +10528,7 @@ ${this._renderExcludedEntities(d)}
     // Property boundary: drag a corner, add a corner (edge midpoint), remove (right-click)
     svgEl.querySelectorAll(".fp-prop-vtx").forEach(v => {
       v.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const pi = parseInt(v.getAttribute("data-prop-vtx"));
@@ -10368,6 +10547,7 @@ ${this._renderExcludedEntities(d)}
     });
     svgEl.querySelectorAll(".fp-prop-mid").forEach(m => {
       m.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const ei = parseInt(m.getAttribute("data-prop-edge"));
@@ -10383,6 +10563,7 @@ ${this._renderExcludedEntities(d)}
     svgEl.querySelectorAll(".fp-cam").forEach(g => {
       const dot = g.querySelector(".fp-cam-dot");
       if (dot) dot.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const ci = parseInt(g.getAttribute("data-cam-idx"));
@@ -10403,6 +10584,7 @@ ${this._renderExcludedEntities(d)}
     // the entity's controls; right-click removes it.
     svgEl.querySelectorAll(".fp-ent").forEach(g => {
       g.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const ei = parseInt(g.getAttribute("data-ent-idx"));
@@ -10423,6 +10605,7 @@ ${this._renderExcludedEntities(d)}
     // (incl. detached buildings); right-click removes the opening.
     svgEl.querySelectorAll(".fp-op").forEach(g => {
       g.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const oi = parseInt(g.getAttribute("data-op-i"));
@@ -10437,9 +10620,29 @@ ${this._renderExcludedEntities(d)}
       });
     });
 
+    // Grundriss r4: imported-plan image — drag to move, corner handle to resize.
+    // Committed on mouseup via _saveBgTransform (plan-unit rectangle).
+    const _bgImg = svgEl.querySelector(".fp-bg-img");
+    if (_bgImg) _bgImg.addEventListener("mousedown", (e) => {
+      if (!_editMode()) return;   // r4
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const pt = svgPoint(e);
+      dragging = { bgMove: true, startX: pt.x, startY: pt.y, origX: parseFloat(_bgImg.getAttribute('x')) || 0, origY: parseFloat(_bgImg.getAttribute('y')) || 0 };
+    });
+    const _bgHandle = svgEl.querySelector(".fp-bg-handle");
+    if (_bgHandle) _bgHandle.addEventListener("mousedown", (e) => {
+      if (!_editMode()) return;   // r4
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const pt = svgPoint(e);
+      dragging = { bgResize: true, startX: pt.x, startY: pt.y, origW: parseFloat(_bgImg.getAttribute('width')) || 0, origH: parseFloat(_bgImg.getAttribute('height')) || 0 };
+    });
+
     // Resize handles
     svgEl.querySelectorAll(".fp-resize-handle").forEach(handle => {
       handle.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
@@ -10453,6 +10656,22 @@ ${this._renderExcludedEntities(d)}
     });
 
     svgEl.addEventListener("mousemove", (e) => {
+      if (dragging && (dragging.bgMove || dragging.bgResize)) {
+        const pt = svgPoint(e);
+        const img = svgEl.querySelector('.fp-bg-img'), hd = svgEl.querySelector('.fp-bg-handle');
+        if (dragging.bgMove && img) {
+          const nx = Math.round(dragging.origX + (pt.x - dragging.startX));
+          const ny = Math.round(dragging.origY + (pt.y - dragging.startY));
+          img.setAttribute('x', nx); img.setAttribute('y', ny);
+          if (hd) { hd.setAttribute('x', nx + parseFloat(img.getAttribute('width')) - 6); hd.setAttribute('y', ny + parseFloat(img.getAttribute('height')) - 6); }
+        } else if (dragging.bgResize && img) {
+          const nw = Math.max(20, Math.round(dragging.origW + (pt.x - dragging.startX)));
+          const nh = Math.max(20, Math.round(dragging.origH + (pt.y - dragging.startY)));
+          img.setAttribute('width', nw); img.setAttribute('height', nh);
+          if (hd) { hd.setAttribute('x', parseFloat(img.getAttribute('x')) + nw - 6); hd.setAttribute('y', parseFloat(img.getAttribute('y')) + nh - 6); }
+        }
+        return;
+      }
       if (panning) {
         const rect = svgEl.getBoundingClientRect();
         const sx = panning.w / rect.width, sy = panning.h / rect.height;
@@ -10549,6 +10768,10 @@ ${this._renderExcludedEntities(d)}
       }
       const rm = rooms[dragging.idx];
       if (!rm) return;
+      // r4: drag threshold — below ~3 plan units this is a click (select only),
+      // not a move, so a misclick never nudges a room.
+      if (!dragging._thr && Math.hypot(pt.x - dragging.startX, pt.y - dragging.startY) < 3) return;
+      dragging._thr = true;
 
       const _oc = _edgeCoords(dragging.idx);
       let _gx = null, _gy = null;
@@ -10585,6 +10808,15 @@ ${this._renderExcludedEntities(d)}
     const endDrag = () => {
       if (panning) { panning = null; return; }
       if (!dragging) return;
+      if (dragging.bgMove || dragging.bgResize) {
+        const img = svgEl.querySelector('.fp-bg-img');
+        if (img) {
+          const t = { x: parseFloat(img.getAttribute('x')) || 0, y: parseFloat(img.getAttribute('y')) || 0, w: parseFloat(img.getAttribute('width')) || 0, h: parseFloat(img.getAttribute('height')) || 0, rot: self._bgTransform(floor).rot || 0 };
+          self._saveBgTransform(floor, t).catch(() => {});
+        }
+        dragging = null;
+        return;
+      }
       if (dragging.zoneBody) {
         const rm = rooms[dragging.zi];
         if (rm && rm.points && (dragging.ddx || dragging.ddy)) rm.points.forEach(p => { p[0] += dragging.ddx; p[1] += dragging.ddy; });
@@ -10634,7 +10866,16 @@ ${this._renderExcludedEntities(d)}
       if (self._viewLock && self._viewLock.editor) return;   // #717: locked 2D view ignores pan
       if (dragging) return;   // an object drag started first (its handler ran)
       const mid = e.button === 1;
-      const bg = e.button === 0 && !e.target.closest('.fp-drag-room, .fp-cam, .fp-zone, .fp-prop-vtx, .fp-prop-mid, .fp-zone-vtx, .fp-zone-mid, .fp-zone-path, .fp-resize-handle, .fp-op, .fp-ent');
+      const _isObj = e.target.closest && e.target.closest('.fp-drag-room, .fp-cam, .fp-zone, .fp-prop-vtx, .fp-prop-mid, .fp-zone-vtx, .fp-zone-mid, .fp-zone-path, .fp-resize-handle, .fp-op, .fp-ent, .fp-bg-img, .fp-bg-handle');
+      // r4: Pan mode / object lock → every left-drag pans, even on top of an
+      // object. A plain click on a room/zone still selects it (info bar).
+      if (!_editMode() && e.button === 0) {
+        const rg = e.target.closest && e.target.closest('.fp-drag-room');
+        if (rg) { const rm = rooms[parseInt(rg.getAttribute('data-idx'))]; if (rm) updateInfo(rm); }
+        const zg = e.target.closest && e.target.closest('.fp-zone-path');
+        if (zg) { const rm = rooms[parseInt(zg.getAttribute('data-zone-idx'))]; if (rm) updateInfo(rm); }
+      }
+      const bg = e.button === 0 && (!_editMode() || !_isObj);
       if (!mid && !bg) return;
       e.preventDefault();
       const v = self._editVB || vbFromAttr();
@@ -15425,6 +15666,35 @@ ${this._renderExcludedEntities(d)}
   .fp-editor { display: flex; flex-direction: column; gap: 4px; }
   .fp-editor-canvas { min-height: 400px; }
   #fp-editor-svg { min-height: 380px; }
+  /* Grundriss r4: map left, collapsible settings right (sticky, own scroll). */
+  .fp-workbench { display: flex; gap: 12px; align-items: flex-start; }
+  .fp-main { flex: 1 1 0; min-width: 0; }
+  .fp-side { flex: 0 0 380px; min-width: 0; max-height: calc(100vh - 200px); overflow-y: auto; overflow-x: hidden; position: sticky; top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255,255,255,0.02); }
+  .fp-side-sec { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; background: rgba(255, 255, 255, 0.02); }
+  .fp-side-sec > summary { cursor: pointer; padding: 8px 10px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em; color: var(--cyan); list-style: none; }
+  .fp-side-sec > summary::-webkit-details-marker { display: none; }
+  .fp-side-sec .fp-sec-body { padding: 0 10px 10px; }
+  .fp-side-sec .fp-openings, .fp-side-sec .fp-cameras { margin-top: 0; border-top: none; padding-top: 0; }
+  .fp-bg-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+  .fp-bg-coord-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
+  .fp-bg-coord-grid .cam-lbl { display: flex; align-items: center; gap: 6px; }
+  .fp-bg-coord-grid .cam-lbl input { flex: 1 1 auto; min-width: 0; }
+  .fp-bg-coord { width: 66px; }
+  @media (max-width: 1100px) {
+    .fp-workbench { flex-direction: column; }
+    .fp-side { flex: none; width: 100%; max-height: none; position: static; }
+  }
+  /* Grundriss r6: compact side lists — add buttons in a 2-col grid that never
+     overflow the 380px column, rows stay tight, coord inputs readable. */
+  .fp-side-sec:last-child { margin-bottom: 0; }
+  .op-add { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+  .op-add .ctrl { white-space: nowrap; text-align: center; padding: 5px 4px; font-size: 9px; }
+  .op-row { gap: 5px; padding: 4px 0; }
+  .cam-row { gap: 5px; padding: 4px 0; }
+  .cam-cov { margin-left: 0; }
+  .fp-bg-coord { width: 74px; text-align: center; }
+  .fp-bg-coord::-webkit-inner-spin-button, .fp-bg-coord::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  input[type="number"].fp-bg-coord { -moz-appearance: textfield; appearance: textfield; }
   .diag-row .label {
     font-size: 11px; color: var(--text-dim);
     letter-spacing: 0.15em; text-transform: uppercase;
