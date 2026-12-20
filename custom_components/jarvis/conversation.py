@@ -1518,6 +1518,26 @@ class JarvisAgent(conversation.ConversationEntity):
                     except Exception:
                         pass
 
+                    _turn_requester = None
+                    try:
+                        from . import identity as _turn_id
+                        _uid = getattr(getattr(user_input, "context", None), "user_id", None)
+                        _dev = getattr(user_input, "device_id", None)
+                        _area = self._caller_area_name(user_input)
+                        _turn_requester = _turn_id.resolve_assertions(
+                            self.hass, user_id=_uid, device_id=_dev, area_id=_area,
+                        )
+                        if _turn_id.IDENTITY_FABRIC_SHADOW:
+                            _legacy_id = _turn_id.resolve(
+                                self.hass, device_id=_dev, area_id=_area
+                            )
+                            _turn_id.compare_pipeline_parity(
+                                self.hass, _legacy_id,
+                                device_id=_dev, area_id=_area, user_id=_uid,
+                            )
+                    except Exception:
+                        _turn_requester = None
+
                     try:
                         response_text = await run_agent(
                             self.hass,
@@ -1532,6 +1552,7 @@ class JarvisAgent(conversation.ConversationEntity):
                             temperature=0.7,
                             config=eff_config,
                             turn_context=turn_context,
+                            requester=_turn_requester,
                         )
                         # Agent returns a connectivity sentinel string on total
                         # failure; treat that as a breaker failure + salvage.

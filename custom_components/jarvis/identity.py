@@ -144,6 +144,45 @@ def _emit_identity_fabric_parity(person: str, confidence: float, methods, now: f
         pass
 
 
+def compare_pipeline_parity(hass, legacy_ident: "Identification", *,
+                            device_id=None, area_id=None, user_id=None,
+                            now: Optional[float] = None) -> dict:
+    """Compare a legacy :class:`Identification` against the standardized M2
+    assertion pipeline (:func:`resolve_assertions`) and log parity evidence.
+    Observe-only; never raises."""
+    try:
+        legacy_subject = requester_subject(legacy_ident)
+        pipe_res = resolve_assertions(
+            hass, device_id=device_id, area_id=area_id, user_id=user_id, now=now
+        )
+        pipe_subject = pipe_res.effective_subject
+        agree = pipe_subject == legacy_subject
+        _LOGGER.debug(
+            "identity_pipeline(parity): %s legacy=%s pipeline=%s "
+            "(contested=%s conf=%.2f assertions=%d)",
+            "AGREEMENT" if agree else "DIVERGENCE",
+            legacy_subject, pipe_subject, pipe_res.contested,
+            pipe_res.confidence, len(pipe_res.supporting),
+        )
+        return {
+            "agree": agree,
+            "legacy_subject": legacy_subject,
+            "pipeline_subject": pipe_subject,
+            "contested": pipe_res.contested,
+            "confidence": pipe_res.confidence,
+            "assertion_count": len(pipe_res.supporting),
+        }
+    except Exception:  # pragma: no cover - observe-only, never raises
+        return {
+            "agree": True,
+            "legacy_subject": None,
+            "pipeline_subject": None,
+            "contested": False,
+            "confidence": 0.0,
+            "assertion_count": 0,
+        }
+
+
 def _emit_identity_uncertainty_shadow(person: str, confidence: float, methods,
                                       legacy_known: bool) -> None:
     """Package resolve()'s verdict as a kernel.uncertainty.Uncertain, log its
@@ -586,3 +625,387 @@ def quick_identify(hass: HomeAssistant, area_id: Optional[str] = None) -> Identi
     except Exception as exc:
         _LOGGER.debug("identity: quick_identify failed: %s", exc)
     return Identification(UNKNOWN, 0.0, "no_signal")
+
+
+# ── M2: Persisted identity revocation & standardized assertion pipeline ───────
+
+import threading as _threading
+
+_REVOCATION_LOCK = _threading.Lock()
+_REVOCATION_CACHE: Optional[dict[str, float]] = None
+_REVOCATION_CACHE_PATH: Optional[str] = None
+_DEVICE_ASSERTION_MAX_AGE = 300.0
+_FACE_ASSERTION_TTL = 300.0
+_VOICE_ASSERTION_TTL = 60.0
+_SESSION_ASSERTION_TTL = 300.0
+_DEVICE_SUFFIXES = ("_phone", "_mobile", "_iphone", "_android")
+
+
+def requester_subject(ident: Optional[Identification]) -> Optional[str]:
+    """Return the normalized subject for a known ``ident``, or ``None`` when
+    unknown. Unlike :func:`subject_for`, missing identity NEVER defaults to
+    ``"primary"`` / owner (#M2)."""
+    if ident is None or not getattr(ident, "known", False):
+        return None
+    norm = normalize(getattr(ident, "person", "") or "")
+    return norm or None
+
+
+def _revocation_file(hass=None) -> str:
+    from . import paths as _paths
+    return _paths.config_path_str("jarvis", "identity_revocations.json", hass=hass)
+
+
+def _reset_revocation_cache_for_tests() -> None:
+    """Clear in-memory revocation cache so tests can simulate a restart."""
+    global _REVOCATION_CACHE, _REVOCATION_CACHE_PATH
+    with _REVOCATION_LOCK:
+        _REVOCATION_CACHE = None
+        _REVOCATION_CACHE_PATH = None
+
+
+def get_revocations(hass=None) -> dict[str, float]:
+    """Return ``{subject: revoked_at_ts}`` (lazily loaded from disk once per
+    path so revocations survive HA restarts, #M2). Does not poison cache on
+    transient read errors. Never raises."""
+    global _REVOCATION_CACHE, _REVOCATION_CACHE_PATH
+    import json
+    import os
+    try:
+        path = _revocation_file(hass=hass)
+    except Exception:
+        return {}
+    with _REVOCATION_LOCK:
+        if _REVOCATION_CACHE is not None and _REVOCATION_CACHE_PATH == path:
+            return dict(_REVOCATION_CACHE)
+        loaded: dict[str, float] = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    try:
+                        loaded[str(k)] = float(v)
+                    except (TypeError, ValueError):
+                        pass
+            _REVOCATION_CACHE = loaded
+            _REVOCATION_CACHE_PATH = path
+            return dict(loaded)
+        except FileNotFoundError:
+            _REVOCATION_CACHE = {}
+            _REVOCATION_CACHE_PATH = path
+            return {}
+        except Exception as exc:
+            # Transient I/O or parse failure: do NOT poison the cache with {}.
+            _LOGGER.debug("identity: revocation load failed: %s", exc)
+            return {}
+
+
+def revocation_cutoff(subject: str, hass=None) -> float:
+    """Latest revocation timestamp for ``subject`` (including global ``*``)."""
+    revs = get_revocations(hass=hass)
+    key = "*" if subject == "*" else normalize(subject)
+    return max(float(revs.get("*", 0.0) or 0.0), float(revs.get(key, 0.0) or 0.0))
+
+
+def revoke_identity(subject: str, *, now: Optional[float] = None, hass=None) -> float:
+    """Persistently revoke all assertions for ``subject`` (or ``*`` for all)
+    asserted at or before ``now`` (#M2). Thread-safe atomic write via ``paths``."""
+    global _REVOCATION_CACHE, _REVOCATION_CACHE_PATH
+    import json
+    import time as _t
+    ts = float(now) if now is not None else _t.time()
+    key = "*" if subject == "*" else normalize(subject)
+    if not key:
+        return ts
+    path = _revocation_file(hass=hass)
+    with _REVOCATION_LOCK:
+        # Read current state under the lock (avoiding nested lock acquisition).
+        if _REVOCATION_CACHE is not None and _REVOCATION_CACHE_PATH == path:
+            revs = dict(_REVOCATION_CACHE)
+        else:
+            revs = {}
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    for k, v in raw.items():
+                        try:
+                            revs[str(k)] = float(v)
+                        except (TypeError, ValueError):
+                            pass
+            except Exception:
+                pass
+        revs[key] = max(ts, float(revs.get(key, 0.0) or 0.0))
+        _REVOCATION_CACHE = revs
+        _REVOCATION_CACHE_PATH = path
+        try:
+            from . import paths as _paths
+            _paths.atomic_write_bytes(
+                path,
+                json.dumps(revs, sort_keys=True).encode("utf-8"),
+            )
+        except Exception as exc:
+            _LOGGER.debug("identity: revocation persist failed: %s", exc)
+        return revs[key]
+
+
+def clear_revocations(hass=None) -> None:
+    """Clear persisted revocations (for admin reset / tests)."""
+    global _REVOCATION_CACHE, _REVOCATION_CACHE_PATH
+    import os
+    path = _revocation_file(hass=hass)
+    with _REVOCATION_LOCK:
+        _REVOCATION_CACHE = {}
+        _REVOCATION_CACHE_PATH = path
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+        except Exception:
+            pass
+
+
+def _state_epoch(st) -> Optional[float]:
+    """Return epoch seconds of a Home Assistant State's last_updated/last_changed."""
+    for attr in ("last_updated", "last_changed"):
+        dt = getattr(st, attr, None)
+        if dt is not None and hasattr(dt, "timestamp"):
+            try:
+                return float(dt.timestamp())
+            except Exception:
+                pass
+    return None
+
+
+def _ha_user_subject(hass: HomeAssistant, user_id: Optional[str]) -> Optional[str]:
+    """Map an authenticated HA ``context.user_id`` to a normalized ``person.*``
+    subject, or None if unmapped. Never defaults to owner (#M2)."""
+    if not user_id:
+        return None
+    uid = str(user_id).strip()
+    if not uid:
+        return None
+    try:
+        for st in hass.states.async_all("person"):
+            attrs = getattr(st, "attributes", None) or {}
+            if str(attrs.get("user_id") or "").strip() == uid:
+                name = attrs.get("friendly_name") or st.entity_id.split(".", 1)[-1]
+                norm = normalize(str(name))
+                if norm:
+                    return norm
+    except Exception:
+        pass
+    return None
+
+
+def _device_tracker_subject(hass: HomeAssistant, st) -> Optional[str]:
+    """Extract normalized person subject from a ``device_tracker`` state via
+    explicit person ownership or case-insensitive suffix stripping (#M2)."""
+    attrs = getattr(st, "attributes", None) or {}
+    owner = attrs.get("person") or _owner_from_tracker(hass, st.entity_id)
+    if owner:
+        norm = normalize(str(owner))
+        if norm:
+            return norm
+    raw_who = str(attrs.get("friendly_name") or st.entity_id.split(".", 1)[-1])
+    norm = normalize(raw_who)
+    for suf in _DEVICE_SUFFIXES:
+        if norm.endswith(suf) and len(norm) > len(suf):
+            norm = norm[: -len(suf)]
+            break
+    return norm or None
+
+
+def collect_assertions(
+    hass: HomeAssistant,
+    *,
+    user_id: Optional[str] = None,
+    device_id: Optional[str] = None,
+    area_id: Optional[str] = None,
+    now: Optional[float] = None,
+    include_ambient: bool = True,
+) -> list:
+    """Collect standardized :class:`kernel.identity_fabric.IdentityAssertion`
+    objects from every supported recognizer (HA session, camera/face,
+    voice/voiceprint, fresh mobile/device proximity, explicit step-up PIN for
+    already-asserted subjects, and presence-only signals) (#M2). Purely derived
+    evidence — no biometric media.
+
+    When ``include_ambient=False`` (e.g. WebSocket panel connections), only the
+    authenticated HA session ``user_id`` assertion (plus any matching step-up
+    PIN for that subject) is collected so ambient house signals cannot leak into
+    or contest a panel user's identity."""
+    import time as _t
+    from .kernel import identity_fabric as F
+
+    clock = float(now) if now is not None else _t.time()
+    assertions: list = []
+
+    # 1. Authenticated HA user session (conversation context.user_id / WS user)
+    if user_id:
+        subj = _ha_user_subject(hass, user_id)
+        if subj:
+            assertions.append(F.IdentityAssertion(
+                subject=subj,
+                source=F.SOURCE_TOKEN,
+                authentication_method=F.METHOD_TOKEN,
+                confidence=0.95,
+                asserted_ts=clock,
+                expires_ts=clock + _SESSION_ASSERTION_TTL,
+                evidence=(f"ha_user:{user_id}",),
+                scope=("session",),
+            ))
+
+    if include_ambient:
+        # 2. Camera / face recognition (0..100 normalized to 0..1; skips restored=True)
+        try:
+            from . import recognition
+            cache = getattr(recognition, "_RECOGNITION_CACHE", None) or {}
+            for cam_eid, rec in list(cache.items()):
+                if not isinstance(rec, dict) or rec.get("restored"):
+                    continue
+                raw_name = str(rec.get("name") or "").strip()
+                if not raw_name or raw_name.lower() in ("unknown", "none", ""):
+                    continue
+                subj = normalize(raw_name)
+                if not subj:
+                    continue
+                ts_dt = rec.get("ts")
+                if ts_dt is not None and hasattr(ts_dt, "timestamp"):
+                    from datetime import timezone as _tz
+                    if getattr(ts_dt, "tzinfo", None) is None:
+                        ts_epoch = ts_dt.replace(tzinfo=_tz.utc).timestamp()
+                    else:
+                        ts_epoch = ts_dt.timestamp()
+                else:
+                    ts_epoch = clock
+                age = max(0.0, clock - ts_epoch)
+                if age > _FACE_ASSERTION_TTL:
+                    continue
+                raw_conf = float(rec.get("confidence", 0.0) or 0.0)
+                norm_conf = (raw_conf / 100.0) if raw_conf > 1.0 else raw_conf
+                assertions.append(F.IdentityAssertion(
+                    subject=subj,
+                    source=F.SOURCE_CAMERA,
+                    authentication_method=F.METHOD_FACE,
+                    confidence=norm_conf,
+                    asserted_ts=ts_epoch,
+                    expires_ts=ts_epoch + _FACE_ASSERTION_TTL,
+                    evidence=(f"camera:{cam_eid}",),
+                    scope=("recognition",),
+                ))
+        except Exception as exc:
+            _LOGGER.debug("identity: face assertion collect failed: %s", exc)
+
+        # 3. Voice / voiceprint recognition (respects identity_voice_fingerprint gate)
+        if _VOICE_PROVIDER is not None and _cfg("identity_voice_fingerprint", False):
+            try:
+                vmap = _VOICE_PROVIDER(hass, device_id) or {}
+                for person, score in vmap.items():
+                    subj = normalize(str(person))
+                    if not subj:
+                        continue
+                    assertions.append(F.IdentityAssertion(
+                        subject=subj,
+                        source=F.SOURCE_VOICE,
+                        authentication_method=F.METHOD_VOICEPRINT,
+                        confidence=float(score or 0.0),
+                        asserted_ts=clock,
+                        expires_ts=clock + _VOICE_ASSERTION_TTL,
+                        evidence=(f"voice:{device_id or 'local'}",),
+                        scope=("voice",),
+                    ))
+            except Exception as exc:
+                _LOGGER.debug("identity: voice assertion collect failed: %s", exc)
+
+        # 4. Mobile / device proximity (strict freshness — stale trackers dropped)
+        if area_id:
+            try:
+                area_norm = normalize(area_id)
+                for st in hass.states.async_all("device_tracker"):
+                    st_epoch = _state_epoch(st)
+                    if st_epoch is None or (clock - st_epoch) > _DEVICE_ASSERTION_MAX_AGE:
+                        continue
+                    st_val = normalize(str(getattr(st, "state", "") or ""))
+                    if st_val != area_norm:
+                        continue
+                    subj = _device_tracker_subject(hass, st)
+                    if not subj:
+                        continue
+                    assertions.append(F.IdentityAssertion(
+                        subject=subj,
+                        source=F.SOURCE_MOBILE,
+                        authentication_method=F.METHOD_DEVICE,
+                        confidence=0.35,
+                        asserted_ts=st_epoch,
+                        expires_ts=st_epoch + _DEVICE_ASSERTION_MAX_AGE,
+                        evidence=(f"device_tracker:{st.entity_id}",),
+                        scope=("proximity",),
+                    ))
+            except Exception as exc:
+                _LOGGER.debug("identity: device assertion collect failed: %s", exc)
+
+        # 5. Presence-only signals (explicitly non-identifying: presence != identity)
+        try:
+            home = _home_people(hass)
+            if home:
+                assertions.append(F.presence_signal(
+                    source=F.SOURCE_MOBILE,
+                    confidence=1.0,
+                    now=lambda: clock,
+                    ttl=_DEVICE_ASSERTION_MAX_AGE,
+                    evidence=(f"home_count:{len(home)}",),
+                ))
+        except Exception:
+            pass
+
+    # 6. Explicit step-up PIN proofs — ONLY attached for subjects already asserted
+    # by a turn-local identifying signal (session, face, voice, or fresh device)
+    # so one resident's live PIN can never impersonate or override another
+    # resident or an unidentified guest (#M2).
+    candidate_subjects = {
+        a.subject for a in assertions if a.is_identifying() and a.subject
+    }
+    if candidate_subjects:
+        try:
+            from . import step_up_auth
+            for subj in sorted(candidate_subjects):
+                a = step_up_auth.emit_assertion(hass, subj, now=clock)
+                if a is not None:
+                    assertions.append(a)
+        except Exception:
+            pass
+
+    return assertions
+
+
+def resolve_assertions(
+    hass: HomeAssistant,
+    *,
+    user_id: Optional[str] = None,
+    device_id: Optional[str] = None,
+    area_id: Optional[str] = None,
+    now: Optional[float] = None,
+    min_confidence: float = 0.6,
+    contest_margin: float = 0.15,
+    include_ambient: bool = True,
+):
+    """Collect standardized assertions from all recognizers and fold them
+    through ``kernel.identity_fabric.resolve()`` with persisted revocations
+    applied (#M2). Missing identity remains unestablished (never defaults to
+    owner)."""
+    import time as _t
+    from .kernel import identity_fabric as F
+
+    clock = float(now) if now is not None else _t.time()
+    assertions = collect_assertions(
+        hass, user_id=user_id, device_id=device_id, area_id=area_id,
+        now=clock, include_ambient=include_ambient,
+    )
+    return F.resolve(
+        assertions,
+        now=clock,
+        min_confidence=min_confidence,
+        contest_margin=contest_margin,
+        revoked_subjects=get_revocations(hass=hass),
+    )

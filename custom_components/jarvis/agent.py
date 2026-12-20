@@ -19,6 +19,7 @@ dead-simple commands (complexity < 40). Everything else comes here.
 from __future__ import annotations
 
 import asyncio
+import contextvars as _contextvars
 import inspect
 import json
 import logging
@@ -1702,6 +1703,7 @@ async def _exec_control_device(hass: HomeAssistant, args: dict) -> str:
                 from . import authority_bridge
                 ok, _authz = authority_bridge.enforced_decision(
                     hass, svc_domain, svc_name, legacy_ok=ok,
+                    identity=current_requester(),
                     intent=action.replace("_", " "), scope=entity_id)
             except Exception:
                 pass
@@ -1964,8 +1966,8 @@ async def _exec_run_scene_script(hass: HomeAssistant, args: dict) -> str:
         try:
             from . import authority_bridge
             eff_ok, _authz = authority_bridge.enforced_decision(
-                hass, domain, svc, legacy_ok=True, scope=entity_id,
-                intent="activate")
+                hass, domain, svc, legacy_ok=True, identity=current_requester(),
+                scope=entity_id, intent="activate")
         except Exception:  # pragma: no cover - fail-safe to legacy allow
             eff_ok = True
         if not eff_ok:
@@ -2021,8 +2023,8 @@ async def _exec_press_button(hass: HomeAssistant, args: dict) -> str:
         try:
             from . import authority_bridge
             eff_ok, _authz = authority_bridge.enforced_decision(
-                hass, "button", "press", legacy_ok=True, scope=entity_id,
-                intent="press")
+                hass, "button", "press", legacy_ok=True, identity=current_requester(),
+                scope=entity_id, intent="press")
         except Exception:  # pragma: no cover - fail-safe to legacy allow
             eff_ok = True
         if not eff_ok:
@@ -2254,7 +2256,8 @@ async def _exec_bulk_control(hass: HomeAssistant, args: dict,
                 held = policy.requires_confirmation(hass, sd, sn, eid)
                 try:
                     eff_ok, _authz = authority_bridge.enforced_decision(
-                        hass, sd, sn, legacy_ok=(not held), scope=eid, intent=action)
+                        hass, sd, sn, legacy_ok=(not held), identity=current_requester(),
+                        scope=eid, intent=action)
                 except Exception:  # pragma: no cover - fail-safe to legacy
                     eff_ok = (not held)
                 # Protected actions (legacy gate) OR actions the engine holds are
@@ -2378,6 +2381,7 @@ async def _exec_execute_plan(hass: HomeAssistant, args: dict) -> str:
             from . import authority_bridge
             ok_gate, _authz = authority_bridge.enforced_decision(
                 hass, domain, service, legacy_ok=ok_gate,
+                identity=current_requester(),
                 intent=service.replace("_", " "), scope=entity_id)
         except Exception:
             pass
@@ -3506,8 +3510,8 @@ async def _exec_set_mode(hass: HomeAssistant, args: dict) -> str:
         try:
             from . import authority_bridge
             _eff_ok, _authz = authority_bridge.enforced_decision(
-                hass, "jarvis", "set_mode", legacy_ok=True, scope=_mode_req,
-                intent=f"set mode to {_mode_req}")
+                hass, "jarvis", "set_mode", legacy_ok=True, identity=current_requester(),
+                scope=_mode_req, intent=f"set mode to {_mode_req}")
         except Exception:  # pragma: no cover - fail-safe to legacy allow
             _eff_ok = True
         if not _eff_ok:
@@ -5003,7 +5007,8 @@ def _agency_enforce(label: str, allowed, depth: int):
 
 
 async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
-                         api_key: str, model: str, base_url, config, depth: int) -> str:
+                         api_key: str, model: str, base_url, config, depth: int,
+                         requester: Optional[Any] = None) -> str:
     """Run one ephemeral sub-agent for a delegated objective. Returns a JSON
     string (result or error) for the parent's tool-result slot. Never raises."""
     objective = str(args.get("objective", "")).strip()
@@ -5098,6 +5103,7 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
                 allowed_tools=allowed, max_iterations=turns, depth=depth + 1,
                 extra_directive=directive,
                 interactive=False,   # delegated sub-agent → long-form budget (#725)
+                requester=requester,
             )
         out = {"objective": objective, "result": result}
         if profile:
@@ -5529,6 +5535,16 @@ async def _run_agent_json(
     return text if text else _empty_reply_fallback(config)
 
 
+_CURRENT_REQUESTER: _contextvars.ContextVar[Optional[Any]] = _contextvars.ContextVar(
+    "jarvis_current_requester", default=None
+)
+
+
+def current_requester() -> Optional[Any]:
+    """Return the requester identity bound to the current agent turn (#M2)."""
+    return _CURRENT_REQUESTER.get()
+
+
 async def run_agent(
     hass: HomeAssistant,
     *,
@@ -5548,6 +5564,7 @@ async def run_agent(
     extra_directive: Optional[str] = None,
     turn_context: Optional[str] = None,
     interactive: bool = True,
+    requester: Optional[Any] = None,
 ) -> str:
     """
     Run the JARVIS agentic LLM loop (v5.7.07).
@@ -5558,6 +5575,53 @@ async def run_agent(
       - Home context injection
       - Persistent learning
     """
+    _req_token = _CURRENT_REQUESTER.set(requester if requester is not None else _CURRENT_REQUESTER.get())
+    try:
+        return await _run_agent_impl(
+            hass,
+            messages=messages,
+            persona=persona,
+            provider_name=provider_name,
+            api_key=api_key,
+            model=model,
+            base_url=base_url,
+            hass_api=hass_api,
+            user_input=user_input,
+            temperature=temperature,
+            config=config,
+            allowed_tools=allowed_tools,
+            max_iterations=max_iterations,
+            depth=depth,
+            extra_directive=extra_directive,
+            turn_context=turn_context,
+            interactive=interactive,
+            requester=_CURRENT_REQUESTER.get(),
+        )
+    finally:
+        _CURRENT_REQUESTER.reset(_req_token)
+
+
+async def _run_agent_impl(
+    hass: HomeAssistant,
+    *,
+    messages: list[dict],
+    persona: str,
+    provider_name: str,
+    api_key: str,
+    model: str,
+    base_url: Optional[str] = None,
+    hass_api: Optional[Any] = None,
+    user_input: Optional[Any] = None,
+    temperature: float = 0.7,
+    config: Optional[dict] = None,
+    allowed_tools: Optional[set] = None,
+    max_iterations: Optional[int] = None,
+    depth: int = 0,
+    extra_directive: Optional[str] = None,
+    turn_context: Optional[str] = None,
+    interactive: bool = True,
+    requester: Optional[Any] = None,
+) -> str:
     from .llm_provider import create_provider
 
     # Build system prompt with home context
@@ -6228,6 +6292,7 @@ async def run_agent(
                     persona=persona, provider_name=provider_name,
                     api_key=api_key, model=model, base_url=base_url,
                     config=config, depth=depth,
+                    requester=requester,
                 )
             else:
                 result_str = await _execute_tool(

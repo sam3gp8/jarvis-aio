@@ -66,6 +66,13 @@ def _subject(person: str) -> str:
 
 # ── the authenticated state ──────────────────────────────────────────────────
 
+def _issued_store(hass) -> dict:
+    try:
+        return hass.data.setdefault(DOMAIN, {}).setdefault("_step_up_auth_issued", {})
+    except Exception:
+        return {}
+
+
 def authenticate(hass, person: str, *, ttl: Optional[float] = None) -> float:
     """Record ``person`` as authenticated until now + ttl (config ``step_up_ttl``,
     else :data:`DEFAULT_TTL`). Returns the expiry timestamp, or ``0.0`` on failure.
@@ -73,10 +80,12 @@ def authenticate(hass, person: str, *, ttl: Optional[float] = None) -> float:
     key = _subject(person)
     if not key:
         return 0.0
-    exp = time.time() + float(ttl if ttl is not None else _ttl())
+    now = time.time()
+    exp = now + float(ttl if ttl is not None else _ttl())
     try:
         _store(hass)[key] = exp
-        _LOGGER.info("step-up: %s authenticated for %.0fs", key, exp - time.time())
+        _issued_store(hass)[key] = now
+        _LOGGER.info("step-up: %s authenticated for %.0fs", key, exp - now)
         return exp
     except Exception:   # pragma: no cover - defensive
         return 0.0
@@ -95,6 +104,7 @@ def is_authenticated(hass, person: str) -> bool:
             return True
         if exp is not None:
             store.pop(key, None)        # expired — prune
+            _issued_store(hass).pop(key, None)
     except Exception:   # pragma: no cover - defensive
         pass
     return False
@@ -104,10 +114,14 @@ def clear(hass, person: Optional[str] = None) -> None:
     """Drop ``person``'s proof (or all proofs when ``person`` is None). Never raises."""
     try:
         store = _store(hass)
+        issued = _issued_store(hass)
         if person is None:
             store.clear()
+            issued.clear()
         else:
-            store.pop(_subject(person), None)
+            key = _subject(person)
+            store.pop(key, None)
+            issued.pop(key, None)
     except Exception:   # pragma: no cover - defensive
         pass
 
@@ -119,15 +133,60 @@ def authenticated_now(hass) -> dict:
     now = time.time()
     try:
         store = _store(hass)
+        issued = _issued_store(hass)
         for k, exp in list(store.items()):
             rem = float(exp) - now
             if rem > 0:
                 out[k] = int(rem)
             else:
                 store.pop(k, None)
+                issued.pop(k, None)
     except Exception:   # pragma: no cover - defensive
         pass
     return out
+
+
+def emit_assertion(hass, person: str, *, scope=("sensitive",), now=None):
+    """Return a standardized ``METHOD_PIN`` :class:`IdentityAssertion` if
+    ``person`` holds a live step-up authentication proof, else None (#M2)."""
+    key = _subject(person)
+    if not key:
+        return None
+    try:
+        clock = float(now) if now is not None else time.time()
+        store = _store(hass)
+        exp = store.get(key)
+        if not exp or float(exp) <= clock:
+            if exp is not None:
+                store.pop(key, None)
+                _issued_store(hass).pop(key, None)
+            return None
+        issued_ts = float(_issued_store(hass).get(key, clock))
+        from .kernel import identity_fabric as F
+        return F.IdentityAssertion(
+            subject=key,
+            source=F.SOURCE_MANUAL,
+            authentication_method=F.METHOD_PIN,
+            confidence=1.0,
+            asserted_ts=issued_ts,
+            expires_ts=float(exp),
+            evidence=("step_up_pin",),
+            scope=tuple(scope or ()),
+            assertion_id=f"pin:{key}:{int(float(exp))}",
+        )
+    except Exception:   # pragma: no cover - defensive
+        return None
+
+
+def revoke(hass, person: Optional[str] = None, *, now=None) -> None:
+    """Drop live step-up proof(s) AND persist identity revocation so prior
+    assertions stay invalid across restart (#M2)."""
+    clear(hass, person)
+    try:
+        from . import identity as _identity
+        _identity.revoke_identity(person if person is not None else "*", now=now, hass=hass)
+    except Exception:   # pragma: no cover - defensive
+        pass
 
 
 # ── the assertion tier, with the proof folded in ─────────────────────────────
