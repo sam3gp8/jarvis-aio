@@ -1,5 +1,16 @@
 # Agent Instructions
 
+## Default workflow
+
+Use every relevant skill in `.agents/skills/` and delegate to subagents whenever a task benefits from isolated context or parallel execution:
+
+- **Explore / map codebase:** dispatch a `research` subagent.
+- **Diagnose bugs / regressions:** use `diagnosing-bugs`.
+- **Implement features / fixes:** use `tdd` (red → green vertical slices).
+- **Review before opening a PR:** use `code-review` (parallel Standards + Spec subagents against `main`).
+- **Write PR descriptions:** use `pr`.
+- **Edit skills, `AGENTS.md`, or `CLAUDE.md`:** use `writing-for-agents`.
+
 ## Agent skills
 
 ### Issue tracker
