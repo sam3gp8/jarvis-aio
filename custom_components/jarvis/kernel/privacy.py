@@ -14,11 +14,12 @@ Pure: no Home Assistant import, no I/O, no clock, no storage — items and the
 requested flow are injected, and :func:`can_disclose` / :func:`redact` are total,
 deterministic, **fail-closed** derivations (an unknown classification denies).
 
-Live consult (shadow): ``knowledge.all_facts`` runs its recalled facts through
-:func:`redact` against a hypothetical different resident and logs how many the
-cross-subject non-disclosure rule would withhold — observe-only, nothing is
-actually withheld. Parity/enforce (gating a real caller by the live requester
-identity, plus the social model's cross-person surfacing) come later, owner-gated.
+Live consult (shadow + narrow enforce): ``knowledge.all_facts`` runs shadow
+parity logging, and ``knowledge.prompt_block_async`` (called from
+``conversation.py``) enforces :func:`redact` when ``PRIVACY_ENFORCE = True``
+and a non-empty ``requester`` is supplied (missing ``requester`` is currently
+permissive in the wrapper; universal enforcement across all disclosure surfaces
+is tracked in M3 — see ``docs/M0_BASELINE_REPORT.md``).
 """
 from __future__ import annotations
 

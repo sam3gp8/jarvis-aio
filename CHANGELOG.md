@@ -1,3 +1,11 @@
+## [9.271.0] — MCU Gap-Closure Roadmap & M0 Baseline Reconciliation (`MCU-GCR-001`)
+
+Establishes the version-controlled M0 baseline and reconciles documentation, kernel matrices, and runtime switch defaults against live code:
+
+- **Roadmap & M0 baseline report.** Added [`docs/MCU_GAP_CLOSURE_ROADMAP.md`](docs/MCU_GAP_CLOSURE_ROADMAP.md) (`MCU-GCR-001`, Milestones M0–M12) and [`docs/M0_BASELINE_REPORT.md`](docs/M0_BASELINE_REPORT.md) with verified green CI run URLs for `v9.270.0` (`95bc37cd`), the complete 39-flag runtime switch ledger (21 registered in `enforcement.py`, 18 unregistered) plus the 5 switchless `enforce` primitives, full inventories of consequential action paths and personal-data disclosure paths, and explicit evidence-tier separation.
+- **Documentation & matrix reconciliation.** Updated `README.md` (70.5% applicable / 57.7% full / 40.3% of 91 cells, 48 primitives, honest Local Mind heuristic fallback phrasing), `KERNEL_COVERAGE.md` (fixed stale `all-84` wording, `situation` N/A glyph, and `authority` G4b note), `KERNEL_ADOPTION.md` (added default-OFF opt-in enforce note and updated stale `actuator`/`plan`/`causal`/`router` notes), `docs/JARVIS_CONSTITUTION.md`, `docs/KERNEL_PLAN.md` (`I½`, `J4`, `K`, `W`), and `kernel/privacy.py` docstring.
+- **Automated drift guard.** Added `tests/unit/test_m0_baseline_truth.py` to enforce in CI that `README.md`, `KERNEL_COVERAGE.md`, N/A cell justifications, and every boolean `*_ENFORCE` switch default in `docs/M0_BASELINE_REPORT.md` stay in sync with live code.
+
 ## [9.270.0] — Store face and intrusion snapshots privately outside `www/` (#751)
 
 Fixes a security/privacy exposure flagged by Spook ("Anyone can download the files in `/local/jarvis/`"):
