@@ -40,9 +40,12 @@ swallowed and the actuator path is untouched.
 """
 from __future__ import annotations
 
+from collections import deque
 import json
 import logging
 import os
+import threading
+from typing import Optional
 
 from .const import DOMAIN
 
@@ -402,21 +405,77 @@ def _extract_requester(identity, fallback_confidence: float = 1.0):
     return None, fallback_confidence, None
 
 
+_DECISION_PROVENANCE_KEY = "_decision_provenance"
+_DECISION_PROVENANCE_MAX = 200
+_DECISION_PROVENANCE_LOCK = threading.Lock()
+
+
+def _record_decision_provenance(
+    hass,
+    cap: str,
+    outcome: str,
+    *,
+    who: Optional[str] = None,
+    method: Optional[str] = None,
+    confidence: float = 1.0,
+    reason: str = "",
+) -> None:
+    """Record a bounded ``kernel.provenance.Provenance`` entry for identity and
+    authority enforcement decisions (#M3). Observe-only, never raises."""
+    try:
+        from .kernel import provenance as P
+        prov = P.record(
+            {
+                "capability": cap,
+                "outcome": outcome,
+                "requester": who or "unknown",
+                "method": method or "none",
+                "reason": reason,
+            },
+            source="authority_bridge",
+            confidence=float(confidence or 0.0),
+            model="authority_bridge.enforced_decision",
+            corroboration=(method,) if method else (),
+        )
+        with _DECISION_PROVENANCE_LOCK:
+            store = hass.data.setdefault(DOMAIN, {})
+            ring = store.get(_DECISION_PROVENANCE_KEY)
+            if not isinstance(ring, deque):
+                ring = deque(ring or (), maxlen=_DECISION_PROVENANCE_MAX)
+                store[_DECISION_PROVENANCE_KEY] = ring
+            ring.append(prov)
+    except Exception:  # pragma: no cover - defensive
+        pass
+
+
+def recent_decision_provenance(hass, limit: int = 50) -> list[dict]:
+    """Return recent identity/authority decision provenance dicts (#M3)."""
+    try:
+        with _DECISION_PROVENANCE_LOCK:
+            ring = (hass.data.get(DOMAIN) or {}).get(_DECISION_PROVENANCE_KEY) or ()
+            items = list(ring)[-max(1, int(limit)):]
+        return [p.to_dict() for p in items]
+    except Exception:
+        return []
+
+
 def _require_authentication(hass, cap, ok, identity=None):
     """Tighten a SECURITY capability's outcome to a hold when the live principal is
     below the AUTHENTICATION tier and a step-up PIN is configured for them. Returns the
     (possibly tightened) ``ok`` — only ever True→False, never loosens, never raises.
     No-op unless :data:`ASSERTION_AUTHENTICATION_ENFORCE` is on. Supports both the
     identity-blind path (``identity is None``) and caller-supplied
-    ``Identification`` / ``IdentityResolution`` objects (#M2). Fails OPEN when no
-    PIN is configured, so it can never lock anyone out of a home that never set one up."""
+    ``Identification`` / ``IdentityResolution`` objects (#M2/#M3). Fails OPEN on the
+    legacy identity-blind path when no PIN is configured, while always holding an
+    explicitly unestablished or contested ``IdentityResolution``."""
     if not ASSERTION_AUTHENTICATION_ENFORCE or not ok:
         return ok
     try:
         from .kernel import authority as A
-        if A.sensitivity(cap) != A.SECURITY:
+        if A.required_assertion_tier(cap) != A.ASSERTION_AUTHENTICATION:
             return ok
         from . import identity as _identity, step_up_auth
+        is_resolution = hasattr(identity, "effective_subject") and hasattr(identity, "supporting")
         if identity is None:
             ident = _identity.quick_identify(hass)
             if not (ident and ident.known):
@@ -428,12 +487,29 @@ def _require_authentication(hass, cap, ok, identity=None):
                 _LOGGER.warning(
                     "assertion-auth ENFORCE: %s held — requester identity is contested; "
                     "explicit confirmation required", cap)
+                _record_decision_provenance(
+                    hass, cap, "hold", who=None, method="contested",
+                    confidence=float(getattr(identity, "confidence", 0.0) or 0.0),
+                    reason="contested_identity",
+                )
                 return False
             who, _conf, method = _extract_requester(identity)
             if method is None:
                 # Plain string identity passed by legacy callers/tests (no method tier).
                 return ok
             if not who:
+                if is_resolution:
+                    # Explicit unestablished IdentityResolution (presence-only / expired / weak):
+                    # never authorize SECURITY actions without established identity (#M3).
+                    _LOGGER.warning(
+                        "assertion-auth ENFORCE: %s held — requester identity not established",
+                        cap)
+                    _record_decision_provenance(
+                        hass, cap, "hold", who=None, method="unestablished",
+                        confidence=float(getattr(identity, "confidence", 0.0) or 0.0),
+                        reason="unestablished_identity",
+                    )
+                    return False
                 return ok
         if method == "pin":
             # Verify mid-turn revocation has not invalidated this PIN assertion (#M2).
@@ -446,16 +522,33 @@ def _require_authentication(hass, cap, ok, identity=None):
                 _LOGGER.warning(
                     "assertion-auth ENFORCE: %s held — step-up PIN for %s was revoked",
                     cap, who)
+                _record_decision_provenance(
+                    hass, cap, "hold", who=who, method="pin",
+                    confidence=1.0, reason="pin_revoked",
+                )
                 return False
+            _record_decision_provenance(
+                hass, cap, "allow", who=who, method="pin",
+                confidence=1.0, reason="step_up_pin_verified",
+            )
             return ok                           # explicit step-up PIN assertion (#M2)
         if A.assertion_rank(step_up_auth.effective_tier(hass, who, method)) >= \
                 A.assertion_rank(A.ASSERTION_AUTHENTICATION):
+            _record_decision_provenance(
+                hass, cap, "allow", who=who, method=method,
+                confidence=1.0, reason="step_up_authenticated",
+            )
             return ok                       # already authenticated — passes
         if not step_up_auth.can_authenticate(who):
             return ok                       # no PIN to require — fail open
         _LOGGER.warning(
             "assertion-auth ENFORCE: %s held — %s is backed only by passive "
             "recognition; a step-up PIN is required", cap, who or "<unknown>")
+        _record_decision_provenance(
+            hass, cap, "hold", who=who, method=method,
+            confidence=float(getattr(identity, "confidence", 0.0) or 0.0),
+            reason="step_up_pin_required",
+        )
         return False
     except Exception:   # pragma: no cover - fail-safe, never blocks on a fault
         return ok
@@ -488,23 +581,36 @@ def enforced_decision(hass, domain: str, service: str, *, legacy_ok: bool,
     enforce_this = AUTHORITY_ENFORCE and (
         AUTHORITY_ENFORCE_ALL or cap in AUTHORITY_ENFORCE_CAPABILITIES)
     if not enforce_this:
-        return _require_authentication(hass, cap, legacy_ok, identity), decision
+        final_ok = _require_authentication(hass, cap, legacy_ok, identity)
+        _record_decision_provenance(
+            hass, cap, "allow" if final_ok else "hold",
+            who=who, method=_method, confidence=eff_conf,
+            reason="legacy_gate" if final_ok else "held_by_auth_or_legacy",
+        )
+        return final_ok, decision
     if decision is None:
-        return _require_authentication(hass, cap, legacy_ok, identity), decision   # fail-safe
+        final_ok = _require_authentication(hass, cap, legacy_ok, identity)
+        return final_ok, decision   # fail-safe
     try:
         from .kernel import authority as A
         engine_allows = (decision.decision == A.ALLOW)
     except Exception:   # pragma: no cover - defensive, fail-safe
         return _require_authentication(hass, cap, legacy_ok, identity), decision
     effective_ok = bool(legacy_ok) and engine_allows
-    # Contested identity resolution (#M2): never allow a sensitive/security action
-    # without explicit confirmation and never fall back to legacy presence.
-    if effective_ok and is_resolution and getattr(identity, "contested", False):
-        if A.sensitivity(cap) in (A.SENSITIVE, A.SECURITY):
+    # Contested or unestablished identity resolution (#M2/#M3): never allow a
+    # sensitive/security action on contested identity, and never allow a
+    # SECURITY action on unestablished (presence-only / expired) identity.
+    if effective_ok and is_resolution:
+        if getattr(identity, "contested", False) and A.sensitivity(cap) in (A.SENSITIVE, A.SECURITY):
             effective_ok = False
             _LOGGER.warning(
                 "identity->authz ENFORCE: %s held for confirmation — requester "
                 "identity is contested", cap)
+        elif not getattr(identity, "established", False) and A.sensitivity(cap) == A.SECURITY:
+            effective_ok = False
+            _LOGGER.warning(
+                "identity->authz ENFORCE: %s held for confirmation — requester "
+                "identity is not established", cap)
     # identity -> authz ENFORCE (Tranche 1): when the caller resolved no requester
     # (identity-blind path), also tighten by the live principal. Do not fall back
     # to legacy quick_identify when an explicit IdentityResolution was supplied (#M2).
@@ -526,7 +632,13 @@ def enforced_decision(hass, domain: str, service: str, *, legacy_ok: bool,
             "authority ENFORCE: %s held for confirmation by the kernel engine "
             "(decision=%s, reason=%s) — the legacy gate would have allowed it",
             cap, decision.decision, getattr(decision, "reason", ""))
-    return _require_authentication(hass, cap, effective_ok, identity), decision
+    final_ok = _require_authentication(hass, cap, effective_ok, identity)
+    _record_decision_provenance(
+        hass, cap, "allow" if final_ok else "hold",
+        who=who, method=_method, confidence=eff_conf,
+        reason=getattr(decision, "reason", "") or ("allowed" if final_ok else "held"),
+    )
+    return final_ok, decision
 
 
 def parity_summary(hass) -> dict:

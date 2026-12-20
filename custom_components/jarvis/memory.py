@@ -132,27 +132,45 @@ def _shared_subject() -> str:
         return "primary"
 
 
-def _visible_to(stored_person: str, requester: str) -> bool:
+def _visible_to(stored_person: str, requester: str, *, hass=None) -> bool:
     """Whether a memory owned by ``stored_person`` may be recalled for
-    ``requester`` (the resolved speaker subject). An empty ``requester``
-    (admin / unidentified caller, e.g. the memory panel) disables scoping. A
-    memory with no owner (legacy, or an unidentified speaker's turn) and the
-    shared bucket are visible to everyone; one owned by a *different* identified
-    resident is hidden. Pure; never raises."""
-    if not requester:
+    ``requester`` (#M3).
+
+    - Unattributed (``""``) or ``"household"`` memories are shared.
+    - Missing / unknown ``requester`` is **restricted** (cannot read another
+      resident's attributed memories).
+    - Attributed resident memories require ``stored_person == requester`` or an
+      active consent grant in :mod:`privacy_guard`."""
+    sp = (stored_person or "").strip().lower()
+    if not sp or sp == "household":
         return True
-    sp = (stored_person or "").strip()
-    if not sp:
+    req = (requester or "").strip().lower()
+    if not req:
+        return False
+    if sp == req:
         return True
-    return sp == requester or sp == _shared_subject()
+    try:
+        from . import privacy_guard as PG
+        return PG.can_disclose(
+            hass,
+            subject=sp,
+            audience=req,
+            classification=PG.PERSONAL,
+            purpose="memory_recall",
+            surface="memory",
+        )
+    except Exception:
+        return False
 
 
-def _scope_memories(memories: list[dict], requester: str, k: int) -> list[dict]:
+def _scope_memories(memories: list[dict], requester: str, k: int, *, hass=None) -> list[dict]:
     """Apply requester visibility, drop the internal ``person`` field, and
-    truncate to ``k``. With an empty ``requester`` nothing is filtered."""
+    truncate to ``k``. When :data:`MEMORY_REQUESTER_SCOPE_ENFORCE` is on,
+    even an empty ``requester`` is restricted to shared/unattributed memories (#M3)."""
     out: list[dict] = []
+    enforce = bool(MEMORY_REQUESTER_SCOPE_ENFORCE)
     for m in memories:
-        if requester and not _visible_to(m.get("person", ""), requester):
+        if enforce and not _visible_to(m.get("person", ""), requester, hass=hass):
             continue
         m.pop("person", None)
         out.append(m)
@@ -250,8 +268,9 @@ def search_memory(
     _ensure_initialized()
 
     scope_req = requester if (MEMORY_REQUESTER_SCOPE_ENFORCE and requester) else ""
-    # Over-fetch when scoping so post-filtering still yields up to k results.
-    fetch_k = min(k * 4, 50) if scope_req else k
+    # Over-fetch whenever scoping is enforced (including blank/unknown requester
+    # which is restricted to shared/unattributed memories, #M3).
+    fetch_k = min(k * 4, 50) if MEMORY_REQUESTER_SCOPE_ENFORCE else k
 
     if _pgvector_available:
         # #635: memory_pgvector.search() is fail-soft — it catches connection /
@@ -267,7 +286,9 @@ def search_memory(
             if scope_req:
                 memories = memory_pgvector.search(query, k=k, hours=hours, requester=scope_req)
             else:
-                memories = memory_pgvector.search(query, k=k, hours=hours)
+                memories = memory_pgvector.search(query, k=fetch_k, hours=hours)
+                if MEMORY_REQUESTER_SCOPE_ENFORCE and memories:
+                    memories = _scope_memories(memories, "", k)
             if memories:
                 return memories
             _LOGGER.debug("pgvector search returned no results; trying local memory fallback")

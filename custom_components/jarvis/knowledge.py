@@ -353,25 +353,26 @@ def _emit_privacy_parity(facts: list, requester: Optional[str]) -> None:
         pass
 
 
-def _privacy_enforce_filter(facts: list, requester: Optional[str]) -> list:
-    """Drop the facts the cross-subject non-disclosure rule would withhold from
-    ``requester`` — the privacy ENFORCE rung (owner-authorized). Returns the
-    disclosable subset to put in the model's context.
+def _privacy_enforce_filter(
+    facts: list,
+    requester: Optional[str],
+    *,
+    hass=None,
+    purpose: str = "knowledge_recall",
+) -> list:
+    """Drop facts the M3 cross-subject non-disclosure & consent rules withhold
+    from ``requester``.
 
-    A BELT over the existing subject-scoping: recall already asks for
-    ``[requester, household]``, so normally nothing is removed; this keeps a
-    stray cross-subject fact out if one ever reaches the recall. FAIL-SAFE — a
-    blank/absent requester, enforce off, or ANY fault returns ``facts`` unchanged
-    (a privacy fault can never blank a reply), and only a PERSONAL/SENSITIVE fact
-    about a DIFFERENT subject is ever removed (the requester's own facts and
-    household facts always pass). Kill-switch: :data:`PRIVACY_ENFORCE`."""
-    if not PRIVACY_ENFORCE:
-        return facts
-    req = str(requester or "").strip().lower()
-    if not req or not facts:
+    - Unknown / blank ``requester`` is **restricted** (shared/household facts
+      only), never permissive (#M3).
+    - Resident A's PERSONAL/SENSITIVE facts are withheld from Resident B unless
+      an active, purpose-matching consent exists in :mod:`privacy_guard`.
+    - Fails closed for personal facts on policy errors. Kill-switch:
+      :data:`PRIVACY_ENFORCE`."""
+    if not PRIVACY_ENFORCE or not facts:
         return facts
     try:
-        from .kernel import privacy as PV
+        from . import privacy_guard as PG
         out = []
         withheld = 0
         for f in facts:
@@ -380,20 +381,29 @@ def _privacy_enforce_filter(facts: list, requester: Optional[str]) -> list:
                 continue
             subj = str(f.get("subject") or DEFAULT_SUBJECT).strip().lower()
             personal = bool(subj) and not is_shared_subject(subj)
-            item = PV.DataItem(
-                classification=(PV.PERSONAL if personal else PV.HOUSEHOLD),
-                subject=(subj if personal else ""))
-            if PV.can_disclose(item, audience=req):
+            cls = PG.PERSONAL if personal else PG.HOUSEHOLD
+            if PG.can_disclose(
+                hass,
+                subject=(subj if personal else "household"),
+                audience=requester,
+                classification=cls,
+                purpose=purpose,
+                surface="knowledge",
+            ):
                 out.append(f)
             else:
                 withheld += 1
         if withheld:
             _LOGGER.info(
-                "privacy(enforce): withheld %d cross-subject fact(s) from the "
-                "recall context for requester '%s'", withheld, req)
+                "privacy(enforce): withheld %d cross-subject/restricted fact(s) from "
+                "recall context for requester '%s'", withheld, requester or "unknown")
         return out
-    except Exception:   # pragma: no cover - defensive: never blank a reply
-        return facts
+    except Exception:   # pragma: no cover - fail closed on personal facts
+        return [
+            f for f in facts
+            if not isinstance(f, dict)
+            or is_shared_subject(str(f.get("subject") or DEFAULT_SUBJECT).strip().lower())
+        ]
 
 
 def _log_graph_parity(seed_facts: list, expanded: list) -> None:
@@ -1014,7 +1024,9 @@ async def prompt_block_async(hass, query: str = "", *, subject: Optional[str] = 
     # fail-safe belt over the existing subject-scoping: normally it removes
     # nothing and it can never blank the block.
     _emit_privacy_parity(facts, requester)
-    facts = _privacy_enforce_filter(facts, requester)
+    facts = await hass.async_add_executor_job(
+        lambda: _privacy_enforce_filter(facts, requester, hass=hass)
+    )
     return _format_block(facts)
 
 

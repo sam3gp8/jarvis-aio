@@ -162,21 +162,22 @@ def test_search_adds_time_window(mp, monkeypatch):
 
 
 def test_search_scopes_to_requester(mp, monkeypatch):
-    # audit §5C: requester scoping filters to own + legacy/NULL + shared bucket.
+    # M3: requester scoping filters to own + legacy/NULL + household shared bucket.
     conn = _FakeConn(rows=[])
     _ready(mp, monkeypatch, conn, dim=3)
     mp.search("q", k=3, requester="sam")
     sql, params = conn.cur.executed[-1]
-    assert "person IS NULL OR person = '' OR person = %s OR person = %s" in sql
-    assert "sam" in params and "primary" in params
+    assert "person IS NULL OR person = '' OR person = %s OR person = 'household'" in sql
+    assert "sam" in params
 
 
-def test_search_no_requester_is_unscoped(mp, monkeypatch):
+def test_search_no_requester_restricts_to_shared(mp, monkeypatch):
+    # M3: missing/unknown requester is restricted to shared/unattributed rows.
     conn = _FakeConn(rows=[])
     _ready(mp, monkeypatch, conn, dim=3)
     mp.search("q", k=3)
     sql, _ = conn.cur.executed[-1]
-    assert "person" not in sql           # no scoping clause when requester is empty
+    assert "person IS NULL OR person = '' OR person = 'household'" in sql
 
 
 def test_store_includes_person_column(mp, monkeypatch):

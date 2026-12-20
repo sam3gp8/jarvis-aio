@@ -25,16 +25,18 @@ def mem(load, tmp_path, monkeypatch):
 
 # ── pure policy: _visible_to ──────────────────────────────────────────────────
 
-def test_visible_empty_requester_sees_everything(mem):
-    # admin / unidentified caller (e.g. the memory panel) → scoping disabled
-    assert mem._visible_to("sam", "") is True
-    assert mem._visible_to("bob", "") is True
+def test_visible_empty_requester_is_restricted(mem):
+    # M3: missing/unknown requester is restricted — cannot see attributed residents' memories
+    assert mem._visible_to("sam", "") is False
+    assert mem._visible_to("bob", "") is False
+    assert mem._visible_to("", "") is True
+    assert mem._visible_to("household", "") is True
 
 
 def test_visible_own_and_shared_and_legacy(mem):
-    assert mem._visible_to("sam", "sam") is True        # own
-    assert mem._visible_to("", "sam") is True           # legacy / unattributed
-    assert mem._visible_to("primary", "sam") is True    # shared bucket
+    assert mem._visible_to("sam", "sam") is True          # own
+    assert mem._visible_to("", "sam") is True             # legacy / unattributed
+    assert mem._visible_to("household", "sam") is True    # shared household bucket
 
 
 def test_visible_hides_other_identified_resident(mem):
@@ -43,7 +45,7 @@ def test_visible_hides_other_identified_resident(mem):
 
 
 def test_visible_unidentified_requester_still_hides_known(mem):
-    # requester == shared bucket (unidentified speaker) only sees shared / legacy
+    # requester == primary only sees primary / household / legacy, never another resident
     assert mem._visible_to("sam", "primary") is False
     assert mem._visible_to("primary", "primary") is True
     assert mem._visible_to("", "primary") is True
@@ -54,19 +56,23 @@ def test_visible_unidentified_requester_still_hides_known(mem):
 def test_scope_filters_truncates_and_strips_person(mem):
     rows = [
         {"text": "a", "person": "sam"},
-        {"text": "b", "person": "bob"},      # hidden from sam
-        {"text": "c", "person": ""},         # legacy → visible
-        {"text": "d", "person": "primary"},  # shared → visible
+        {"text": "b", "person": "bob"},        # hidden from sam
+        {"text": "c", "person": ""},           # legacy → visible
+        {"text": "d", "person": "household"},  # shared → visible
     ]
     out = mem._scope_memories(rows, "sam", k=2)
     assert [m["text"] for m in out] == ["a", "c"]       # bob dropped, truncated to 2
     assert all("person" not in m for m in out)          # internal field stripped
 
 
-def test_scope_no_requester_keeps_all_but_strips_person(mem):
-    rows = [{"text": "a", "person": "sam"}, {"text": "b", "person": "bob"}]
+def test_scope_no_requester_restricts_to_shared_and_strips_person(mem):
+    rows = [
+        {"text": "a", "person": "sam"},
+        {"text": "b", "person": "bob"},
+        {"text": "c", "person": "household"},
+    ]
     out = mem._scope_memories(rows, "", k=10)
-    assert [m["text"] for m in out] == ["a", "b"]
+    assert [m["text"] for m in out] == ["c"]
     assert all("person" not in m for m in out)
 
 
@@ -75,8 +81,8 @@ def test_scope_no_requester_keeps_all_but_strips_person(mem):
 def _seed(mem):
     mem.store_memory("sam's dentist appointment is on tuesday", role="user", person="sam")
     mem.store_memory("bob's gym locker code is one two three four", role="user", person="bob")
-    mem.store_memory("the spare key is under the mat", role="user", person="")       # legacy
-    mem.store_memory("trash goes out on wednesday", role="user", person="primary")   # shared
+    mem.store_memory("the spare key is under the mat", role="user", person="")         # legacy
+    mem.store_memory("trash goes out on wednesday", role="user", person="household")   # shared
 
 
 def test_recall_scoped_to_requester_hides_other_resident(mem):
@@ -86,7 +92,7 @@ def test_recall_scoped_to_requester_hides_other_resident(mem):
     texts = " ".join(h["text"] for h in hits)
     assert "dentist" in texts            # own
     assert "spare key" in texts          # legacy
-    assert "trash" in texts              # shared bucket
+    assert "trash" in texts              # shared household bucket
     assert "gym locker" not in texts     # bob's private — hidden
     assert all("person" not in h for h in hits)   # internal owner never leaks out
 
@@ -99,11 +105,12 @@ def test_recall_other_resident_symmetric(mem):
     assert "dentist" not in texts        # sam's private — hidden
 
 
-def test_recall_empty_requester_is_household_wide(mem):
+def test_recall_empty_requester_restricted_to_shared(mem):
     _seed(mem)
     hits = mem.search_memory("code appointment key trash", k=10, requester="")
     texts = " ".join(h["text"] for h in hits)
-    assert "dentist" in texts and "gym locker" in texts   # panel / admin sees all
+    assert "spare key" in texts and "trash" in texts
+    assert "dentist" not in texts and "gym locker" not in texts
 
 
 def test_switch_off_restores_household_wide(mem, monkeypatch):

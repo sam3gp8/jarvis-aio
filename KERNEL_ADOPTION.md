@@ -104,8 +104,8 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
 | `persistence` | · pure | `decision_record`, `documents`, `embeddings`, `memory` |
 | `plan` | ◑ parity | `actuation`, `agent`, `goals` |
 | `priority` | · pure | — *(staged ahead)* |
-| `privacy` | ● enforce | `knowledge` |
-| `provenance` | ◐ shadow | `continuity`, `knowledge`, `presence`, `recognition` |
+| `privacy` | ● enforce | `knowledge`, `privacy_guard` |
+| `provenance` | ◐ shadow | `authority_bridge`, `continuity`, `knowledge`, `presence`, `privacy_guard`, `recognition` |
 | `resilience` | ◐ shadow | `connectivity` |
 | `router` | ◑ parity | `reasoning_loop` |
 | `rsi` | · pure | — |
