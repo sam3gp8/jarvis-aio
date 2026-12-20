@@ -411,9 +411,9 @@ the roadmap now:
 | # | Increment | Stage | Status | Release |
 | --- | --- | --- | --- | --- |
 | I½1 | `kernel/identity_fabric.py`: `IdentityAssertion` + confidence algebra + `resolve()` (fails toward confirmation) | pure | ✅ Shipped | 8.94.0 |
-| I½2 | recognizers (voice/camera/mobile) emit assertions alongside current identity reads | shadow | ⏳ Planned | — |
-| I½3 | assertion-derived identity compared to current `identity.py` reads | parity | ⏳ Planned | — |
-| I½4 | ≥1 identity-sensitive path consumes an assertion with confidence + expiry | enforce | ⏳ Planned | — |
+| I½2 | `identity.resolve()` emits assertions alongside current identity reads (full multi-recognizer pipeline in M2) | shadow | ✅ Partial (shipped in `identity.py`) | 9.x |
+| I½3 | assertion-derived identity compared to current `identity.py` reads | parity | ✅ Shipped (`identity.resolve`) | 9.x |
+| I½4 | presence-only downgrade seam (`IDENTITY_FABRIC_ENFORCE = False`, default OFF; full sensitive-action gate in M3) | enforce | 🚧 Seam shipped (default OFF; `quick_identify` bypass remains until M2/M3) | 9.x |
 
 The single largest omission in the pre-audit roadmap. Authority already carries
 *actor*, *token*, *scope* and *confidence*, but identity deserves a dedicated
@@ -623,7 +623,7 @@ and what a cost panel renders instead of a guess.
 | J1 | `kernel/cycle.py`: `CognitiveCycle` + `CycleTrace` + `standard_cycle` | pure | ✅ Shipped | 8.89.0 |
 | J2 | `cognitive_core._tick` runs a cycle alongside its loop, logs the trace (observe-only, kill-switched) | shadow | ✅ Shipped | 8.97.0 |
 | J3 | per-tick cycle decision compared to the loop's dispatch — agreement logged | parity | ✅ Shipped | 8.98.0 |
-| J4 | one subsystem's loop *is* the cycle; legacy path retired | enforce | ⏳ Planned | — |
+| J4 | enforce seam shipped (`COGNITIVE_CYCLE_ENFORCE = False`, default OFF; structural passthrough — true decision-context ownership & legacy loop retirement tracked in M4) | enforce | 🚧 Seam shipped (default OFF) | 9.x |
 
 #### J1 — cognitive-cycle primitive (8.89.0)
 
@@ -675,7 +675,7 @@ and verification, important memories, predictions and constraints — otherwise 
 context assembler keeps building its own hidden working memory. Done: the
 decision engine receives a **canonical bounded cognitive context** from
 `WorkingMemory`, not merely that `WorkingMemory` exists.
-**Status:** pure + shadow + parity shipped. Pure: `kernel/working_memory.py` — a
+**Status:** pure + shadow + parity + opt-in enforce seam shipped (`WORKING_MEMORY_ENFORCE = False`, default OFF in `output_gate.py`; full canonical cognitive context ownership tracked in M4). Pure: `kernel/working_memory.py` — a
 capacity-bounded, decay-scored working set with deterministic eviction; items
 typed against the canonical cognitive-context kinds the audit names (situation /
 objective / intent / people / devices / observations / questions / pending
@@ -690,9 +690,9 @@ decaying set and logs the bounded snapshot (kill-switches `WORKING_MEMORY_SHADOW
 arbitration **consults** the shared set — it derives a signal the current gate
 ignores (household asleep, from the situation item) and logs whether consulting
 the canonical context would change the arbitration vs the working-memory-blind
-baseline (kill-switch `WORKING_MEMORY_PARITY`). Observe-only, drives nothing.
-Ladder from here: enforce (`WORKING_MEMORY_ENFORCE`, fail-safe = current
-attention inputs) — owner-gated.
+baseline (kill-switch `WORKING_MEMORY_PARITY`). Enforce seam shipped
+(`WORKING_MEMORY_ENFORCE = False`, default OFF in `output_gate.py`, fail-safe =
+current attention inputs); full canonical context ownership is tracked in M4.
 
 **Phase L — Prediction & Causal Reasoning.** Upgrade `causal.py` from seed to
 live predictor: `predict(context)` + `explain(effect)`. **Reordering (audit):**
@@ -1138,8 +1138,13 @@ arrives, under the same discipline:
   the quantified bar. Further enforce (mutes honored everywhere, handoff preserves
   interaction identity) builds on this and is **not yet live**. Kill:
   `SURFACES_SHADOW` / `SURFACES_ENFORCE`.
-- **`privacy` + `social` (W)** — information-flow boundary + per-person preference
-  models; await labelled cross-subject data flows to govern.
+- **`privacy` (W prerequisite)** — at **enforce** (`PRIVACY_ENFORCE = True`) on
+  a single live caller (`knowledge.prompt_block_async()` ← `conversation.py`),
+  and currently **fail-open** when `requester` is blank (`UNKNOWN` speakers also
+  map to `"primary"`). Universal enforcement across voice, notifications,
+  camera descriptions, panel, exports, and delegated agents is tracked in M3.
+- **`social` (W)** — pure per-person preference model; awaits M3 privacy
+  enforcement across disclosure surfaces.
 - **`coordination` (O+AB peer half)** — a budgeted peer bid/claim/settle protocol;
   awaits live *peer* agencies (hierarchical delegation already enforces via `agency`).
 - **`inquiry` (AD)** — bounded, cited investigative agency; awaits a live research
