@@ -1726,7 +1726,7 @@ class JarvisPanel extends HTMLElement {
     } catch (_) {}
     try {
       const _em = window.localStorage.getItem('jarvis_fp_edit_mode');
-      this._fpEditMode = _em === null ? window.localStorage.getItem('jarvis_fp_pan_mode') !== '1' : _em === '1';  // migrate: old pan='0' meant edit active
+      this._fpEditMode = _em === null ? window.localStorage.getItem('jarvis_fp_pan_mode') === '0' : _em === '1';  // default Pan; migrate legacy pan='0' -> edit active
     } catch (_) {}
     this._pendingRender = false;   // owed full render deferred during editing
     this._lastLogSig = null;       // signature of currently-rendered log
@@ -5559,16 +5559,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         ' title="' + (_fpLocked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
         (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
-      + '<button class="ctrl' + (this._fpEditMode ? ' primary' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Bearbeitungs-Modus: AN (orange) = ziehen verschiebt R\u00e4ume/Zonen/Kameras \u00b7 AUS = Pan-Modus (ziehen verschiebt die Karte, Klick w\u00e4hlt nur aus)">\u270d Bearbeiten</button>'
-      + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Bearbeiten (orange) = move objects</span></div>';
+      + '<button class="ctrl' + (this._fpEditMode ? ' primary' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
+      + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Edit (orange) = move objects</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas" style="min-height:820px;">';
     html += this._renderEditableSVG(plan, floor);
     html += '</div></div>';  // close .fp-main
     html += '<aside class="fp-side">'
-      + this._fpSideSection('bg', 'HINTERGRUND · IMPORTIERTE KARTE', this._renderBgSection(floor))
-      + this._fpSideSection('openings', '\u00d6FFNUNGEN · Fenster, T\u00fcr & Giebel', this._renderOpenings(floor))
-      + this._fpSideSection('cameras', 'KAMERAS · Sichtfeld', this._renderCameras(floor))
-      + this._fpSideSection('entities', 'GER\u00c4TE IM GRUNDRISS', this._renderPlanEntities(floor))
+      + this._fpSideSection('bg', 'BACKGROUND · IMPORTED PLAN', this._renderBgSection(floor))
+      + this._fpSideSection('openings', 'OPENINGS · Windows, Doors & Dormers', this._renderOpenings(floor))
+      + this._fpSideSection('cameras', 'CAMERAS · Field of View', this._renderCameras(floor))
+      + this._fpSideSection('entities', 'DEVICES ON PLAN', this._renderPlanEntities(floor))
       + '</aside></div>';  // close .fp-side + .fp-workbench
 
     // Selected room info
@@ -5789,14 +5789,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     let hasBg = false;
     try { const b = this._data().config?.floor_plan_bg; const bd = typeof b === 'string' ? JSON.parse(b || '{}') : (b || {}); hasBg = !!bd[floor]; } catch (_) {}
     if (!hasBg) return '<div class="op-empty">No imported plan on this floor yet \u2014 use <b>Import BG</b> or <b>Import Map</b> (vacuum map) above.</div>'
-      + '<div class="fp-bg-row"><label class="cam-lbl">Deckkraft <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '" disabled> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label></div>';
+      + '<div class="fp-bg-row"><label class="cam-lbl">Opacity <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '" disabled> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label></div>';
     const t = this._bgTransform(floor);
     const num = (k, label) => '<label class="cam-lbl">' + label + ' <input class="op-field fp-bg-coord" data-bg="' + k + '" type="number" step="1" value="' + t[k] + '"></label>';
     return '<div class="op-hint" style="margin-bottom:8px;">Drag the image on the plan to move it, drag its corner handle to resize \u2014 it stays fixed to the rooms when you zoom/pan.</div>'
       + '<div class="fp-bg-coord-grid">' + num('x', 'X') + num('y', 'Y') + num('w', 'W') + num('h', 'H') + '</div>'
-      + '<div class="fp-bg-row"><label class="cam-lbl">Deckkraft <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '"> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label></div>'
-      + '<div class="fp-bg-row"><label class="cam-lbl">Drehung <input id="fp-bg-rot" type="range" min="0" max="360" step="5" value="' + (t.rot || 0) + '"> <span id="fp-bg-rot-val">' + Math.round(t.rot || 0) + '\u00b0</span></label>'
-      + '<button class="ctrl" id="fp-bg-rot-r" style="padding:5px 10px;font-size:9px;" title="90\u00b0 im Uhrzeigersinn drehen">+90\u00b0 \u27f3</button></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Opacity <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '"> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-bg-rot" type="range" min="0" max="360" step="5" value="' + (t.rot || 0) + '"> <span id="fp-bg-rot-val">' + Math.round(t.rot || 0) + '\u00b0</span></label>'
+      + '<button class="ctrl" id="fp-bg-rot-r" style="padding:5px 10px;font-size:9px;" title="Rotate 90\u00b0 clockwise">+90\u00b0 \u27f3</button></div>'
       + '<div class="fp-bg-row"><button class="ctrl" id="fp-bg-fit" style="padding:5px 10px;font-size:9px;">Fit to rooms</button>'
       + '<button class="ctrl" id="fp-bg-del" style="padding:5px 10px;font-size:9px;color:#ff8a8a;">\u2715 Delete imported plan</button></div>';
   }
@@ -9750,7 +9750,7 @@ ${this._renderExcludedEntities(d)}
       this._fpEditMode = !this._fpEditMode;
       try { window.localStorage.setItem('jarvis_fp_edit_mode', this._fpEditMode ? '1' : '0'); } catch (_) {}
       this._rerenderFloorEditor();
-      this._toast(this._fpEditMode ? 'Bearbeitungs-Modus: ziehen verschiebt Objekte' : 'Pan-Modus: ziehen verschiebt die Karte, Klick w\u00e4hlt nur aus', 'ok');
+      this._toast(this._fpEditMode ? 'Edit mode: drag moves objects' : 'Pan mode: drag pans the map, click selects', 'ok');
     });
     // Collapsible side sections persist their open state.
     this.shadowRoot.querySelectorAll('.fp-side-sec').forEach(d => {
@@ -9786,10 +9786,10 @@ ${this._renderExcludedEntities(d)}
       fpBgRot.addEventListener('change', async () => {
         const floor = this._editorFloor || '1f';
         try { const cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: cur.x, y: cur.y, w: cur.w, h: cur.h, rot: ((parseFloat(fpBgRot.value) % 360) + 360) % 360 }); this._rerenderFloorEditor(); }
-        catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Hintergrund konnte nicht gespeichert werden')), 'err'); }
+        catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Could not save background transform')), 'err'); }
       });
     }
-    const _rotBgErr = (err) => { const m = err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err))); return '\u2717 ' + (m || 'Hintergrund konnte nicht gespeichert werden'); };
+    const _rotBgErr = (err) => { const m = err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err))); return '\u2717 ' + (m || 'Could not save background transform'); };
     const _rotBg90 = async () => {
       const floor = this._editorFloor || '1f';
       try { const cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: cur.x, y: cur.y, w: cur.w, h: cur.h, rot: (((cur.rot || 0) + 90) % 360 + 360) % 360 }); this._rerenderFloorEditor(); }
@@ -9807,7 +9807,7 @@ ${this._renderExcludedEntities(d)}
         });
         if (!ok || !(vals.w > 0) || !(vals.h > 0)) { this._toast('Position/size must be numbers, W/H > 0', 'err'); return; }
         try { const _cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: vals.x, y: vals.y, w: vals.w, h: vals.h, rot: _cur.rot || 0 }); this._rerenderFloorEditor(); }
-        catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Koordinaten konnten nicht gespeichert werden')), 'err'); }
+        catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Could not save coordinates')), 'err'); }
       });
     });
 
@@ -10628,7 +10628,7 @@ ${this._renderExcludedEntities(d)}
       if (e.button !== 0) return;
       e.preventDefault(); e.stopPropagation();
       const pt = svgPoint(e);
-      dragging = { bgMove: true, startX: pt.x, startY: pt.y, origX: parseFloat(_bgImg.getAttribute('x')) || 0, origY: parseFloat(_bgImg.getAttribute('y')) || 0 };
+      dragging = { bgMove: true, startX: pt.x, startY: pt.y, origX: parseFloat(_bgImg.getAttribute('x')) || 0, origY: parseFloat(_bgImg.getAttribute('y')) || 0, rot: self._bgTransform(floor).rot || 0 };
     });
     const _bgHandle = svgEl.querySelector(".fp-bg-handle");
     if (_bgHandle) _bgHandle.addEventListener("mousedown", (e) => {
@@ -10636,7 +10636,7 @@ ${this._renderExcludedEntities(d)}
       if (e.button !== 0) return;
       e.preventDefault(); e.stopPropagation();
       const pt = svgPoint(e);
-      dragging = { bgResize: true, startX: pt.x, startY: pt.y, origW: parseFloat(_bgImg.getAttribute('width')) || 0, origH: parseFloat(_bgImg.getAttribute('height')) || 0 };
+      dragging = { bgResize: true, startX: pt.x, startY: pt.y, origX: parseFloat(_bgImg.getAttribute('x')) || 0, origY: parseFloat(_bgImg.getAttribute('y')) || 0, origW: parseFloat(_bgImg.getAttribute('width')) || 0, origH: parseFloat(_bgImg.getAttribute('height')) || 0, rot: self._bgTransform(floor).rot || 0 };
     });
 
     // Resize handles
@@ -10659,16 +10659,31 @@ ${this._renderExcludedEntities(d)}
       if (dragging && (dragging.bgMove || dragging.bgResize)) {
         const pt = svgPoint(e);
         const img = svgEl.querySelector('.fp-bg-img'), hd = svgEl.querySelector('.fp-bg-handle');
+        const grp = img && img.parentNode && img.parentNode.tagName && img.parentNode.tagName.toLowerCase() === 'g' ? img.parentNode : null;
+        const rot = dragging.rot || 0;
         if (dragging.bgMove && img) {
           const nx = Math.round(dragging.origX + (pt.x - dragging.startX));
           const ny = Math.round(dragging.origY + (pt.y - dragging.startY));
+          const w = parseFloat(img.getAttribute('width')) || 0;
+          const h = parseFloat(img.getAttribute('height')) || 0;
           img.setAttribute('x', nx); img.setAttribute('y', ny);
-          if (hd) { hd.setAttribute('x', nx + parseFloat(img.getAttribute('width')) - 6); hd.setAttribute('y', ny + parseFloat(img.getAttribute('height')) - 6); }
+          if (hd) { hd.setAttribute('x', nx + w - 6); hd.setAttribute('y', ny + h - 6); }
+          if (grp) grp.setAttribute('transform', 'rotate(' + rot + ' ' + (nx + w / 2) + ' ' + (ny + h / 2) + ')');
         } else if (dragging.bgResize && img) {
-          const nw = Math.max(20, Math.round(dragging.origW + (pt.x - dragging.startX)));
-          const nh = Math.max(20, Math.round(dragging.origH + (pt.y - dragging.startY)));
+          const dx = pt.x - dragging.startX, dy = pt.y - dragging.startY;
+          const rad = -rot * Math.PI / 180;
+          const ldx = dx * Math.cos(rad) - dy * Math.sin(rad);
+          const ldy = dx * Math.sin(rad) + dy * Math.cos(rad);
+          const nw = Math.max(20, Math.round(dragging.origW + ldx));
+          const nh = Math.max(20, Math.round(dragging.origH + ldy));
+          const dw = nw - dragging.origW, dh = nh - dragging.origH;
+          const t = rot * Math.PI / 180;
+          const nx = Math.round(dragging.origX + (dw * Math.cos(t) - dh * Math.sin(t) - dw) / 2);
+          const ny = Math.round(dragging.origY + (dw * Math.sin(t) + dh * Math.cos(t) - dh) / 2);
+          img.setAttribute('x', nx); img.setAttribute('y', ny);
           img.setAttribute('width', nw); img.setAttribute('height', nh);
-          if (hd) { hd.setAttribute('x', parseFloat(img.getAttribute('x')) + nw - 6); hd.setAttribute('y', parseFloat(img.getAttribute('y')) + nh - 6); }
+          if (hd) { hd.setAttribute('x', nx + nw - 6); hd.setAttribute('y', ny + nh - 6); }
+          if (grp) grp.setAttribute('transform', 'rotate(' + rot + ' ' + (nx + nw / 2) + ' ' + (ny + nh / 2) + ')');
         }
         return;
       }
@@ -10812,6 +10827,7 @@ ${this._renderExcludedEntities(d)}
         const img = svgEl.querySelector('.fp-bg-img');
         if (img) {
           const t = { x: parseFloat(img.getAttribute('x')) || 0, y: parseFloat(img.getAttribute('y')) || 0, w: parseFloat(img.getAttribute('width')) || 0, h: parseFloat(img.getAttribute('height')) || 0, rot: self._bgTransform(floor).rot || 0 };
+          self.shadowRoot.querySelectorAll('.fp-bg-coord').forEach(el => { const k = el.getAttribute('data-bg'); if (k in t) el.value = t[k]; });
           self._saveBgTransform(floor, t).catch(() => {});
         }
         dragging = null;
