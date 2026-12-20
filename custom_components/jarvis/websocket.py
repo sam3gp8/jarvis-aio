@@ -1024,6 +1024,7 @@ async def ws_get_panel_data(
                 "announcement_speakers": _get_runtime_json(hass, entry, "announcement_speakers", []),
                 "floor_plan_rooms": _get_runtime_json(hass, entry, "floor_plan_rooms", {}),
                 "floor_plan_bg": _get_runtime_json(hass, entry, "floor_plan_bg", {}),
+                "floor_plan_bg_transform": _get_runtime_json(hass, entry, "floor_plan_bg_transform", {}),
                 "door_mapping": _get_runtime_json(hass, entry, "door_mapping", {}),
                 # AI model selection (provider + model per role) — for the
                 # Settings "AI Models" section's live-fetched dropdowns.
@@ -1716,6 +1717,7 @@ PANEL_WRITABLE_KEYS = {
     "floor_plan_entities",       # JSON: HA entities pinned to plan coords per floor
     "floor_plan_bg_opacity",     # 0-1: opacity of the imported floor-plan background image
     "floor_plan_bg",             # JSON: base64 background images per floor
+    "floor_plan_bg_transform",    # JSON: {floor: {x,y,w,h,rot}} imported-plan placement
     # Residence model (the 3D house on the Residence tab)
     "residence_style",           # str: home style template (cape_cod, ranch, …)
     "floor_plan_sqft",           # str/int: estimated square footage
