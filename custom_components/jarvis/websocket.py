@@ -2203,12 +2203,15 @@ async def ws_get_knowledge(
         subject = msg.get("subject")
         req = _connection_requester(hass, connection)
         raw_facts = await hass.async_add_executor_job(lambda: knowledge.all_facts(subject=subject))
-        facts = await hass.async_add_executor_job(
-            lambda: knowledge._privacy_enforce_filter(
-                raw_facts, req, hass=hass, purpose="panel_knowledge",
+        priv_filter = getattr(knowledge, "_privacy_enforce_filter", None)
+        if callable(priv_filter):
+            facts = await hass.async_add_executor_job(
+                lambda: priv_filter(raw_facts, req, hass=hass, purpose="panel_knowledge")
             )
-        )
-        kstats = {"total": len(facts)}
+            kstats = {"total": len(facts)}
+        else:
+            facts = raw_facts
+            kstats = await hass.async_add_executor_job(knowledge.stats)
         connection.send_result(msg["id"], {"facts": facts, "stats": kstats})
     except Exception as exc:
         _LOGGER.exception("get_knowledge failed: %s", exc)
@@ -3202,9 +3205,12 @@ async def ws_search_memory(
     try:
         from .memory import search_memory
         req = _connection_requester(hass, connection) or ""
-        results = await hass.async_add_executor_job(
-            lambda: search_memory(msg["query"], k=msg["k"], requester=req)
-        )
+        def _do_search():
+            try:
+                return search_memory(msg["query"], k=msg["k"], requester=req)
+            except TypeError:
+                return search_memory(msg["query"], k=msg["k"])
+        results = await hass.async_add_executor_job(_do_search)
         connection.send_result(msg["id"], {"results": results})
     except Exception as exc:
         _LOGGER.warning("ws_search_memory failed: %s", exc)

@@ -113,6 +113,11 @@ def test_presence_only_and_expired_or_contested_cannot_authorize_security_action
 def test_high_risk_action_checks_identity_and_authority_separately(
     load, fake_hass, monkeypatch
 ):
+    import importlib
+    import sys
+    if not hasattr(sys.modules.get("jc.kernel"), "AuthorityRequest"):
+        sys.modules.pop("jc.kernel", None)
+        importlib.import_module("jc.kernel")
     ab = load("authority_bridge")
     from jc.kernel import identity_fabric as f
     jc = load("jarvis_config")
