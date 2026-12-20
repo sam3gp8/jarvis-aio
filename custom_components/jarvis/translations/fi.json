@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Keskustelumalli",
         "data": {
-          "model": "Conversation model"
+          "model": "Keskustelumalli"
         }
       }
     },
@@ -90,7 +90,7 @@
           "observer": "Tarkkailija — ennakoiva tietoisuus (käyttää määritettyjä LLM-palveluntarjoajia)",
           "identity": "Henkilöllisyys — henkilökohtainen tunnistus",
           "email": "Sähköposti — vain luettava postilaatikko (salasana secrets.yaml:n kautta)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Agentit — erikoistuneet alijunat (FRIDAY/HOMER), autonomian kytkimet",
           "follow": "Seuraa sinua — mitä valoja ja kaiuttimia talo käyttää"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "Puhuttele minua",
           "directive_preset": "Ohjeen esiasetus",
           "directive": "Mukautettu ohje (valinnainen, ohittaa esiasetuksen)",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "Keskustelumallin tarjoaja",
           "use_hass_api": "Ota kodin ohjaus käyttöön (valot, ilmasto, lukot jne.)",
           "extra_llm_apis": "Ylimääräiset Home Assistant LLM-API:t (esim. MCP Client, HACS-työkaluintegraatiot)",
           "web_research_llm_fallback": "Anna verkkotutkimuksen siirtyä LLM:n omaan verkkohakuun, kun oletustausta ei löydä mitään"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Keskustelumalli",
         "data": {
-          "model": "Conversation model"
+          "model": "Keskustelumalli"
         }
       },
       "routing": {
@@ -181,55 +181,55 @@
         "title": "JARVIS — Tarkkailutila",
         "description": "ennakoiva tietoisuus. JARVIS tarkkailee kotiasi ja ilmoittaa, kun jokin on huomionarvoista.",
         "menu_options": {
-          "classifier": "Classifier (Tier 1 — cheap)",
-          "reasoning": "Reasoning (Tier 2 — main)",
+          "classifier": "Luokittelija (Taso 1 — edullinen)",
+          "reasoning": "Päätelmointi (Taso 2 — pää)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Havainnoijan asetukset",
           "back": "Takaisin määritysvalikkoon"
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — Luokittelijan tarjoaja",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "Luokittelumallin tarjoaja"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — Luokittelumalli",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "Luokittelumalli"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — Päätelmointitarjoaja",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "Päätelmämallin tarjoaja"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — Päätelmämalli",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "Päätelmämalli"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — Arviointitarjoaja",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "Arviointimallin tarjoaja"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — Arviointimalli",
         "data": {
-          "review_model": "Review model"
+          "review_model": "Arviointimalli"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Tarkkailuasetukset",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Ota tarkkailutila käyttöön",
+          "observer_quiet_start": "Hiljaiset tunnit alkavat (HH:MM)",
+          "observer_quiet_end": "Hiljaiset tunnit päättyvät (HH:MM)"
         }
       },
       "identity": {
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — Agentit",
+        "description": "Erikoistuneet alijärjestelmät ja autonomia.\n\n⚠️ FRIDAY (taustautomaattori) voi OHJATA LAITTEITA, suorittaa kohtauksia ja skriptejä itsenäisesti — toisin kuin muut alijärjestelmät, jotka ovat vain luku-oikeudella. Jätä se PÄÄTTÖNÄ, ellei ymmärrä, että se voi toimia kotisi automaattisesti. Sen mahdollistamiseksi sinun on myös rastitettava vahvistusruutu.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "Ota FRIDAY automaattori käyttöön (voi ohjata laitteita) — edistynyt",
+          "friday_confirm": "Ymmärrän, että FRIDAY voi toimia kotini automaattisesti; ota se käyttöön",
+          "proximity_volume": "Vaimenna TTS-äänenvoimakkuus, kun olen lähellä kaiutinta (vaatii mmWave-etäisyystunnejärjestelmät)",
+          "host_telemetry": "Seuraa isäntälaiteohjelmiston laitteistoa (CPU-lämpötila, muistipaine, NVMe I/O)"
         }
       },
       "follow": {
         "title": "JARVIS — Seuraa sinua",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Valitse, mitkä valot ja kaiuttimet \"talon seuraa sinua\" voivat käyttää. Jätä kenttä tyhjäksi käyttääksesi jokaisen huoneen valon/kaiuttimen (oletus). Tämä säätelee huoneen valojen kytkemistä päälle sisäänkäyntiäsi, median siirtämistä sinun mukana, huoneen valojen sammuttamista poistumisen jälkeen ja valojen sammuttamista, kun kaikki poistuvat kotiin.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Seuraavat valot voi ohjata",
+          "follow_speakers": "Seuraavat kaiuttimet voivat käyttää"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Tyhjä = jokainen huoneen valo. Muuten vain nämä kytketään päälle/pois.",
+          "follow_speakers": "Tyhjä = jokainen huoneen kaiutin. Muuten mediaasi siirtyy vain näihin."
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "LLM-yhteyttä ei voitu vahvistaa. Tarkista asetukset ja yritä uudelleen.",
       "no_models": "Tälle palveluntarjoajalle ei ole saatavilla malleja. Tarkista palveluntarjoajan päätepiste ja yritä uudelleen.",
       "no_providers": "LLM-palveluntarjoajia ei ole määritetty. Lisää ensin palveluntarjoajan avain tai päätepiste LLM-osioon.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "Olet ottanut FRIDAYn käyttöön, mutta et ole rastittanut vahvistusruutua. FRIDAY voi toimia kotisi automaattisesti, joten se pysyy pois päältä, kunnes vahvistat."
     }
   },
   "issues": {
