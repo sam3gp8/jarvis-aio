@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Samtale modell",
         "data": {
-          "model": "Conversation model"
+          "model": "Samtale modell"
         }
       }
     },
@@ -90,7 +90,7 @@
           "observer": "Observatør — proaktiv bevissthet (bruker konfigurerte LLM-leverandører)",
           "identity": "Identitet — gjenkjenning per person",
           "email": "E-post — skrivebeskyttet innboks (passord via secrets.yaml)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Agenter — spesialiserte underagenter (FRIDAY/HOMER), autonomibrytere",
           "follow": "Følg deg — hvilke lys og høyttalere huset bruker"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "Tiltal meg som",
           "directive_preset": "Direktiv-forhåndsinnstilling",
           "directive": "Egendefinert direktiv (valgfritt, overstyrer forhåndsinnstilling)",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "Leverandør for samtale modell",
           "use_hass_api": "Aktiver hjemstyring (lys, klima, låser osv.)",
           "extra_llm_apis": "Ekstra Home Assistant LLM-API-er (f.eks. MCP Client, HACS-verktøyintegrasjoner)",
           "web_research_llm_fallback": "La websøk eskalere til LLM-ens egen websøk når standard-backend ikke finner noe"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Samtale modell",
         "data": {
-          "model": "Conversation model"
+          "model": "Samtale modell"
         }
       },
       "routing": {
@@ -181,55 +181,55 @@
         "title": "JARVIS — Observatørmodus",
         "description": "proaktiv bevissthet. JARVIS følger med på hjemmet ditt og sier fra når noe er verdt å merke seg.",
         "menu_options": {
-          "classifier": "Classifier (Tier 1 — cheap)",
-          "reasoning": "Reasoning (Tier 2 — main)",
+          "classifier": "Klassifiserer (Nivå 1 — billig)",
+          "reasoning": "Resonnering (Nivå 2 — hoved)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Observatørinnstillinger",
           "back": "Tilbake til konfigurasjonsmenyen"
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — Klassifiseringsleverandør",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "Leverandør for klassifiseringsmodell"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — Klassifiseringsmodell",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "Klassifiseringsmodell"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — Resonneringsleverandør",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "Tilbyder for resonneringsmodell"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — Resonneringsmodell",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "Resonneringsmodell"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — Vurderingsleverandør",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "Tilbyder for vurderingsmodell"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — Vurderingsmodell",
         "data": {
-          "review_model": "Review model"
+          "review_model": "Vurderingsmodell"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Observatørinnstillinger",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Aktiver observatørmodus",
+          "observer_quiet_start": "Stille tid starter (HH:MM)",
+          "observer_quiet_end": "Stille tid slutter (HH:MM)"
         }
       },
       "identity": {
@@ -262,12 +262,12 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
+        "title": "JARVIS — Agenter",
         "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
+          "friday_automator": "Aktiver FRIDAY automator (kan styre enheter) — avansert",
+          "friday_confirm": "Jeg forstår at FRIDAY kan styre hjemmet mitt; aktiver det",
+          "proximity_volume": "Dempe TTS-volum når jeg er nær høyttaleren (krever mmWave-avstandssensorer)",
           "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
         }
       },
@@ -275,8 +275,8 @@
         "title": "JARVIS — Følg deg",
         "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Lys følger deg, du kan styre",
+          "follow_speakers": "Høyttalere følger deg, du kan bruke"
         },
         "data_description": {
           "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
