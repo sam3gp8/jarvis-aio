@@ -126,8 +126,24 @@ def test_migrate_legacy_www_intrusion_snapshots(load, intr, tmp_path, monkeypatc
     assert not (tmp_path / "www" / "jarvis").exists()
 
 
-async def test_intrusion_snapshot_view_requires_auth_and_serves_jpeg(intr, tmp_path):
+async def test_intrusion_snapshot_view_requires_auth_and_serves_jpeg(intr, tmp_path, monkeypatch):
+    import sys, types
     from pathlib import Path
+
+    class _FakeResponse:
+        def __init__(self, *, status=200, body=None, content_type=None, headers=None):
+            self.status = status
+            self.body = body
+            self.content_type = content_type
+            self.headers = headers or {}
+
+    web_mod = types.ModuleType("aiohttp.web")
+    web_mod.Response = _FakeResponse
+    aiohttp_mod = types.ModuleType("aiohttp")
+    aiohttp_mod.web = web_mod
+    monkeypatch.setitem(sys.modules, "aiohttp", aiohttp_mod)
+    monkeypatch.setitem(sys.modules, "aiohttp.web", web_mod)
+
     view_cls = intr.build_snapshot_view_class()
     assert view_cls.requires_auth is True
     assert view_cls.url == "/api/jarvis/intrusion_snapshot/{filename}"
