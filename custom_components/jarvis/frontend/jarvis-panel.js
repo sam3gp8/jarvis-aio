@@ -5788,7 +5788,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (!(isFinite(_op) && _op >= 0 && _op <= 1)) _op = 0.2;
     let hasBg = false;
     try { const b = this._data().config?.floor_plan_bg; const bd = typeof b === 'string' ? JSON.parse(b || '{}') : (b || {}); hasBg = !!bd[floor]; } catch (_) {}
-    if (!hasBg) return '<div class="op-empty">No imported plan on this floor yet \u2014 use <b>Import BG</b> or <b>Import Map</b> (vacuum map) above.</div>';
+    if (!hasBg) return '<div class="op-empty">No imported plan on this floor yet \u2014 use <b>Import BG</b> or <b>Import Map</b> (vacuum map) above.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Deckkraft <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '" disabled> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label></div>';
     const t = this._bgTransform(floor);
     const num = (k, label) => '<label class="cam-lbl">' + label + ' <input class="op-field fp-bg-coord" data-bg="' + k + '" type="number" step="1" value="' + t[k] + '"></label>';
     return '<div class="op-hint" style="margin-bottom:8px;">Drag the image on the plan to move it, drag its corner handle to resize \u2014 it stays fixed to the rooms when you zoom/pan.</div>'
