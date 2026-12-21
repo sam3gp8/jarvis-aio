@@ -5,13 +5,11 @@ floor-plan graph) and **time** (an hour/weekday resolved to a coarse daypart).
 Both are built from plain data — the caller does the HA / floor-plan / clock
 extraction — so this stays unit-testable and never touches I/O.
 
-PURE (Phase Q, first rung of the ladder): the structures and their query
-surfaces exist and are unit-tested, but nothing in the live integration consumes
-them yet. Later rungs wire a space/time view onto ``kernel/world_model.py`` in
-shadow, then parity (camera↔sensor mapping, cf. #140), then enforce behind
-``SPACE_TIME_ENFORCE`` with the current per-feature mapping (``residence_graph``,
-``camera_coverage``, the briefing daypart schedule) as the fail-safe. Nothing
-here drives behaviour.
+ENFORCE (Phase Q / M9): live consumers in ``cognitive_core.py`` (area/daypart
+grounding) and ``proactive_audio.py`` (room-aware speaker routing via
+``SpatialGraph.route_area``) consume this primitive alongside the fallback
+``residence_graph`` / ``camera_coverage`` helpers. All structures remain pure,
+immutable, and unit-testable with zero I/O.
 
 Adjacency rows mirror ``residence_graph.room_adjacency`` exactly, so a builder
 can hand its output straight across::
@@ -283,3 +281,48 @@ class SpatialGraph:
 
     def is_empty(self) -> bool:
         return not self.areas and not self.edges
+
+    def route_area(
+        self,
+        target_area: str,
+        available_areas: Iterable[str],
+        *,
+        fallback_area: Optional[str] = None,
+    ) -> Tuple[Optional[str], str]:
+        """Route to ``target_area`` using the configured floor/area graph with
+        documented fallback tiers (#M9):
+
+        1. ``"exact"``: ``target_area`` is directly in ``available_areas``.
+        2. ``"graph_hop"``: nearest reachable available area by BFS room hops.
+        3. ``"same_floor"``: available area on the same configured floor.
+        4. ``"fallback"``: caller-provided ``fallback_area``.
+        5. ``"none"``: no route available.
+        """
+        avail_by_key = {_key(a): str(a) for a in (available_areas or ()) if _key(a)}
+        tk = _key(target_area)
+        if tk and tk in avail_by_key:
+            return avail_by_key[tk], "exact"
+        if tk and not self.is_empty():
+            hops = self.hops_from(target_area)
+            reachable = [
+                (d, _key(name), avail_by_key[_key(name)])
+                for name, d in hops.items()
+                if _key(name) in avail_by_key
+            ]
+            if reachable:
+                reachable.sort()
+                return reachable[0][2], "graph_hop"
+            target_node = self.area(target_area)
+            if target_node is not None and target_node.floor:
+                same_floor = [
+                    (_key(a.name), avail_by_key[_key(a.name)])
+                    for a in self.areas
+                    if a.floor == target_node.floor and _key(a.name) in avail_by_key
+                ]
+                if same_floor:
+                    same_floor.sort()
+                    return same_floor[0][1], "same_floor"
+        if fallback_area and _key(fallback_area):
+            return str(fallback_area), "fallback"
+        return None, "none"
+

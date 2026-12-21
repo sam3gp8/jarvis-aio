@@ -42,8 +42,9 @@ def _norm_kind(value) -> str:
 class Surface:
     """One place JARVIS can speak to / hear from a person. ``focused`` means it
     currently owns the interaction's attention; ``present`` means a person is
-    attending it; ``muted`` excludes it from emitting. Values are coerced so a
-    malformed surface is still total."""
+    attending it; ``muted`` excludes it from emitting. Optional ``area``,
+    ``audience``, and ``authorized_users`` enable privacy/audience-aware
+    arbitration (#M9)."""
 
     surface_id: str
     kind: str = TEXT
@@ -52,6 +53,9 @@ class Surface:
     focused: bool = False
     priority: Optional[int] = None     # override; lower = preferred
     interaction_id: str = ""
+    area: str = ""
+    audience: tuple = ()
+    authorized_users: tuple = ()
 
     def __post_init__(self):
         object.__setattr__(self, "surface_id", str(self.surface_id or "").strip())
@@ -60,6 +64,9 @@ class Surface:
         object.__setattr__(self, "muted", bool(self.muted))
         object.__setattr__(self, "focused", bool(self.focused))
         object.__setattr__(self, "interaction_id", str(self.interaction_id or ""))
+        object.__setattr__(self, "area", str(self.area or "").strip())
+        object.__setattr__(self, "audience", tuple(str(u).strip().lower() for u in (self.audience or ()) if str(u).strip()))
+        object.__setattr__(self, "authorized_users", tuple(str(u).strip().lower() for u in (self.authorized_users or ()) if str(u).strip()))
 
     @property
     def eff_priority(self) -> int:
@@ -70,6 +77,24 @@ class Surface:
             except (TypeError, ValueError):
                 pass
         return _RANK.get(self.kind, 99)
+
+    def allows_restricted(self, subject: str) -> bool:
+        """Fail-closed privacy/audience guard (#M9): True only when the surface
+        is unmuted, the ``subject`` is explicitly authorized on it, and no
+        unauthorized bystander is in ``audience``."""
+        if self.muted or not self.present:
+            return False
+        subj = str(subject or "").strip().lower()
+        if not subj:
+            return False
+        if not self.authorized_users or subj not in self.authorized_users:
+            return False
+        if self.audience:
+            # Every person in the room must be the subject (or explicitly authorized).
+            allowed = set(self.authorized_users) | {subj}
+            if any(person not in allowed for person in self.audience):
+                return False
+        return True
 
     def to_dict(self) -> dict:
         return {"surface_id": self.surface_id, "kind": self.kind,
@@ -111,34 +136,55 @@ def muted_surfaces(surfaces) -> List[str]:
 @dataclass(frozen=True)
 class Interaction:
     """One conversation/notification thread, identified independently of the
-    surface carrying it so it can move between surfaces and stay *the same*."""
+    surface carrying it so it can move between surfaces and preserve
+    ``interaction_id``, ``requester``, and ``intent`` (#M9)."""
 
     interaction_id: str
     surface_id: str
     previous_surface_id: str = ""
     handoffs: int = 0
+    requester: str = ""
+    intent: str = ""
 
     def __post_init__(self):
         object.__setattr__(self, "interaction_id", str(self.interaction_id or "").strip())
         object.__setattr__(self, "surface_id", str(self.surface_id or "").strip())
         object.__setattr__(self, "previous_surface_id", str(self.previous_surface_id or ""))
         object.__setattr__(self, "handoffs", max(0, int(self.handoffs or 0)))
+        object.__setattr__(self, "requester", str(self.requester or "").strip())
+        object.__setattr__(self, "intent", str(self.intent or "").strip())
 
     def to_dict(self) -> dict:
-        return {"interaction_id": self.interaction_id, "surface_id": self.surface_id,
-                "previous_surface_id": self.previous_surface_id, "handoffs": self.handoffs}
+        d = {"interaction_id": self.interaction_id, "surface_id": self.surface_id,
+             "previous_surface_id": self.previous_surface_id, "handoffs": self.handoffs}
+        if self.requester:
+            d["requester"] = self.requester
+        if self.intent:
+            d["intent"] = self.intent
+        return d
 
 
-def start_interaction(interaction_id: str, surface_id: str) -> Interaction:
+def start_interaction(
+    interaction_id: str,
+    surface_id: str,
+    *,
+    requester: str = "",
+    intent: str = "",
+) -> Interaction:
     """Begin an interaction on a surface. Pure constructor."""
-    return Interaction(interaction_id=interaction_id, surface_id=surface_id)
+    return Interaction(
+        interaction_id=interaction_id,
+        surface_id=surface_id,
+        requester=requester,
+        intent=intent,
+    )
 
 
 def handoff(interaction: Interaction, to_surface_id: str) -> Interaction:
-    """Move an interaction to a new surface, **preserving its id** — the same
-    interaction survives the surface change (voice → mobile → HUD). Returns a NEW
-    Interaction; a no-op handoff (same surface) still returns an equivalent value
-    without counting a handoff. Total; never raises."""
+    """Move an interaction to a new surface, **preserving its id, requester,
+    and intent** — the same interaction survives the surface change
+    (voice → mobile → HUD). Returns a NEW Interaction; a no-op handoff (same
+    surface) still returns an equivalent value without counting a handoff."""
     if not isinstance(interaction, Interaction):
         return start_interaction("", str(to_surface_id or ""))
     to = str(to_surface_id or "").strip()
@@ -149,6 +195,8 @@ def handoff(interaction: Interaction, to_surface_id: str) -> Interaction:
         surface_id=to,
         previous_surface_id=interaction.surface_id,
         handoffs=interaction.handoffs + 1,
+        requester=interaction.requester,
+        intent=interaction.intent,
     )
 
 
@@ -169,3 +217,45 @@ def summarize(surfaces) -> dict:
         "would_double_announce": would_double_announce(ss),
         "emit_on": winner.surface_id if winner else None,
     }
+
+
+class DeliveryArbiter:
+    """Thread-safe cross-surface delivery arbiter (#M9): guarantees each
+    ``event_id`` is announced at most once across surfaces and enforces mute +
+    restricted audience/privacy rules."""
+
+    def __init__(self, *, max_seen: int = 500) -> None:
+        import threading
+        from collections import deque
+        self._lock = threading.Lock()
+        self._max_seen = max(1, int(max_seen))
+        self._seen_order = deque(maxlen=self._max_seen)
+        self._seen_set: set = set()
+
+    def arbitrate_delivery(
+        self,
+        event_id: str,
+        surfaces,
+        *,
+        restricted: bool = False,
+        subject: str = "",
+    ) -> Optional[Surface]:
+        """Select at most ONE surface for ``event_id``. Returns ``None`` if
+        ``event_id`` was already delivered or no eligible/authorized surface
+        exists."""
+        eid = str(event_id or "").strip()
+        with self._lock:
+            if eid and eid in self._seen_set:
+                return None
+            candidates = _eligible(surfaces)
+            if restricted:
+                candidates = [s for s in candidates if s.allows_restricted(subject)]
+            winner = arbitrate(candidates)
+            if winner is not None and eid:
+                if len(self._seen_order) == self._max_seen:
+                    oldest = self._seen_order[0]
+                    self._seen_set.discard(oldest)
+                self._seen_order.append(eid)
+                self._seen_set.add(eid)
+            return winner
+

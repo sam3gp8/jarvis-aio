@@ -1,3 +1,12 @@
+## [9.280.0] — M9 Physical-World & Multimodal Continuity (`MCU-GCR-001`)
+
+Completes Milestone M9 environmental fact provenance/freshness/availability, epistemic fact-kind separation, multimodal evidence correlation, cross-surface interaction handoff with requester/intent preservation, single-announcement privacy/audience arbitration, and floor/area spatial routing with documented fallback:
+
+- **Environmental provenance, freshness, availability & multimodal correlation (`kernel/environment.py`).** Added `FACT_KINDS` (`observation`, `inference`, `prediction`, `recommendation`) and `AVAILABILITY_STATES` (`available`, `stale`, `missing`, `unavailable`) on `Reading` with `is_fresh_at()` / `is_usable_at()`. Added `assess_with_freshness()` so stale/missing/unavailable sensors are explicitly flagged and never scored as normal fresh readings. Added `MultimodalEvidence`, `MultimodalTrace`, and `correlate_multimodal()` enforcing freshness windows, `identity ≠ presence` (presence/motion never assumes identity), and explicit authority boundaries.
+- **Cross-surface handoff & single-announcement privacy arbiter (`kernel/surfaces.py`).** Extended `Interaction` / `start_interaction()` / `handoff()` to preserve `requester` and `intent` alongside `interaction_id` across voice → mobile → HUD handoffs. Extended `Surface` with optional `area`, `audience`, `authorized_users`, and fail-closed `allows_restricted(subject)`. Added thread-safe `DeliveryArbiter` guaranteeing each `event_id` is emitted at most once while honoring mute and room-audience privacy rules.
+- **Spatial routing with documented fallback (`kernel/space_time.py`).** Added `SpatialGraph.route_area()` routing across `exact` → `graph_hop` → `same_floor` → `fallback` → `none`.
+- **Verification (`tests/unit/test_m9_multimodal_continuity.py`).** Added 5 M9 acceptance tests covering all M9 acceptance criteria.
+
 ## [9.279.0] — M8 Graduated/Contextual Autonomy & Hazard Lifecycle (`MCU-GCR-001`)
 
 Completes Milestone M8 unified per-capability graduated autonomy with immutable owner ceilings, contextual tightening, life-safety pinning, and durable offline-safe multi-hazard lifecycles (smoke, CO, gas, water, freeze):
