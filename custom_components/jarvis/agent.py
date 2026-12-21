@@ -5510,19 +5510,25 @@ _CONTROL_VERB_RE = _re556.compile(
     _re556.IGNORECASE)
 
 # Phrases that mean the model is genuinely asking for CLARIFICATION (which
-# device, which one) — such a reply is honest and must be left alone (never
-# overridden by a forced retry). Capability claims ("I can't physically…",
-# "kann nicht", "not found") are deliberately NOT in here: with zero tool
-# calls the model has not even tried yet, so a forced retry with the nudge
-# (search first, then act) is the right response, not a suppression.
-_CLARIFICATION_MARKERS = (
-    # English
+# device, which one) or honestly reporting a not-found search — such a reply
+# is honest and must be left alone (never overridden by a forced retry).
+# Capability claims ("I can't physically…", "kann nicht", "unable to") are
+# deliberately NOT in here: the model gave up without trying, so a forced
+# retry with the nudge (search first, then act) is the right response.
+_RETRY_SUPPRESS_MARKERS = (
+    # clarification
     "which device", "which button", "which entity", "which one",
     "could you tell me", "please specify", "not sure which",
-    # German
     "welches gerät", "welches geraet", "welches", "welcher", "welche",
-    # French
     "quel appareil", "quel bouton",
+    # not-found admissions (the model claims it searched)
+    "couldn't find", "could not find", "can't find", "cannot find",
+    "didn't find", "did not find", "don't see", "do not see",
+    "no device", "no matching", "not found", "wasn't able", "was not able",
+    "konnte nicht", "nicht gefunden", "nicht finden", "kein gerät",
+    "kein geraet", "nicht sicher", "finde kein", "finde nicht",
+    "n'ai pas", "pas trouvé", "pas trouve", "aucun appareil",
+    "ne trouve pas",
 )
 
 _CONTROL_NUDGE = (
@@ -5542,14 +5548,14 @@ def _looks_like_control_request(text: str) -> bool:
     return bool(text) and bool(_CONTROL_VERB_RE.search(text))
 
 
-def _asks_clarification(text: str) -> bool:
-    """True when a reply asks which device/one the user means — a genuine
-    clarification need that a forced retry must not override. Capability
-    claims ("I can't physically…", "kann nicht", "not found") deliberately do
-    NOT count: with zero tool calls the model never tried, so retrying with
-    the nudge is right."""
+def _suppresses_retry(text: str) -> bool:
+    """True when a reply asks which device/one the user means, or honestly
+    reports a not-found search — a genuine clarification / honest admission
+    that a forced retry must not override. Capability claims ("I can't
+    physically…", "kann nicht", "unable to") deliberately do NOT count: the
+    model gave up without trying, so retrying with the nudge is right."""
     t = (text or "").lower()
-    return bool(t) and any(m in t for m in _CLARIFICATION_MARKERS)
+    return bool(t) and any(m in t for m in _RETRY_SUPPRESS_MARKERS)
 
 
 def _honest_no_action_reply(config) -> str:
@@ -6377,13 +6383,14 @@ async def _run_agent_impl(
                     pass
             # #556: a control command that produced NO tool call and NO action —
             # the model narrated instead of acting. Unless the reply is a genuine
-            # clarification question (which device?), force ONE retry to actually
-            # call the tool; if it still won't, return an honest line rather than
-            # relaying a false confirmation. Capability claims ("I can't
-            # physically…") do NOT suppress the retry — with zero tool calls the
-            # model never tried, so the nudge (search first, then act) is right.
+            # clarification question (which device?) or an honest not-found
+            # admission, force ONE retry to actually call the tool; if it still
+            # won't, return an honest line rather than relaying a false
+            # confirmation. Capability claims ("I can't physically…") do NOT
+            # suppress the retry — the model gave up without trying, so the
+            # nudge (search first, then act) is right.
             if (not _acted and _looks_like_control_request(_user_text)
-                    and not _asks_clarification(text)):
+                    and not _suppresses_retry(text)):
                 if not _control_retried and iteration + 1 < _cap:
                     _control_retried = True
                     working.append({"role": "user", "content": _CONTROL_NUDGE})
