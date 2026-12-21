@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Sequence
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 from . import persistence
 
@@ -188,6 +188,14 @@ class ExecutionJournal:
         rows = self.steps(plan_id)
         return bool(rows) and all(r.status in _TERMINAL for r in rows)
 
+    def all_open(self) -> List[JournaledStep]:
+        """All non-terminal steps across all plans (for restart recovery, #M5)."""
+        marks = ",".join("?" * len(_TERMINAL))
+        return self._rows(
+            f"WHERE status NOT IN ({marks})",
+            tuple(sorted(_TERMINAL)),
+        )
+
     def forget_plan(self, plan_id: str) -> int:
         """Delete every recorded step of ``plan_id``. Returns rows removed.
 
@@ -209,20 +217,88 @@ Verify = Callable[[JournaledStep], bool]
 Act = Callable[[JournaledStep], object]
 
 
+@dataclass(frozen=True)
+class PlanStepBreakdown:
+    """Categorised restart view of a plan's steps (#M5): distinguishes
+    completed, failed, uncertain (mid-flight / unverified), and pending steps."""
+
+    completed: Tuple[JournaledStep, ...] = ()
+    failed: Tuple[JournaledStep, ...] = ()
+    uncertain: Tuple[JournaledStep, ...] = ()
+    pending: Tuple[JournaledStep, ...] = ()
+
+    @property
+    def has_uncertain(self) -> bool:
+        return bool(self.uncertain)
+
+    @property
+    def has_failed(self) -> bool:
+        return bool(self.failed)
+
+    def to_dict(self) -> dict:
+        return {
+            "completed": [s.step_id for s in self.completed],
+            "failed": [s.step_id for s in self.failed],
+            "uncertain": [s.step_id for s in self.uncertain],
+            "pending": [s.step_id for s in self.pending],
+        }
+
+
+def classify_plan_steps(steps: Iterable[JournaledStep]) -> PlanStepBreakdown:
+    """Partition journaled steps into completed, failed, uncertain, and pending (#M5)."""
+    completed: List[JournaledStep] = []
+    failed: List[JournaledStep] = []
+    uncertain: List[JournaledStep] = []
+    pending: List[JournaledStep] = []
+    for s in steps or ():
+        if s.status in (DONE, SKIPPED):
+            completed.append(s)
+        elif s.status in (FAILED, BLOCKED):
+            failed.append(s)
+        elif s.status in (RUNNING, NEEDS_REPLAY, VERIFY_FAILED):
+            uncertain.append(s)
+        else:
+            pending.append(s)
+    return PlanStepBreakdown(
+        completed=tuple(completed),
+        failed=tuple(failed),
+        uncertain=tuple(uncertain),
+        pending=tuple(pending),
+    )
+
+
+def is_step_recoverable(
+    step: JournaledStep,
+    *,
+    recoverable_actions: Iterable[str] = (),
+) -> bool:
+    """True only when ``step`` has an explicit idempotency key or its action
+    is explicitly declared recoverable (#M5). Prevents blind replay of
+    non-idempotent actions after restart."""
+    if step.idempotency_key and str(step.idempotency_key).strip():
+        return True
+    allowed = {str(a).strip() for a in (recoverable_actions or ()) if a}
+    return bool(step.action and step.action in allowed)
+
+
 def recover(
     journal: ExecutionJournal,
     *,
     verify: Verify,
     act: Optional[Act] = None,
+    require_idempotent: bool = False,
+    recoverable_actions: Iterable[str] = (),
 ) -> RecoveryReport:
     """Settle every in-flight step after a restart.
 
     For each step left RUNNING: ``verify(step)`` asks live state whether it
     actually completed. If so it is marked DONE. Otherwise, when ``act`` is
-    given, the step is re-run (idempotency in the real actuator makes this safe)
-    and marked DONE/NEEDS_REPLAY by the result; without ``act`` it is left
-    NEEDS_REPLAY for the caller to handle. A ``verify``/``act`` that raises is
-    treated as "not recovered" (NEEDS_REPLAY), never fatal.
+    given, the step is re-run (when ``require_idempotent=True``, only steps
+    with an ``idempotency_key`` or listed in ``recoverable_actions`` are
+    replayed — non-idempotent steps are settled to ``NEEDS_REPLAY`` instead of
+    blindly repeated) and marked DONE/NEEDS_REPLAY by the result; without
+    ``act`` it is left NEEDS_REPLAY for the caller to handle. A ``verify``/``act``
+    that raises is treated as "not recovered" (NEEDS_REPLAY), never fatal.
     """
     verified = replayed = needs_replay = 0
     stuck = journal.in_flight()
@@ -241,6 +317,15 @@ def recover(
             continue
 
         if act is not None:
+            if require_idempotent and not is_step_recoverable(
+                step, recoverable_actions=recoverable_actions
+            ):
+                journal.finish_step(
+                    step.plan_id, step.step_id, NEEDS_REPLAY,
+                    "non-idempotent action not blindly replayed",
+                )
+                needs_replay += 1
+                continue
             try:
                 if act(step):
                     journal.finish_step(step.plan_id, step.step_id, DONE,
