@@ -46,6 +46,10 @@ _READONLY_META = frozenset({
     ("weather", "get_forecasts"),
     ("automation", "reload"),
     ("calendar", "get_events"),
+    # Pure query: returns the vacuum's room/segment list; mutates nothing.
+    # (send_vacuum resolves a room name with it before actuating send_segment
+    # through the seam.)
+    ("vacuum", "get_segments"),
 })
 
 # media_player services that are playback/announcement (TTS), not device control
