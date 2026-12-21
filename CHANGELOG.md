@@ -11,6 +11,16 @@ Hardens the natural-language → YAML automation generator (`automation_creator.
 - **Domain disambiguation (P7).** A lamp exposed as both `light.*` and `switch.*` resolves to the `light.*` entity when the request is about a lamp/light; standalone switches and non-light requests are unaffected.
 - **Verification (`tests/unit/test_automation_builder_hardening.py`).** 22 new tests covering every priority's deterministic layer (context, prompt, post-processing, validation, serialization); the full automation suite stays green.
 
+## [9.281.0] — Memory panel: "About me" facts survive a refresh (#775)
+
+Fixes a Memory-panel read/write inconsistency where a personal **About me** fact taught through the panel appeared immediately but vanished on the next fresh read (F5 or tab switch), while Household and People facts survived. Nothing was ever deleted — the row stayed live in `knowledge.db`; only the panel's display was wrong.
+
+- **Root cause (`websocket.py`, `ws_get_knowledge`).** The fresh read applied the M3 privacy filter against the WS caller's *resolved* subject (an authenticated admin often maps to a non-`primary` subject, e.g. `my_home_administrator`), so owner `primary` facts were withheld on read even though the unfiltered TEACH response had just shown them. Household/People are shared by default, so only personal subjects disappeared.
+- **Fix.** The panel is the owner's management UI (TEACH/FORGET are already `@require_admin`). An **admin** caller now reads the union of their resolved subject **and** the owner subject `primary`, so their own About-me facts are visible on a fresh read. Non-admin callers keep their single resolved audience — other residents' personal facts stay withheld, so the M3 cross-subject non-disclosure rule is unchanged for them.
+- **Verification (`tests/unit/test_m3_identity_privacy_enforcement.py`).** Added coverage for an unmapped admin (sees household + own `primary`, never another resident's), a mapped admin (union of their subject and `primary`), and an unmapped non-admin (household only — no `primary` fallback, no privacy regression).
+
+Contributed by @illuminaticaxt-glitch.
+
 ## [9.280.0] — M9 Physical-World & Multimodal Continuity (`MCU-GCR-001`)
 
 Completes Milestone M9 environmental fact provenance/freshness/availability, epistemic fact-kind separation, multimodal evidence correlation, cross-surface interaction handoff with requester/intent preservation, single-announcement privacy/audience arbitration, and floor/area spatial routing with documented fallback:
