@@ -6275,16 +6275,31 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const s = this._satSettings();
     if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || !vb || !(vb.w > 0) || !(vb.h > 0)) return { tiles: [], key: '' };
     const org = this._satOrigin(floor);
-    const nw = this._satPlanToLatLon(vb.x - org.x, vb.y - org.y, s);
-    const se = this._satPlanToLatLon(vb.x + vb.w - org.x, vb.y + vb.h - org.y, s);
-    let z = s.zoom, a, b;
+    // All four viewBox corners in lat/lon: with rotation the extremes are
+    // NOT at the NW/SE plan corners — using only two left black triangles
+    // at the other two corners.
+    const corners = [
+      this._satPlanToLatLon(vb.x - org.x, vb.y - org.y, s),
+      this._satPlanToLatLon(vb.x + vb.w - org.x, vb.y - org.y, s),
+      this._satPlanToLatLon(vb.x + vb.w - org.x, vb.y + vb.h - org.y, s),
+      this._satPlanToLatLon(vb.x - org.x, vb.y + vb.h - org.y, s)
+    ];
+    // Zoomed in (viewBox smaller than the plan's room extent) -> allow
+    // sharper tiles up to z19; at the fit view / zoomed out, cap at the
+    // user's Detail pick so the tile count stays sane.
+    let zMax = s.zoom;
+    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+    if (rooms.length) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
+      if (isFinite(x0) && isFinite(x1) && vb.w * vb.h < (x1 - x0) * (y1 - y0)) zMax = 19;
+    }
+    let z = zMax, a, b;
     do {
-      a = this._satTileXY(nw.lat, nw.lon, z);
-      b = this._satTileXY(se.lat, se.lon, z);
-      // Normalize: with rotation the plan-space NW corner is not necessarily
-      // the min-lat/min-lon corner in lat/lon space.
-      const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x);
-      const y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+      const xs = [], ys = [];
+      corners.forEach(c => { const t = this._satTileXY(c.lat, c.lon, z); xs.push(t.x); ys.push(t.y); });
+      const x0 = Math.min(...xs), x1 = Math.max(...xs);
+      const y0 = Math.min(...ys), y1 = Math.max(...ys);
       if ((x1 - x0 + 1) <= 9 && (y1 - y0 + 1) <= 9) { a = { x: x0, y: y0 }; b = { x: x1, y: y1 }; break; }
       z--;
     } while (z > 12);
