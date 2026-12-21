@@ -34,13 +34,21 @@ def test_control_request_negatives(agent):
         assert not agent._looks_like_control_request(t), t
 
 
-def test_admits_no_action(agent):
+def test_retry_suppression(agent):
+    # Clarification questions and honest not-found admissions suppress the
+    # forced retry; capability claims ("can't physically…", "kann nicht") do
+    # NOT — the model gave up without trying, so the retry is right.
     for t in ["I couldn't find a device called TV, sir.",
               "Ich konnte das Gerät nicht finden.",
-              "Je n'ai pas trouvé l'appareil.", "Which device did you mean?"]:
-        assert agent._admits_no_action(t), t
-    for t in ["The TV and LED are now on, sir.", "Done.", ""]:
-        assert not agent._admits_no_action(t), t
+              "Je n'ai pas trouvé l'appareil.", "Which device did you mean?",
+              "Welches Gerät meinst du?", "Could you tell me which one?"]:
+        assert agent._suppresses_retry(t), t
+    for t in ["I can't physically press a button, but I can search for "
+              "entities — shall I?",
+              "Ich kann das nicht physisch drücken.",
+              "I'm unable to do that.", "The TV and LED are now on, sir.",
+              "Done.", ""]:
+        assert not agent._suppresses_retry(t), t
 
 
 def test_honest_reply_is_honorific(agent):
@@ -161,6 +169,32 @@ async def test_persistent_false_confirmation_becomes_honest(agent, monkeypatch):
     assert model.calls == 2                           # one forced retry, no more
     assert "wasn't able" in reply.lower()             # honest, not "the TV is on"
     assert "is now on" not in reply.lower()
+
+
+@pytest.mark.asyncio
+async def test_capability_claim_retries(agent, monkeypatch):
+    """A capability claim ("I can't physically press a button… shall I?") is NOT
+    an honest final answer — it is a model giving up without trying. The
+    forced retry fires; if the model still won't act, JARVIS returns an
+    honest line, never the 'shall I?' question."""
+    _no_verify_sleep(agent, monkeypatch)
+    h = FakeHass()
+    h.states.set("switch.tv", "off", friendly_name="TV")
+    _device_responds(h)
+    model = _ScriptedNative([
+        {"text": "I can't physically press a button, but I can search for "
+                "entities — shall I?", "tool_calls": []},
+        {"text": "I can't physically do that.", "tool_calls": []},
+    ])
+    _patch_provider(agent, monkeypatch, model)
+
+    reply = await _run(agent, h, model, "press the button switch.tv")
+    await h.drain()
+
+    assert h.service_calls == []                      # nothing actuated
+    assert model.calls == 2                           # forced retry happened
+    assert "wasn't able" in reply.lower()             # honest line
+    assert "shall i" not in reply.lower()             # not the 'shall I?' echo
 
 
 @pytest.mark.asyncio
