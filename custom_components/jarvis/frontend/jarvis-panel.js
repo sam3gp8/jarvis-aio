@@ -6224,9 +6224,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     do {
       a = this._satTileXY(nw.lat, nw.lon, z);
       b = this._satTileXY(se.lat, se.lon, z);
-      if ((b.x - a.x + 1) <= 9 && (b.y - a.y + 1) <= 9) break;
+      // Normalize: with rotation the plan-space NW corner is not necessarily
+      // the min-lat/min-lon corner in lat/lon space.
+      const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x);
+      const y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+      if ((x1 - x0 + 1) <= 9 && (y1 - y0 + 1) <= 9) { a = { x: x0, y: y0 }; b = { x: x1, y: y1 }; break; }
       z--;
     } while (z > 12);
+    // Final normalization (also covers the z-floor exit above).
+    a = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) };
+    b = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) };
     const tiles = [];
     for (let ty = a.y; ty <= b.y; ty++) {
       for (let tx = a.x; tx <= b.x; tx++) {
@@ -6239,7 +6246,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           x: p.x, y: p.y,
           w: Math.hypot(pE.x - p.x, pE.y - p.y),
           h: Math.hypot(pS.x - p.x, pS.y - p.y),
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + ty + '/' + tx
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + tx + '/' + ty
         });
       }
     }
@@ -6302,10 +6309,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return '<div class="op-hint" style="margin-bottom:8px;">Esri World Imagery satellite background under the plan — align lat/lon/rotation so the house matches the plan. Display only: room sizes stay exactly as drawn.</div>'
       + '<div class="fp-bg-row"><label class="cam-lbl"><input type="checkbox" id="fp-sat-on"' + (s.enabled ? ' checked' : '') + '> Show satellite background</label></div>'
       + '<div class="fp-bg-coord-grid">'
-      + '<label class="cam-lbl">Lat <input id="fp-sat-lat" class="op-field" type="number" step="0.0001" value="' + (s.lat != null ? s.lat : '') + '"' + dis + '></label>'
-      + '<label class="cam-lbl">Lon <input id="fp-sat-lon" class="op-field" type="number" step="0.0001" value="' + (s.lon != null ? s.lon : '') + '"' + dis + '></label>'
+      + '<label class="cam-lbl">Lat <input id="fp-sat-lat" class="op-field" type="number" step="0.0001" value="' + (s.lat != null ? s.lat : '') + '"></label>'
+      + '<label class="cam-lbl">Lon <input id="fp-sat-lon" class="op-field" type="number" step="0.0001" value="' + (s.lon != null ? s.lon : '') + '"></label>'
       + '</div>'
-      + '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-home" style="padding:5px 10px;font-size:9px;"' + dis + '>Use HA home coordinates</button>'
+      + '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-home" style="padding:5px 10px;font-size:9px;">Use HA home coordinates</button>'
       + '<button class="ctrl" id="fp-sat-center" style="padding:5px 10px;font-size:9px;"' + dis + '>Origin = house center</button></div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-sat-rot" type="range" min="0" max="360" step="1" value="' + s.rot + '"' + dis + '> <span id="fp-sat-rot-val">' + Math.round(s.rot) + '\u00b0</span></label></div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Detail <select id="fp-sat-zoom" class="op-field"' + dis + '>' + [15, 16, 17, 18, 19].map(z => '<option value="' + z + '"' + (z === s.zoom ? ' selected' : '') + '>z' + z + '</option>').join('') + '</select></label>'
