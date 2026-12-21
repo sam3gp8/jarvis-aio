@@ -4680,6 +4680,52 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     svgEl.setAttribute('viewBox', v.x + ' ' + v.y + ' ' + v.w + ' ' + v.h);
     svgEl.querySelectorAll('.fp-grid-rect').forEach(r => { r.setAttribute('x', v.x); r.setAttribute('y', v.y); r.setAttribute('width', v.w); r.setAttribute('height', v.h); });
     this._refreshSatTiles(svgEl);   // satellite tiles follow pan/zoom
+    this._updateSatOverlay();      // scale bar follows pan/zoom
+  }
+  // Compass + scale-bar overlay for the satellite background. The rose is
+  // drawn with N up and rotated by -rot (SVG rotate(-rot) maps up to the
+  // true north direction in plan coords), so it always shows where north
+  // is, whatever rotation the layer uses. The scale bar picks a "nice"
+  // distance from the current viewBox zoom + mpu.
+  _satOverlayHTML(s) {
+    const rot = ((-s.rot % 360) + 360) % 360;
+    return '<div class="fp-sat-overlay" id="fp-sat-overlay">'
+      + '<div class="fp-sat-compass" title="North — plan rotation ' + Math.round(rot) + '° (0° = north up)">'
+      + '<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">'
+      + '<circle cx="32" cy="32" r="30" fill="rgba(0,20,30,0.55)" stroke="rgba(0,242,254,0.6)" stroke-width="1"/>'
+      + '<g transform="rotate(' + (-rot).toFixed(1) + ' 32 32)">'
+      + '<path d="M32 6 L37 33 L27 33 Z" fill="#ff6b6b"/>'
+      + '<path d="M32 58 L37 31 L27 31 Z" fill="rgba(255,255,255,0.75)"/>'
+      + '<text x="32" y="15" text-anchor="middle" font-size="11" font-weight="bold" fill="#ffd7d7">N</text>'
+      + '<text x="52" y="36" text-anchor="middle" font-size="11" font-weight="bold" fill="#cfe">E</text>'
+      + '<text x="32" y="54" text-anchor="middle" font-size="11" font-weight="bold" fill="#cfe">S</text>'
+      + '<text x="12" y="36" text-anchor="middle" font-size="11" font-weight="bold" fill="#cfe">W</text>'
+      + '</g><circle cx="32" cy="32" r="2.5" fill="var(--cyan)"/>'
+      + '</svg><div class="fp-sat-compass-lbl">rot ' + Math.round(rot) + '°</div>'
+      + '</div>'
+      + '<div class="fp-sat-scale"><div class="fp-sat-scale-lbl" id="fp-sat-scale-lbl">—</div>'
+      + '<div class="fp-sat-scale-bar" id="fp-sat-scale-bar"><span class="fp-sat-seg on"></span><span class="fp-sat-seg"></span><span class="fp-sat-seg on"></span><span class="fp-sat-seg"></span></div></div>'
+      + '</div>';
+  }
+  _updateSatOverlay() {
+    const bar = this.shadowRoot.querySelector('#fp-sat-scale-bar');
+    const svgEl = this.shadowRoot.querySelector('#fp-editor-svg');
+    if (!bar || !svgEl) return;
+    const s = this._satSettings();
+    if (!s.enabled || !Number.isFinite(s.mpu) || s.mpu <= 0) return;
+    const p = (svgEl.getAttribute('viewBox') || '').split(/\s+/).map(Number);
+    if (p.length < 4 || !p.every(isFinite) || !(p[2] > 0)) return;
+    const pxPerUnit = svgEl.getBoundingClientRect().width / p[2];
+    if (!(pxPerUnit > 0)) return;
+    const nice = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+    let meters = nice[0]; // fallback: even 0.5 m is wider than 170 px
+    for (let i = nice.length - 1; i >= 0; i--) {
+      if ((nice[i] / s.mpu) * pxPerUnit <= 170) { meters = nice[i]; break; }
+    }
+    const px = Math.max(24, Math.min(170, (meters / s.mpu) * pxPerUnit));
+    bar.style.width = px.toFixed(1) + 'px';
+    const lbl = this.shadowRoot.querySelector('#fp-sat-scale-lbl');
+    if (lbl) lbl.textContent = meters + ' m';
   }
   _zonePoints(r) {
     if (r && Array.isArray(r.points) && r.points.length >= 3) return r.points;
@@ -5932,6 +5978,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Edit (orange) = move objects</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas">';
     html += this._renderEditableSVG(plan, floor);
+    const _satOv = this._satSettings();
+    if (_satOv.enabled && Number.isFinite(_satOv.lat) && Number.isFinite(_satOv.lon)) {
+      html += this._satOverlayHTML(_satOv);
+    }
     html += '</div></div>';  // close .fp-main
     html += '<aside class="fp-side">'
       + this._fpSideSection('bg', 'BACKGROUND · IMPORTED PLAN', this._renderBgSection(floor))
@@ -10902,6 +10952,7 @@ ${this._renderExcludedEntities(d)}
   _wireFloorPlanDrag() {
     const svgEl = this.shadowRoot.querySelector("#fp-editor-svg");
     if (!svgEl) return;
+    this._updateSatOverlay();   // initial scale-bar sizing for the fitted view
     const self = this;
     const plan = this._getEditingPlan(); // shared editing copy
     const floor = this._editorFloor || '1f';
@@ -16348,7 +16399,16 @@ ${this._renderExcludedEntities(d)}
      a flex-grown parent (indefinite height), so the SVG used to stick at its
      320px min-height while the canvas grew around it. Column direction is
      essential: in a row container flex-grow only widens the SVG. */
-  .fp-editor-canvas { flex: 1 1 auto; min-height: 320px; display: flex; flex-direction: column; }
+  .fp-editor-canvas { flex: 1 1 auto; min-height: 320px; display: flex; flex-direction: column; position: relative; }
+  /* Satellite compass + scale bar: fixed over the plan, never intercepts drags. */
+  .fp-sat-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  .fp-sat-compass { position: absolute; top: 10px; right: 12px; text-align: center; }
+  .fp-sat-compass-lbl { font-size: 9px; font-family: var(--font-mono); color: var(--cyan); margin-top: 2px; }
+  .fp-sat-scale { position: absolute; left: 12px; bottom: 12px; text-align: center; }
+  .fp-sat-scale-lbl { font-size: 10px; font-family: var(--font-mono); color: var(--cyan); margin-bottom: 3px; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
+  .fp-sat-scale-bar { display: flex; height: 6px; border: 1px solid var(--cyan); background: rgba(0,20,30,0.55); }
+  .fp-sat-seg { flex: 1 1 0; }
+  .fp-sat-seg.on { background: var(--cyan); }
   /* max-height: none undoes .fp-svg's 240px cap (min-height then wins over
      it, which is why the editor SVG used to stick at exactly 320px). */
   #fp-editor-svg { flex: 1 1 0; min-height: 320px; max-height: none; }
