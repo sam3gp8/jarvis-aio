@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — 对话模型",
         "data": {
-          "model": "Conversation model"
+          "model": "对话模型"
         }
       }
     },
@@ -90,7 +90,7 @@
           "observer": "观察者——主动感知（使用已配置的 LLM 提供商）",
           "identity": "身份——按人识别",
           "email": "电子邮件——只读收件箱（密码通过 secrets.yaml 提供）",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "智能体 — 专业子智能体 (FRIDAY/HOMER)，自主性开关",
           "follow": "跟随你 — 家居可使用哪些灯和音箱"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "称呼我为",
           "directive_preset": "指令预设",
           "directive": "自定义指令（可选，会覆盖预设）",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "对话模型提供商",
           "use_hass_api": "启用家居控制（灯光、空调、门锁等）",
           "extra_llm_apis": "额外的 Home Assistant LLM API（例如 MCP Client、HACS 工具集成）",
           "web_research_llm_fallback": "当默认后端未找到结果时，允许网络调查升级为 LLM 自带的网络搜索"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — 对话模型",
         "data": {
-          "model": "Conversation model"
+          "model": "对话模型"
         }
       },
       "routing": {
@@ -189,47 +189,47 @@
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — 分类器提供商",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "分类器模型提供商"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — 分类器模型",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "分类器模型"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — 推理提供商",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "推理模型提供商"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — 推理模型",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "推理模型"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — 审核提供商",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "审核模型提供商"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — 审核模型",
         "data": {
-          "review_model": "Review model"
+          "review_model": "审核模型"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — 观察者设置",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "启用观察者模式",
+          "observer_quiet_start": "静音时段开始时间 (HH:MM)",
+          "observer_quiet_end": "静音时段结束时间 (HH:MM)"
         }
       },
       "identity": {
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — 智能体",
+        "description": "专业子智能体和自主性。\n\n⚠️ FRIDAY (后台自动化器) 可以自行控制设备、运行场景和脚本——这与其他仅限读取的子智能体不同。除非您理解它可以自主操作您的家庭，否则请保持关闭。启用它时，您还必须勾选确认框。",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "启用 FRIDAY 自动化器（可控制设备）— 高级",
+          "friday_confirm": "我理解 FRIDAY 可以操作我的家庭；启用它",
+          "proximity_volume": "靠近扬声器时降低 TTS 音量（需要毫米波距离传感器）",
+          "host_telemetry": "监控主机硬件（CPU 温度、内存压力、NVMe I/O）"
         }
       },
       "follow": {
         "title": "JARVIS — 跟随你",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "选择“房屋跟随您”可使用的灯光和扬声器。留空字段表示使用每个房间的所有灯光/扬声器（默认）。这控制着您进入时开启房间灯光、媒体随您移动、离开房间时关闭房间灯光以及所有人都离开家时关闭灯光。",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "跟随您的灯光可控制",
+          "follow_speakers": "跟随您的扬声器可用"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "空 = 房间所有灯光。否则仅开关这些灯光。",
+          "follow_speakers": "空 = 房间所有扬声器。否则您的媒体仅移动到这些扬声器。"
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "无法验证 LLM 连接。请检查设置后重试。",
       "no_models": "此提供商没有可用模型。请检查端点后重试。",
       "no_providers": "尚未配置 LLM 提供商。请先在 LLM 部分添加 API 密钥或端点。",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "您启用了 FRIDAY 但未勾选确认框。FRIDAY 可以控制您的家庭，因此在您确认前保持关闭状态。"
     }
   },
   "issues": {
