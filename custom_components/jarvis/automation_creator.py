@@ -248,6 +248,91 @@ def _known_services(hass: HomeAssistant) -> set:
     return out
 
 
+# ── Entity-context enrichment & home-capability discovery (spec P1 + P2) ──────
+# The drafting model fails on the entities a flat "id — name" list can't describe:
+# it can't see which media_player is a speaker GROUP, which `to:` values an event
+# entity accepts (ring, …), or a person's live state — so it "confesses they're
+# missing" and hallucinates (person.sam) or proxies (a plate sensor for a chime).
+# A short, domain-specific suffix per entity + a services/TTS block fixes that.
+
+def _entity_attr_hint(st: Any) -> str:
+    """A compact, domain-specific suffix for an entity line so the model knows
+    what a plain id can't tell it: a person's state, an event's valid trigger
+    values, and whether a media_player is a speaker GROUP. Best-effort; '' on
+    anything unexpected so it never breaks the candidate list."""
+    try:
+        dom = st.entity_id.split(".")[0]
+        attrs = getattr(st, "attributes", None) or {}
+        if dom == "person":
+            state = getattr(st, "state", None)
+            return f" [person · state: {state}]" if state else " [person]"
+        if dom == "event":
+            ets = attrs.get("event_types")
+            if isinstance(ets, (list, tuple)) and ets:
+                return (" [event · trigger with attribute: event_type, to: one of "
+                        + ", ".join(str(e) for e in ets[:8]) + "]")
+            return " [event · trigger with attribute: event_type]"
+        if dom == "media_player":
+            members = attrs.get("group_members")
+            if (isinstance(members, (list, tuple)) and members) or st.entity_id.endswith("_group"):
+                return " [speaker group — targets every member at once]"
+    except Exception:
+        pass
+    return ""
+
+
+def _capability_context(hass: HomeAssistant) -> str:
+    """A services/TTS block for the drafting prompt: the real notify.* services
+    (so the model binds 'my Pixel 9 Pro' → notify.mobile_app_pixel_9_pro instead
+    of falling back to notify.notify) and the configured TTS engine + JARVIS voice
+    id (so tts.speak targets a real tts.* engine with the real voice, not a guess).
+    Best-effort; returns '' when nothing can be discovered."""
+    lines: list[str] = []
+    try:
+        notifies = sorted(
+            f"notify.{s}" for s in (hass.services.async_services().get("notify", {}) or {}))
+    except Exception:
+        notifies = []
+    if notifies:
+        lines.append(
+            "Notification services — use the EXACT service for the named device "
+            "(a phone/watch/speaker), and only fall back to notify.notify when none "
+            "matches:\n  " + ", ".join(notifies))
+    tts_entity = voice = None
+    try:
+        from .tts_helper import find_best_tts_entity, voice_options
+        tts_entity = find_best_tts_entity(hass)
+        if tts_entity:
+            voice = (voice_options(hass, tts_entity) or {}).get("voice")
+    except Exception:
+        tts_entity = voice = None
+    if tts_entity:
+        v = f", speaking in voice '{voice}'" if voice else ""
+        lines.append(
+            f"Text-to-speech — call action tts.speak with target.entity_id "
+            f"'{tts_entity}' (the tts.* ENGINE, never a media_player){v}; name the "
+            f"destination speaker under data.media_player_entity_id.")
+    return "\n".join(lines)
+
+
+# Concise, correct action-schema examples the LLM otherwise gets wrong at runtime
+# (spec P3): tts.speak aimed at a media_player, and Android push keys flattened
+# into data: instead of nested under data.data:.
+_ACTION_SCHEMA_HINT = (
+    "Action shapes — emit EXACTLY these (a wrong shape crashes at runtime):\n"
+    '  tts.speak: {"action":"tts.speak","target":{"entity_id":"tts.<engine>"},'
+    '"data":{"media_player_entity_id":"media_player.<speaker>","message":"...",'
+    '"options":{"voice":"<voice_id>"}}}  — target is the tts.* ENGINE, the speaker '
+    "goes in data.media_player_entity_id, NEVER the other way around.\n"
+    '  High-priority mobile push: nest the Android options under data.data (NOT at '
+    'the top of data): {"action":"notify.mobile_app_<device>","data":{"title":"...",'
+    '"message":"...","data":{"ttl":0,"priority":"high","channel":"...",'
+    '"importance":"high","tag":"..."}}}\n'
+    "  Prefer a light.* entity over a switch.* of the same device when the request "
+    "is about a lamp or light."
+)
+
+
 def validate_automation_config(
     hass: HomeAssistant, *, trigger, condition, action
 ) -> dict[str, Any]:
@@ -303,6 +388,117 @@ def validate_automation_config(
                 "semantic_errors": []}
 
 
+# ── Native HA schema validation + id-collision guard (spec P6) ────────────────
+
+def _native_config_validator():
+    """Home Assistant's OWN automation config-item validator, or None when HA is
+    not importable (the unit sandbox). Isolated behind one function so a test can
+    inject a stub and so an import failure can never raise into the caller."""
+    try:
+        from homeassistant.components.automation import config as _auto_cfg
+    except Exception:
+        return None
+    return getattr(_auto_cfg, "async_validate_config_item", None)
+
+
+async def _native_validate(hass, *, trigger, condition, action, mode) -> str | None:
+    """Run the would-be automation through Home Assistant's own automation schema,
+    so an invalid service payload or target is caught BEFORE anything is written.
+    Returns an error string only on a clear schema rejection; returns None when it
+    passes OR when HA's validator isn't available (fail-open — the name/semantic
+    checks remain the baseline, and a validator-availability hiccup must never be
+    what blocks a legitimate automation)."""
+    validator = _native_config_validator()
+    if validator is None:
+        return None
+    item: dict[str, Any] = {"trigger": trigger, "action": action, "mode": mode}
+    if condition:
+        item["condition"] = condition
+    try:
+        res = validator(hass, item)
+        if hasattr(res, "__await__"):
+            await res
+        return None
+    except Exception as exc:
+        # Only a schema/validation rejection should block. Anything else (a
+        # changed signature, a missing dependency) is a validator-availability
+        # problem → fail open.
+        if type(exc).__name__ in ("Invalid", "MultipleInvalid", "HomeAssistantError"):
+            return f"Home Assistant rejected the config: {exc}"
+        _LOGGER.debug("native automation validation unavailable (fail-open): %s", exc)
+        return None
+
+
+def _existing_automation_ids(hass) -> dict:
+    """``{automation id -> friendly_name}`` for the automations HA already has,
+    read from the live ``automation.*`` entities (their ``id`` attribute is the
+    config id). Best-effort; ``{}`` when states aren't available."""
+    out: dict = {}
+    try:
+        for st in hass.states.async_all("automation"):
+            attrs = getattr(st, "attributes", None) or {}
+            aid = attrs.get("id")
+            if isinstance(aid, str) and aid:
+                out[aid] = attrs.get("friendly_name") or ""
+    except Exception:
+        pass
+    return out
+
+
+def _unique_automation_id(base_id: str, display_alias: str, existing: dict) -> str:
+    """Keep ``base_id`` when it is free OR already ours (same alias → an update in
+    place). When a DIFFERENT automation holds it, suffix ``_2``, ``_3``… so the NL
+    builder never silently overwrites a user's own automation whose name happens to
+    slug the same (e.g. two different requests both → ``jarvis_auto_check``)."""
+    owner = existing.get(base_id)
+    if owner is None or owner == display_alias:
+        return base_id
+    n = 2
+    cand = f"{base_id}_{n}"
+    while cand in existing and existing[cand] != display_alias:
+        n += 1
+        cand = f"{base_id}_{n}"
+    return cand
+
+
+# ── Default execution hygiene (spec P4) ───────────────────────────────────────
+# Values a reconnecting entity reports — a bulb that dropped offline and returns
+# as 'on' must not look like a genuine "turned on" to a state trigger.
+_RECONNECT_IGNORE = ["unavailable", "unknown"]
+
+
+def _harden_triggers(triggers: list) -> list:
+    """Default a plain ``state`` trigger that watches for a specific ``to:`` state
+    to ignore reconnect phantoms (``not_from: [unavailable, unknown]``). Only such
+    a trigger is touched — an attribute trigger (``attribute: event_type``) or one
+    the author already constrained with ``from``/``not_from`` is left exactly as
+    written. Returns new dicts; never mutates the caller's. Pure; fail-open."""
+    out: list = []
+    for t in triggers:
+        nt = t
+        try:
+            if (isinstance(t, dict)
+                    and (t.get("trigger") or t.get("platform")) == "state"
+                    and t.get("to") is not None
+                    and "attribute" not in t
+                    and "from" not in t and "not_from" not in t):
+                nt = dict(t)
+                nt["not_from"] = list(_RECONNECT_IGNORE)
+        except Exception:
+            nt = t
+        out.append(nt)
+    return out
+
+
+def _resolve_max_exceeded(explicit: str | None, mode: str) -> str | None:
+    """``max_exceeded: silent`` by default alongside ``mode: single`` (so overflow
+    runs are dropped quietly instead of logged as errors), unless the caller set it
+    explicitly. An explicit ``""`` clears it; any other mode defaults to none."""
+    if explicit is not None:
+        return explicit or None
+    return "silent" if mode == "single" else None
+
+
 async def create_automation(
     hass: HomeAssistant,
     *,
@@ -312,6 +508,7 @@ async def create_automation(
     condition: list[dict] | dict | None = None,
     action: list[dict] | dict = None,
     mode: str = "single",
+    max_exceeded: str | None = None,
     validate: bool = False,
     install: bool = True,
 ) -> dict[str, Any]:
@@ -384,26 +581,50 @@ async def create_automation(
                 "invalid_services": report["invalid_services"],
                 "semantic_errors": semantic,
             }
+        # Last line of defense: Home Assistant's OWN automation schema catches an
+        # invalid service payload or target the name/semantic checks can't (a
+        # tts.speak aimed at a media_player, mis-nested push data). Fail-open when
+        # HA isn't importable (the service/learned-installer path sets validate
+        # False and is unaffected).
+        native_err = await _native_validate(
+            hass, trigger=trigger, condition=condition, action=action, mode=mode)
+        if native_err:
+            return {"success": False, "error": "Validation failed: " + native_err
+                    + " Fix the action/target shape and retry."}
 
     # Build the automation config. Strip any existing JARVIS branding so the id
     # and display alias are derived once, cleanly, from the user's real name.
     clean_alias = _clean_alias(alias)
     display_alias = f"JARVIS · {clean_alias}"
-    automation_id = _slug_alias(clean_alias)
+    # Never silently clobber a DIFFERENT automation that slugs the same id.
+    automation_id = _unique_automation_id(
+        _slug_alias(clean_alias), display_alias, _existing_automation_ids(hass))
+
+    # Default execution hygiene (P4): ignore reconnect phantoms on state triggers;
+    # drop overflow runs quietly in single mode.
+    trigger = _harden_triggers(trigger)
+    me = _resolve_max_exceeded(max_exceeded, mode)
+
+    # Idiomatic HA key order (P5): id, alias, description, triggers, conditions,
+    # actions, mode, max_exceeded — never the alphabetical sort PyYAML defaults to.
     auto_config = {
         "id": automation_id,
         "alias": display_alias,
         "description": description or f"Created by JARVIS: {clean_alias}",
-        "mode": mode,
         "triggers": trigger,
-        "actions": action,
     }
     if condition:
         auto_config["conditions"] = condition
+    auto_config["actions"] = action
+    auto_config["mode"] = mode
+    if me:
+        auto_config["max_exceeded"] = me
 
-    # Validate the YAML is well-formed
+    # Serialize the single automation for preview: preserve key order and keep
+    # unicode as unicode (so "JARVIS · …" isn't mangled into "\xB7").
     try:
-        yaml_str = yaml.dump([auto_config], default_flow_style=False)
+        yaml_str = yaml.dump(auto_config, default_flow_style=False,
+                             sort_keys=False, allow_unicode=True)
         _LOGGER.debug("JARVIS automation YAML:\n%s", yaml_str)
     except Exception as exc:
         return {"success": False, "error": f"YAML generation failed: {exc}"}
@@ -456,7 +677,8 @@ async def create_automation(
                 prefix=".automations.", suffix=".tmp", dir=parent)
             try:
                 with os.fdopen(fd, "w") as f:
-                    yaml.dump(existing, f, default_flow_style=False, sort_keys=False)
+                    yaml.dump(existing, f, default_flow_style=False,
+                              sort_keys=False, allow_unicode=True)
                     f.flush()
                     os.fsync(f.fileno())
                 os.replace(tmp_path, automations_path)
@@ -514,6 +736,9 @@ _COMPOSER_TOOL = {
                                            "[{\"action\":\"light.turn_on\",\"target\":"
                                            "{\"entity_id\":\"light.porch\"}}].")},
                 "mode": {"type": "string"},
+                "max_exceeded": {"type": "string", "description": (
+                    "Overflow-run logging; omit to let JARVIS default it to "
+                    "'silent' with mode 'single'.")},
             },
             "required": ["alias", "trigger", "action"],
         },
@@ -523,12 +748,18 @@ _COMPOSER_TOOL = {
 # Domains worth offering the drafting model as references.
 _ACTUATABLE = ("light", "switch", "fan", "lock", "cover", "climate", "media_player",
                "input_boolean", "scene", "script", "humidifier", "vacuum", "siren")
-_TRIGGERABLE = ("binary_sensor", "device_tracker", "person", "sensor", "input_boolean")
+# person.* and event.* (a doorbell chime, a button) are first-class TRIGGER
+# sources; without them the model confesses they're missing and hallucinates a
+# person or proxies a chime with a sensor (spec P1).
+_TRIGGERABLE = ("binary_sensor", "device_tracker", "person", "event", "sensor",
+                "input_boolean")
 
 
 def _entity_hint(hass: HomeAssistant, limit: int = 160) -> str:
     """A compact 'entity_id — friendly name' list so the drafting model references
-    real ids instead of inventing them. Capped; best-effort; never raises."""
+    real ids instead of inventing them, each with a domain-specific suffix (a
+    person's state, an event's valid trigger values, a speaker group). Capped;
+    best-effort; never raises."""
     lines: list[str] = []
     seen: set = set()
 
@@ -540,7 +771,7 @@ def _entity_hint(hass: HomeAssistant, limit: int = 160) -> str:
                         continue
                     seen.add(st.entity_id)
                     fn = st.attributes.get("friendly_name") or st.entity_id
-                    lines.append(f"{st.entity_id} — {fn}")
+                    lines.append(f"{st.entity_id} — {fn}{_entity_attr_hint(st)}")
                     if len(lines) >= cap:
                         return
             except Exception:
@@ -688,6 +919,7 @@ async def _draft_agentic(hass: HomeAssistant, text: str, client) -> dict[str, An
             "description": auto.get("description", ""),
             "trigger": auto.get("trigger"), "condition": auto.get("condition"),
             "action": auto.get("action"), "mode": auto.get("mode", "single"),
+            "max_exceeded": auto.get("max_exceeded"),
         }
         state["last_args"] = last_args
         preview = await create_automation(hass, validate=True, install=False, **last_args)
@@ -707,13 +939,16 @@ async def _draft_agentic(hass: HomeAssistant, text: str, client) -> dict[str, An
         "search": _do_search, "search_entities": _do_search,
         "create": _do_create, "create_automation": _do_create,
     }
+    caps = _capability_context(hass)
     system_native = (
         "You compose ONE Home Assistant automation from the user's request. "
         "FIRST call search_entities to resolve the real entity_ids you need — "
         "never invent names — THEN call create_automation with those ids and the "
         "modern keys ('trigger', 'action'). If create_automation reports an unknown "
-        "name, search for the correct one and try again. Some of the home's "
-        "entities:\n" + _entity_hint(hass))
+        "name, search for the correct one and try again.\n\n"
+        + _ACTION_SCHEMA_HINT
+        + (("\n\n" + caps) if caps else "")
+        + "\n\nSome of the home's entities:\n" + _entity_hint(hass))
     json_hint = (
         "Each trigger/action item uses Home Assistant's modern keys "
         "'trigger'/'action', e.g. "
@@ -814,14 +1049,18 @@ async def _compose_oneshot(hass: HomeAssistant, text: str, client) -> dict[str, 
     content or reasoning is still accepted as a fallback. Validates, and on a bad
     name retries with the closest real ids. Logs candidates + outcome."""
     cands = _relevant_entities(hass, text, limit=40)
-    cand_lines = ("\n".join(f"- {c['entity_id']} ({c['friendly']})" for c in cands)
+    cand_lines = ("\n".join(f"- {c['entity_id']} ({c['friendly']}){c.get('hint', '')}"
+                            for c in cands)
                   or "(no obvious device matches were found for this request)")
+    caps = _capability_context(hass)
     system = (
         "You create ONE Home Assistant automation for the user's request by "
         "calling the create_automation function exactly once — no search, no "
         "extra calls.\n\n"
         "Use ONLY these real devices (copy the entity_id EXACTLY; never invent "
         "one):\n" + cand_lines + "\n\n"
+        + (caps + "\n\n" if caps else "")
+        + _ACTION_SCHEMA_HINT + "\n\n"
         "Call create_automation with Home Assistant's modern keys "
         "('trigger', 'condition', 'action'). Item examples:\n"
         '  trigger:   {"trigger":"state","entity_id":"binary_sensor.x","to":"on"}\n'
@@ -902,6 +1141,7 @@ async def _compose_oneshot(hass: HomeAssistant, text: str, client) -> dict[str, 
             "description": auto.get("description", ""),
             "trigger": auto.get("trigger"), "condition": auto.get("condition"),
             "action": auto.get("action"), "mode": auto.get("mode", "single"),
+            "max_exceeded": auto.get("max_exceeded"),
         }
         preview = await create_automation(hass, validate=True, install=False, **last_args)
         if preview.get("success"):
@@ -987,13 +1227,33 @@ def _relevant_entities(hass: HomeAssistant, text: str, limit: int = 40) -> list[
                     seen.add(st.entity_id)
                     scored.append({"entity_id": st.entity_id,
                                    "friendly": fn or st.entity_id,
-                                   "domain": dom, "score": score, "pri": pri})
+                                   "domain": dom, "score": score, "pri": pri,
+                                   "hint": _entity_attr_hint(st)})
         except Exception:
             continue
     # highest keyword overlap first; ties broken by domain priority (actuatable
-    # before triggerable), then entity_id for stability.
+    # before triggerable — and light before switch), then entity_id for stability.
     scored.sort(key=lambda c: (-c["score"], c["pri"], c["entity_id"]))
-    return scored[:limit]
+    return _prefer_light_over_switch(scored, text)[:limit]
+
+
+_LIGHT_WORDS = ("light", "lights", "lamp", "lamps", "lighting", "sconce", "chandelier")
+
+
+def _prefer_light_over_switch(scored: list[dict], text: str) -> list[dict]:
+    """Spec P7 — a device exposing BOTH ``light.foo`` and ``switch.foo`` is a
+    lamp wired through a switch entity. When the request is about lights/lamps,
+    drop the ``switch.foo`` duplicate so the composer binds the ``light.foo``
+    (dimmable, colour-aware) one, not the bare switch. Only drops the switch when
+    the matching light is also a candidate; leaves standalone switches alone."""
+    low = (text or "").lower()
+    if not any(w in low for w in _LIGHT_WORDS):
+        return scored
+    lights = {c["entity_id"].split(".", 1)[1] for c in scored
+              if c["entity_id"].startswith("light.")}
+    return [c for c in scored
+            if not (c["entity_id"].startswith("switch.")
+                    and c["entity_id"].split(".", 1)[1] in lights)]
 
 
 def _bad_names(preview: dict) -> str:
