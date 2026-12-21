@@ -197,18 +197,39 @@ class AutonomyContext:
     """Live context that may TIGHTEN an earned autonomy level downward.
 
     Each flag is a standing reason for extra caution: a non-resident in the home
-    (``guests_present``), the household asleep / in quiet hours (``asleep``), or a
-    weak/low-confidence triggering perception (``low_confidence``). Flags only ever
-    lower autonomy — there is deliberately no flag that raises it."""
+    (``guests_present``), the household asleep / in quiet hours (``asleep``),
+    weak/low-confidence perception (``low_confidence``), household away
+    (``away``), epistemic uncertainty (``uncertainty``), or an active safety
+    event (``safety_event``). Flags only ever lower autonomy."""
 
     guests_present: bool = False
     asleep: bool = False
     low_confidence: bool = False
+    away: bool = False
+    uncertainty: bool = False
+    safety_event: bool = False
+
+    @property
+    def restrictive_reasons(self) -> tuple:
+        reasons = []
+        if self.guests_present:
+            reasons.append("guests_present")
+        if self.asleep:
+            reasons.append("asleep")
+        if self.low_confidence:
+            reasons.append("low_confidence")
+        if self.away:
+            reasons.append("away")
+        if self.uncertainty:
+            reasons.append("uncertainty")
+        if self.safety_event:
+            reasons.append("safety_event")
+        return tuple(reasons)
 
     @property
     def restrictive(self) -> bool:
         """Whether anything about the current context calls for extra caution."""
-        return bool(self.guests_present or self.asleep or self.low_confidence)
+        return bool(self.restrictive_reasons)
 
 
 def contextual_cap(level: str, context: AutonomyContext) -> str:
@@ -235,3 +256,154 @@ def context_blocks_autonomy(context: AutonomyContext) -> bool:
         return contextual_cap(ACT, context) != ACT
     except Exception:  # pragma: no cover - defensive
         return False
+
+
+# ── M8 Unified Per-Capability Trust + Contextual Tightening + Owner Ceiling ──
+
+_LIFE_SAFETY_PREFIXES = ("valve.", "siren.", "alarm.", "alarm_control_panel.", "safety.")
+
+
+def is_life_safety_capability(capability: str) -> bool:
+    cap = str(capability or "").strip().lower()
+    return cap.startswith(_LIFE_SAFETY_PREFIXES)
+
+
+@dataclass(frozen=True)
+class AutonomyPolicy:
+    """Configurable verified-outcome evidence & confidence bounds (#M8)."""
+
+    min_samples_confirm: int = MIN_SAMPLES_CONFIRM
+    rate_confirm: float = RATE_CONFIRM
+    min_samples_act: int = MIN_SAMPLES_ACT
+    rate_act: float = RATE_ACT
+    min_confidence: float = 0.75
+
+
+@dataclass(frozen=True)
+class UnifiedAutonomyDecision:
+    """Unified autonomy verdict combining verified evidence, immutable owner
+    ceiling, failure/correction demotion, and downward-only contextual
+    tightening (#M8)."""
+
+    capability: str
+    risk: str
+    earned: str
+    owner_ceiling: str
+    effective_level: str
+    tightened_by: tuple = ()
+    samples: int = 0
+    success_rate: float = 0.0
+    confidence: float = 1.0
+    pinned: bool = False
+    reason: str = ""
+
+    @property
+    def may_act(self) -> bool:
+        return self.effective_level == ACT
+
+    def to_dict(self) -> dict:
+        return {
+            "capability": self.capability,
+            "risk": self.risk,
+            "earned": self.earned,
+            "owner_ceiling": self.owner_ceiling,
+            "effective_level": self.effective_level,
+            "tightened_by": list(self.tightened_by),
+            "samples": self.samples,
+            "success_rate": round(self.success_rate, 6),
+            "confidence": round(self.confidence, 4),
+            "pinned": self.pinned,
+            "reason": self.reason,
+        }
+
+
+def evaluate_autonomy(
+    capability: str,
+    stats=None,
+    *,
+    owner_ceiling: str = ACT,
+    context: Optional[AutonomyContext] = None,
+    current: Optional[str] = None,
+    policy: Optional[AutonomyPolicy] = None,
+    failures_or_corrections: int = 0,
+) -> UnifiedAutonomyDecision:
+    """Unified per-capability autonomy evaluation (#M8).
+
+    Invariants:
+    - Security & life-safety capabilities are pinned at ``CONFIRM`` and never
+      auto-promote.
+    - ``owner_ceiling`` is immutable to learning/graduation: earned level can
+      never exceed ``min(risk_ceiling, owner_ceiling)``.
+    - Graduation requires verified outcome count, success rate, AND minimum
+      confidence bound.
+    - Recent failures or user corrections demote by one rung.
+    - Restrictive context tightens downward-only (never widens).
+    """
+    pol = policy or AutonomyPolicy()
+    risk = sensitivity(capability)
+    if is_life_safety_capability(capability):
+        risk = SECURITY
+    floor = _FLOOR.get(risk, SUGGEST)
+    risk_ceiling = _CEILING.get(risk, CONFIRM)
+    own_cap = owner_ceiling if owner_ceiling in _RANK else CONFIRM
+    # Effective ceiling never exceeds risk_ceiling OR immutable owner_ceiling.
+    eff_ceiling = _LADDER[min(_RANK[risk_ceiling], _RANK[own_cap])]
+    if _RANK[floor] > _RANK[eff_ceiling]:
+        floor = eff_ceiling
+
+    import math
+    n = int(getattr(stats, "count", 0) or 0)
+    rate = float(getattr(stats, "success_rate", 0.0) or 0.0)
+    conf_raw = getattr(stats, "mean_confidence", None)
+    if conf_raw is None:
+        conf = 1.0
+    else:
+        cf = float(conf_raw)
+        conf = 0.0 if math.isnan(cf) else max(0.0, min(1.0, cf))
+
+    if risk == SECURITY:
+        earned = _clamp(CONFIRM, SUGGEST, eff_ceiling)
+    elif risk == SAFE:
+        earned = _clamp(ACT, floor, eff_ceiling)
+    else:
+        target = floor
+        if n >= pol.min_samples_confirm and rate >= pol.rate_confirm and conf >= pol.min_confidence:
+            target = CONFIRM
+        if n >= pol.min_samples_act and rate >= pol.rate_act and conf >= pol.min_confidence:
+            target = ACT
+        target = _clamp(target, floor, eff_ceiling)
+        earned = target if current is None else _clamp(step_toward(current, target), floor, eff_ceiling)
+
+    # Demote after failures or user corrections (bounded to [SUGGEST, eff_ceiling]).
+    demoted_level = earned
+    demoted = False
+    if failures_or_corrections and int(failures_or_corrections) > 0 and risk != SAFE:
+        r = max(0, _RANK[demoted_level] - 1)
+        demoted_level = _LADDER[r]
+        demoted = (demoted_level != earned)
+
+    # Contextual tightening (downward-only).
+    raw_reasons = getattr(context, "restrictive_reasons", ()) if context is not None else ()
+    effective = contextual_cap(demoted_level, context) if context is not None else demoted_level
+    effective = _clamp(effective, SUGGEST, eff_ceiling)
+    tightened_by = tuple(raw_reasons) if (raw_reasons and effective != demoted_level) else ()
+
+    parts = [f"risk={risk}", f"earned={earned}", f"owner_ceiling={own_cap}"]
+    if demoted:
+        parts.append(f"demoted_by_corrections={int(failures_or_corrections)}")
+    if tightened_by:
+        parts.append(f"tightened_by={','.join(tightened_by)}")
+    return UnifiedAutonomyDecision(
+        capability=capability,
+        risk=risk,
+        earned=earned,
+        owner_ceiling=own_cap,
+        effective_level=effective,
+        tightened_by=tightened_by,
+        samples=n,
+        success_rate=rate,
+        confidence=conf,
+        pinned=(risk == SECURITY),
+        reason="; ".join(parts),
+    )
+
