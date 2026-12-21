@@ -8,6 +8,15 @@ Completes Milestone M10 task-class compute capability matrix, local-first fallba
 - **Live observe-only binder (`connectivity.py`).** The circuit breaker now folds its real cloud-reachability into the M10 capability matrix and logs the offline envelope (which task classes stay served, by which mode) on each reachable↔down transition — observe-only, same `resilience_shadow` kill-switch, the breaker's own verdict unchanged. The Ollama concurrency gate and bounded 503 backoff in `llm_provider` are the live enforcement of the queue/retry bounds.
 - **Honest offline-capability documentation (`docs/LOCAL_PARITY.md`).** Added the offline-capability envelope table and its three structural invariants (safety never needs an LLM; local fallback cannot bypass authority; canonical state stays home) so README/LOCAL_PARITY claims match the tested matrix. Enforce-promotion of the federation policy and physical-HAOS soak proof remain owner-gated / M12.
 - **Verification (`tests/unit/test_m10_resilient_compute.py`).** Added 9 M10 acceptance tests covering cloud-outage safety/deterministic availability, safe local-model fallback, idempotent no-double-actuation on provider return, bounded timeouts/retries, correlation survival across handover, local-fallback authority gate, bounded work queues under overload, canonical-state preservation through compute outage, and offline-envelope/documentation parity.
+## [9.281.0] — Memory panel: "About me" facts survive a refresh (#775)
+
+Fixes a Memory-panel read/write inconsistency where a personal **About me** fact taught through the panel appeared immediately but vanished on the next fresh read (F5 or tab switch), while Household and People facts survived. Nothing was ever deleted — the row stayed live in `knowledge.db`; only the panel's display was wrong.
+
+- **Root cause (`websocket.py`, `ws_get_knowledge`).** The fresh read applied the M3 privacy filter against the WS caller's *resolved* subject (an authenticated admin often maps to a non-`primary` subject, e.g. `my_home_administrator`), so owner `primary` facts were withheld on read even though the unfiltered TEACH response had just shown them. Household/People are shared by default, so only personal subjects disappeared.
+- **Fix.** The panel is the owner's management UI (TEACH/FORGET are already `@require_admin`). An **admin** caller now reads the union of their resolved subject **and** the owner subject `primary`, so their own About-me facts are visible on a fresh read. Non-admin callers keep their single resolved audience — other residents' personal facts stay withheld, so the M3 cross-subject non-disclosure rule is unchanged for them.
+- **Verification (`tests/unit/test_m3_identity_privacy_enforcement.py`).** Added coverage for an unmapped admin (sees household + own `primary`, never another resident's), a mapped admin (union of their subject and `primary`), and an unmapped non-admin (household only — no `primary` fallback, no privacy regression).
+
+Contributed by @illuminaticaxt-glitch.
 
 ## [9.280.0] — M9 Physical-World & Multimodal Continuity (`MCU-GCR-001`)
 
