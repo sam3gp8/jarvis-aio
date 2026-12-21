@@ -2202,21 +2202,39 @@ async def ws_get_knowledge(
         from . import knowledge
         subject = msg.get("subject")
         req = _connection_requester(hass, connection)
-        if req is None and _is_admin(connection):
-            # Issue #775: the panel is the owner's management UI. An
-            # authenticated admin who is not mapped to a person subject is
-            # still the owner looking at their own memory — fall back to the
-            # owner subject so "primary" (About me) facts taught via the
-            # panel are not withheld by the recall filter on a fresh read.
-            # Non-admin unmapped callers stay restricted (household only).
-            from . import identity as _identity
-            req = _identity.DEFAULT_PERSONAL_SUBJECT
         raw_facts = await hass.async_add_executor_job(lambda: knowledge.all_facts(subject=subject))
         priv_filter = getattr(knowledge, "_privacy_enforce_filter", None)
         if callable(priv_filter):
-            facts = await hass.async_add_executor_job(
-                lambda: priv_filter(raw_facts, req, hass=hass, purpose="panel_knowledge")
-            )
+            # Issue #775: the panel is the owner's management UI. An admin
+            # (mapped or not) views their own memory: filter with the union
+            # of their resolved subject AND the owner subject "primary" so
+            # "About me" facts taught via the panel survive a fresh read.
+            # The recall filter alone hides them whenever the audience is
+            # the mapped subject (e.g. "sascha") rather than "primary".
+            # Non-admin callers keep the single resolved audience (household
+            # only when unmapped) — other residents' facts stay withheld.
+            audiences = []
+            if _is_admin(connection):
+                from . import identity as _identity
+                audiences.append(_identity.DEFAULT_PERSONAL_SUBJECT)
+            if req and req not in audiences:
+                audiences.append(req)
+            if not audiences:
+                audiences = [None]
+            if len(audiences) == 1:
+                facts = await hass.async_add_executor_job(
+                    lambda: priv_filter(raw_facts, audiences[0], hass=hass,
+                                        purpose="panel_knowledge")
+                )
+            else:
+                seen: set[int] = set()
+                for aud in audiences:
+                    for f in await hass.async_add_executor_job(
+                        lambda a=aud: priv_filter(raw_facts, a, hass=hass,
+                                                  purpose="panel_knowledge")
+                    ):
+                        seen.add(id(f))
+                facts = [f for f in raw_facts if id(f) in seen]
             kstats = {"total": len(facts)}
         else:
             facts = raw_facts
