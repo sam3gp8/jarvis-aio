@@ -96,6 +96,19 @@ def _emit_resilience_shadow(*, cloud_online: bool) -> None:
                 health=resilience.HEALTHY if cloud_online else resilience.DOWN),
         ]
         _LOGGER.info("resilience(shadow): %s", resilience.summarize(tiers))
+        # M10 observe-only: fold the real breaker health into the task-class
+        # capability matrix and log the honest offline envelope — which classes of
+        # work are still served (and by which mode) with the cloud down. The on-box
+        # deterministic floor and local model stay up; only the cloud mode drops.
+        mode_health = {
+            resilience.DETERMINISTIC: resilience.HEALTHY,
+            resilience.LOCAL_MODEL: resilience.HEALTHY,
+            resilience.CLOUD_MODEL: (
+                resilience.HEALTHY if cloud_online else resilience.DOWN),
+        }
+        env = resilience.offline_envelope(mode_health)
+        _LOGGER.info("resilience(shadow) envelope: available=%s unavailable=%s",
+                     env.get("available"), env.get("unavailable"))
     except Exception:  # noqa: BLE001
         _LOGGER.debug("resilience shadow skipped", exc_info=True)
 
