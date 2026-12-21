@@ -6388,8 +6388,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<label class="cam-lbl">Lon <input id="fp-sat-lon" class="op-field" type="number" step="0.0001" value="' + (s.lon != null ? s.lon : '') + '"></label>'
       + '</div>'
       + '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-home" style="padding:5px 10px;font-size:9px;">Use HA home coordinates</button>'
-      + '<button class="ctrl" id="fp-sat-center" style="padding:5px 10px;font-size:9px;"' + dis + '>Origin = house center</button></div>'
-      + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-sat-rot" type="range" min="0" max="360" step="1" value="' + s.rot + '"' + dis + '> <span id="fp-sat-rot-val">' + Math.round(s.rot) + '\u00b0</span></label></div>'
+      + '<button class="ctrl" id="fp-sat-center" style="padding:5px 10px;font-size:9px;"' + dis + '>Origin = house center</button>'
+      + '<button class="ctrl' + (this._satShiftMode ? ' primary' : '') + '" id="fp-sat-shift" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Drag on the plan to shift the satellite background until the house matches">\u270b Move satellite</button></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-sat-rot" type="range" min="0" max="360" step="1" value="' + s.rot + '"' + dis + '> <span id="fp-sat-rot-val">' + Math.round(s.rot) + '\u00b0</span></label>'
+      + '<button class="ctrl" id="fp-sat-rot-m15" style="padding:5px 8px;font-size:9px;"' + dis + ' title="Rotate 15° counter-clockwise">\u221215\u00b0</button>'
+      + '<button class="ctrl" id="fp-sat-rot-p15" style="padding:5px 8px;font-size:9px;"' + dis + ' title="Rotate 15° clockwise">+15\u00b0</button>'
+      + '<button class="ctrl" id="fp-sat-rot-0" style="padding:5px 8px;font-size:9px;"' + dis + ' title="North up">0\u00b0</button></div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Detail <select id="fp-sat-zoom" class="op-field"' + dis + '>' + [15, 16, 17, 18, 19].map(z => '<option value="' + z + '"' + (z === s.zoom ? ' selected' : '') + '>z' + z + '</option>').join('') + '</select></label>'
       + '<label class="cam-lbl">Opacity <input id="fp-sat-op" type="range" min="0.3" max="1" step="0.05" value="' + s.opacity + '"' + dis + '> <span id="fp-sat-op-val">' + Math.round(s.opacity * 100) + '%</span></label></div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">m / plan unit <input id="fp-sat-mpu" class="op-field" type="number" step="0.001" min="0.001" value="' + s.mpu + '"' + dis + '></label>'
@@ -10478,6 +10482,12 @@ ${this._renderExcludedEntities(d)}
       _satRot.addEventListener('input', () => { if (_rv) _rv.textContent = Math.round(parseFloat(_satRot.value)) + '\u00b0'; });
       _satRot.addEventListener('change', _satSave);
     }
+    const _satRotBtn = (id, apply) => { const el = this.shadowRoot.querySelector('#' + id); if (el) el.addEventListener('click', async () => { try { const s = _satReadForm(); apply(s); await _saveSatSettings(s); this._rerenderFloorEditor(); } catch (err) { this._toast('\u2717 Could not save rotation', 'err'); } }); };
+    _satRotBtn('fp-sat-rot-m15', s => { s.rot = ((s.rot - 15) % 360 + 360) % 360; });
+    _satRotBtn('fp-sat-rot-p15', s => { s.rot = ((s.rot + 15) % 360 + 360) % 360; });
+    _satRotBtn('fp-sat-rot-0', s => { s.rot = 0; });
+    const _satShift = this.shadowRoot.querySelector('#fp-sat-shift');
+    if (_satShift) _satShift.addEventListener('click', () => { this._satShiftMode = !this._satShiftMode; this._rerenderFloorEditor(); });
     const _satZoom = this.shadowRoot.querySelector('#fp-sat-zoom');
     if (_satZoom) _satZoom.addEventListener('change', _satSave);
     const _satOp = this.shadowRoot.querySelector('#fp-sat-op');
@@ -11356,6 +11366,20 @@ ${this._renderExcludedEntities(d)}
     });
 
     svgEl.addEventListener("mousemove", (e) => {
+      if (dragging && dragging.satShift) {
+        // Live preview: shift the origin, redraw the tiles from _liveData.
+        const pt = svgPoint(e);
+        const s = self._satSettings();
+        if (self._liveData && self._liveData.config) {
+          const cur = (typeof self._liveData.config.floor_plan_sat === 'string') ? JSON.parse(self._liveData.config.floor_plan_sat || '{}') : Object.assign({}, self._liveData.config.floor_plan_sat);
+          cur.ox = dragging.origOx + (pt.x - dragging.startX);
+          cur.oy = dragging.origOy + (pt.y - dragging.startY);
+          self._liveData.config.floor_plan_sat = cur;
+        }
+        self._satTileKeyCache = null;
+        self._refreshSatTiles(svgEl);
+        return;
+      }
       if (dragging && (dragging.bgMove || dragging.bgResize)) {
         const pt = svgPoint(e);
         const img = svgEl.querySelector('.fp-bg-img'), hd = svgEl.querySelector('.fp-bg-handle');
@@ -11523,6 +11547,15 @@ ${this._renderExcludedEntities(d)}
     const endDrag = () => {
       if (panning) { panning = null; return; }
       if (!dragging) return;
+      if (dragging.satShift) {
+        // Persist the shifted origin (the live preview already moved it).
+        try {
+          const s = self._satSettings();
+          self._saveSatSettings(s).then(() => self._rerenderFloorEditor()).catch(() => {});
+        } catch (_) {}
+        dragging = null;
+        return;
+      }
       if (dragging.bgMove || dragging.bgResize) {
         const img = svgEl.querySelector('.fp-bg-img');
         if (img) {
@@ -11583,6 +11616,15 @@ ${this._renderExcludedEntities(d)}
       if (dragging) return;   // an object drag started first (its handler ran)
       const mid = e.button === 1;
       const _isObj = e.target.closest && e.target.closest('.fp-drag-room, .fp-cam, .fp-zone, .fp-prop-vtx, .fp-prop-mid, .fp-zone-vtx, .fp-zone-mid, .fp-zone-path, .fp-resize-handle, .fp-op, .fp-ent, .fp-bg-img, .fp-bg-handle');
+      // Satellite shift mode: drag on empty space moves the satellite
+      // background (origin), instead of panning — align the house by eye.
+      if (self._satShiftMode && self._satSettings().enabled && e.button === 0 && !_isObj) {
+        e.preventDefault();
+        const pt = svgPoint(e);
+        const org = self._satOrigin(self._editorFloor || '1f');
+        dragging = { satShift: true, startX: pt.x, startY: pt.y, origOx: org.x, origOy: org.y };
+        return;
+      }
       // r4: Pan mode / object lock → every left-drag pans, even on top of an
       // object. A plain click on a room/zone still selects it (info bar).
       if (!_editMode() && e.button === 0) {
