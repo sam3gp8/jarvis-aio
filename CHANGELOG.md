@@ -1,3 +1,12 @@
+## [9.276.0] — M5 Full Cognitive Continuity & Safe Resume (`MCU-GCR-001`)
+
+Completes Milestone M5 versioned cognitive snapshot migration, live HA & long-horizon state reconciliation, recovery classification (`safe_to_resume`/`confirm`/`replan`/`abandon`), stale identity/authority stripping, delegation checks, idempotent-only action recovery, and durable resume-decision journaling:
+
+- **Snapshot v2 migration, safe-resume classifier, and durable resume journal (`kernel/agency_state.py`).** Bumped `SCHEMA_VERSION = 2` with transparent v1 migration, optional completeness/freshness `meta` (omitted when empty so commitment-only JSON remains byte-identical), and safe skipping of corrupt or future-schema snapshots. Added `RESUME_SAFE`/`RESUME_CONFIRM`/`RESUME_REPLAN`/`RESUME_ABANDON`, `ResumeDecision`, `resume_explanation()`, `evaluate_resume()` (stripping expired/cached identity & authority, checking delegation authority/budget/expiry, reconciling live HA state, plan steps, and long-horizon milestones), and `AgencyStore.record_resume_decision()` / `recent_resume_decisions()`.
+- **Plan step breakdown & idempotent-only recovery (`kernel/journal.py`).** Added `PlanStepBreakdown`, `classify_plan_steps()`, `is_step_recoverable()`, `ExecutionJournal.all_open()`, and opt-in `require_idempotent=True` on `recover()` so non-idempotent actions are never blindly repeated after restart.
+- **Long-horizon milestone reconciliation & unified boot resume (`kernel/long_horizon.py`, `continuity.py`).** Added `MilestoneReconcileReport` and `reconcile_goal()` to detect completed-while-down, drifted, stalled, and vanished milestones. Added `continuity.boot_resume_decision()` and `recent_resume_decisions()` unifying `AgencyState`, `journal.db`, live HA states, delegations, and `long_horizon_ledger.json`, wired into `boot_reconcile()`.
+- **Verification (`tests/unit/test_m5_cognitive_continuity.py`).** Added 7 M5 acceptance and integration tests (129 continuity/journal/long-horizon/M0 tests passing, `scripts/audit.py` clean, all 7 kernel gates green).
+
 ## [9.275.0] — M4 Unified Cognitive Context & Cycle (`MCU-GCR-001`)
 
 Completes Milestone M4 unified versioned `CognitiveContext`, single-correlation cognitive cycle execution, bounded step/time budgets and cancellation, fault rollback isolation, and journal-based cycle reconstruction:

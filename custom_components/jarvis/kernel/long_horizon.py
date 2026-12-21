@@ -18,7 +18,7 @@ enforce (a multi-day goal drives suggestions), owner-gated behind
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Iterable, Optional, Tuple
+from typing import Iterable, Mapping, Optional, Tuple
 
 # Milestone lifecycle.
 PENDING = "pending"   # not started
@@ -222,6 +222,101 @@ def summarize(goals: Iterable[LongHorizonGoal], now: float, *,
     avg = (total_progress / count) if count else 0.0
     return LongHorizonStats(count=count, complete=complete, stalled=stalled,
                             avg_progress=avg)
+
+
+@dataclass(frozen=True)
+class MilestoneReconcileReport:
+    """Reconciliation of a persisted :class:`LongHorizonGoal` against live task
+    or execution-journal state after a restart (#M5)."""
+
+    goal_id: str
+    persisted_progress: float = 0.0
+    live_progress: float = 0.0
+    completed_while_down: Tuple[str, ...] = ()
+    drifted: Tuple[str, ...] = ()
+    stalled: bool = False
+    vanished: bool = False
+    reconciled_goal: Optional[LongHorizonGoal] = None
+
+    @property
+    def needs_replan(self) -> bool:
+        return bool(self.vanished or self.drifted)
+
+    def to_dict(self) -> dict:
+        return {
+            "goal_id": self.goal_id,
+            "persisted_progress": round(self.persisted_progress, 4),
+            "live_progress": round(self.live_progress, 4),
+            "completed_while_down": list(self.completed_while_down),
+            "drifted": list(self.drifted),
+            "stalled": self.stalled,
+            "vanished": self.vanished,
+            "needs_replan": self.needs_replan,
+        }
+
+
+def reconcile_goal(
+    persisted: LongHorizonGoal,
+    live: Optional[LongHorizonGoal],
+    *,
+    step_statuses: Optional[Mapping[str, str]] = None,
+    now: float = 0.0,
+    max_idle: float = 86400.0,
+) -> MilestoneReconcileReport:
+    """Reconcile a persisted long-horizon goal against live goal/task state (#M5).
+
+    Detects milestones completed while down, regressed/drifted milestones,
+    stalled goals, and vanished goals. Pure and total.
+    """
+    if live is None:
+        return MilestoneReconcileReport(
+            goal_id=persisted.id,
+            persisted_progress=persisted.progress,
+            live_progress=0.0,
+            vanished=True,
+            stalled=persisted.is_stalled(now, max_idle=max_idle) if now else False,
+            reconciled_goal=None,
+        )
+    live_by_id = {m.id: m for m in live.milestones}
+    completed_while_down: list[str] = []
+    drifted: list[str] = []
+    updated_goal = persisted
+    step_map = dict(step_statuses or {})
+
+    for pm in persisted.milestones:
+        lm = live_by_id.get(pm.id)
+        target_status = lm.status if lm is not None else None
+        if pm.id in step_map:
+            raw_st = str(step_map[pm.id]).lower()
+            if raw_st == "done":
+                target_status = DONE
+            elif raw_st in ("failed", "blocked"):
+                target_status = BLOCKED
+            elif raw_st == "running":
+                target_status = ACTIVE
+        if target_status is None:
+            drifted.append(pm.id)
+            continue
+        if pm.status != DONE and target_status == DONE:
+            completed_while_down.append(pm.id)
+            updated_goal = updated_goal.advance(pm.id, DONE, now=now)
+        elif pm.status == DONE and target_status != DONE:
+            drifted.append(pm.id)
+            updated_goal = updated_goal.advance(pm.id, target_status, now=now)
+        elif pm.status != target_status:
+            updated_goal = updated_goal.advance(pm.id, target_status, now=now)
+
+    stalled = updated_goal.is_stalled(now, max_idle=max_idle) if now else False
+    return MilestoneReconcileReport(
+        goal_id=persisted.id,
+        persisted_progress=persisted.progress,
+        live_progress=updated_goal.progress,
+        completed_while_down=tuple(completed_while_down),
+        drifted=tuple(drifted),
+        stalled=stalled,
+        vanished=False,
+        reconciled_goal=updated_goal,
+    )
 
 
 def _slug(text: str) -> str:
