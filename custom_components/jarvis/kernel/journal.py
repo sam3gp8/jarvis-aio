@@ -46,6 +46,7 @@ NEEDS_REPLAY = "needs_replay"  # was RUNNING at crash and could not be verified
 _TERMINAL = frozenset({DONE, FAILED, VERIFY_FAILED, SKIPPED, BLOCKED})
 
 _TABLE = "journal_steps"
+_REV_TABLE = "plan_revisions"
 
 _MIGRATIONS = [
     lambda conn: conn.execute(
@@ -64,6 +65,16 @@ _MIGRATIONS = [
     ),
     lambda conn: conn.execute(
         f"CREATE INDEX IF NOT EXISTS idx_{_TABLE}_status ON {_TABLE} (status)"
+    ),
+    lambda conn: conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {_REV_TABLE} ("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " plan_id TEXT NOT NULL,"
+        " revision_id TEXT NOT NULL,"
+        " trigger TEXT NOT NULL,"
+        " reason TEXT NOT NULL DEFAULT '',"
+        " payload TEXT NOT NULL DEFAULT '{}',"
+        " ts REAL NOT NULL)"
     ),
 ]
 
@@ -208,6 +219,84 @@ class ExecutionJournal:
             cur = conn.execute(
                 f"DELETE FROM {_TABLE} WHERE plan_id = ?", (plan_id,))
             return cur.rowcount if cur.rowcount is not None else 0
+
+    def completed_idempotency_keys(self, keys: Optional[Iterable[str]] = None) -> set:
+        """Return idempotency keys already confirmed DONE across ALL plans so
+        duplicate requests with fresh plan IDs never duplicate actuation (#M7)."""
+        conn = persistence.connect(self._db_path)
+        try:
+            if keys is not None:
+                key_list = [str(k) for k in keys if k]
+                if not key_list:
+                    return set()
+                marks = ",".join("?" * len(key_list))
+                rows = conn.execute(
+                    f"SELECT DISTINCT idempotency_key FROM {_TABLE} "
+                    f"WHERE status = ? AND idempotency_key IN ({marks})",
+                    (DONE, *key_list),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"SELECT DISTINCT idempotency_key FROM {_TABLE} "
+                    "WHERE status = ? AND idempotency_key IS NOT NULL AND idempotency_key != ''",
+                    (DONE,),
+                ).fetchall()
+            return {r[0] for r in rows if r and r[0]}
+        finally:
+            conn.close()
+
+    def record_revision(
+        self,
+        plan_id: str,
+        revision_id: str,
+        trigger: str,
+        reason: str = "",
+        payload: Optional[dict] = None,
+    ) -> None:
+        """Durably journal a plan revision or compensation record (#M7)."""
+        import json
+        ts = self._now()
+        with persistence.transaction(self._db_path) as conn:
+            conn.execute(
+                f"INSERT INTO {_REV_TABLE} (plan_id, revision_id, trigger, reason, payload, ts) "
+                "VALUES (?,?,?,?,?,?)",
+                (
+                    str(plan_id),
+                    str(revision_id),
+                    str(trigger),
+                    str(reason or ""),
+                    json.dumps(payload or {}, default=str),
+                    float(ts),
+                ),
+            )
+
+    def revisions(self, plan_id: str) -> List[dict]:
+        """Return journaled plan revisions/compensations for ``plan_id`` in order."""
+        import json
+        conn = persistence.connect(self._db_path)
+        try:
+            rows = conn.execute(
+                f"SELECT revision_id, trigger, reason, payload, ts FROM {_REV_TABLE} "
+                "WHERE plan_id = ? ORDER BY id ASC",
+                (plan_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+        out = []
+        for rev_id, trigger, reason, raw_payload, ts in rows:
+            try:
+                parsed = json.loads(raw_payload) if raw_payload else {}
+            except Exception:
+                parsed = {}
+            out.append({
+                "plan_id": plan_id,
+                "revision_id": rev_id,
+                "trigger": trigger,
+                "reason": reason,
+                "payload": parsed,
+                "ts": ts,
+            })
+        return out
 
 
 # Injected callables for recovery:
