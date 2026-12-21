@@ -11369,7 +11369,6 @@ ${this._renderExcludedEntities(d)}
       if (dragging && dragging.satShift) {
         // Live preview: shift the origin, redraw the tiles from _liveData.
         const pt = svgPoint(e);
-        const s = self._satSettings();
         if (self._liveData && self._liveData.config) {
           const cur = (typeof self._liveData.config.floor_plan_sat === 'string') ? JSON.parse(self._liveData.config.floor_plan_sat || '{}') : Object.assign({}, self._liveData.config.floor_plan_sat);
           cur.ox = dragging.origOx + (pt.x - dragging.startX);
@@ -11611,20 +11610,24 @@ ${this._renderExcludedEntities(d)}
       self._editVB = { x: p.x - (p.x - v.x) * fx, y: p.y - (p.y - v.y) * fy, w: nw, h: nh };
       self._applyEditVB(svgEl);
     }, { passive: false });
+    // Satellite shift mode (capture phase): the satellite map is the movable
+    // layer — the house drawing stays the fixed anchor, like the imported
+    // background. This fires BEFORE the room/camera/zone drag handlers on
+    // the elements themselves, so every left-drag shifts the satellite
+    // (origin) instead of moving plan objects or panning.
+    svgEl.addEventListener("mousedown", (e) => {
+      if (!self._satShiftMode || !self._satSettings().enabled || e.button !== 0) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const pt = svgPoint(e);
+      const org = self._satOrigin(self._editorFloor || '1f');
+      dragging = { satShift: true, startX: pt.x, startY: pt.y, origOx: org.x, origOy: org.y };
+    }, true);
     svgEl.addEventListener("mousedown", (e) => {
       if (self._viewLock && self._viewLock.editor) return;   // #717: locked 2D view ignores pan
       if (dragging) return;   // an object drag started first (its handler ran)
       const mid = e.button === 1;
       const _isObj = e.target.closest && e.target.closest('.fp-drag-room, .fp-cam, .fp-zone, .fp-prop-vtx, .fp-prop-mid, .fp-zone-vtx, .fp-zone-mid, .fp-zone-path, .fp-resize-handle, .fp-op, .fp-ent, .fp-bg-img, .fp-bg-handle');
-      // Satellite shift mode: drag on empty space moves the satellite
-      // background (origin), instead of panning — align the house by eye.
-      if (self._satShiftMode && self._satSettings().enabled && e.button === 0 && !_isObj) {
-        e.preventDefault();
-        const pt = svgPoint(e);
-        const org = self._satOrigin(self._editorFloor || '1f');
-        dragging = { satShift: true, startX: pt.x, startY: pt.y, origOx: org.x, origOy: org.y };
-        return;
-      }
       // r4: Pan mode / object lock → every left-drag pans, even on top of an
       // object. A plain click on a room/zone still selects it (info bar).
       if (!_editMode() && e.button === 0) {
