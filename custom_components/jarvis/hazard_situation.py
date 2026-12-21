@@ -178,3 +178,233 @@ def mirror_freeze_sync(hass, action: str, reading: Optional[str] = None) -> None
                 events.publish_situation(hass, sit_after, action=action)
     except Exception as exc:
         _LOGGER.debug("hazard: freeze situation mirror failed (%s): %s", action, exc)
+
+
+# ── M8 Full Multi-Hazard Lifecycle (smoke, CO, gas, water, freeze) ──────────
+# Persists across restarts in situations.db and operates 100% deterministically
+# with ZERO LLM dependency. Certified HA/physical alarms remain authoritative;
+# JARVIS alerts are explicitly supplementary.
+
+SUPPORTED_HAZARDS = frozenset({"smoke", "co", "gas", "water", "freeze"})
+
+
+class HazardLifecycleManager:
+    """Durable, offline-safe hazard lifecycle manager for smoke, CO, gas,
+    water, and freeze sensors backed by ``kernel.situation.SituationManager``
+    (#M8). Survives restart without losing active/acknowledged/recurrence state
+    and requires no LLM providers."""
+
+    def __init__(self, db_path: str) -> None:
+        from .kernel.situation import SituationManager
+        self._db_path = str(db_path)
+        self._mgr = SituationManager(self._db_path)
+
+    def _subject(self, hazard_kind: str, sensor_id: str) -> str:
+        hk = str(hazard_kind or "").strip().lower()
+        sid = str(sensor_id or "default").strip().lower()
+        return f"{hk}:{sid}"
+
+    def _find_open(self, subject: str):
+        for sit in self._mgr.open_situations("hazard"):
+            if sit.subject == subject:
+                return sit
+        return None
+
+    def _prior_resolved_count(self, subject: str) -> int:
+        from .kernel import situation as S
+        return sum(
+            1 for sit in self._mgr.recent("hazard")
+            if sit.subject == subject and sit.state == S.RESOLVED
+        )
+
+    def report_reading(
+        self,
+        hazard_kind: str,
+        sensor_id: str,
+        *,
+        active: bool,
+        critical: bool = False,
+        unavailable: bool = False,
+        stale: bool = False,
+        reading: Optional[str] = None,
+    ) -> dict:
+        """Process one sensor reading through detection → confirmation →
+        escalation → resolution → recurrence, handling deduplication and
+        stale/unavailable sensors without ever silently clearing an active
+        hazard (#M8)."""
+        from .kernel import situation as S
+        hk = str(hazard_kind or "").strip().lower()
+        if hk not in SUPPORTED_HAZARDS:
+            raise ValueError(f"unsupported hazard kind: {hazard_kind!r}")
+        subj = self._subject(hk, sensor_id)
+        cur = self._find_open(subj)
+
+        base = {
+            "hazard_kind": hk,
+            "sensor_id": sensor_id,
+            "subject": subj,
+            "authoritative_source": "ha_certified_alarm",
+            "jarvis_role": "supplementary",
+            "llm_required": False,
+        }
+
+        # Stale or unavailable sensor: NEVER silently clear an active hazard.
+        if unavailable or stale:
+            reason = "sensor_unavailable" if unavailable else "sensor_stale"
+            if cur is not None:
+                return {
+                    **base,
+                    "episode_id": cur.id,
+                    "state": cur.state,
+                    "alert_emitted": False,
+                    "deduplicated": True,
+                    "sensor_degraded": True,
+                    "degraded_reason": reason,
+                    "acknowledged": bool(cur.data.get("acknowledged", False)),
+                    "recurrence": bool(cur.data.get("recurrence", False)),
+                    "message": f"{hk} sensor {sensor_id} is {reason}; existing hazard episode kept open",
+                }
+            return {
+                **base,
+                "episode_id": None,
+                "state": "degraded_sensor",
+                "alert_emitted": True,
+                "deduplicated": False,
+                "sensor_degraded": True,
+                "degraded_reason": reason,
+                "acknowledged": False,
+                "recurrence": False,
+                "message": f"{hk} sensor {sensor_id} is {reason} (supplementary warning)",
+            }
+
+        if active:
+            if cur is None:
+                prior = self._prior_resolved_count(subj)
+                is_rec = prior > 0
+                sit = self._mgr.open(
+                    "hazard",
+                    subject=subj,
+                    data={
+                        "hazard_kind": hk,
+                        "sensor_id": sensor_id,
+                        "reading": reading,
+                        "acknowledged": False,
+                        "recurrence": is_rec,
+                        "recurrence_count": prior,
+                        "authoritative_source": "ha_certified_alarm",
+                    },
+                )
+                sit = self._mgr.transition(sit.id, S.INVESTIGATING, reason=f"{hk} detected")
+                if critical:
+                    sit = self._mgr.transition(sit.id, S.CONFIRMED, reason=f"{hk} critical")
+                return {
+                    **base,
+                    "episode_id": sit.id,
+                    "state": sit.state,
+                    "alert_emitted": True,
+                    "deduplicated": False,
+                    "sensor_degraded": False,
+                    "acknowledged": False,
+                    "recurrence": is_rec,
+                    "recurrence_count": prior,
+                    "message": f"{hk.upper()} hazard {'recurred' if is_rec else 'detected'} on {sensor_id}",
+                }
+            # Existing open episode: escalate if critical and not yet confirmed, else deduplicate.
+            escalated = False
+            if critical and cur.state in (S.POSSIBLE, S.INVESTIGATING):
+                if cur.state == S.POSSIBLE:
+                    cur = self._mgr.transition(cur.id, S.INVESTIGATING, reason=f"{hk} escalating")
+                cur = self._mgr.transition(cur.id, S.CONFIRMED, reason=f"{hk} escalated to critical")
+                escalated = True
+            return {
+                **base,
+                "episode_id": cur.id,
+                "state": cur.state,
+                "alert_emitted": escalated,
+                "deduplicated": not escalated,
+                "sensor_degraded": False,
+                "acknowledged": bool(cur.data.get("acknowledged", False)),
+                "recurrence": bool(cur.data.get("recurrence", False)),
+                "recurrence_count": int(cur.data.get("recurrence_count", 0)),
+                "message": (
+                    f"{hk.upper()} hazard escalated on {sensor_id}"
+                    if escalated else f"{hk.upper()} hazard already active (deduplicated)"
+                ),
+            }
+
+        # Active == False and sensor healthy → resolve open episode if present.
+        if cur is not None:
+            resolved = self._mgr.transition(cur.id, S.RESOLVED, reason=f"{hk} sensor cleared")
+            return {
+                **base,
+                "episode_id": resolved.id,
+                "state": resolved.state,
+                "alert_emitted": True,
+                "deduplicated": False,
+                "sensor_degraded": False,
+                "acknowledged": bool(cur.data.get("acknowledged", False)),
+                "recurrence": bool(cur.data.get("recurrence", False)),
+                "message": f"{hk.upper()} hazard resolved on {sensor_id}",
+            }
+        return {
+            **base,
+            "episode_id": None,
+            "state": S.RESOLVED,
+            "alert_emitted": False,
+            "deduplicated": True,
+            "sensor_degraded": False,
+            "acknowledged": False,
+            "recurrence": False,
+            "message": f"{hk} sensor {sensor_id} normal",
+        }
+
+    def acknowledge(self, hazard_kind: str, sensor_id: str, *, by: str = "owner") -> dict:
+        """Record owner acknowledgement durably WITHOUT resolving the physical hazard (#M8)."""
+        from .kernel import situation as S
+        subj = self._subject(hazard_kind, sensor_id)
+        cur = self._find_open(subj)
+        if cur is None:
+            return {"ok": False, "reason": "no open hazard episode", "subject": subj}
+        # Record durable acknowledgement in situation data by transitioning / updating evidence.
+        # Transition INVESTIGATING -> CONFIRMED -> RESPONSE if needed, or append durable ack event.
+        if cur.state == S.POSSIBLE:
+            cur = self._mgr.transition(cur.id, S.INVESTIGATING, reason=f"acknowledged by {by}")
+        if cur.state == S.INVESTIGATING:
+            cur = self._mgr.transition(cur.id, S.CONFIRMED, reason=f"acknowledged by {by}")
+        if cur.state == S.CONFIRMED:
+            cur = self._mgr.transition(cur.id, S.RESPONSE, reason=f"acknowledged by {by}")
+        # Persist acknowledged flag in situation data via persistence update.
+        import json
+        import time as _time
+        from .kernel import persistence as _pers
+        new_data = dict(cur.data or {})
+        new_data["acknowledged"] = True
+        new_data["acknowledged_by"] = str(by or "owner")
+        with _pers.transaction(self._db_path) as conn:
+            conn.execute(
+                "UPDATE situations SET data = ?, updated_ts = ? WHERE id = ?",
+                (json.dumps(new_data, sort_keys=True, default=str), _time.time(), cur.id),
+            )
+        return {
+            "ok": True,
+            "episode_id": cur.id,
+            "subject": subj,
+            "state": cur.state,
+            "acknowledged": True,
+            "acknowledged_by": str(by or "owner"),
+        }
+
+    def active_hazards(self) -> list:
+        """Return all open hazard episodes (persisted across restarts)."""
+        return [
+            {
+                "episode_id": s.id,
+                "subject": s.subject,
+                "state": s.state,
+                "acknowledged": bool(s.data.get("acknowledged", False)),
+                "hazard_kind": s.data.get("hazard_kind", ""),
+                "sensor_id": s.data.get("sensor_id", ""),
+            }
+            for s in self._mgr.open_situations("hazard")
+        ]
+

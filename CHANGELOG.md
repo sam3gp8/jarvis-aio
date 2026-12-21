@@ -1,3 +1,11 @@
+## [9.279.0] — M8 Graduated/Contextual Autonomy & Hazard Lifecycle (`MCU-GCR-001`)
+
+Completes Milestone M8 unified per-capability graduated autonomy with immutable owner ceilings, contextual tightening, life-safety pinning, and durable offline-safe multi-hazard lifecycles (smoke, CO, gas, water, freeze):
+
+- **Unified per-capability trust, immutable owner ceiling & contextual tightening (`kernel/autonomy.py`).** Extended `AutonomyContext` with `away`, `uncertainty`, and `safety_event` alongside `guests_present`, `asleep`, and `low_confidence` (plus `.restrictive_reasons`). Added `AutonomyPolicy` (verified sample count, success rate, and minimum confidence bound), `is_life_safety_capability()`, `UnifiedAutonomyDecision`, and `evaluate_autonomy()` combining verified evidence, immutable `owner_ceiling`, failure/correction demotion, downward-only contextual tightening, and `SECURITY`/life-safety pinning.
+- **Durable multi-hazard lifecycle manager (`hazard_situation.py`).** Added `SUPPORTED_HAZARDS` (`smoke`, `co`, `gas`, `water`, `freeze`) and `HazardLifecycleManager` backed by `situations.db` covering detection, confirmation, escalation, deduplication, stale/unavailable sensor handling (never silently clearing active hazards), durable owner acknowledgement without clearing physical hazard state, resolution, recurrence tracking, restart persistence, authoritative HA alarm attribution, and zero-LLM deterministic operation.
+- **Verification (`tests/unit/test_m8_autonomy_hazard_lifecycle.py`).** Added 8 M8 acceptance tests covering evidence + confidence graduation, failure/correction demotion, all 6 contextual modifiers + immutable owner ceiling, security/life-safety pinning + optimizer immutability, and full lifecycle + restart persistence across all 5 hazard kinds.
+
 ## [9.278.0] — M7 Advanced Planning, Verification & Recovery (`MCU-GCR-001`)
 
 Completes Milestone M7 multi-constraint planning, explained alternative selection, 6-state verification, controlled authorized saga/compensation recovery, honest non-reversible reporting, journal-backed restart deduplication, and traceable replanning:
