@@ -1,3 +1,11 @@
+## [9.277.0] — M6 Bounded Agency & Delegation (`MCU-GCR-001`)
+
+Completes Milestone M6 least-privilege explicit root capabilities, strict child capability/scope/risk subset enforcement, durable 8-state delegation lifecycle, multi-dimensional budgets, action/cost attribution, cancellation & revocation cascade, restart reconciliation, and peer bid/claim/execute/settle coordination:
+
+- **Strict least-privilege root & durable delegation registry (`kernel/agency.py`, `agent.py`).** Added `strict_root()` (rejecting wildcard `"*"` in production), `CapabilityGrant` + `is_subset_grant()` (enforcing strict subset across operation, target scope, and risk class), `DelegationBudget` (`max_tokens`, `max_seconds`, `max_retries`, `max_actions`, `max_depth`), full 8-state lifecycle (`requested`, `approved`, `spawned`, `active`, `settled`, `failed`, `cancelled`, `expired`), and `DelegationRegistry` (durable atomic persistence, strict subset checks, budget exhaustion, cancellation/revocation cascade to descendants, action/cost attribution, and `reconcile_on_restart()`). Replaced all 4 wildcard `("*",)` root calls in `agent.py` with `_explicit_root_capabilities()` + `strict_root()`.
+- **Peer bid/claim/execute/settle coordination (`kernel/coordination.py`).** Added thread-safe `PeerCoordinator` with single-winner arbitration, lease TTLs, exclusive `begin_execute()` locking to prevent duplicate concurrent actuation, safe expiry of failed/timed-out claims, and settlement.
+- **Verification (`tests/unit/test_m6_bounded_agency.py`).** Added 5 M6 acceptance tests verifying wildcard rejection, explicit root enforcement, strict subset narrowing, durable lifecycle & restart reconciliation, cancellation cascade, budget exhaustion, attribution, and peer coordination without double-actuation.
+
 ## [9.276.0] — M5 Full Cognitive Continuity & Safe Resume (`MCU-GCR-001`)
 
 Completes Milestone M5 versioned cognitive snapshot migration, live HA & long-horizon state reconciliation, recovery classification (`safe_to_resume`/`confirm`/`replan`/`abandon`), stale identity/authority stripping, delegation checks, idempotent-only action recovery, and durable resume-decision journaling:

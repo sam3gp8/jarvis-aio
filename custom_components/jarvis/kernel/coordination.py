@@ -143,3 +143,125 @@ def would_double_actuate(claims) -> bool:
                 return True
             seen.add(c.objective)
     return False
+
+
+class PeerCoordinator:
+    """Thread-safe peer bid/claim/execute/settle coordinator with lease TTLs
+    and exclusive execution locking to prevent duplicate concurrent actuation
+    (#M6)."""
+
+    def __init__(self) -> None:
+        import threading
+        self._lock = threading.Lock()
+        # objective -> {"claim": Claim, "expires_at": float, "executing": bool}
+        self._active: dict = {}
+        self._history: list = []
+
+    def _now(self, now: Optional[float]) -> float:
+        import time
+        return float(now if now is not None else time.time())
+
+    def _expire_stale_locked(self, ts: float) -> List[Claim]:
+        expired: List[Claim] = []
+        for obj in list(self._active.keys()):
+            rec = self._active[obj]
+            claim = rec["claim"]
+            if claim.status == CLAIMED and rec["expires_at"] > 0 and ts >= rec["expires_at"]:
+                failed = settle(claim, success=False)
+                self._history.append(failed)
+                expired.append(failed)
+                del self._active[obj]
+        if len(self._history) > 500:
+            self._history = self._history[-500:]
+        return expired
+
+    def expire_stale(self, *, now: Optional[float] = None) -> List[Claim]:
+        """Expire any CLAIMED leases whose TTL has elapsed so another peer may
+        safely re-claim without duplicate actuation."""
+        ts = self._now(now)
+        with self._lock:
+            return self._expire_stale_locked(ts)
+
+    def submit_bids(
+        self,
+        objective: str,
+        bids,
+        *,
+        budget: float = 0.0,
+        lease_s: float = 60.0,
+        now: Optional[float] = None,
+    ) -> Claim:
+        """Arbitrate bids for ``objective`` and award at most one active lease.
+        If an unexpired CLAIMED lease already exists for ``objective``, returns
+        that existing claim rather than double-awarding."""
+        ts = self._now(now)
+        obj = _norm(objective)
+        matching = [b for b in (bids or ()) if isinstance(b, Bid) and b.objective == obj]
+        with self._lock:
+            self._expire_stale_locked(ts)
+            existing = self._active.get(obj)
+            if existing is not None and existing["claim"].status == CLAIMED:
+                return existing["claim"]
+            if not matching:
+                return Claim(objective=obj, status=OPEN)
+            claim = arbitrate(matching, budget=budget)
+            if claim.awarded:
+                self._active[obj] = {
+                    "claim": claim,
+                    "expires_at": ts + max(0.0, float(lease_s)),
+                    "executing": False,
+                }
+            return claim
+
+    def begin_execute(
+        self,
+        objective: str,
+        agency_id: str,
+        *,
+        now: Optional[float] = None,
+    ) -> bool:
+        """Acquire the exclusive execution lock for the winning peer. Returns
+        False if the peer is not the winner, the lease expired, or another
+        execution is already active."""
+        ts = self._now(now)
+        obj = _norm(objective)
+        aid = _norm(agency_id)
+        with self._lock:
+            self._expire_stale_locked(ts)
+            rec = self._active.get(obj)
+            if rec is None:
+                return False
+            if rec["claim"].winner != aid or rec["claim"].status != CLAIMED:
+                return False
+            if rec["executing"]:
+                return False
+            rec["executing"] = True
+            return True
+
+    def settle_claim(
+        self,
+        objective: str,
+        agency_id: str,
+        *,
+        success: bool,
+    ) -> Claim:
+        """Settle the active claim for ``objective`` owned by ``agency_id``."""
+        obj = _norm(objective)
+        aid = _norm(agency_id)
+        with self._lock:
+            rec = self._active.get(obj)
+            if rec is None or rec["claim"].winner != aid:
+                return Claim(objective=obj, status=OPEN)
+            settled = settle(rec["claim"], success=success)
+            self._history.append(settled)
+            del self._active[obj]
+            return settled
+
+    def active_claims(self) -> List[Claim]:
+        with self._lock:
+            return [r["claim"] for r in self._active.values()]
+
+    def history(self) -> List[Claim]:
+        with self._lock:
+            return list(self._history)
+
