@@ -4917,6 +4917,21 @@ _SLIM_TOOLS = {
 AGENCY_SHADOW = True
 
 
+def _explicit_root_capabilities() -> frozenset:
+    """Least-privilege explicit capability set for JARVIS's root agency (#M6).
+    Replaces wildcard ``("*",)`` with the union of declared capability-group
+    and agent-profile tools (minus ``_SUBAGENT_DENY``) plus explicit
+    ``_FRIDAY_GRANTS``."""
+    caps: set = set()
+    for group_tools in CAPABILITY_GROUPS.values():
+        caps.update(group_tools)
+    for prof in AGENT_PROFILES.values():
+        caps.update(prof.get("tools") or ())
+    caps.difference_update(_SUBAGENT_DENY)
+    caps.update(_FRIDAY_GRANTS)
+    return frozenset(caps)
+
+
 def _emit_agency_shadow(label: str, allowed, depth: int) -> None:
     """Dry-run the kernel.agency spawn for a delegated sub-agent and log it.
     Best-effort, never raises; mirrors the incumbent, drives nothing."""
@@ -4925,8 +4940,8 @@ def _emit_agency_shadow(label: str, allowed, depth: int) -> None:
     try:
         from .kernel import agency as _agency
         caps = frozenset(allowed or ())
-        # JARVIS (holding all capabilities) at the current chain depth.
-        parent = _agency.root("jarvis", ("*",), depth=depth)
+        # Explicit least-privilege root capabilities (#M6 — no wildcard '*').
+        parent = _agency.strict_root("jarvis", _explicit_root_capabilities(), depth=depth)
         chk = _agency.can_spawn(parent, caps, max_depth=MAX_DELEGATION_DEPTH)
         _LOGGER.debug(
             "agency(shadow): child=%s depth=%d caps=%d granted=%d dropped=%d ok=%s%s",
@@ -4938,13 +4953,7 @@ def _emit_agency_shadow(label: str, allowed, depth: int) -> None:
 
 # PARITY (Phase O): at each delegation decision point, compare the kernel.agency
 # spawn verdict against what the incumbent _run_delegated actually does (proceed
-# vs. return an error), and log AGREEMENT/DIVERGENCE. The kernel's can_spawn
-# models capability-narrowing + depth; the incumbent also enforces gates the
-# kernel does NOT yet model — chiefly the FRIDAY opt-in (_profile_enabled) — so a
-# disabled profile is the expected DIVERGENCE (kernel would allow the declared
-# tool set, incumbent refuses). That divergence is the signal the owner-gated
-# enforce rung must close (it must sit behind, or encode, those incumbent gates).
-# Observe-only (AGENCY_PARITY kill-switch); drives nothing.
+# vs. return an error), and log AGREEMENT/DIVERGENCE.
 AGENCY_PARITY = True
 
 
@@ -4956,7 +4965,7 @@ def _emit_agency_parity(label: str, caps, depth: int, *,
         return
     try:
         from .kernel import agency as _agency
-        parent = _agency.root("jarvis", ("*",), depth=depth)
+        parent = _agency.strict_root("jarvis", _explicit_root_capabilities(), depth=depth)
         chk = _agency.can_spawn(parent, frozenset(caps or ()),
                                 max_depth=MAX_DELEGATION_DEPTH)
         agree = (chk.ok == bool(incumbent_proceeded))
@@ -4968,33 +4977,21 @@ def _emit_agency_parity(label: str, caps, depth: int, *,
         pass
 
 
-# ENFORCE (Phase O — Agency Orchestration): ON (owner-enabled, 8.159.0). The
-# KERNEL is the source of a delegated sub-agent's authority: its effective tool
-# set is DERIVED from a kernel agency spawn (a strict narrowing of the
-# incumbent-resolved set), and the delegation is VETOED if the kernel refuses the
-# spawn. It sits BEHIND every incumbent gate (depth, the FRIDAY opt-in via
-# _profile_enabled, capability validity), so it can only ever narrow authority,
-# never widen it. Today JARVIS holds all capabilities (root token = "*"), so the
-# derived set equals the incumbent set and the veto never fires — i.e. ON is
-# behaviourally identical to today; it makes the kernel authoritative so the
-# narrowing bites once JARVIS's own token is scoped / gates move into the kernel.
-# Fail-safe = the incumbent `allowed` set (any kernel error passes the incumbent
-# decision through). Revert from Settings → Governance (agency_orchestration).
+# ENFORCE (Phase O — Agency Orchestration): ON (owner-enabled, 8.159.0).
+# Root permissions are explicit and least-privilege (#M6 — no wildcard '*').
 AGENCY_ORCHESTRATION_ENFORCE = True
 
 
 def _agency_enforce(label: str, allowed, depth: int):
-    """Kernel-derived authority for a delegated sub-agent (Phase O enforce).
+    """Kernel-derived authority for a delegated sub-agent (Phase O / M6 enforce).
 
     Returns ``(ok, effective_allowed, reason)``: ``ok=False`` vetoes the
     delegation; otherwise ``effective_allowed`` is the kernel-narrowed tool set
-    (never wider than ``allowed``). Any kernel error fails safe to the incumbent
-    ``allowed`` set so a kernel problem can never block a delegation the incumbent
-    already authorised."""
+    (never wider than ``allowed`` or ``_explicit_root_capabilities()``)."""
     try:
         from .kernel import agency as _agency
         incumbent = set(allowed or ())
-        parent = _agency.root("jarvis", ("*",), depth=depth)
+        parent = _agency.strict_root("jarvis", _explicit_root_capabilities(), depth=depth)
         chk = _agency.can_spawn(parent, frozenset(incumbent),
                                 max_depth=MAX_DELEGATION_DEPTH)
         if not chk.ok:
@@ -5017,7 +5014,7 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
     if not objective:
         return json.dumps({"error": "delegate_task needs an objective"})
     if depth >= MAX_DELEGATION_DEPTH:
-        _emit_agency_parity(profile or capability or "sub", ("*",), depth,
+        _emit_agency_parity(profile or capability or "sub", _explicit_root_capabilities(), depth,
                             incumbent_proceeded=False, note="depth-guard")
         return json.dumps({"error": "delegation depth limit reached — a sub-agent "
                                     "cannot delegate further; handle this directly"})
