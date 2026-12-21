@@ -5561,7 +5561,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
       + '<button class="ctrl' + (this._fpEditMode ? ' primary' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Bearbeitungs-Modus: AN (orange) = ziehen verschiebt R\u00e4ume/Zonen/Kameras \u00b7 AUS = Pan-Modus (ziehen verschiebt die Karte, Klick w\u00e4hlt nur aus)">\u270d Bearbeiten</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Bearbeiten (orange) = move objects</span></div>';
-    html += '<div class="fp-editor-canvas" id="fp-editor-canvas" style="min-height:820px;">';
+    html += '<div class="fp-editor-canvas" id="fp-editor-canvas">';
     html += this._renderEditableSVG(plan, floor);
     html += '</div></div>';  // close .fp-main
     html += '<aside class="fp-side">'
@@ -6182,7 +6182,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }
 
     if (this._editVB) { const _v = this._editVB; vb = _v.x + ' ' + _v.y + ' ' + _v.w + ' ' + _v.h; }   // user zoom/pan overrides auto-fit
-    let svg = '<svg viewBox="' + vb + '" class="fp-svg fp-editor-svg" id="fp-editor-svg" style="width:100%;height:100%;min-height:760px;background:rgba(0,5,10,0.9);border:1px solid var(--line);border-radius:var(--radius);cursor:crosshair;">';
+    let svg = '<svg viewBox="' + vb + '" class="fp-svg fp-editor-svg" id="fp-editor-svg" style="width:100%;height:100%;min-height:480px;background:rgba(0,5,10,0.9);border:1px solid var(--line);border-radius:var(--radius);cursor:crosshair;">';
 
     // Grid — 10px with 50px major lines
     svg += '<defs>';
@@ -15664,12 +15664,12 @@ ${this._renderExcludedEntities(d)}
 
   /* FLOOR PLAN EDITOR */
   .fp-editor { display: flex; flex-direction: column; gap: 4px; }
-  .fp-editor-canvas { min-height: 400px; }
+  .fp-editor-canvas { flex: 1 1 auto; min-height: 520px; }
   #fp-editor-svg { min-height: 380px; }
   /* Grundriss r4: map left, collapsible settings right (sticky, own scroll). */
-  .fp-workbench { display: flex; gap: 12px; align-items: flex-start; }
-  .fp-main { flex: 1 1 0; min-width: 0; }
-  .fp-side { flex: 0 0 380px; min-width: 0; max-height: calc(100vh - 200px); overflow-y: auto; overflow-x: hidden; position: sticky; top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255,255,255,0.02); }
+  .fp-workbench { display: flex; gap: 12px; align-items: stretch; }
+  .fp-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+  .fp-side { flex: 0 0 380px; min-width: 0; height: calc(100vh - 24px); height: calc(100dvh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; overflow-x: hidden; position: sticky; top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255,255,255,0.02); }
   .fp-side-sec { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; background: rgba(255, 255, 255, 0.02); }
   .fp-side-sec > summary { cursor: pointer; padding: 8px 10px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em; color: var(--cyan); list-style: none; }
   .fp-side-sec > summary::-webkit-details-marker { display: none; }
@@ -15682,7 +15682,7 @@ ${this._renderExcludedEntities(d)}
   .fp-bg-coord { width: 66px; }
   @media (max-width: 1100px) {
     .fp-workbench { flex-direction: column; }
-    .fp-side { flex: none; width: 100%; max-height: none; position: static; }
+    .fp-side { flex: none; width: 100%; height: auto; max-height: none; position: static; }
   }
   /* Grundriss r6: compact side lists — add buttons in a 2-col grid that never
      overflow the 380px column, rows stay tight, coord inputs readable. */
