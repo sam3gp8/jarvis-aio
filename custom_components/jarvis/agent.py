@@ -122,6 +122,37 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "send_vacuum",
+            "description": (
+                "Send a robot vacuum to clean a specific room/segment — e.g. "
+                "'send the vacuum to the kitchen', 'schick den Staubsauger in "
+                "die Küche'. Resolves the room name to a segment via "
+                "vacuum.get_segments, then calls vacuum.send_segment. Use this "
+                "instead of control_device turn_on (which only starts a full "
+                "clean). If the vacuum does not expose segments, the tool "
+                "reports that honestly — then fall back to run_scene_or_script "
+                "for a matching script. Requires the exact vacuum entity_id "
+                "from the home context or search_entities."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity_id": {
+                        "type": "string",
+                        "description": "The vacuum entity_id (e.g. vacuum.roborock)",
+                    },
+                    "room": {
+                        "type": "string",
+                        "description": "Room/segment name as the user said it (e.g. 'Küche', 'kitchen')",
+                    },
+                },
+                "required": ["entity_id", "room"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_entity_state",
             "description": (
                 "Get the current state and attributes of one or more HA entities. "
@@ -2040,6 +2071,109 @@ async def _exec_press_button(hass: HomeAssistant, args: dict) -> str:
                                "entity_id": entity_id})
         return json.dumps({"success": True, "entity_id": entity_id,
                            "action": "pressed", "area": ctx["area"]})
+    except Exception as exc:
+        return json.dumps({"error": str(exc), "entity_id": entity_id})
+
+
+async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
+    """Send a vacuum to clean one room/segment (``vacuum.send_segment``).
+
+    Resolves the user-given room name to a segment id via the
+    ``vacuum.get_segments`` response service, then actuates through the
+    universal actuator seam (``actuation.execute_actuator``) with the
+    authority check, exactly like press_button / run_scene_or_script.
+    Never falls back to a full ``start`` — that would clean everywhere,
+    the opposite of 'send it to the kitchen'. If segments are unavailable
+    or the room does not match, returns an honest error with what was
+    available so the model can ask or use a script instead."""
+    entity_id = (args.get("entity_id") or "").strip()
+    room = (args.get("room") or "").strip()
+    if not entity_id:
+        return json.dumps({"error": "Missing entity_id"})
+    if not room:
+        return json.dumps({"error": "Missing room"})
+    if not entity_id.startswith("vacuum."):
+        return json.dumps({
+            "error": f"Entity '{entity_id}' is not a vacuum — send_vacuum only "
+                     f"sends vacuum.* entities to a room."})
+    from . import actuation
+    ctx = actuation.context(hass, entity_id)
+    if not ctx["exists"]:
+        return json.dumps({"error": f"Entity '{entity_id}' not found"})
+    # Resolve room -> segment_id (defensive: integrations return the segments
+    # in several shapes — a list, a {"segments": [...]} envelope, or a
+    # name->id mapping).
+    try:
+        resp = await hass.services.async_call(
+            "vacuum", "get_segments", {"entity_id": entity_id},
+            return_response=True, blocking=True)
+    except Exception as exc:
+        return json.dumps({
+            "error": "vacuum.get_segments unavailable for this vacuum — it "
+                     "may not support room/segment cleaning. Use a script "
+                     "(run_scene_or_script) or control_device start/stop "
+                     f"instead. ({exc})",
+            "entity_id": entity_id})
+    raw = resp if isinstance(resp, dict) else {}
+    entries = raw.get("segments") if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        entries = raw if isinstance(raw, list) else []
+    pairs = []  # (name, segment_id)
+    for e in entries:
+        if isinstance(e, dict) and "segment_id" in e and "name" in e:
+            pairs.append((str(e["name"]), e["segment_id"]))
+        elif isinstance(e, (list, tuple)) and len(e) >= 2:
+            pairs.append((str(e[0]), e[1]))
+    if not pairs and isinstance(raw, dict):
+        for k, v in raw.items():
+            if k not in ("segments",) and isinstance(v, (int, str)):
+                pairs.append((str(k), v))
+    if not pairs:
+        return json.dumps({
+            "error": "No segments reported for this vacuum — room cleaning "
+                     "is not available for it.",
+            "entity_id": entity_id})
+    want = room.strip().lower()
+    hit = next((p for p in pairs if p[0].strip().lower() == want), None) \
+        or next((p for p in pairs if want in p[0].strip().lower()
+                 or p[0].strip().lower() in want), None)
+    if not hit:
+        return json.dumps({
+            "error": f"No segment named '{room}' on {entity_id}. "
+                     f"Available: {', '.join(p[0] for p in pairs)}",
+            "entity_id": entity_id,
+            "available": [p[0] for p in pairs]})
+    seg_name, segment_id = hit
+    try:
+        capability = "vacuum.send_segment"
+        areq = actuation.request(capability, entity_id,
+                                 params={"entity_id": entity_id,
+                                         "segment_id": [segment_id],
+                                         "room": seg_name},
+                                 action="send_segment", intent="send_segment")
+        try:
+            from . import authority_bridge
+            eff_ok, _authz = authority_bridge.enforced_decision(
+                hass, "vacuum", "send_segment", legacy_ok=True,
+                scope=entity_id, intent="send_segment")
+        except Exception:  # pragma: no cover - fail-safe to legacy allow
+            eff_ok = True
+        if not eff_ok:
+            return json.dumps({
+                "error": "held for confirmation by the authority engine",
+                "entity_id": entity_id, "needs_confirmation": True})
+        ok, detail = await actuation.execute_actuator(
+            hass, capability=capability, entity_id=entity_id, domain="vacuum",
+            service="send_segment",
+            data={"entity_id": entity_id, "segment_id": [segment_id]},
+            action="send_segment", areq=areq, area=ctx["area"],
+            verify=None, blocking=True)
+        if not ok:
+            return json.dumps({"error": detail or "send_segment failed",
+                               "entity_id": entity_id, "room": seg_name})
+        return json.dumps({"success": True, "entity_id": entity_id,
+                           "room": seg_name, "segment_id": segment_id,
+                           "action": "sent", "area": ctx["area"]})
     except Exception as exc:
         return json.dumps({"error": str(exc), "entity_id": entity_id})
 
@@ -3971,6 +4105,7 @@ async def _exec_ingest_documents(hass: HomeAssistant, args: dict) -> str:
 _TOOL_MAP = {
     "control_device":      _exec_control_device,
     "press_button":        _exec_press_button,
+    "send_vacuum":         _exec_send_vacuum,
     "get_entity_state":    _exec_get_entity_state,
     "search_entities":     _exec_search_entities,
     "get_area_devices":    _exec_get_area_devices,
@@ -4899,7 +5034,7 @@ def _salvage_inline_tool_call(text: str, tools) -> tuple:
 # ("attempted to call tool 'web_research' which was not in request.tools"),
 # so a 413 retry for a web-search request could never actually succeed.
 _SLIM_TOOLS = {
-    "control_device", "press_button", "get_entity_state", "search_entities",
+    "control_device", "press_button", "send_vacuum", "get_entity_state", "search_entities",
     "run_scene_or_script", "get_area_devices", "bulk_control",
     "get_home_summary", "web_research", "calendar_agenda", "calendar_lookup",
     "calendar_create_event", "play_music", "weather_forecast",
@@ -5362,38 +5497,42 @@ _CONTROL_VERB_RE = _re556.compile(
     r"turn(\s+\w+){0,3}\s+(on|off)|turn\s+(on|off)|switch(\s+\w+){0,3}\s+(on|off)|"
     r"switch\s+(on|off)|toggle|power\s+(on|off)|dim|brighten|lock|unlock|"
     r"activate|deactivate|enable|disable|"
+    # Physical-sounding verbs are entity actions (press_button / send_vacuum)
+    r"press|send|drive|navigate|move|start\s+(the|den|die|das)\s+\w+|start\s+mal|"
     # German
     r"(ein|aus|an|ab)schalt|(an|aus)mach|"
     r"mach(e|st)?(\s+\w+){0,3}\s+(an|aus)|schalt(e|est)?(\s+\w+){0,3}\s+(ein|aus)|"
     r"dimm|sperr|entsperr|verriegl|entriegl|aktivier|deaktivier|einschalt|ausschalt|"
+    r"drück|druck|schick|send|fahr|starte|navigier|bring|"
     # French
     r"allum|éteins|éteind|éteign|verrouill|déverrouill|activ|désactiv"
     r")",
     _re556.IGNORECASE)
 
-# Phrases that mean the model ALREADY admitted it couldn't act / needs more info.
-# When one is present we leave the reply as-is — it is honest, not a false claim.
-_NO_ACTION_MARKERS = (
+# Phrases that mean the model is genuinely asking for CLARIFICATION (which
+# device, which one) — such a reply is honest and must be left alone (never
+# overridden by a forced retry). Capability claims ("I can't physically…",
+# "kann nicht", "not found") are deliberately NOT in here: with zero tool
+# calls the model has not even tried yet, so a forced retry with the nudge
+# (search first, then act) is the right response, not a suppression.
+_CLARIFICATION_MARKERS = (
     # English
-    "couldn't", "could not", "can't find", "cannot find", "unable to",
-    "not able", "didn't find", "did not find", "don't see", "do not see",
-    "no device", "no matching", "not found", "wasn't able", "was not able",
-    "which device", "not sure which", "could you tell me", "please specify",
+    "which device", "which button", "which entity", "which one",
+    "could you tell me", "please specify", "not sure which",
     # German
-    "konnte nicht", "kann nicht", "nicht gefunden", "nicht finden", "kein gerät",
-    "kein geraet", "nicht sicher", "welches gerät", "welches geraet", "finde kein",
-    "finde nicht",
+    "welches gerät", "welches geraet", "welches", "welcher", "welche",
     # French
-    "n'ai pas", "je ne peux pas", "impossible de", "pas trouvé", "pas trouve",
-    "aucun appareil", "ne trouve pas", "quel appareil",
+    "quel appareil", "quel bouton",
 )
 
 _CONTROL_NUDGE = (
     "You replied without calling any tool, so NOTHING was actually done. The user "
     "asked you to control one or more devices. Call control_device now for each "
-    "device (or bulk_control to set several at once); if you need an entity_id, "
-    "call search_entities first. Do NOT reply with words until you have called the "
-    "tool(s) to carry out the request."
+    "device (or bulk_control to set several at once); use press_button for "
+    "button.* entities and send_vacuum for 'send the vacuum to <room>' requests; "
+    "if you need an entity_id, call search_entities first. Do NOT reply with words "
+    "until you have called the tool(s) to carry out the request — never say you "
+    "can't physically do something; these are entity actions, not your body."
 )
 
 
@@ -5403,11 +5542,14 @@ def _looks_like_control_request(text: str) -> bool:
     return bool(text) and bool(_CONTROL_VERB_RE.search(text))
 
 
-def _admits_no_action(text: str) -> bool:
-    """True when a reply already says it couldn't act / needs clarification — such
-    a reply is honest and must be left alone (never overridden)."""
+def _asks_clarification(text: str) -> bool:
+    """True when a reply asks which device/one the user means — a genuine
+    clarification need that a forced retry must not override. Capability
+    claims ("I can't physically…", "kann nicht", "not found") deliberately do
+    NOT count: with zero tool calls the model never tried, so retrying with
+    the nudge is right."""
     t = (text or "").lower()
-    return bool(t) and any(m in t for m in _NO_ACTION_MARKERS)
+    return bool(t) and any(m in t for m in _CLARIFICATION_MARKERS)
 
 
 def _honest_no_action_reply(config) -> str:
@@ -5745,6 +5887,16 @@ async def _run_agent_impl(
         f"a question. When unsure whether it's a question or a command, ask — do "
         f"not act. Re-issuing an action the user is questioning (turning on a "
         f"light they just asked you about) is a serious error.\n\n"
+        f"### Physical-sounding verbs are entity actions, not your body\n"
+        f"'Press the button', 'send the vacuum to the kitchen', 'drive the robot "
+        f"there', 'drück den Knopf', 'schick den Staubsauger in die Küche' — these "
+        f"are requests to actuate a Home Assistant entity or service, NEVER to do "
+        f"something with your own (non-existent) body. You are software: pressing "
+        f"button.philips_tv means calling press_button, sending the vacuum means "
+        f"calling send_vacuum (or a matching script via run_scene_or_script). "
+        f"NEVER answer 'I can't physically …' — search for the entity first "
+        f"(search_entities), then act. And when the target is clear, do not ask "
+        f"'shall I?' — act, then confirm the result.\n\n"
         f"### 'What time' is not always the clock\n"
         f"If a question asks WHAT TIME something WEATHER-related will happen — "
         f"'what time is it supposed to rain?', 'when will it snow?', 'what time "
@@ -6224,11 +6376,14 @@ async def _run_agent_impl(
                 except Exception:
                     pass
             # #556: a control command that produced NO tool call and NO action —
-            # the model narrated instead of acting. Unless it already admitted it
-            # couldn't act, force ONE retry to actually call the tool; if it still
-            # won't, return an honest line rather than relaying a false confirmation.
+            # the model narrated instead of acting. Unless the reply is a genuine
+            # clarification question (which device?), force ONE retry to actually
+            # call the tool; if it still won't, return an honest line rather than
+            # relaying a false confirmation. Capability claims ("I can't
+            # physically…") do NOT suppress the retry — with zero tool calls the
+            # model never tried, so the nudge (search first, then act) is right.
             if (not _acted and _looks_like_control_request(_user_text)
-                    and not _admits_no_action(text)):
+                    and not _asks_clarification(text)):
                 if not _control_retried and iteration + 1 < _cap:
                     _control_retried = True
                     working.append({"role": "user", "content": _CONTROL_NUDGE})
