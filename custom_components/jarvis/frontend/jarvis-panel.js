@@ -6182,7 +6182,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }
 
     if (this._editVB) { const _v = this._editVB; vb = _v.x + ' ' + _v.y + ' ' + _v.w + ' ' + _v.h; }   // user zoom/pan overrides auto-fit
-    let svg = '<svg viewBox="' + vb + '" class="fp-svg fp-editor-svg" id="fp-editor-svg" style="width:100%;height:100%;min-height:480px;background:rgba(0,5,10,0.9);border:1px solid var(--line);border-radius:var(--radius);cursor:crosshair;">';
+    let svg = '<svg viewBox="' + vb + '" class="fp-svg fp-editor-svg" id="fp-editor-svg" style="width:100%;height:100%;background:rgba(0,5,10,0.9);border:1px solid var(--line);border-radius:var(--radius);cursor:crosshair;">';
 
     // Grid — 10px with 50px major lines
     svg += '<defs>';
@@ -15664,12 +15664,20 @@ ${this._renderExcludedEntities(d)}
 
   /* FLOOR PLAN EDITOR */
   .fp-editor { display: flex; flex-direction: column; gap: 4px; }
-  .fp-editor-canvas { flex: 1 1 auto; min-height: 520px; }
-  #fp-editor-svg { min-height: 380px; }
-  /* Grundriss r4: map left, collapsible settings right (sticky, own scroll). */
-  .fp-workbench { display: flex; gap: 12px; align-items: stretch; }
-  .fp-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
-  .fp-side { flex: 0 0 380px; min-width: 0; height: calc(100vh - 24px); height: calc(100dvh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; overflow-x: hidden; position: sticky; top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255,255,255,0.02); }
+  .fp-editor-canvas { flex: 1 1 auto; min-height: 320px; }
+  #fp-editor-svg { min-height: 320px; }
+  /* Grundriss r4: map left, collapsible settings right (sticky, own scroll).
+     The workbench gets a definite viewport height so BOTH columns fill the
+     screen at any browser zoom: .fp-main (and its flex-grown canvas) and
+     .fp-side stretch to the row height instead of the row being sized by
+     content (3D preview + canvas minimum), which used to leave the map
+     stuck at its min-height while the sidebar ran past the viewport. */
+  .fp-workbench { display: flex; gap: 12px; align-items: stretch; height: calc(100vh - 56px); height: calc(100dvh - 56px); min-height: 480px; }
+  .fp-main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .fp-side { flex: 0 0 380px; min-width: 0; max-height: 100%; overflow-y: auto; overflow-x: hidden; position: sticky; top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255,255,255,0.02); }
+  /* Short viewports (browser zoom 125%+): drop the 3D preview so the map
+     gets the full height (it fits iff viewport >= ~673px). */
+  @media (max-height: 680px) { .fp-3d-preview { display: none; } }
   .fp-side-sec { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; background: rgba(255, 255, 255, 0.02); }
   .fp-side-sec > summary { cursor: pointer; padding: 8px 10px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em; color: var(--cyan); list-style: none; }
   .fp-side-sec > summary::-webkit-details-marker { display: none; }
@@ -15680,9 +15688,12 @@ ${this._renderExcludedEntities(d)}
   .fp-bg-coord-grid .cam-lbl { display: flex; align-items: center; gap: 6px; }
   .fp-bg-coord-grid .cam-lbl input { flex: 1 1 auto; min-width: 0; }
   .fp-bg-coord { width: 66px; }
-  @media (max-width: 1100px) {
-    .fp-workbench { flex-direction: column; }
-    .fp-side { flex: none; width: 100%; height: auto; max-height: none; position: static; }
+  @media (max-width: 900px) {
+    .fp-workbench { flex-direction: column; height: auto; min-height: 0; }
+    .fp-main { flex: none; }
+    .fp-editor-canvas { min-height: 480px; }
+    #fp-editor-svg { min-height: 480px; }
+    .fp-side { flex: none; width: 100%; max-height: none; position: static; }
   }
   /* Grundriss r6: compact side lists — add buttons in a 2-col grid that never
      overflow the 380px column, rows stay tight, coord inputs readable. */
