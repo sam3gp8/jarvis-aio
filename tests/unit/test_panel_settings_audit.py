@@ -124,6 +124,27 @@ def test_no_duplicate_keys_in_config_block():
     assert not dups, f"duplicate keys in the get_panel_data config block: {dups}"
 
 
+def test_floor_plan_sat_is_writable_and_echoed():
+    # Regression: the Esri satellite overlay saved via jarvis/update_config with
+    # key 'floor_plan_sat' — without the allowlist entry every save was rejected
+    # ("Key 'floor_plan_sat' is not writable from the panel") and, without the
+    # get_panel_data echo, settings were lost on reload.
+    assert "floor_plan_sat" in _writable_keys(), (
+        "floor_plan_sat missing from PANEL_WRITABLE_KEYS")
+    assert "floor_plan_sat" in _config_keys(), (
+        "floor_plan_sat not echoed in ws_get_panel_data config")
+    js = _js()
+    assert "key: 'floor_plan_sat'" in js, (
+        "panel no longer saves satellite settings via update_config")
+    # Lat/Lon + the "Use HA home coordinates" button must stay editable while
+    # the layer is OFF, otherwise coordinates can never be entered at all
+    # (the rest of the section may stay gated behind enabled).
+    for frag in ('id="fp-sat-lat"', 'id="fp-sat-lon"', 'id="fp-sat-home"'):
+        line = next((ln for ln in js.splitlines() if frag in ln), "")
+        assert line and "+ dis +" not in line, (
+            f"{frag} still disabled-gated — coordinates unreachable when off")
+
+
 def test_diagnostics_service_buttons_present():
     js = _js()
     for svc in ("jarvis.test_routing", "jarvis.unshush", "jarvis.backup"):
