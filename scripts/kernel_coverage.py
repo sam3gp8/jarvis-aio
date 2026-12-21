@@ -224,6 +224,31 @@ _PATHS: dict[str, dict] = {
             "outcome": "no single expected end-state — no actuator outcome record",
         },
     },
+    # Sends a vacuum to clean one room/segment (vacuum.send_segment) after
+    # resolving the room name via vacuum.get_segments. Same shape as
+    # press_button: routed through the universal actuator seam
+    # (execute_actuator) → WorldModel context + actuation event, authority-
+    # gated (enforced_decision, max-restriction, fail-safe to allow on an
+    # engine fault), no verify/outcome — a send has no single deterministic
+    # end-state to read back, and the tool never falls back to a full start.
+    "send_vacuum": {
+        "module": "agent.py",
+        "contracts": {
+            "world_model": {"stage": "parity", "evidence": "actuation.context"},
+            "authority": {"stage": "full", "evidence": "enforced_decision"},
+            # event FULL (H): consumed by the cross-path thrash reactor.
+            "event": {"stage": "full", "evidence": "actuation.emit_event"},
+            "plan": {"stage": "full", "evidence": "execute_actuator"},
+        },
+        "na": {
+            "situation": "sending a vacuum to a segment is imperative, not a "
+                         "situation lifecycle",
+            "verify": "a send_segment has no single deterministic end-state "
+                      "to read back",
+            "outcome": "no single expected end-state — no actuator outcome "
+                       "record",
+        },
+    },
     # Mode directive whose entry applies a mode scene (mode_scene). No
     # single-entity context (so no world_model) and no deterministic end-state
     # (so no verify/outcome); the target is the mode. Plan FULL: the directive's

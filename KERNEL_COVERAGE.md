@@ -33,7 +33,7 @@ grid) are kept underneath for continuity.
 
 ## Current matrix
 
-<!-- BEGIN kernel-coverage (python3 scripts/kernel_coverage.py --markdown) -->
+<!-- BEGIN kernel-coverage-->
 
 | Path | event | world_model | situation | authority | plan | verify | outcome |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -42,6 +42,7 @@ grid) are kept underneath for continuity.
 | `execute_plan` | ● | ◑ | – | ● | ● | – | – |
 | `run_scene_or_script` | ● | ◑ | – | ● | ● | – | – |
 | `press_button` | ● | ◑ | – | ● | ● | – | – |
+| `send_vacuum` | ● | ◑ | – | ● | ● | – | – |
 | `set_mode` | ◑ | – | – | ● | ● | – | – |
 | `intrusion` | ● | · | ● | – | – | – | – |
 | `hazard` | ● | · | ● | – | – | – | – |
@@ -51,9 +52,9 @@ grid) are kept underneath for continuity.
 | `friday` | · | · | – | ◑ | · | · | · |
 | `homer` | – | – | – | – | – | – | – |
 
-**Kernel coverage (applicable): 70.5%** — honest credit (observe-only shadow earns 0; only parity + full count) over the 52 cells that can actually be wired. The 39 N/A-by-design cells (`–`, listed below) are excluded, not scored as gaps. **This is the number to move.**
+**Kernel coverage (applicable): 72.0%** — honest credit (observe-only shadow earns 0; only parity + full count) over the 56 cells that can actually be wired. The 42 N/A-by-design cells (`–`, listed below) are excluded, not scored as gaps. **This is the number to move.**
 
-Across all 91 cells (N/A counted as un-wired): 40.3% weighted / 40.3% honest. Legend: `·` none  `◐` shadow  `◑` parity  `●` full  `–` n/a.
+Across all 98 cells (N/A counted as un-wired): 41.2% weighted / 41.2% honest. Legend: `·` none  `◐` shadow  `◑` parity  `●` full  `–` n/a.
 
 **N/A-by-design cells** — excluded from the applicable denominator because the contract is structurally meaningless for the path. Every exclusion is listed with its reason so a real gap can't hide here:
 
@@ -70,6 +71,9 @@ Across all 91 cells (N/A counted as un-wired): 40.3% weighted / 40.3% honest. Le
 - `press_button` · **situation** — a button press is imperative, not a situation lifecycle
 - `press_button` · **verify** — a button press has no single deterministic end-state to read back
 - `press_button` · **outcome** — no single expected end-state — no actuator outcome record
+- `send_vacuum` · **situation** — sending a vacuum to a segment is imperative, not a situation lifecycle
+- `send_vacuum` · **verify** — a send_segment has no single deterministic end-state to read back
+- `send_vacuum` · **outcome** — no single expected end-state — no actuator outcome record
 - `set_mode` · **world_model** — the target is an abstract mode, not a single entity with pre/post state to snapshot
 - `set_mode` · **situation** — a mode directive is imperative, not a situation lifecycle
 - `set_mode` · **verify** — the mode's home effect is a scene — no single deterministic end-state to read back
