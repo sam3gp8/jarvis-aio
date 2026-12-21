@@ -15664,8 +15664,15 @@ ${this._renderExcludedEntities(d)}
 
   /* FLOOR PLAN EDITOR */
   .fp-editor { display: flex; flex-direction: column; gap: 4px; }
-  .fp-editor-canvas { flex: 1 1 auto; min-height: 320px; }
-  #fp-editor-svg { min-height: 320px; }
+  /* .fp-editor-canvas is itself a COLUMN flex container and the SVG grows
+     via flex: 1 1 0 — a plain height:100% on the SVG does NOT resolve against
+     a flex-grown parent (indefinite height), so the SVG used to stick at its
+     320px min-height while the canvas grew around it. Column direction is
+     essential: in a row container flex-grow only widens the SVG. */
+  .fp-editor-canvas { flex: 1 1 auto; min-height: 320px; display: flex; flex-direction: column; }
+  /* max-height: none undoes .fp-svg's 240px cap (min-height then wins over
+     it, which is why the editor SVG used to stick at exactly 320px). */
+  #fp-editor-svg { flex: 1 1 0; min-height: 320px; max-height: none; }
   /* Grundriss r4: map left, collapsible settings right (sticky, own scroll).
      The workbench gets a definite viewport height so BOTH columns fill the
      screen at any browser zoom: .fp-main (and its flex-grown canvas) and
