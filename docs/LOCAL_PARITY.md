@@ -84,6 +84,51 @@ Some capabilities are inherent to a specific model and cannot be synthesised:
 These are provided by *routing to a capable model for that one job*, which is the
 same principle from the other direction: use the right tool, don't degrade.
 
+## The offline-capability envelope (M10)
+
+Local-first parity (above) is about *tool-calling* reaching the user whatever
+model they run. **Resilience** is the orthogonal axis: what keeps working when a
+provider is *down*. M10 (`MCU-GCR-001`, v9.282.0) states that envelope honestly in
+one place — `kernel/resilience.py`'s task-class capability matrix — so this doc and
+the README cannot overstate it. Each task class has a local-first fallback chain of
+compute modes (`deterministic` on-box → `local_model` → `cloud_model`), and the
+matrix is the single source of truth tested by `tests/unit/test_m10_resilient_compute.py`.
+
+| Task class | Fallback chain (local-first) | Cloud down, local model up | Full offline (deterministic only) |
+|---|---|---|---|
+| **Safety** (hazard/intrusion alert) | `deterministic` | ✅ served | ✅ served — **never needs an LLM** |
+| **Device control** | `deterministic` → local → cloud | ✅ served | ✅ served (intent engine actuates) |
+| **Conversation** | local → cloud → `deterministic` | ✅ served (local) | ⚠️ served, **degraded** (canned local replies) |
+| **Proactive suggestions** | local → cloud | ✅ served (local) | ❌ unavailable — goes honestly quiet |
+| **Vision** | local → cloud | ✅ served (local) | ❌ unavailable (no deterministic vision) |
+| **Research** (web-grounded) | cloud | ❌ unavailable — needs live grounding | ❌ unavailable |
+
+Three invariants the matrix encodes structurally, not by convention:
+
+- **Safety never depends on an LLM.** The only mode for the safety class is
+  `deterministic`, so a hazard or intrusion alert fires with *every* provider
+  unreachable (architecture rule 5). The certified HA alarms remain authoritative;
+  JARVIS is supplementary.
+- **A local/deterministic fallback cannot bypass the authority/privacy gate.** Every
+  actuating resolution carries `authority_required=True` regardless of mode, and the
+  module exposes no "authorized" verdict — the caller's authority gate runs in every
+  mode, offline included.
+- **Canonical state stays home.** The canonical tier can never be an offload target
+  (`can_offload` / `canonical_integrity`), so a cloud or edge outage cannot lose
+  goals, permissions or journal state — external compute never held them.
+
+Bounded by construction: per-class timeout/retry budgets (`resilience.BUDGETS`) are
+truncated at a hard ceiling so retries can never run away, bounded work-queue
+admission (`resilience.admit`) keeps camera/audio queues from growing past capacity
+under overload, and a provider-handover ticket (`resilience.HandoffTicket`) preserves
+the correlation/idempotency key across a failover so a *recovered* provider never
+double-acts on work a fallback already completed. The live observe-only binder is
+`connectivity` (the circuit breaker folds its real health into this matrix and logs
+the envelope on each cloud reachable↔down transition); the Ollama concurrency gate
+and bounded 503 backoff in `llm_provider` are the live enforcement of the queue/retry
+bounds. Enforce-promotion of the federation policy and physical-HAOS soak proof stay
+owner-gated / M12.
+
 ## For contributors
 
 When you build a feature that needs the model to call a tool, **route it through
