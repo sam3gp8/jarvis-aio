@@ -263,24 +263,24 @@
       },
       "agents": {
         "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "description": "Gespecialiseerde sub-agenten en autonomie.\n\n⚠️ FRIDAY (achtergrondautomator) kan APPARATEN BESTUREN, scènes uitvoeren en scripts zelf uitvoeren — in tegenstelling tot elke andere sub-agent, die alleen-lezen is. Laat deze UIT staan, tenzij u begrijpt dat deze uw huis autonoom kan bedienen. Om deze in te schakelen, moet u ook het bevestigingsvakje aanvinken.",
         "data": {
           "friday_automator": "FRIDAY automator inschakelen (kan apparaten besturen) — geavanceerd",
           "friday_confirm": "Ik begrijp dat FRIDAY mijn huis kan bedienen; schakel dit in",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
+          "proximity_volume": "Demp TTS volume wanneer u dicht bij de luidspreker bent (vereist mmWave afstandssensoren)",
           "host_telemetry": "Host hardware monitoren (CPU-temp, geheugenbelasting, NVMe I/O)"
         }
       },
       "follow": {
         "title": "JARVIS — Volg jou",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Kies welke lichten en speakers \"the house follows you\" mogen gebruiken. Laat een veld leeg om alle lichten/speakers in elke kamer te gebruiken (standaard). Dit regelt het inschakelen van de lichten van een kamer bij binnenkomst, het meenemen van uw media, het uitschakelen van de lichten van een kamer bij vertrek, en het uitschakelen van de lichten wanneer iedereen het huis verlaat.",
         "data": {
           "follow_lights": "Verlichting volgt u, u kunt besturen",
           "follow_speakers": "Speakers volgen-u kunt gebruiken"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Leeg = elke lamp in de kamer. Anders alleen deze worden aan/uit gezet.",
+          "follow_speakers": "Leeg = elke spreker in de kamer. Anders verplaatst uw media alleen naar deze."
         }
       }
     },

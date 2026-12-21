@@ -263,24 +263,24 @@
       },
       "agents": {
         "title": "JARVIS — Agenter",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "description": "Spesialiserte sub-agenter og autonomi.\n\n⚠️ FRIDAY (bakgrunnsautomator) kan KONTROLLERE ENHETER, kjøre scener og kjøre skript på egen hånd – i motsetning til alle andre sub-agenter, som er kun lesbare. La den stå AV med mindre du forstår at den kan automatisere hjemmet ditt autonomt. For å aktivere den, må du også krysse av i bekreftelsesboksen.",
         "data": {
           "friday_automator": "Aktiver FRIDAY automator (kan styre enheter) — avansert",
           "friday_confirm": "Jeg forstår at FRIDAY kan styre hjemmet mitt; aktiver det",
           "proximity_volume": "Dempe TTS-volum når jeg er nær høyttaleren (krever mmWave-avstandssensorer)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "host_telemetry": "Overvåk vertshardvare (CPU-temp, minnepress, NVMe I/O)"
         }
       },
       "follow": {
         "title": "JARVIS — Følg deg",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Velg hvilke lys og høyttalere \"the house follows you\" kan bruke. La feltet stå tomt for å bruke alle lys/høyttalere i hvert rom (standard). Dette styrer å slå på rommets lys når du kommer inn, flytte mediet ditt med deg, slå av rommets lys når du forlater det, og slå av lysene når alle forlater hjemmet.",
         "data": {
           "follow_lights": "Lys følger deg, du kan styre",
           "follow_speakers": "Høyttalere følger deg, du kan bruke"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Tom = alle lys i rommet. Ellers kun disse slås på/av.",
+          "follow_speakers": "Tom = alle talere i rommet. Ellers flyttes mediet ditt kun til disse."
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "Kunne ikke validere LLM-tilkoblingen. Kontroller innstillingene og prøv igjen.",
       "no_models": "Det er ingen modeller tilgjengelige for denne leverandøren. Kontroller leverandørens endepunkt og prøv igjen.",
       "no_providers": "Ingen LLM-leverandører er konfigurert. Legg først til en leverandørnøkkel eller et endepunkt i LLM-delen.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "Du har aktivert FRIDAY, men ikke krysset av i bekreftelsesboksen. FRIDAY kan styre hjemmet ditt, så den forblir av til du bekrefter."
     }
   },
   "issues": {

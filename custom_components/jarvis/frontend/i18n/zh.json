@@ -745,7 +745,7 @@
   "comma-separated modes": "逗号分隔的模式",
   "cosine ≥ this ⇒ panel guess": "余弦 ≥ 此值 ⇒ 面板猜测",
   "cosine ≥ this ⇒ trusted": "cosine ≥ this ⇒ 可信",
-  "don't re-greet the same person within this many minutes": "don't re-greet the same person within this many minutes",
+  "don't re-greet the same person within this many minutes": "不要在这么多分钟内重复问候同一个人",
   "drag a marker on the plan and it snaps onto the nearest wall — incl. L-room notch walls and detached buildings · or pick the room + wall edge below · a balcony door is full-height glass · a cased opening is a doorway with no door · dormers on the 2nd floor": "在平面图上拖动标记，它将吸附到最近的墙壁上——包括L形房间凹口墙和独立建筑 · 或选择下面的房间+墙边 · 阳台门是全高玻璃 · 框式开口是无门的门道 · 二楼的老虎窗",
   "drag to rotate · wheel to zoom": "拖动旋转 · 滚轮缩放",
   "drop a camera, bind its entity, aim it · drag the dot on the plan to move · indoor sees until walls, outdoor by range · right-click a dot to delete": "放置摄像头，绑定其实体，瞄准它 · 在平面图上拖动点移动 · 室内直到墙壁可见，室外按范围可见 · 右键单击点删除",

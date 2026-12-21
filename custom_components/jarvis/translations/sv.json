@@ -263,7 +263,7 @@
       },
       "agents": {
         "title": "JARVIS — Agenter",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "description": "Specialiserade sub-agenter och autonomi.\n\n⚠️ FRIDAY (bakgrundsautomator) kan STYRRA ENHETER, köra scener och köra skript på egen hand – till skillnad från alla andra sub-agenter, som är endast läs-åtkomst. Lämna den AV om du inte förstår att den kan agera autonomt i ditt hem. För att aktivera den måste du också bocka i bekräftelse rutan.",
         "data": {
           "friday_automator": "Aktivera FRIDAY automator (kan styra enheter) — avancerat",
           "friday_confirm": "Jag förstår att FRIDAY kan styra mitt hem; aktivera det",
@@ -273,14 +273,14 @@
       },
       "follow": {
         "title": "JARVIS — Följ dig",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Välj vilka lampor och högtalare \"the house follows you\" kan använda. Lämna fältet tomt för att använda alla lampor/högtalare i varje rum (standard). Detta styr att rummets lampor tänds när du går in, att din media följer dig, att rummets lampor stängs av när du lämnar det, och att lamporna stängs av när alla lämnar hemmet.",
         "data": {
           "follow_lights": "Ljus följer dig du kan styra",
           "follow_speakers": "Högtalare följer dig, du kan använda"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Tom = alla lampor i rummet. Annars endast dessa tänds/släcks.",
+          "follow_speakers": "Tom = varje högtalare i rummet. Annars flyttas din media endast till dessa."
         }
       }
     },
