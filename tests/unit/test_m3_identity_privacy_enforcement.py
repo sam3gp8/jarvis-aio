@@ -381,6 +381,81 @@ def test_websocket_get_knowledge_filters_cross_resident_facts(
     assert {f["key"] for f in sent[2]["facts"]} == {"wifi"}
 
 
+def test_websocket_get_knowledge_unmapped_admin_sees_primary_about_me(
+    load, fake_hass, tmp_path, monkeypatch
+):
+    """Issue #775: an unmapped HA admin teaching 'About me' facts via the
+    Memory panel saw them after TEACH but they vanished on refresh — the
+    fresh-read privacy filter hid the `primary` facts from the unmapped
+    requester. The panel is the owner's management UI, so an unmapped
+    *admin* falls back to the owner subject and sees their own `primary`
+    facts, while other residents' facts stay withheld. Non-admin unmapped
+    callers remain restricted (household only)."""
+    import sys
+
+    ws_api = types.ModuleType("homeassistant.components.websocket_api")
+    ws_api.ActiveConnection = object
+    ws_api.require_admin = lambda fn: fn
+    ws_api.websocket_command = lambda _schema: (lambda fn: fn)
+    ws_api.async_response = lambda fn: fn
+    ws_api.async_register_command = lambda hass, fn: None
+
+    ha_comp = sys.modules.get("homeassistant.components")
+    if ha_comp is None:
+        ha_comp = types.ModuleType("homeassistant.components")
+        monkeypatch.setitem(sys.modules, "homeassistant.components", ha_comp)
+    monkeypatch.setitem(sys.modules, "homeassistant.components.websocket_api", ws_api)
+    monkeypatch.setattr(ha_comp, "websocket_api", ws_api, raising=False)
+    monkeypatch.delitem(sys.modules, "jc.websocket", raising=False)
+
+    ws = load("websocket")
+    kn = load("knowledge")
+    pg = load("privacy_guard")
+    ident = load("identity")
+    paths = load("paths")
+    monkeypatch.setattr(paths, "config_path_str", lambda *parts, **k: str(tmp_path.joinpath(*parts)))
+    pg.clear_consents(hass=fake_hass)
+    ident.clear_revocations()
+
+    sample_facts = [
+        {"key": "wifi", "value": "net", "subject": "household"},
+        {"key": "coffee", "value": "oat milk", "subject": "primary"},
+        {"key": "sam_secret", "value": "42", "subject": "sam"},
+        {"key": "sascha_note", "value": "gym", "subject": "sascha"},
+    ]
+    monkeypatch.setattr(kn, "all_facts", lambda subject=None: list(sample_facts))
+    monkeypatch.setattr(kn, "stats", lambda: {"total": 4})
+
+    # Map uid-sascha -> person.sascha so the resolved requester is "sascha"
+    # (the mapped-admin case — the fallback must not depend on being unmapped).
+    fake_hass.states.set("person.sascha", "home", friendly_name="Sascha", user_id="uid-sascha")
+
+    sent = {}
+
+    class _Conn:
+        def __init__(self, uid, admin=False):
+            self.user = types.SimpleNamespace(id=uid, is_admin=admin)
+
+        def send_result(self, mid, payload):
+            sent[mid] = payload
+
+        def send_error(self, mid, code, msg):
+            sent[mid] = {"error": code, "msg": msg}
+
+    # Unmapped admin: owner view — household + own `primary` facts, never sam's.
+    asyncio.run(ws.ws_get_knowledge(fake_hass, _Conn("uid-admin", admin=True), {"id": 1}))
+    assert {f["key"] for f in sent[1]["facts"]} == {"wifi", "coffee"}
+
+    # Mapped admin (sascha): union of resolved subject AND `primary` — own
+    # facts plus About me, never sam's.
+    asyncio.run(ws.ws_get_knowledge(fake_hass, _Conn("uid-sascha", admin=True), {"id": 2}))
+    assert {f["key"] for f in sent[2]["facts"]} == {"wifi", "coffee", "sascha_note"}
+
+    # Unmapped non-admin stays restricted: household only (no `primary` fallback).
+    asyncio.run(ws.ws_get_knowledge(fake_hass, _Conn("uid-guest"), {"id": 3}))
+    assert {f["key"] for f in sent[3]["facts"]} == {"wifi"}
+
+
 # ── 5. Review-hardening regression tests ─────────────────────────────────────
 
 def test_nested_delegated_scope_strictly_narrows_and_never_unrevokes(
