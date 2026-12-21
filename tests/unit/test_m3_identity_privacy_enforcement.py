@@ -421,9 +421,14 @@ def test_websocket_get_knowledge_unmapped_admin_sees_primary_about_me(
         {"key": "wifi", "value": "net", "subject": "household"},
         {"key": "coffee", "value": "oat milk", "subject": "primary"},
         {"key": "sam_secret", "value": "42", "subject": "sam"},
+        {"key": "sascha_note", "value": "gym", "subject": "sascha"},
     ]
     monkeypatch.setattr(kn, "all_facts", lambda subject=None: list(sample_facts))
-    monkeypatch.setattr(kn, "stats", lambda: {"total": 3})
+    monkeypatch.setattr(kn, "stats", lambda: {"total": 4})
+
+    # Map uid-sascha -> person.sascha so the resolved requester is "sascha"
+    # (the mapped-admin case — the fallback must not depend on being unmapped).
+    fake_hass.states.set("person.sascha", "home", friendly_name="Sascha", user_id="uid-sascha")
 
     sent = {}
 
@@ -441,9 +446,14 @@ def test_websocket_get_knowledge_unmapped_admin_sees_primary_about_me(
     asyncio.run(ws.ws_get_knowledge(fake_hass, _Conn("uid-admin", admin=True), {"id": 1}))
     assert {f["key"] for f in sent[1]["facts"]} == {"wifi", "coffee"}
 
+    # Mapped admin (sascha): union of resolved subject AND `primary` — own
+    # facts plus About me, never sam's.
+    asyncio.run(ws.ws_get_knowledge(fake_hass, _Conn("uid-sascha", admin=True), {"id": 2}))
+    assert {f["key"] for f in sent[2]["facts"]} == {"wifi", "coffee", "sascha_note"}
+
     # Unmapped non-admin stays restricted: household only (no `primary` fallback).
-    asyncio.run(ws.ws_get_knowledge(fake_hass, _Conn("uid-guest"), {"id": 2}))
-    assert {f["key"] for f in sent[2]["facts"]} == {"wifi"}
+    asyncio.run(ws.ws_get_knowledge(fake_hass, _Conn("uid-guest"), {"id": 3}))
+    assert {f["key"] for f in sent[3]["facts"]} == {"wifi"}
 
 
 # ── 5. Review-hardening regression tests ─────────────────────────────────────
