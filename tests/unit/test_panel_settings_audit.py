@@ -143,6 +143,12 @@ def test_floor_plan_sat_is_writable_and_echoed():
         line = next((ln for ln in js.splitlines() if frag in ln), "")
         assert line and "+ dis +" not in line, (
             f"{frag} still disabled-gated — coordinates unreachable when off")
+    # Esri REST API tile order is level/row/column (z/ty/tx), NOT OGC XYZ
+    # z/x/y: the latter loads a tile near lat -10, lon -61 (Amazon rainforest)
+    # instead of the house. Verified against live Esri tiles (Harvesse village
+    # vs. Amazon forest).
+    assert "/MapServer/tile/' + z + '/' + ty + '/' + tx" in js, (
+        "satellite tile URL uses z/x/y order — Esri expects z/y/x")
 
 
 def test_diagnostics_service_buttons_present():

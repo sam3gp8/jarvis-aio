@@ -6253,7 +6253,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           x: p.x, y: p.y,
           w: Math.hypot(pE.x - p.x, pE.y - p.y),
           h: Math.hypot(pS.x - p.x, pS.y - p.y),
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + tx + '/' + ty
+          // Esri REST API tile order is level/row/column (z/ty/tx) — NOT the
+          // OGC XYZ z/x/y order. z/x/y loads a tile near lat -10, lon -61
+          // (Amazon rainforest) instead of the house.
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + ty + '/' + tx
         });
       }
     }
