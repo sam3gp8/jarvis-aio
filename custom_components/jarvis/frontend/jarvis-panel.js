@@ -4679,6 +4679,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const v = this._editVB; if (!v || !svgEl) return;
     svgEl.setAttribute('viewBox', v.x + ' ' + v.y + ' ' + v.w + ' ' + v.h);
     svgEl.querySelectorAll('.fp-grid-rect').forEach(r => { r.setAttribute('x', v.x); r.setAttribute('y', v.y); r.setAttribute('width', v.w); r.setAttribute('height', v.h); });
+    this._refreshSatTiles(svgEl);   // satellite tiles follow pan/zoom
   }
   _zonePoints(r) {
     if (r && Array.isArray(r.points) && r.points.length >= 3) return r.points;
@@ -5934,6 +5935,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     html += '</div></div>';  // close .fp-main
     html += '<aside class="fp-side">'
       + this._fpSideSection('bg', 'BACKGROUND · IMPORTED PLAN', this._renderBgSection(floor))
+      + this._fpSideSection('sat', 'SATELLITE · Esri World Imagery', this._renderSatSection(floor))
       + this._fpSideSection('openings', 'OPENINGS · Windows, Doors & Dormers', this._renderOpenings(floor))
       + this._fpSideSection('cameras', 'CAMERAS · Field of View', this._renderCameras(floor))
       + this._fpSideSection('entities', 'DEVICES ON PLAN', this._renderPlanEntities(floor))
@@ -6149,6 +6151,130 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_bg_transform', value: val });
     if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_bg_transform = map;
   }
+
+  // ---- Satellite background (Esri World Imagery, XYZ tiles) ----
+  // Additive and opt-in (default OFF). Tiles are <image> elements in plan
+  // units, so pan/zoom moves them for free like the imported background.
+  // Display only: room/lot m² still come from the fixed 0.2 ft/unit plan
+  // scale — `mpu` here only calibrates the satellite overlay itself.
+  _satSettings() {
+    let raw = this._data().config?.floor_plan_sat;
+    let s = {};
+    try { s = (typeof raw === 'string') ? (JSON.parse(raw || '{}') || {}) : (raw || {}); } catch (_) { s = {}; }
+    if (!s || typeof s !== 'object') s = {};
+    const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : null; };
+    const rot = num(s.rot), mpu = num(s.mpu), op = num(s.opacity);
+    const zoom = parseInt(s.zoom, 10);
+    return {
+      enabled: s.enabled === true,
+      lat: num(s.lat), lon: num(s.lon),
+      rot: rot == null ? 0 : ((rot % 360) + 360) % 360,
+      mpu: (mpu != null && mpu > 0) ? mpu : 0.06096,
+      zoom: (zoom >= 12 && zoom <= 19) ? zoom : 17,
+      opacity: (op != null && op >= 0.1 && op <= 1) ? op : 0.85,
+      ox: num(s.ox), oy: num(s.oy),
+    };
+  }
+  async _saveSatSettings(s) {
+    this._satTileKeyCache = null;
+    const val = JSON.stringify(s);
+    await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_sat', value: val });
+    if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_sat = s;
+  }
+  // Plan-unit origin: stored ox/oy, else the current floor's rooms centre.
+  _satOrigin(floor) {
+    const s = this._satSettings();
+    if (Number.isFinite(s.ox) && Number.isFinite(s.oy)) return { x: s.ox, y: s.oy };
+    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
+    if (isFinite(x0) && isFinite(x1)) return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    return { x: 0, y: 0 };
+  }
+  // rot = plan rotation, degrees clockwise from north-up (rot 0: +x east, +y south).
+  _satPlanToLatLon(dx, dy, s) {
+    const r = s.rot * Math.PI / 180, m = s.mpu;
+    const east = m * (dx * Math.cos(r) - dy * Math.sin(r));
+    const north = m * (-dx * Math.sin(r) - dy * Math.cos(r));
+    return { lat: s.lat + north / 111320, lon: s.lon + east / (111320 * Math.cos(s.lat * Math.PI / 180)) };
+  }
+  _satLatLonToPlan(lat, lon, s) {
+    const r = s.rot * Math.PI / 180;
+    const east = (lon - s.lon) * 111320 * Math.cos(s.lat * Math.PI / 180);
+    const north = (lat - s.lat) * 111320;
+    return { x: (east * Math.cos(r) - north * Math.sin(r)) / s.mpu, y: (-east * Math.sin(r) - north * Math.cos(r)) / s.mpu };
+  }
+  _satTileXY(lat, lon, z) {
+    const n = Math.pow(2, z), la = Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI / 180;
+    return { x: Math.floor(n * (lon + 180) / 360), y: Math.floor(n * (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2) };
+  }
+  _satTileNW(tx, ty, z) {
+    const n = Math.pow(2, z);
+    return { lon: tx / n * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * ty / n))) * 180 / Math.PI };
+  }
+  // Tiles covering `vb` (plan units), as plan-space rectangles. The grid is
+  // capped at 9x9 by lowering the zoom — never above the user's detail pick.
+  _satTilesForVB(vb, floor) {
+    const s = this._satSettings();
+    if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || !vb || !(vb.w > 0) || !(vb.h > 0)) return { tiles: [], key: '' };
+    const org = this._satOrigin(floor);
+    const nw = this._satPlanToLatLon(vb.x - org.x, vb.y - org.y, s);
+    const se = this._satPlanToLatLon(vb.x + vb.w - org.x, vb.y + vb.h - org.y, s);
+    let z = s.zoom, a, b;
+    do {
+      a = this._satTileXY(nw.lat, nw.lon, z);
+      b = this._satTileXY(se.lat, se.lon, z);
+      if ((b.x - a.x + 1) <= 9 && (b.y - a.y + 1) <= 9) break;
+      z--;
+    } while (z > 12);
+    const tiles = [];
+    for (let ty = a.y; ty <= b.y; ty++) {
+      for (let tx = a.x; tx <= b.x; tx++) {
+        const c = this._satTileNW(tx, ty, z);
+        const p = this._satLatLonToPlan(c.lat, c.lon, s);
+        const pE = this._satLatLonToPlan(c.lat, c.lon + 360 / Math.pow(2, z), s);
+        const cS = this._satTileNW(tx, ty + 1, z);
+        const pS = this._satLatLonToPlan(cS.lat, c.lon, s);
+        tiles.push({
+          x: p.x, y: p.y,
+          w: Math.hypot(pE.x - p.x, pE.y - p.y),
+          h: Math.hypot(pS.x - p.x, pS.y - p.y),
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + ty + '/' + tx
+        });
+      }
+    }
+    return { tiles, key: z + ':' + a.x + ',' + a.y + ':' + b.x + ',' + b.y + ':' + s.rot + ':' + org.x + ',' + org.y + ':' + s.mpu };
+  }
+  _satTilesInner(tiles, s) {
+    let h = '';
+    tiles.forEach(t => {
+      h += '<g transform="translate(' + t.x.toFixed(2) + ' ' + t.y.toFixed(2) + ') rotate(' + (-s.rot).toFixed(2) + ')">'
+        + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + t.url + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
+    });
+    return h;
+  }
+  _satLayerHTML(vb, floor) {
+    const r = this._satTilesForVB(vb, floor);
+    if (!r.tiles.length) return '';
+    return '<g id="fp-sat-layer" class="fp-sat-layer" pointer-events="none">' + this._satTilesInner(r.tiles, this._satSettings()) + '</g>';
+  }
+  // Pan/zoom only touches the viewBox — rebuild just the tile group, and
+  // only when the visible tile range actually changed.
+  _refreshSatTiles(svgEl) {
+    if (!svgEl || typeof svgEl.querySelector !== 'function') return;
+    const g = svgEl.querySelector('#fp-sat-layer');
+    if (!g) return;
+    const vbAttr = svgEl.getAttribute('viewBox');
+    if (!vbAttr) return;
+    const p = vbAttr.split(/\s+/).map(Number);
+    if (p.length < 4 || !p.every(isFinite)) return;
+    const floor = this._editorFloor || '1f';
+    const r = this._satTilesForVB({ x: p[0], y: p[1], w: p[2], h: p[3] }, floor);
+    if (!r.tiles.length) { if (g.innerHTML) g.innerHTML = ''; return; }
+    if (r.key && r.key === this._satTileKeyCache) return;
+    this._satTileKeyCache = r.key;
+    g.innerHTML = this._satTilesInner(r.tiles, this._satSettings());
+  }
   // Grundriss r4: imported-plan controls live in the side column (opacity,
   // position/size, fit, delete) instead of a buried footer under the devices.
   _renderBgSection(floor) {
@@ -6167,6 +6293,26 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl" id="fp-bg-rot-r" style="padding:5px 10px;font-size:9px;" title="Rotate 90\u00b0 clockwise">+90\u00b0 \u27f3</button></div>'
       + '<div class="fp-bg-row"><button class="ctrl" id="fp-bg-fit" style="padding:5px 10px;font-size:9px;">Fit to rooms</button>'
       + '<button class="ctrl" id="fp-bg-del" style="padding:5px 10px;font-size:9px;color:#ff8a8a;">\u2715 Delete imported plan</button></div>';
+  }
+  _renderSatSection(floor) {
+    const s = this._satSettings();
+    const org = this._satOrigin(floor);
+    const dis = s.enabled ? '' : ' disabled';
+    const needGeo = s.enabled && (!Number.isFinite(s.lat) || !Number.isFinite(s.lon));
+    return '<div class="op-hint" style="margin-bottom:8px;">Esri World Imagery satellite background under the plan — align lat/lon/rotation so the house matches the plan. Display only: room sizes stay exactly as drawn.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl"><input type="checkbox" id="fp-sat-on"' + (s.enabled ? ' checked' : '') + '> Show satellite background</label></div>'
+      + '<div class="fp-bg-coord-grid">'
+      + '<label class="cam-lbl">Lat <input id="fp-sat-lat" class="op-field" type="number" step="0.0001" value="' + (s.lat != null ? s.lat : '') + '"' + dis + '></label>'
+      + '<label class="cam-lbl">Lon <input id="fp-sat-lon" class="op-field" type="number" step="0.0001" value="' + (s.lon != null ? s.lon : '') + '"' + dis + '></label>'
+      + '</div>'
+      + '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-home" style="padding:5px 10px;font-size:9px;"' + dis + '>Use HA home coordinates</button>'
+      + '<button class="ctrl" id="fp-sat-center" style="padding:5px 10px;font-size:9px;"' + dis + '>Origin = house center</button></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-sat-rot" type="range" min="0" max="360" step="1" value="' + s.rot + '"' + dis + '> <span id="fp-sat-rot-val">' + Math.round(s.rot) + '\u00b0</span></label></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Detail <select id="fp-sat-zoom" class="op-field"' + dis + '>' + [15, 16, 17, 18, 19].map(z => '<option value="' + z + '"' + (z === s.zoom ? ' selected' : '') + '>z' + z + '</option>').join('') + '</select></label>'
+      + '<label class="cam-lbl">Opacity <input id="fp-sat-op" type="range" min="0.3" max="1" step="0.05" value="' + s.opacity + '"' + dis + '> <span id="fp-sat-op-val">' + Math.round(s.opacity * 100) + '%</span></label></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">m / plan unit <input id="fp-sat-mpu" class="op-field" type="number" step="0.001" min="0.001" value="' + s.mpu + '"' + dis + '></label></div>'
+      + (needGeo ? '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Enter lat/lon — or use HA home coordinates — then the satellite layer appears.</div>' : '')
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from Esri — no data goes to JARVIS. Attribution: Esri, Maxar, Earthstar Geographics.</div>';
   }
   _renderPlanEntities(floor) {
     const ents = this._entsFor(floor);
@@ -6579,6 +6725,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-sm)"/>';
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-lg)"/>';
 
+    // Satellite background (Esri World Imagery) — under the imported plan,
+    // rooms and cones. Display only; no effect on plan geometry or m² math.
+    try { svg += this._satLayerHTML({ x: _gx, y: _gy, w: _gw, h: _gh }, floor); } catch (_) {}
+
     // Axis labels across the whole viewBox
     for (let x = Math.ceil(_gx / 50) * 50; x < _gx + _gw; x += 50) {
       svg += '<text x="' + x + '" y="' + (_gy + 8) + '" fill="rgba(0,242,254,0.15)" font-size="3" font-family="JetBrains Mono">' + x + '</text>';
@@ -6694,11 +6844,24 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     var _cams = [];
     try { _cams = this._camsFor(floor) || []; } catch (_) { _cams = []; }
     var _camGeo = _cams.length ? this._planGeometry(floor) : null;
+    // Satellite on + property line drawn: split outdoor cones by the
+    // property — red = cone beyond the line (overshoot), orange = inside.
+    var _satOn = false, _propPts = [];
+    try { var _ss = this._satSettings(); _satOn = _ss.enabled && Number.isFinite(_ss.lat) && Number.isFinite(_ss.lon); _propPts = this._propertyPts() || []; } catch (_) {}
+    if (_satOn && _propPts.length >= 3) {
+      svg += '<defs><clipPath id="fp-prop-clip"><polygon points="' + _propPts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ') + '"/></clipPath></defs>';
+    }
     for (var _ci = 0; _ci < _cams.length; _ci++) {
       var _cam = _cams[_ci], _out = _cam.indoor === false;
-      svg += '<g class="fp-cam" data-cam-idx="' + _ci + '">'
-        + '<path class="fp-cam-cone" d="' + this._clippedCone(_cam, _camGeo) + '" fill="' + (_out ? 'rgba(255,170,60,0.10)' : 'rgba(255,80,80,0.10)') + '" stroke="' + (_out ? 'rgba(255,185,90,0.6)' : 'rgba(255,110,110,0.6)') + '" stroke-width="0.7" pointer-events="none"/>'
-        + '<circle class="fp-cam-dot" cx="' + _cam.x + '" cy="' + _cam.y + '" r="3.2" fill="' + (_out ? '#ffaa3c' : '#ff5a5a') + '" stroke="#fff" stroke-width="0.7" style="cursor:grab"/>'
+      var _d = this._clippedCone(_cam, _camGeo);
+      svg += '<g class="fp-cam" data-cam-idx="' + _ci + '">';
+      if (_out && _satOn && _propPts.length >= 3) {
+        svg += '<path class="fp-cam-cone" d="' + _d + '" fill="rgba(255,80,80,0.10)" stroke="rgba(255,110,110,0.6)" stroke-width="0.7" pointer-events="none"/>'
+          + '<path class="fp-cam-cone-in" d="' + _d + '" clip-path="url(#fp-prop-clip)" fill="rgba(255,170,60,0.16)" stroke="rgba(255,185,90,0.7)" stroke-width="0.7" pointer-events="none"/>';
+      } else {
+        svg += '<path class="fp-cam-cone" d="' + _d + '" fill="' + (_out ? 'rgba(255,170,60,0.10)' : 'rgba(255,80,80,0.10)') + '" stroke="' + (_out ? 'rgba(255,185,90,0.6)' : 'rgba(255,110,110,0.6)') + '" stroke-width="0.7" pointer-events="none"/>';
+      }
+      svg += '<circle class="fp-cam-dot" cx="' + _cam.x + '" cy="' + _cam.y + '" r="3.2" fill="' + (_out ? '#ffaa3c' : '#ff5a5a') + '" stroke="#fff" stroke-width="0.7" style="cursor:grab"/>'
         + '<text x="' + _cam.x + '" y="' + (_cam.y - 5) + '" text-anchor="middle" fill="' + (_out ? '#ffaa3c' : '#ff7a7a') + '" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">' + (_ci + 1) + '</text>'
         + '</g>';
     }
@@ -10198,6 +10361,65 @@ ${this._renderExcludedEntities(d)}
         try { const _cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: vals.x, y: vals.y, w: vals.w, h: vals.h, rot: _cur.rot || 0 }); this._rerenderFloorEditor(); }
         catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Could not save coordinates')), 'err'); }
       });
+    });
+
+    // Satellite background (Esri World Imagery) — display-only overlay.
+    const _satReadForm = () => {
+      const q = (id) => this.shadowRoot.querySelector('#' + id);
+      const _pf = (el) => { const n = el ? parseFloat(el.value) : NaN; return isFinite(n) ? n : null; };
+      const org = this._satOrigin(this._editorFloor || '1f');
+      return {
+        enabled: !!(q('fp-sat-on') && q('fp-sat-on').checked),
+        lat: _pf(q('fp-sat-lat')), lon: _pf(q('fp-sat-lon')),
+        rot: _pf(q('fp-sat-rot')) || 0,
+        zoom: parseInt(q('fp-sat-zoom') ? q('fp-sat-zoom').value : '17', 10) || 17,
+        opacity: _pf(q('fp-sat-op')) || 0.85,
+        mpu: _pf(q('fp-sat-mpu')) || 0.06096,
+        ox: org.x, oy: org.y,
+      };
+    };
+    const _satSave = async () => {
+      try { await this._saveSatSettings(_satReadForm()); this._rerenderFloorEditor(); }
+      catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Could not save satellite settings')), 'err'); }
+    };
+    const _satOn = this.shadowRoot.querySelector('#fp-sat-on');
+    if (_satOn) _satOn.addEventListener('change', _satSave);
+    ['fp-sat-lat', 'fp-sat-lon', 'fp-sat-mpu'].forEach(id => {
+      const el = this.shadowRoot.querySelector('#' + id);
+      if (el) el.addEventListener('change', _satSave);
+    });
+    const _satRot = this.shadowRoot.querySelector('#fp-sat-rot');
+    if (_satRot) {
+      const _rv = this.shadowRoot.querySelector('#fp-sat-rot-val');
+      _satRot.addEventListener('input', () => { if (_rv) _rv.textContent = Math.round(parseFloat(_satRot.value)) + '\u00b0'; });
+      _satRot.addEventListener('change', _satSave);
+    }
+    const _satZoom = this.shadowRoot.querySelector('#fp-sat-zoom');
+    if (_satZoom) _satZoom.addEventListener('change', _satSave);
+    const _satOp = this.shadowRoot.querySelector('#fp-sat-op');
+    if (_satOp) {
+      const _ov = this.shadowRoot.querySelector('#fp-sat-op-val');
+      _satOp.addEventListener('input', () => { if (_ov) _ov.textContent = Math.round(parseFloat(_satOp.value) * 100) + '%'; });
+      _satOp.addEventListener('change', _satSave);
+    }
+    const _satHome = this.shadowRoot.querySelector('#fp-sat-home');
+    if (_satHome) _satHome.addEventListener('click', async () => {
+      const hc = this._hass && this._hass.config;
+      if (!hc || !isFinite(hc.latitude) || !isFinite(hc.longitude)) { this._toast('HA has no home coordinates set', 'err'); return; }
+      const la = this.shadowRoot.querySelector('#fp-sat-lat'), lo = this.shadowRoot.querySelector('#fp-sat-lon');
+      if (la) la.value = Number(hc.latitude).toFixed(5);
+      if (lo) lo.value = Number(hc.longitude).toFixed(5);
+      await _satSave();
+    });
+    const _satCenter = this.shadowRoot.querySelector('#fp-sat-center');
+    if (_satCenter) _satCenter.addEventListener('click', async () => {
+      const floor = this._editorFloor || '1f';
+      const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
+      if (!isFinite(x0) || !isFinite(x1)) { this._toast('No rooms on this floor yet', 'err'); return; }
+      try { const s = _satReadForm(); s.ox = (x0 + x1) / 2; s.oy = (y0 + y1) / 2; await this._saveSatSettings(s); this._rerenderFloorEditor(); }
+      catch (err) { this._toast('\u2717 Could not save satellite origin', 'err'); }
     });
 
     // Save
