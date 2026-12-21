@@ -1,3 +1,11 @@
+## [9.278.0] — M7 Advanced Planning, Verification & Recovery (`MCU-GCR-001`)
+
+Completes Milestone M7 multi-constraint planning, explained alternative selection, 6-state verification, controlled authorized saga/compensation recovery, honest non-reversible reporting, journal-backed restart deduplication, and traceable replanning:
+
+- **Constraints, explained alternatives, 6-state verification, saga executor & replanning (`kernel/plan.py`).** Added `PlanConstraint` + `evaluate_constraints()` (`user`, `household`, `safety`, `time`, `resource`, mandatory fail-closed), `AlternativeSelection` + `select_plan_alternative()` (precondition/constraint filtering with selection explanation), 6 canonical verification states (`success`, `failure`, `partial`, `timeout`, `unknown`, `succeeded_but_unverified`) + `classify_verification()`, documented `REVERSIBLE_ACTIONS` + `is_reversible_action()`, `PlanRevision` + `replan_on_change()`, and `execute_saga()` / `SagaResult` (mandatory constraint gating, durable `ExecutionJournal` idempotency dedup across restarts, authorized reverse-order compensation for reversible actions, and honest reporting of non-reversible or unauthorized compensations).
+- **Durable plan revision & compensation journaling (`kernel/journal.py`).** Added `plan_revisions` SQLite migration + `ExecutionJournal.record_revision()` and `revisions()` so replans and compensations are durably traceable.
+- **Verification (`tests/unit/test_m7_planning_verification_recovery.py`).** Added 6 M7 acceptance tests covering multi-constraint blocking, alternative selection explanations, all 6 verification states, authorized compensation vs non-reversible honest reporting, unauthorized compensation blocking, restart journal dedup, and traceable replanning.
+
 ## [9.277.0] — M6 Bounded Agency & Delegation (`MCU-GCR-001`)
 
 Completes Milestone M6 least-privilege explicit root capabilities, strict child capability/scope/risk subset enforcement, durable 8-state delegation lifecycle, multi-dimensional budgets, action/cost attribution, cancellation & revocation cascade, restart reconciliation, and peer bid/claim/execute/settle coordination:

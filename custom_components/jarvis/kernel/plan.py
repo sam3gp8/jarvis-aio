@@ -353,3 +353,439 @@ def plan_compensation(report: PlanReport, plan: Plan, *,
         correlation_id=correlation_id if correlation_id is not None
         else plan.correlation_id,
     )
+
+
+# ── M7 Advanced Planning, 6-State Verification, Constraints, Saga & Replanning ─
+
+VERIFY_SUCCESS = "success"
+VERIFY_FAILURE = "failure"
+VERIFY_PARTIAL = "partial"
+VERIFY_TIMEOUT = "timeout"
+VERIFY_UNKNOWN = "unknown"
+VERIFY_SUCCEEDED_UNVERIFIED = "succeeded_but_unverified"
+
+VERIFICATION_STATES = frozenset({
+    VERIFY_SUCCESS,
+    VERIFY_FAILURE,
+    VERIFY_PARTIAL,
+    VERIFY_TIMEOUT,
+    VERIFY_UNKNOWN,
+    VERIFY_SUCCEEDED_UNVERIFIED,
+})
+
+CONSTRAINT_CATEGORIES = frozenset({"user", "household", "safety", "time", "resource"})
+
+REVERSIBLE_ACTIONS = frozenset({
+    "light.turn_on",
+    "light.turn_off",
+    "switch.turn_on",
+    "switch.turn_off",
+    "cover.open_cover",
+    "cover.close_cover",
+    "climate.set_temperature",
+    "fan.turn_on",
+    "fan.turn_off",
+    "lock.lock",
+    "lock.unlock",
+})
+
+
+def is_reversible_action(action: str) -> bool:
+    """True when ``action`` belongs to the documented reversible subset (#M7)."""
+    return str(action or "").strip().lower() in REVERSIBLE_ACTIONS
+
+
+@dataclass(frozen=True)
+class PlanConstraint:
+    """A mandatory or soft constraint on a plan (user, household, safety, time,
+    or resource, #M7)."""
+
+    name: str
+    category: str
+    predicate: Callable[[Dict[str, Any]], bool]
+    mandatory: bool = True
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class ConstraintReport:
+    ok: bool
+    satisfied: Tuple[str, ...] = ()
+    violated_mandatory: Tuple[str, ...] = ()
+    violated_soft: Tuple[str, ...] = ()
+
+
+def evaluate_constraints(
+    constraints: Sequence[PlanConstraint],
+    context: Optional[Dict[str, Any]] = None,
+) -> ConstraintReport:
+    """Evaluate all constraints against ``context``; mandatory failures fail
+    closed (raising predicates are treated as violated)."""
+    ctx = dict(context or {})
+    sat: List[str] = []
+    viol_m: List[str] = []
+    viol_s: List[str] = []
+    for c in constraints or ():
+        try:
+            holds = bool(c.predicate(ctx))
+        except Exception:
+            holds = False
+        if holds:
+            sat.append(c.name)
+        elif c.mandatory:
+            viol_m.append(c.name)
+        else:
+            viol_s.append(c.name)
+    return ConstraintReport(
+        ok=(len(viol_m) == 0),
+        satisfied=tuple(sat),
+        violated_mandatory=tuple(viol_m),
+        violated_soft=tuple(viol_s),
+    )
+
+
+@dataclass(frozen=True)
+class AlternativeSelection:
+    """Chosen candidate step/plan plus human-readable explanation of why it was
+    selected over rejected alternatives (#M7)."""
+
+    selected: Optional[Step]
+    explanation: str
+    rejected: Tuple[Tuple[str, str], ...] = ()
+
+
+def select_plan_alternative(
+    candidates: Sequence[Step],
+    *,
+    constraints: Sequence[PlanConstraint] = (),
+    context: Optional[Dict[str, Any]] = None,
+    check: Optional[Check] = None,
+) -> AlternativeSelection:
+    """Select the first candidate step satisfying mandatory constraints and all
+    preconditions, returning an explicit selection explanation (#M7)."""
+    chk = check or _always_true
+    c_rep = evaluate_constraints(constraints, context)
+    if not c_rep.ok:
+        return AlternativeSelection(
+            selected=None,
+            explanation=f"no alternative selected: mandatory constraint(s) violated ({', '.join(c_rep.violated_mandatory)})",
+            rejected=tuple((s.action, "mandatory_constraint_violated") for s in (candidates or ())),
+        )
+    rejected: List[Tuple[str, str]] = []
+    for idx, cand in enumerate(candidates or ()):
+        if _all_hold(chk, cand, cand.preconditions):
+            rej_note = (
+                f"; skipped {len(rejected)} earlier candidate(s) with unmet preconditions"
+                if rejected else ""
+            )
+            return AlternativeSelection(
+                selected=cand,
+                explanation=f"selected candidate #{idx + 1} ({cand.action}): preconditions and {len(c_rep.satisfied)} constraint(s) satisfied{rej_note}",
+                rejected=tuple(rejected),
+            )
+        rejected.append((cand.action, "precondition_unmet"))
+    return AlternativeSelection(
+        selected=None,
+        explanation=f"no candidate satisfied preconditions ({len(rejected)} rejected)",
+        rejected=tuple(rejected),
+    )
+
+
+def classify_verification(
+    report: PlanReport,
+    plan: Plan,
+    *,
+    timed_out: bool = False,
+    unverified_steps: Sequence[str] = (),
+    unknown_steps: Sequence[str] = (),
+) -> str:
+    """Classify a plan execution into the 6 canonical M7 verification states:
+    ``success``, ``failure``, ``partial``, ``timeout``, ``unknown``, or
+    ``succeeded_but_unverified``."""
+    if timed_out:
+        return VERIFY_TIMEOUT
+    if unknown_steps:
+        return VERIFY_UNKNOWN
+    if report.ok:
+        if unverified_steps:
+            return VERIFY_SUCCEEDED_UNVERIFIED
+        return VERIFY_SUCCESS
+    done_count = sum(1 for o in report.outcomes if o.status in (DONE, SKIPPED))
+    if done_count > 0:
+        return VERIFY_PARTIAL
+    return VERIFY_FAILURE
+
+
+@dataclass(frozen=True)
+class PlanRevision:
+    """Traceable revision of a plan triggered by changed state, service
+    unavailability, or user instruction (#M7)."""
+
+    plan_id: str
+    revision_id: str
+    trigger: str
+    reason: str
+    new_plan: Plan
+    ts: float = field(default_factory=time.time)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "plan_id": self.plan_id,
+            "revision_id": self.revision_id,
+            "trigger": self.trigger,
+            "reason": self.reason,
+            "new_plan_id": self.new_plan.id,
+            "step_count": len(self.new_plan.steps),
+            "ts": self.ts,
+        }
+
+
+def replan_on_change(
+    plan: Plan,
+    *,
+    trigger: str,
+    reason: str,
+    remaining_steps: Sequence[Step],
+    correlation_id: Optional[str] = None,
+    journal: Optional[Any] = None,
+) -> PlanRevision:
+    """Produce a traceable :class:`PlanRevision` when live state, service
+    availability, or user instruction changes mid-plan, optionally journaling
+    the revision (#M7)."""
+    new_plan = Plan(
+        goal=plan.goal,
+        steps=tuple(remaining_steps),
+        correlation_id=correlation_id or plan.correlation_id,
+    )
+    rev = PlanRevision(
+        plan_id=plan.id,
+        revision_id="rev_" + uuid.uuid4().hex[:12],
+        trigger=str(trigger or "state_change"),
+        reason=str(reason or ""),
+        new_plan=new_plan,
+    )
+    if journal is not None and hasattr(journal, "record_revision"):
+        try:
+            journal.record_revision(
+                plan.id, rev.revision_id, rev.trigger, rev.reason, rev.to_dict()
+            )
+        except Exception as exc:
+            _LOGGER.debug("plan revision journal failed: %s", exc)
+    return rev
+
+
+@dataclass(frozen=True)
+class SagaResult:
+    """Result of controlled saga execution with constraints, durable journal
+    dedup, 6-state verification, authorized compensation, and honest
+    non-reversible/uncertain reporting (#M7)."""
+
+    forward_report: PlanReport
+    verification_state: str
+    compensated_steps: Tuple[str, ...] = ()
+    compensation_report: Optional[PlanReport] = None
+    uncompensated_non_reversible: Tuple[str, ...] = ()
+    unauthorized_compensations: Tuple[str, ...] = ()
+    uncertain_effects: Tuple[str, ...] = ()
+    detail: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "forward_report": self.forward_report.to_dict(),
+            "verification_state": self.verification_state,
+            "compensated_steps": list(self.compensated_steps),
+            "compensation_report": self.compensation_report.to_dict() if self.compensation_report else None,
+            "uncompensated_non_reversible": list(self.uncompensated_non_reversible),
+            "unauthorized_compensations": list(self.unauthorized_compensations),
+            "uncertain_effects": list(self.uncertain_effects),
+            "detail": self.detail,
+        }
+
+
+def execute_saga(
+    plan: Plan,
+    *,
+    run_step: RunStep,
+    check: Optional[Check] = None,
+    authorize: Optional[Callable[[Step], bool]] = None,
+    completed: Optional[Set[str]] = None,
+    constraints: Sequence[PlanConstraint] = (),
+    context: Optional[Dict[str, Any]] = None,
+    journal: Optional[Any] = None,
+    verify_retries: int = 1,
+    compensate_on_failure: bool = True,
+) -> SagaResult:
+    """Controlled multi-step saga executor (#M7):
+
+    1. Evaluates mandatory constraints (blocks before acting if violated).
+    2. Loads already-confirmed ``DONE`` idempotency keys across ALL plans from
+       ``journal`` so restarts and duplicate requests never double-act.
+    3. Executes forward steps with precondition/postcondition verification and
+       journals step transitions.
+    4. Classifies execution into the 6 verification states (including
+       ``timeout``, ``succeeded_but_unverified``, ``partial``) and surfaces
+       ``uncertain_effects``.
+    5. On failure with ``compensate_on_failure=True``, unwinds completed steps
+       in reverse order ONLY for reversible actions with declared compensation,
+       routing every compensation (and its alternatives) through ``authorize``
+       and journaling compensation/non-reversible/unauthorized results.
+    """
+    c_rep = evaluate_constraints(constraints, context)
+    if not c_rep.ok:
+        blocked = PlanReport(
+            plan_id=plan.id,
+            ok=False,
+            outcomes=(StepOutcome(
+                plan.steps[0].id if plan.steps else "plan",
+                plan.steps[0].action if plan.steps else "plan",
+                BLOCKED,
+                f"mandatory constraint(s) violated: {', '.join(c_rep.violated_mandatory)}",
+            ),),
+        )
+        return SagaResult(
+            forward_report=blocked,
+            verification_state=VERIFY_FAILURE,
+            detail=f"blocked by mandatory constraints: {', '.join(c_rep.violated_mandatory)}",
+        )
+
+    done_keys: Set[str] = completed if completed is not None else set()
+    if journal is not None:
+        try:
+            journal.record_plan(plan)
+            req_keys = [s.idempotency_key for s in plan.steps if s.idempotency_key]
+            if hasattr(journal, "completed_idempotency_keys") and req_keys:
+                done_keys.update(journal.completed_idempotency_keys(req_keys))
+            for js in journal.steps(plan.id):
+                if js.status == DONE and js.idempotency_key:
+                    done_keys.add(js.idempotency_key)
+        except Exception as exc:
+            _LOGGER.debug("saga journal init failed: %s", exc)
+
+    auth_fn = authorize or (lambda _step: True)
+    timed_out = False
+
+    def _wrapped_run(step: Step) -> Any:
+        nonlocal timed_out
+        if not auth_fn(step):
+            raise PermissionError(f"step {step.action} not authorized")
+        if journal is not None:
+            try:
+                journal.start_step(plan.id, step.id)
+            except Exception:
+                pass
+        try:
+            return run_step(step)
+        except TimeoutError:
+            timed_out = True
+            raise
+
+    report = execute_plan(
+        plan,
+        run_step=_wrapped_run,
+        check=check,
+        completed=done_keys,
+        verify_retries=verify_retries,
+    )
+
+    if journal is not None:
+        for out in report.outcomes:
+            if out.status == SKIPPED:
+                continue
+            try:
+                journal.finish_step(plan.id, out.step_id, out.status, out.detail)
+            except Exception:
+                pass
+
+    uncertain = tuple(
+        f"{o.step_id}:{o.action}" for o in report.outcomes if o.status == VERIFY_FAILED
+    )
+    unverified = [
+        o.step_id for o in report.outcomes
+        if o.status == DONE and (
+            check is None
+            or not next((s.postconditions for s in plan.steps if s.id == o.step_id), ())
+        )
+    ]
+    v_state = classify_verification(
+        report, plan, timed_out=timed_out, unverified_steps=unverified
+    )
+    if report.ok or not compensate_on_failure:
+        return SagaResult(
+            forward_report=report,
+            verification_state=v_state,
+            uncertain_effects=uncertain,
+            detail="completed" if report.ok else "failed (compensation disabled)",
+        )
+
+    # Controlled reverse-order compensation for completed steps.
+    by_id: Dict[str, Step] = {s.id: s for s in plan.steps}
+    comp_steps: List[Step] = []
+    non_rev: List[str] = []
+    unauth: List[str] = []
+
+    for out in reversed(report.outcomes):
+        if out.status != DONE:
+            continue
+        orig = by_id.get(out.step_id)
+        if orig is None:
+            continue
+        if orig.compensation is None or not is_reversible_action(orig.action):
+            non_rev.append(f"{orig.id}:{orig.action}")
+            continue
+        if not auth_fn(orig.compensation):
+            unauth.append(f"{orig.id}:{orig.compensation.action}")
+            continue
+        comp_steps.append(orig.compensation)
+
+    def _comp_run(step: Step) -> Any:
+        if not auth_fn(step):
+            raise PermissionError(f"compensation {step.action} not authorized")
+        return run_step(step)
+
+    comp_report: Optional[PlanReport] = None
+    compensated: List[str] = []
+    if comp_steps:
+        comp_plan = Plan(
+            goal=f"compensate: {plan.goal}",
+            steps=tuple(comp_steps),
+            correlation_id=plan.correlation_id,
+        )
+        comp_report = execute_plan(
+            comp_plan,
+            run_step=_comp_run,
+            check=check,
+            verify_retries=verify_retries,
+        )
+        compensated = [o.action for o in comp_report.outcomes if o.status == DONE]
+
+    if journal is not None and hasattr(journal, "record_revision") and (comp_steps or non_rev or unauth):
+        try:
+            journal.record_revision(
+                plan.id,
+                "comp_" + uuid.uuid4().hex[:12],
+                "compensation",
+                f"compensated {len(compensated)} step(s); non_reversible={len(non_rev)}; unauthorized={len(unauth)}",
+                {
+                    "compensated": compensated,
+                    "non_reversible": non_rev,
+                    "unauthorized": unauth,
+                    "uncertain": list(uncertain),
+                },
+            )
+        except Exception:
+            pass
+
+    return SagaResult(
+        forward_report=report,
+        verification_state=v_state,
+        compensated_steps=tuple(compensated),
+        compensation_report=comp_report,
+        uncompensated_non_reversible=tuple(non_rev),
+        unauthorized_compensations=tuple(unauth),
+        uncertain_effects=uncertain,
+        detail=(
+            f"partial failure; compensated={len(compensated)}, "
+            f"non_reversible={len(non_rev)}, unauthorized={len(unauth)}"
+        ),
+    )
+
