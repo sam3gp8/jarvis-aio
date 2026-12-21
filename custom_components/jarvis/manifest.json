@@ -2,6 +2,7 @@
   "domain": "jarvis",
   "name": "JARVIS AI Assistant",
   "after_dependencies": [
+    "automation",
     "conversation",
     "stt",
     "tts",
@@ -35,5 +36,5 @@
     "anthropic>=0.39.0",
     "pypdf>=4.0.0"
   ],
-  "version": "9.280.0"
+  "version": "9.283.0"
 }
