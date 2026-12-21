@@ -2,6 +2,7 @@
   "domain": "jarvis",
   "name": "JARVIS AI Assistant",
   "after_dependencies": [
+    "automation",
     "conversation",
     "stt",
     "tts",
