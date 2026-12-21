@@ -6181,15 +6181,22 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_sat', value: val });
     if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_sat = s;
   }
-  // Plan-unit origin: stored ox/oy, else the current floor's rooms centre.
+  // Robust house centre: median of the room centres. A bounding-box centre
+  // is dragged off the house by huge lot/outdoor rooms (Garten, Strasse,
+  // Vorgarten…), which are common on the ground floor; the median is not.
+  _satHouseCentre(floor) {
+    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+    const pts = rooms.filter(r => r && isFinite(r.x) && isFinite(r.y))
+      .map(r => ({ x: r.x + (r.w || 0) / 2, y: r.y + (r.h || r.d || 0) / 2 }));
+    if (!pts.length) return null;
+    const med = arr => { const a = arr.slice().sort((p, q) => p - q); const m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+    return { x: med(pts.map(p => p.x)), y: med(pts.map(p => p.y)) };
+  }
+  // Plan-unit origin: stored ox/oy, else the current floor's house centre.
   _satOrigin(floor) {
     const s = this._satSettings();
     if (Number.isFinite(s.ox) && Number.isFinite(s.oy)) return { x: s.ox, y: s.oy };
-    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
-    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-    rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
-    if (isFinite(x0) && isFinite(x1)) return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
-    return { x: 0, y: 0 };
+    return this._satHouseCentre(floor) || { x: 0, y: 0 };
   }
   // rot = plan rotation, degrees clockwise from north-up (rot 0: +x east, +y south).
   _satPlanToLatLon(dx, dy, s) {
@@ -6317,7 +6324,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-sat-rot" type="range" min="0" max="360" step="1" value="' + s.rot + '"' + dis + '> <span id="fp-sat-rot-val">' + Math.round(s.rot) + '\u00b0</span></label></div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Detail <select id="fp-sat-zoom" class="op-field"' + dis + '>' + [15, 16, 17, 18, 19].map(z => '<option value="' + z + '"' + (z === s.zoom ? ' selected' : '') + '>z' + z + '</option>').join('') + '</select></label>'
       + '<label class="cam-lbl">Opacity <input id="fp-sat-op" type="range" min="0.3" max="1" step="0.05" value="' + s.opacity + '"' + dis + '> <span id="fp-sat-op-val">' + Math.round(s.opacity * 100) + '%</span></label></div>'
-      + '<div class="fp-bg-row"><label class="cam-lbl">m / plan unit <input id="fp-sat-mpu" class="op-field" type="number" step="0.001" min="0.001" value="' + s.mpu + '"' + dis + '></label></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">m / plan unit <input id="fp-sat-mpu" class="op-field" type="number" step="0.001" min="0.001" value="' + s.mpu + '"' + dis + '></label>'
+      + '<button class="ctrl" id="fp-sat-mpu-reset" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Reset to the plan scale (0.2 ft per unit)">Plan scale 0.06096</button></div>'
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">The plan itself is drawn at 0.06096 m/unit (0.2 ft) — only change this if your plan was drawn off-scale. A value ~14× larger zooms the satellite layer way out (forest instead of house).</div>'
       + (needGeo ? '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Enter lat/lon — or use HA home coordinates — then the satellite layer appears.</div>' : '')
       + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from Esri — no data goes to JARVIS. Attribution: Esri, Maxar, Earthstar Geographics.</div>';
   }
@@ -10421,12 +10430,16 @@ ${this._renderExcludedEntities(d)}
     const _satCenter = this.shadowRoot.querySelector('#fp-sat-center');
     if (_satCenter) _satCenter.addEventListener('click', async () => {
       const floor = this._editorFloor || '1f';
-      const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
-      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-      rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
-      if (!isFinite(x0) || !isFinite(x1)) { this._toast('No rooms on this floor yet', 'err'); return; }
-      try { const s = _satReadForm(); s.ox = (x0 + x1) / 2; s.oy = (y0 + y1) / 2; await this._saveSatSettings(s); this._rerenderFloorEditor(); }
+      const c = this._satHouseCentre(floor);
+      if (!c) { this._toast('No rooms on this floor yet', 'err'); return; }
+      try { const s = _satReadForm(); s.ox = c.x; s.oy = c.y; await this._saveSatSettings(s); this._rerenderFloorEditor(); }
       catch (err) { this._toast('\u2717 Could not save satellite origin', 'err'); }
+    });
+    const _satMpuReset = this.shadowRoot.querySelector('#fp-sat-mpu-reset');
+    if (_satMpuReset) _satMpuReset.addEventListener('click', async () => {
+      const el = this.shadowRoot.querySelector('#fp-sat-mpu');
+      if (el) el.value = '0.06096';
+      await _satSave();
     });
 
     // Save
