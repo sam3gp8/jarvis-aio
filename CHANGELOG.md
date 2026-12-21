@@ -1,4 +1,4 @@
-## [9.281.0] — M10 Resilient Local & Remote Compute (`MCU-GCR-001`)
+## [9.282.0] — M10 Resilient Local & Remote Compute (`MCU-GCR-001`)
 
 Completes Milestone M10 task-class compute capability matrix, local-first fallback by task class and risk, bounded timeout/retry budgets and work-queue admission, provider-handover correlation/idempotency (a recovered provider never double-acts), structural canonical-state-stays-home invariant, and an honest offline-capability envelope documented to match tested behaviour:
 

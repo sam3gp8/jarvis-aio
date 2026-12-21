@@ -1,4 +1,4 @@
-"""M10 Acceptance Tests — Resilient local and remote compute (v9.281.0, MCU-GCR-001).
+"""M10 Acceptance Tests — Resilient local and remote compute (v9.282.0, MCU-GCR-001).
 
 Each test maps to one M10 acceptance criterion. The subject is the pure
 `kernel/resilience.py` task-class layer (capability matrix, local-first fallback,

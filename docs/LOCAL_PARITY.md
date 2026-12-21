@@ -88,7 +88,7 @@ same principle from the other direction: use the right tool, don't degrade.
 
 Local-first parity (above) is about *tool-calling* reaching the user whatever
 model they run. **Resilience** is the orthogonal axis: what keeps working when a
-provider is *down*. M10 (`MCU-GCR-001`, v9.281.0) states that envelope honestly in
+provider is *down*. M10 (`MCU-GCR-001`, v9.282.0) states that envelope honestly in
 one place — `kernel/resilience.py`'s task-class capability matrix — so this doc and
 the README cannot overstate it. Each task class has a local-first fallback chain of
 compute modes (`deterministic` on-box → `local_model` → `cloud_model`), and the
