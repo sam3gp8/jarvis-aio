@@ -1,4 +1,4 @@
-## [9.303.0] — Show JARVIS a photo and ask about it (`MCU-GCR-002` M18, gap 10)
+## [9.304.0] — Show JARVIS a photo and ask about it (`MCU-GCR-002` M18, gap 10)
 
 M18 opens up new ways to *show* JARVIS things. First: until now vision ran only on your cameras — there was no way to just share a picture and ask. Now you can.
 
