@@ -1338,6 +1338,21 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "network_status",
+            "description": (
+                "Report what the home's network monitor has found: a new device "
+                "on the network, an unusual destination, a blocked or isolated "
+                "host. Use when the owner asks about the network, new devices, or "
+                "whether anything looks off online. Read-only — JARVIS reports "
+                "what the monitor found; it never blocks or changes the network. "
+                "Says so plainly when no network monitor is connected."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "talk_to_visitor",
             "description": (
                 "Talk to someone at a camera/doorbell: either a bounded "
@@ -3794,6 +3809,17 @@ async def _exec_upkeep_report(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_network_status(hass: HomeAssistant, args: dict) -> str:
+    """Report the network monitor's findings — new device, unusual destination,
+    blocked/isolated host (M18, gap 11). Read-only: JARVIS reports; the monitor
+    acts. Says so cleanly when nothing is connected. Never raises."""
+    try:
+        from . import network_watch
+        return json.dumps(network_watch.report(hass))
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_talk_to_visitor(hass: HomeAssistant, args: dict) -> str:
     """Talk to a visitor at a camera/doorbell (M16, gap 4). A visitor is the
     restricted audience — no occupancy, names or schedule is disclosed; JARVIS
@@ -4623,6 +4649,7 @@ _TOOL_MAP = {
     "manage_list":          _exec_manage_list,
     "manage_timer":         _exec_manage_timer,
     "upkeep_report":        _exec_upkeep_report,
+    "network_status":       _exec_network_status,
     "talk_to_visitor":      _exec_talk_to_visitor,
     "start_interpreter":    _exec_start_interpreter,
     "stop_interpreter":     _exec_stop_interpreter,
