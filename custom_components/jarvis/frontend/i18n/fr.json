@@ -1313,5 +1313,14 @@
   "Morning · Sat & Sun": "Matin · Sam & Dim",
   "Evening · Sat & Sun": "Soir · Sam & Dim",
   "Different times on weekends": "Horaires différents le week-end",
-  "Blank = same time as on weekdays. On/off above applies to every day.": "Vide = même horaire que en semaine. Marche/arrêt ci-dessus s'applique tous les jours."
+  "Blank = same time as on weekdays. On/off above applies to every day.": "Vide = même horaire que en semaine. Marche/arrêt ci-dessus s'applique tous les jours.",
+  "Text me (Google Voice)": "M'envoyer des SMS (Google Voice)",
+  "Also text alerts and reminders to my phone number below": "Envoyer aussi les alertes et rappels par SMS à mon numéro ci-dessous",
+  "Needs the Google Voice integration installed and signed in": "Nécessite l'intégration Google Voice installée et connectée",
+  "My phone number": "Mon numéro de téléphone",
+  "Where JARVIS texts you, e.g. +15551234567": "Où JARVIS vous écrit, par ex. +15551234567",
+  "Answer my texts": "Répondre à mes SMS",
+  "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Répond aux SMS de mon numéro et des numéros autorisés ci-dessous. Réponses uniquement : rien ne change dans la maison par SMS. Vérifié environ une fois par minute.",
+  "Other approved numbers": "Autres numéros autorisés",
+  "Comma-separated. Only these and my number get replies.": "Séparés par des virgules. Seuls ces numéros et le mien reçoivent une réponse."
 }

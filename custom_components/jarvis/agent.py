@@ -3281,7 +3281,13 @@ async def _exec_send_notification(hass: HomeAssistant, args: dict) -> str:
         svc = str(jarvis_config.get("notify_service", "") or "").strip()
     except Exception:
         svc = ""
-    if not svc or "." not in svc:
+    try:
+        from . import sms_link
+        _sms_on = sms_link.owner_texts_enabled(hass)
+    except Exception:
+        _sms_on = False
+    has_svc = bool(svc and "." in svc)
+    if not has_svc and not _sms_on:
         return json.dumps({"error": "no notification destination configured — "
                            "set one in JARVIS Settings → Notifications"})
     # Rolling-window rate limit: a looping or confused model must not be able to
@@ -3293,19 +3299,34 @@ async def _exec_send_notification(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": "rate limited — too many notifications just "
                            "now; try again in a moment"})
     message = message[:_NOTIFY_MAX_CHARS]
-    domain, name = svc.split(".", 1)
-    try:
-        await hass.services.async_call(
-            domain, name, {"message": message, "title": "JARVIS"}, blocking=True)
-    except Exception as exc:
-        return json.dumps({"error": f"notification failed: {exc}"})
+    sent_via = []
+    push_error = None
+    if has_svc:
+        domain, name = svc.split(".", 1)
+        try:
+            await hass.services.async_call(
+                domain, name, {"message": message, "title": "JARVIS"}, blocking=True)
+            sent_via.append(svc)
+        except Exception as exc:
+            push_error = f"notification failed: {exc}"
+    # Text a copy too when the owner turned on Google Voice texts (sms_link).
+    if _sms_on:
+        try:
+            if await sms_link.async_text_owner(hass, message, kind="send_notification"):
+                sent_via.append("google_voice")
+        except Exception:
+            pass
+    if not sent_via:
+        return json.dumps({"error": push_error or "notification failed: the text "
+                           "did not send"})
     _NOTIFY_SEND_TS.append(now)
     try:
         from .websocket import jarvis_log
-        jarvis_log("AGENT", f"send_notification → {svc} ({len(message)} chars)")
+        jarvis_log("AGENT", f"send_notification → {', '.join(sent_via)} "
+                            f"({len(message)} chars)")
     except Exception:
         pass
-    return json.dumps({"success": True, "sent_via": svc})
+    return json.dumps({"success": True, "sent_via": ", ".join(sent_via)})
 
 
 # Rolling-window rate limit for relay announcements — a looping or confused

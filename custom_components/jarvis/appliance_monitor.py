@@ -1119,7 +1119,13 @@ async def _announce_done(sensor: _SensorState, appliance_label: str) -> None:
                 )
                 recorded = True
                 if mode == "notify_only":
-                    # Try phone notification
+                    # Try phone notification (and a text, when the owner turned
+                    # on Google Voice texts; off by default).
+                    try:
+                        from . import sms_link
+                        await sms_link.async_text_owner(hass, message, kind="appliance")
+                    except Exception:
+                        pass
                     try:
                         notify_svc = config.get("notify_service", "")
                         if notify_svc:

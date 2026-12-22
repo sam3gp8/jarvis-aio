@@ -152,6 +152,16 @@ def _as_csv(v) -> str:
     return ", ".join(p.strip() for p in parts if str(p).strip())
 
 
+def _sms_transport_ready(hass) -> bool:
+    """Whether the Google Voice integration's send_sms service exists (panel hint
+    for the texting rows). Never raises."""
+    try:
+        from . import sms_link
+        return sms_link.transport_ready(hass)
+    except Exception:
+        return False
+
+
 def _as_bool(v, default: bool = False) -> bool:
     """Coerce a stored config flag to a real boolean for the panel payload. A
     bespoke toggle that saved its state as the STRING ``"false"`` (#542) reads
@@ -974,6 +984,11 @@ async def ws_get_panel_data(
                 "fast_chat_enabled": bool(_runtime_opt(hass, entry, "fast_chat_enabled", False)),
                 "streaming_reply": bool(_runtime_opt(hass, entry, "streaming_reply", False)),
                 "barge_in": bool(_runtime_opt(hass, entry, "barge_in", False)),
+                "sms_owner_enabled": _as_bool(_runtime_opt(hass, entry, "sms_owner_enabled", False)),
+                "sms_inbound_enabled": _as_bool(_runtime_opt(hass, entry, "sms_inbound_enabled", False)),
+                "sms_owner_number": str(_runtime_opt(hass, entry, "sms_owner_number", "") or ""),
+                "sms_allowed_numbers": _runtime_opt(hass, entry, "sms_allowed_numbers", "") or "",
+                "sms_transport_ready": _sms_transport_ready(hass),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -1880,6 +1895,10 @@ PANEL_WRITABLE_KEYS = {
     "fast_chat_enabled",            # bool: route simple conversational turns to a small/fast model (latency)
     "streaming_reply",              # bool (M13): stream the reply into HA's chat log so TTS starts on the first sentence (default off)
     "barge_in",                     # bool (M13): a new utterance stops JARVIS mid-announcement (grave alerts protected; default off)
+    "sms_owner_enabled",            # bool (M16): also text owner alerts + reminders via the Google Voice integration (default off)
+    "sms_owner_number",             # str (M16): the owner's phone number JARVIS texts (+15551234567)
+    "sms_inbound_enabled",          # bool (M16): answer texts from approved numbers, read-only tools (default off)
+    "sms_allowed_numbers",          # list/str (M16): extra numbers allowed to text JARVIS (owner number always is)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)

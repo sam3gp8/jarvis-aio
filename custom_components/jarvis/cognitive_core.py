@@ -4999,8 +4999,13 @@ async def request_lockdown(on: bool, reason: str = "requested", hass: HomeAssist
     return True
 
 
-async def _push_notification(hass, config, message, action_type, snapshot_url=None):
-    """Push notification to phone, with an optional snapshot image (v6.69.0)."""
+async def _push_notification(hass, config, message, action_type, snapshot_url=None,
+                             sms=True):
+    """Push notification to phone, with an optional snapshot image (v6.69.0).
+    Also texts the owner through Google Voice when that switch is on (sms_link);
+    ``sms=False`` when a caller already texted this alert."""
+    if sms:
+        await _text_owner_copy(hass, message, action_type)
     notify_svc = config.get("notify_service", "")
     if not notify_svc:
         return
@@ -5019,6 +5024,16 @@ async def _push_notification(hass, config, message, action_type, snapshot_url=No
         await hass.services.async_call(svc_domain, svc_name, data, blocking=False)
     except Exception as exc:
         _LOGGER.debug("Cognitive: push notification failed: %s", exc)
+
+
+async def _text_owner_copy(hass, message, action_type):
+    """Text a copy of an owner alert (Google Voice; off unless the owner turned
+    on sms_owner_enabled). Never raises, never blocks the push."""
+    try:
+        from . import sms_link
+        await sms_link.async_text_owner(hass, message, kind=str(action_type or "alert"))
+    except Exception as exc:
+        _LOGGER.debug("Cognitive: owner text failed: %s", exc)
 
 
 def _notification_image_data(hass, snapshot_url):
@@ -5089,9 +5104,12 @@ async def _notify_all_devices(hass, config, message, action_type, snapshot_url=N
     except Exception as exc:
         _LOGGER.debug("Cognitive: enumerate notify services failed: %s", exc)
 
+    await _text_owner_copy(hass, message, action_type)
+
     # Fall back to the configured single service if nothing device-specific fired.
     if sent == 0:
-        await _push_notification(hass, config, message, action_type, snapshot_url)
+        await _push_notification(hass, config, message, action_type, snapshot_url,
+                                 sms=False)
 
     # Always-visible catch-all for a confirmed intrusion.
     if action_type == "intrusion_confirmed":

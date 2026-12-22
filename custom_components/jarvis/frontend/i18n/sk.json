@@ -1313,5 +1313,14 @@
   "Morning · Sat & Sun": "Ráno · Sob & Nedeľa",
   "Evening · Sat & Sun": "Večer · Sob & Nedeľa",
   "Different times on weekends": "Iné časy počas víkendu",
-  "Blank = same time as on weekdays. On/off above applies to every day.": "Prázdne = rovnaký čas ako v pracovných dňoch. Zapnutie/vypnutie vyššie platí každý deň."
+  "Blank = same time as on weekdays. On/off above applies to every day.": "Prázdne = rovnaký čas ako v pracovných dňoch. Zapnutie/vypnutie vyššie platí každý deň.",
+  "Text me (Google Voice)": "Posielaj mi SMS (Google Voice)",
+  "Also text alerts and reminders to my phone number below": "Posielať upozornenia a pripomienky aj SMS na moje číslo nižšie",
+  "Needs the Google Voice integration installed and signed in": "Vyžaduje nainštalovanú a prihlásenú integráciu Google Voice",
+  "My phone number": "Moje telefónne číslo",
+  "Where JARVIS texts you, e.g. +15551234567": "Kam vám JARVIS píše, napr. +15551234567",
+  "Answer my texts": "Odpovedať na moje SMS",
+  "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Odpovedá na SMS z môjho čísla a schválených čísel nižšie. Iba odpovede: cez SMS sa doma nič nemení. Kontroluje sa približne raz za minútu.",
+  "Other approved numbers": "Ďalšie schválené čísla",
+  "Comma-separated. Only these and my number get replies.": "Oddelené čiarkami. Odpoveď dostanú iba tieto čísla a moje."
 }

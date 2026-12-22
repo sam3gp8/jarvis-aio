@@ -3998,6 +3998,42 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     </div>`;
   }
 
+  // Text messages through the Google Voice integration (sms_link.py). Both
+  // switches ship off. JARVIS only ever texts the numbers typed here: the
+  // owner's number, plus extra approved numbers that may text JARVIS. Texted
+  // questions are answered read-only (nothing in the home changes by text).
+  _smsRows(cfg) {
+    const out = !!(cfg && cfg.sms_owner_enabled);
+    const inb = !!(cfg && cfg.sms_inbound_enabled);
+    const own = (cfg && cfg.sms_owner_number) || '';
+    let extra = (cfg && cfg.sms_allowed_numbers) || '';
+    if (Array.isArray(extra)) extra = extra.join(', ');
+    const ready = !!(cfg && cfg.sms_transport_ready);
+    return `
+          <div class="toggle-row">
+            <span class="toggle-label">Text me (Google Voice)</span>
+            <span class="toggle-desc">${ready ? 'Also text alerts and reminders to my phone number below' : 'Needs the Google Voice integration installed and signed in'}</span>
+            <button class="toggle-btn ${out ? 'on' : 'off'}" data-cfg-key="sms_owner_enabled" data-cfg-val="${out ? 'false' : 'true'}">${out ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">My phone number</span>
+            <span class="toggle-desc">Where JARVIS texts you, e.g. +15551234567</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sms_owner_number"
+              value="${this._esc(own)}" placeholder="+15551234567"/>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Answer my texts</span>
+            <span class="toggle-desc">Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.</span>
+            <button class="toggle-btn ${inb ? 'on' : 'off'}" data-cfg-key="sms_inbound_enabled" data-cfg-val="${inb ? 'false' : 'true'}">${inb ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Other approved numbers</span>
+            <span class="toggle-desc">Comma-separated. Only these and my number get replies.</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sms_allowed_numbers" data-cfg-parse="csv"
+              value="${this._esc(extra)}" placeholder="+15559876543"/>
+          </div>`;
+  }
+
   _renderNotifyOptions(d) {
     const svcs = d.config?.notify_services_available || [];
     const current = d.config?.notify_service || '';
@@ -7246,6 +7282,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
               ${this._renderNotifyOptions(d)}
             </select>
           </div>
+          ${this._smsRows(d.config || {})}
         </div>
       </div>
       <!-- MUTED ANNOUNCEMENTS (#181) -->

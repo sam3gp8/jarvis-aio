@@ -1212,6 +1212,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     resources.add_unsubs(recognition_unsubs)
     resources.add_closeable(sched)
 
+    # Texts from the owner's approved numbers through the Google Voice
+    # integration (sms_link). Listens only when Google Voice is installed; the
+    # handler does nothing until the owner turns on sms_inbound_enabled.
+    try:
+        from . import sms_link
+        resources.add_unsubs([sms_link.async_setup(hass, entry)])
+    except Exception as exc:
+        _LOGGER.debug("JARVIS: Google Voice text listener not started: %s", exc)
+
     hass.data[DOMAIN][entry.entry_id] = {
         "client":             llm_client,
         "client_ref":         client_ref,

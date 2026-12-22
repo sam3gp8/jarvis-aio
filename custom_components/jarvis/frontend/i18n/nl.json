@@ -1313,5 +1313,14 @@
   "Morning · Sat & Sun": "Ochtend · Za & Zo",
   "Evening · Sat & Sun": "Avond · Za & Zo",
   "Different times on weekends": "Andere tijden in het weekend",
-  "Blank = same time as on weekdays. On/off above applies to every day.": "Leeg = dezelfde tijd als op werkdagen. Aan/uit hierboven geldt voor elke dag."
+  "Blank = same time as on weekdays. On/off above applies to every day.": "Leeg = dezelfde tijd als op werkdagen. Aan/uit hierboven geldt voor elke dag.",
+  "Text me (Google Voice)": "Sms me (Google Voice)",
+  "Also text alerts and reminders to my phone number below": "Stuur meldingen en herinneringen ook per sms naar mijn nummer hieronder",
+  "Needs the Google Voice integration installed and signed in": "Vereist de Google Voice-integratie, geïnstalleerd en aangemeld",
+  "My phone number": "Mijn telefoonnummer",
+  "Where JARVIS texts you, e.g. +15551234567": "Waar JARVIS je sms't, bijv. +15551234567",
+  "Answer my texts": "Mijn sms'jes beantwoorden",
+  "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Beantwoordt sms'jes van mijn nummer en de goedgekeurde nummers hieronder. Alleen antwoorden: per sms verandert er niets in huis. Ongeveer eens per minuut gecontroleerd.",
+  "Other approved numbers": "Andere goedgekeurde nummers",
+  "Comma-separated. Only these and my number get replies.": "Gescheiden door komma's. Alleen deze en mijn nummer krijgen antwoord."
 }

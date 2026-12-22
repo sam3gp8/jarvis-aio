@@ -1313,5 +1313,14 @@
   "Morning · Sat & Sun": "Утро · Сб и Вс",
   "Evening · Sat & Sun": "Вечер · Сб и Вс",
   "Different times on weekends": "Другое время в выходные",
-  "Blank = same time as on weekdays. On/off above applies to every day.": "Пусто = то же время, что и в будни. Вкл/выкл выше применяется каждый день."
+  "Blank = same time as on weekdays. On/off above applies to every day.": "Пусто = то же время, что и в будни. Вкл/выкл выше применяется каждый день.",
+  "Text me (Google Voice)": "Присылать мне SMS (Google Voice)",
+  "Also text alerts and reminders to my phone number below": "Также отправлять оповещения и напоминания по SMS на мой номер ниже",
+  "Needs the Google Voice integration installed and signed in": "Нужна установленная интеграция Google Voice с выполненным входом",
+  "My phone number": "Мой номер телефона",
+  "Where JARVIS texts you, e.g. +15551234567": "Куда JARVIS пишет вам, напр. +15551234567",
+  "Answer my texts": "Отвечать на мои SMS",
+  "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Отвечает на SMS с моего номера и одобренных номеров ниже. Только ответы: по SMS в доме ничего не меняется. Проверка примерно раз в минуту.",
+  "Other approved numbers": "Другие одобренные номера",
+  "Comma-separated. Only these and my number get replies.": "Через запятую. Ответ получат только эти номера и мой."
 }
