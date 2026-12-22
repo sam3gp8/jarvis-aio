@@ -1234,6 +1234,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as exc:
         _LOGGER.debug("JARVIS: Google Voice text listener not started: %s", exc)
 
+    # Call announcer (M16) — announces "<caller> is calling" on a ringing
+    # phone-state sensor, silent in sleep/quiet unless the caller is flagged
+    # urgent. Off by default; the listener is dormant until turned on.
+    try:
+        from . import call_announcer
+        resources.add_unsubs([call_announcer.async_setup_listener(
+            hass,
+            honorific_getter=lambda: entry.options.get(
+                CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)),
+            tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+            speakers_getter=lambda: _get_speakers(hass, entry),
+        )])
+    except Exception as exc:
+        _LOGGER.debug("JARVIS: call announcer not started: %s", exc)
+
     hass.data[DOMAIN][entry.entry_id] = {
         "client":             llm_client,
         "client_ref":         client_ref,

@@ -1955,6 +1955,21 @@ setTimeout(async () => {
     );
   }
 
+  // ── M16: call announcer toggle + fields are in the UI, OFF by default.
+  {
+    const defHtml = el._callAnnouncerRows({});
+    const onHtml = el._callAnnouncerRows({ call_announcer_enabled: true });
+    checks.push(
+      ["M16 call announcer toggle renders", /data-cfg-key="call_announcer_enabled"/.test(defHtml)],
+      ["M16 call announcer defaults OFF", /data-cfg-key="call_announcer_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M16 call announcer reflects ON", /data-cfg-key="call_announcer_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 call announcer has urgent-callers field", /data-cfg-key="call_announce_urgent"/.test(defHtml)],
+      ["M16 call announcer has sensors picker", defHtml.includes("call_announce_sensors")],
+      ["M16 call announcer has caller-attr field", /data-cfg-key="call_announce_caller_attribute"/.test(defHtml)],
+      ["M16 call announcer toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="call_announcer_enabled"')],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {

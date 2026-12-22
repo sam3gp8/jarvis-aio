@@ -88,6 +88,18 @@ payload field names are configurable
 (`sip_call_tts_entity_field` / `sip_call_voice_field` / `sip_call_language_field`) if
 your service names them differently; the defaults match `google_voice.place_call`.
 
+### …JARVIS to announce incoming calls?
+Off by default. Turn on **Announce incoming calls** (**`call_announcer_enabled`**).
+JARVIS watches a phone-state sensor and, when it rings, announces "&lt;caller&gt; is
+calling" on your announcement speakers. Point it at your sensors with
+**`call_announce_sensors`**, or leave it empty and it auto-detects
+`sensor.*_phone_state` (the Home Assistant **Android companion app**'s call-state
+sensor). If your setup exposes the caller's name/number in a sensor attribute,
+name it in **`call_announce_caller_attribute`**; otherwise the announcement is a
+generic "There's an incoming call." During sleep / quiet hours JARVIS stays
+**silent** unless the caller matches your **`call_announce_urgent`** list (names or
+numbers). It only announces — it never places or answers the call.
+
 ### …spoken announcements on my speakers?
 Set **`broadcast_group`** to a media_player group (typically your Chromecast/Nest
 home group) — used for critical and high‑urgency announcements. For a curated
