@@ -3129,7 +3129,27 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._timersRows(cfg)}
       ${this._upkeepRows(cfg)}
       ${this._callAnnouncerRows(cfg)}
-      ${this._visitorRows(cfg)}`;
+      ${this._visitorRows(cfg)}
+      ${this._interpreterRows(cfg)}`;
+  }
+
+  // Interpreter mode (M16): two-language live interpreting for a visitor or call.
+  // Explicit start/stop, and it also ends on an inactivity timeout. While on,
+  // each spoken turn is translated into the other language and read back. Needs
+  // a reachable language model. Off by default (it takes over the chat path).
+  _interpreterRows(cfg) {
+    const on = !!(cfg && cfg.interpreter_enabled);
+    const to = (cfg && cfg.interpreter_timeout_s != null) ? cfg.interpreter_timeout_s : 180;
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS interpret live between two languages for a visitor or a call — 'interpret between English and Spanish'. While on, each turn is translated into the other language and read back, until you say 'stop interpreting' or it times out. Needs a reachable language model. Default off.">Interpreter mode</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="interpreter_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="End interpreting automatically after this many seconds with nothing said.">Interpreter timeout (seconds)</span>
+        <input class="cfg-field cfg-num" type="number" min="30" max="3600" step="10"
+               data-cfg-key="interpreter_timeout_s" value="${to}" placeholder="180">
+      </div>`;
   }
 
   // Visitor dialogue (M16): a bounded listen-and-reply with someone at the door,

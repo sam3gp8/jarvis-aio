@@ -1,3 +1,16 @@
+## [9.297.0] — JARVIS interprets between two languages (`MCU-GCR-002` M16, interpreter slice — M16 complete)
+
+M16 gap 17: **interpreter mode**, and with it **M16 is complete**. The owner says "interpret between English and Spanish" (for a visitor or a call) and, while it's on, each spoken turn is translated into the other language and read straight back — until "stop interpreting", the stop tool, or an inactivity timeout.
+
+- **Explicit start and stop, plus a timeout.** `start_interpreter` / `stop_interpreter` tools begin and end a session; either speaker can end it by saying "stop interpreting" (recognised in several languages); and it ends on its own after an inactivity window (default 3 minutes, tunable). Each translated turn refreshes the window.
+- **Rides the live conversation path.** While a session is active, a hook early in the conversation handler (after dedup, before the ambient gates — so both speakers are interpreted regardless of presence) translates the turn and speaks it, bypassing normal handling. Translation auto-detects which of the two languages was spoken and renders the other.
+- **Local-first, degrades gracefully.** Translation uses whatever reasoning model is configured; with no model reachable it says so and keeps the session, rather than erroring.
+- **A conversation/communication mode** — the start/stop tools command no device and change no home state (classified as non-actuators in the coverage gate).
+- **Off by default**, with an **Interpreter mode** switch and a timeout field in the panel.
+- **Acceptance tests.** `tests/unit/test_m16_interpreter.py` (20): start/stop and session lifecycle; two-languages-required and same-language guards; stop-command detection; the inactivity timeout and its refresh-on-activity; translate-the-turn; ends on command and on timeout; and graceful degrade with no model.
+
+With the call announcer (9.295.0), visitor dialogue (9.296.0) and interpreter mode, the remaining M16 work (communications beyond the room) is finished — alongside the earlier SMS, SIP calling and SIP-voice slices.
+
 ## [9.296.0] — JARVIS talks to a visitor at the door — and gives nothing away (`MCU-GCR-002` M16, visitor-dialogue slice)
 
 M16 gap 4: **visitor dialogue**. JARVIS can hold a short back-and-forth with someone at a camera/doorbell over the go2rtc backchannel — the owner says "ask who's at the door" or "tell the visitor I'll be right there", and JARVIS greets, listens, replies, and can take a message. **A visitor is the restricted audience**: JARVIS never discloses who is home, whether anyone is home, names, or schedules.

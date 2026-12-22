@@ -1982,6 +1982,20 @@ setTimeout(async () => {
     );
   }
 
+  // ── M16: interpreter mode toggle + timeout are in the UI, OFF by default.
+  {
+    const defHtml = el._interpreterRows({});
+    const onHtml = el._interpreterRows({ interpreter_enabled: true, interpreter_timeout_s: 240 });
+    checks.push(
+      ["M16 interpreter toggle renders", /data-cfg-key="interpreter_enabled"/.test(defHtml)],
+      ["M16 interpreter defaults OFF", /data-cfg-key="interpreter_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M16 interpreter reflects ON", /data-cfg-key="interpreter_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 interpreter timeout control", /data-cfg-key="interpreter_timeout_s"/.test(defHtml)],
+      ["M16 interpreter timeout reflects config", onHtml.includes('value="240"')],
+      ["M16 interpreter toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="interpreter_enabled"')],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {
