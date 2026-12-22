@@ -3128,7 +3128,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._listsRows(cfg)}
       ${this._timersRows(cfg)}
       ${this._upkeepRows(cfg)}
-      ${this._callAnnouncerRows(cfg)}`;
+      ${this._callAnnouncerRows(cfg)}
+      ${this._visitorRows(cfg)}`;
+  }
+
+  // Visitor dialogue (M16): a bounded listen-and-reply with someone at the door,
+  // over the camera backchannel. A visitor is the restricted audience — JARVIS
+  // never reveals who's home, whether anyone's home, names or schedules; it can
+  // only take a message. Needs camera audio (muted by default). Off by default.
+  _visitorRows(cfg) {
+    const on = !!(cfg && cfg.visitor_dialogue_enabled);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS talk with someone at a camera/doorbell — 'ask who's at the door', 'tell the visitor I'll be right there', 'take a message'. A visitor is treated as a stranger: JARVIS never reveals who is home, whether anyone is home, names or schedules; it can only take a message. Uses the camera backchannel (enable camera audio too). Default off.">Talk to visitors at the door</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="visitor_dialogue_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
   }
 
   // To-do / shopping lists (M15): read and edit the household's Home Assistant

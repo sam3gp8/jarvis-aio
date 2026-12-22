@@ -1338,6 +1338,40 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "talk_to_visitor",
+            "description": (
+                "Talk to someone at a camera/doorbell: either a bounded "
+                "listen-and-reply conversation, or say an exact line the owner "
+                "dictates. Use when the owner asks to 'ask who's at the door', "
+                "'see what they want', 'tell the visitor ...', or 'take a "
+                "message'. A visitor is a STRANGER audience: JARVIS never reveals "
+                "who is home, whether anyone is home, names, or schedules — it "
+                "can only take a message. 'camera' is the doorbell/camera name. "
+                "'say' is the owner's exact words to speak verbatim (owner "
+                "audience); omit it to run the restricted conversation. Requires "
+                "camera audio, and only works when visitor dialogue is enabled."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "camera": {
+                        "type": "string",
+                        "description": "The doorbell / camera to talk through.",
+                    },
+                    "say": {
+                        "type": "string",
+                        "description": "Optional exact words to speak to the "
+                                       "visitor, dictated by the owner. Omit to "
+                                       "run the restricted listen-reply loop.",
+                    },
+                },
+                "required": ["camera"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "play_music",
             "description": (
                 "Play music — a song, artist, album, playlist, or radio "
@@ -3725,6 +3759,24 @@ async def _exec_upkeep_report(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_talk_to_visitor(hass: HomeAssistant, args: dict) -> str:
+    """Talk to a visitor at a camera/doorbell (M16, gap 4). A visitor is the
+    restricted audience — no occupancy, names or schedule is disclosed; JARVIS
+    can only take a message. With 'say', speaks the owner's exact words. A
+    communication action, not a home actuation. Never raises."""
+    try:
+        from . import visitor_dialogue
+        camera = str(args.get("camera") or "").strip()
+        if not camera:
+            return json.dumps({"error": "which camera/doorbell?"})
+        say = (args.get("say") or "").strip()
+        if say:
+            return json.dumps(await visitor_dialogue.say_to_visitor(hass, camera, say))
+        return json.dumps(await visitor_dialogue.run_dialogue(hass, camera))
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_play_music(hass: HomeAssistant, args: dict,
                            user_input: Optional[Any] = None) -> str:
     """Play music via Music Assistant (#593). The model supplies only *what* to
@@ -4437,6 +4489,7 @@ _TOOL_MAP = {
     "manage_list":          _exec_manage_list,
     "manage_timer":         _exec_manage_timer,
     "upkeep_report":        _exec_upkeep_report,
+    "talk_to_visitor":      _exec_talk_to_visitor,
     "play_music":          _exec_play_music,
     "show_on_screen":      _exec_show_on_screen,
     "read_email":          _exec_read_email,

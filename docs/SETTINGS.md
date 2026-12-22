@@ -88,6 +88,18 @@ payload field names are configurable
 (`sip_call_tts_entity_field` / `sip_call_voice_field` / `sip_call_language_field`) if
 your service names them differently; the defaults match `google_voice.place_call`.
 
+### …JARVIS to talk to someone at the door?
+Off by default. Turn on **Talk to visitors at the door**
+(**`visitor_dialogue_enabled`**) — it also needs camera audio on (Settings →
+Cameras; it ships muted). Then the owner can say "ask who's at the front door" or
+"tell the visitor I'll be right there", and JARVIS greets, listens, replies, and
+can take a message over the camera's backchannel. A visitor is treated as a
+**stranger**: JARVIS never reveals who is home, whether anyone is home, names, or
+schedules — "is anyone home?" gets a polite deflection, not an answer. It can take
+a message ("tell them the quote is ready"), which is delivered to you through your
+owner-text channel. It cannot open a door. You can also dictate exact words for
+JARVIS to say to the visitor.
+
 ### …JARVIS to announce incoming calls?
 Off by default. Turn on **Announce incoming calls** (**`call_announcer_enabled`**).
 JARVIS watches a phone-state sensor and, when it rings, announces "&lt;caller&gt; is

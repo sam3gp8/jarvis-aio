@@ -1970,6 +1970,18 @@ setTimeout(async () => {
     );
   }
 
+  // ── M16: visitor dialogue toggle is in the UI, OFF by default.
+  {
+    const defHtml = el._visitorRows({});
+    const onHtml = el._visitorRows({ visitor_dialogue_enabled: true });
+    checks.push(
+      ["M16 visitor dialogue toggle renders", /data-cfg-key="visitor_dialogue_enabled"/.test(defHtml)],
+      ["M16 visitor dialogue defaults OFF", /data-cfg-key="visitor_dialogue_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M16 visitor dialogue reflects ON", /data-cfg-key="visitor_dialogue_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 visitor dialogue toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="visitor_dialogue_enabled"')],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {
