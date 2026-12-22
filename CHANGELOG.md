@@ -1,3 +1,11 @@
+## [9.288.1] — JARVIS answers every text, not only the newest
+
+JARVIS read incoming texts from the Google Voice "latest" sensor, which only shows the newest one. Two texts within a minute could lose one, and the same text sent twice in a row was answered once.
+
+- **Each text is answered (`sms_link.py`).** Google Voice 0.6.0 reports every new incoming text as a `google_voice_message_received` event, and JARVIS now answers from that. Texts from one number are answered one at a time, in the order they arrived. With an older Google Voice, JARVIS keeps using the sensor, so **update Google Voice to 0.6.0** to get the fix.
+- **The limits are unchanged.** Only approved numbers, one-to-one conversations that are still unread, never JARVIS's own texts, read-only tools, and at most 20 answers per hour.
+- **Tests.** `test_sms_link.py` covers two texts at once, a repeated text, one answer when both the event and the sensor report a text, and every ignored case for events.
+
 ## [9.288.0] — JARVIS texts you, and answers your texts, through Google Voice (`MCU-GCR-002` M16, owner slice)
 
 Advances Milestone M16 (gap 5, "calls and messages outside the house") for the owner only. JARVIS can now reach the owner's phone by text message, and the owner can text JARVIS a question, through the separate **Google Voice** integration ([sam3gp8/google-voice-ha](https://github.com/sam3gp8/google-voice-ha), 0.3.2+). Both abilities ship **behind their own switches, off by default** (roadmap rule 1). JARVIS only ever texts numbers the owner typed into the panel, so nothing reaches anyone outside the household without the owner's grant, and learning can never add a number (rule 4). Google Voice is disposable transport: the numbers and the journal stay inside JARVIS (rule 7).

@@ -2,6 +2,7 @@
 from approved numbers with read-only tools. Both switches default off; only
 numbers the owner typed are ever texted; JARVIS never answers its own texts, a
 group conversation, an unknown number or a text the owner already read."""
+import asyncio
 import json
 
 import pytest
@@ -213,6 +214,78 @@ async def test_empty_reply_sends_nothing(sms, monkeypatch):
         h, _latest("old", f"t.{OTHER}", True), _latest("hi", f"t.{OWNER}"),
         reply_fn=_silent)
     assert ok is False and _texts(h) == []
+
+
+# ── Google Voice 0.6.0+ reports each text as an event ───────────────────────
+
+def _event(text, thread=f"t.{OWNER}", sender=OWNER, read=False):
+    return {"text": text, "thread_id": thread, "sender": sender, "read": read,
+            "message_id": "m", "timestamp": 1}
+
+
+async def test_two_texts_at_once_are_both_answered_in_order(sms, monkeypatch):
+    h = _inbound_hass(sms, monkeypatch)
+    running = []
+
+    async def _slow_first(h, number, text):
+        running.append(text)
+        assert len(running) == 1, "answers overlap"
+        await asyncio.sleep(0.01 if text == "one" else 0)
+        running.remove(text)
+        return f"re {text}"
+    assert await asyncio.gather(*(
+        sms.async_handle_event(h, _event(t), reply_fn=_slow_first)
+        for t in ("one", "two"))) == [True, True]
+    assert [c[2]["message"] for c in _texts(h)] == ["re one", "re two"]
+
+
+async def test_same_text_twice_is_answered_twice(sms, monkeypatch):
+    h = _inbound_hass(sms, monkeypatch)
+    for _ in range(2):
+        assert await sms.async_handle_event(h, _event("status"), reply_fn=_reply) is True
+    assert len(_texts(h)) == 2
+
+
+async def test_sensor_is_ignored_when_google_voice_fires_events(sms, monkeypatch):
+    h = _inbound_hass(sms, monkeypatch)
+    new = _latest("hi", f"t.{OWNER}")
+    new.attributes["message_event"] = "google_voice_message_received"
+    ok = await sms.async_handle_inbound(
+        h, _latest("old", f"t.{OTHER}", True), new, reply_fn=_reply)
+    assert ok is False and _texts(h) == []
+
+
+@pytest.mark.parametrize("data", [
+    _event("hi", "t.+15550001111", "+15550001111"),    # unknown number
+    _event("hi", "g.Group Message.abc"),               # group conversation
+    _event("hi", sender="+15550001111"),               # sender is someone else
+    _event("hi", read=True),                           # already read
+    _event("  "),                                      # nothing to answer
+    {},
+])
+async def test_ignored_events(sms, monkeypatch, data):
+    h = _inbound_hass(sms, monkeypatch)
+    assert await sms.async_handle_event(h, data, reply_fn=_reply) is False
+    assert _texts(h) == []
+
+
+async def test_events_respect_the_switch(sms, monkeypatch):
+    h = _hass(sms, monkeypatch)
+    assert await sms.async_handle_event(h, _event("hi"), reply_fn=_reply) is False
+
+
+async def test_event_with_its_own_text_is_not_answered(sms, monkeypatch):
+    h = _inbound_hass(sms, monkeypatch, sms_owner_enabled=True)
+    await sms.async_text_owner(h, "Front door opened")
+    ok = await sms.async_handle_event(h, _event("Front door opened"), reply_fn=_reply)
+    assert ok is False and len(_texts(h)) == 1
+
+
+async def test_events_are_rate_limited(sms, monkeypatch):
+    h = _inbound_hass(sms, monkeypatch)
+    for i in range(sms.IN_MAX_PER_WINDOW + 3):
+        await sms.async_handle_event(h, _event(f"m{i}"), reply_fn=_reply)
+    assert len(_texts(h)) == sms.IN_MAX_PER_WINDOW
 
 
 async def test_default_reply_is_read_only(sms, monkeypatch, load):
