@@ -139,6 +139,36 @@ def test_workspace_tools_block_common_credential_paths(load, tmp_path):
             read(path)
 
 
+def test_workspace_tools_block_dotenv_variants_and_secret_backups(load, tmp_path):
+    adapter = _adapter(load, tmp_path, _FakeSDK())
+    tools = adapter._build_sdk_config(adapter._load_sdk()).tools
+    by_name = {tool.__name__: tool for tool in tools}
+    read = by_name["read_workspace_file"]
+    listing = by_name["list_workspace"]
+    (tmp_path / ".env.local").write_text("TOKEN=hidden")
+    (tmp_path / "secrets.yaml.jarvis.bak").write_text("token: hidden")
+    (tmp_path / "secret.yaml.backup").write_text("token: hidden")
+    (tmp_path / "safe.txt").write_text("safe")
+    for path in (".env.local", "secrets.yaml.jarvis.bak", "secret.yaml.backup"):
+        with pytest.raises(ValueError, match="excluded"):
+            read(path)
+    visible = listing(".")
+    assert ".env.local" not in visible
+    assert "secrets.yaml.jarvis.bak" not in visible
+    assert "secret.yaml.backup" not in visible
+    assert "safe.txt" in visible
+
+
+def test_workspace_search_does_not_follow_symlink_directories(load, tmp_path):
+    outside = tmp_path.parent / (tmp_path.name + "-search-outside")
+    outside.mkdir(exist_ok=True)
+    (outside / "secret.txt").write_text("needle-secret")
+    (tmp_path / "escape").symlink_to(outside, target_is_directory=True)
+    adapter = _adapter(load, tmp_path, _FakeSDK())
+    tools = adapter._build_sdk_config(adapter._load_sdk()).tools
+    search = next(tool for tool in tools if tool.__name__ == "search_workspace")
+    assert "needle-secret" not in search("needle-secret")
+
 def test_workspace_tools_enforce_file_size_and_utf8(load, tmp_path):
     adapter = _adapter(load, tmp_path, _FakeSDK())
     tools = adapter._build_sdk_config(adapter._load_sdk()).tools
