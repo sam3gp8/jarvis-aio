@@ -294,16 +294,15 @@ class AntigravityAdapter:
         thread.start()
         await asyncio.to_thread(ready.wait)
         loop = worker["loop"]
-        sdk_future = asyncio.run_coroutine_threadsafe(
-            self._execute(self._load_sdk(), prompt), loop
-        )
+        async def run_sdk() -> str:
+            try:
+                return await self._execute(self._load_sdk(), prompt)
+            finally:
+                # Stop only after the coroutine's finally blocks and the SDK
+                # Agent context manager have had a chance to release resources.
+                loop.call_soon(loop.stop)
 
-        # Stop the worker loop only after the SDK coroutine has completed or
-        # processed cancellation, so its async context manager can clean up.
-        def stop_loop(_future: Any) -> None:
-            loop.call_soon_threadsafe(loop.stop)
-
-        sdk_future.add_done_callback(stop_loop)
+        sdk_future = asyncio.run_coroutine_threadsafe(run_sdk(), loop)
         try:
             return await asyncio.wait_for(
                 asyncio.wrap_future(sdk_future),
