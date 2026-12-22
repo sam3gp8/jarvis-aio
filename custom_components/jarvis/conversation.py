@@ -1402,6 +1402,41 @@ class JarvisAgent(conversation.ConversationEntity):
             ir.async_set_speech("")  # silence — do not respond to ambient speech
             return conversation.ConversationResult(response=ir, conversation_id=cid)
 
+        # M13 barge-in: this utterance is addressed to JARVIS (it passed the
+        # relevance gate). If JARVIS is still speaking an announcement on this
+        # device's speaker, stop it so the user isn't talked over, and remember
+        # what was cut off so this turn can answer the correction in context. A
+        # grave/safety announcement is only cut by an explicit stop command.
+        # Default off (a capability switch), fail-closed.
+        try:
+            if bool(self._opt("barge_in", False)):
+                _bi_device = getattr(user_input, "device_id", None)
+                _bi_speakers = self._speakers(_bi_device) if _bi_device else []
+                if _bi_speakers:
+                    from . import tts_helper as _tts
+                    _force = _is_stop_command(user_input.text)
+                    _interrupted = await _tts.stop_announcement(
+                        self.hass, _bi_speakers, force=_force)
+                    if _interrupted:
+                        from . import continued_conversation as _cc
+                        _itext = (_interrupted.get("text", "") or "")[:400]
+                        _cc.note_interruption(
+                            _bi_device, _itext, _interrupted.get("context", ""))
+                        # Carry the cut-off answer into THIS turn so a correction
+                        # ("no, the other one") resolves against what JARVIS was
+                        # saying, not from cold.
+                        if _itext:
+                            turn_context = (turn_context + "\n\n"
+                                            + "The user interrupted you while you "
+                                            "were saying: \"" + _itext + "\". Treat "
+                                            "this new message as a correction or "
+                                            "follow-up to that, not a fresh topic.")
+                        jarvis_log("BARGE-IN", "stopped announcement "
+                                   f"({_interrupted.get('context') or 'reply'}) "
+                                   f"on {_bi_device}")
+        except Exception as _bi_exc:
+            _LOGGER.debug("barge-in check failed: %s", _bi_exc)
+
         try:
             # v5.7.00: Local engine is PRIMARY. Complexity scoring decides
             # whether to escalate to LLM. Handles 95%+ of requests at zero

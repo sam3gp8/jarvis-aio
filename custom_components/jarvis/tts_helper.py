@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time as _time
 from typing import Optional, Sequence
 
 from homeassistant.core import HomeAssistant
@@ -40,6 +41,91 @@ KNOWN_CONTEXTS = {
     "reply",       # direct conversation reply (v5.7.00)
     "announcement",# "Say Something" relay + notify-queue house broadcast (#595)
 }
+
+# Contexts that are safety- or emergency-grade. A grave announcement must not be
+# cut off by casual speech — only an explicit stop command may interrupt it
+# (M13 barge-in; roadmap rule "Safety and grave announcements cannot be cut off
+# by casual speech"). Everything else is interruptible when barge-in is on.
+GRAVE_CONTEXTS = {
+    "hazard", "intrusion", "emergency", "safety", "alarm", "sentinel",
+    "evacuate", "smoke", "co", "gas", "leak", "grave",
+}
+
+
+# ─── Announcement registry (M13 barge-in) ─────────────────────────────────────
+# Tracks which speakers JARVIS is (probably) still speaking through, so a new
+# utterance can stop the announcement it is talking over. Delivery is fire-and-
+# forget (tts.speak, blocking=False), so there is no completion callback — each
+# record carries an estimated end time from the text length, and a lookup past
+# that time reports nothing active. In-memory, process-local, reset on reload.
+_ACTIVE_ANNOUNCEMENTS: dict[str, dict] = {}
+
+
+def _estimate_speech_seconds(text: str) -> float:
+    """Rough spoken duration of ``text`` — ~2.6 words/sec, floored and capped so
+    a one-word reply still registers briefly and a long briefing can't pin the
+    registry open forever."""
+    words = len((text or "").split())
+    return max(1.5, min(90.0, words / 2.6 + 0.6))
+
+
+def register_announcement(speakers: Sequence[str], context: str,
+                          text: str) -> dict:
+    """Mark ``speakers`` as speaking ``text`` now. Returns the record."""
+    now = _time.monotonic()
+    rec = {
+        "context": (context or "").lower(),
+        "text": text or "",
+        "start": now,
+        "end": now + _estimate_speech_seconds(text),
+        "grave": (context or "").lower() in GRAVE_CONTEXTS,
+        "speakers": [s for s in speakers if s],
+    }
+    for sp in rec["speakers"]:
+        _ACTIVE_ANNOUNCEMENTS[sp] = rec
+    return rec
+
+
+def active_announcement(speakers: Sequence[str]) -> Optional[dict]:
+    """The announcement currently playing on any of ``speakers``, or None once
+    its estimated end time has passed."""
+    now = _time.monotonic()
+    for sp in speakers or ():
+        rec = _ACTIVE_ANNOUNCEMENTS.get(sp)
+        if rec and now < rec["end"]:
+            return rec
+    return None
+
+
+def clear_announcement(speakers: Sequence[str]) -> None:
+    for sp in speakers or ():
+        _ACTIVE_ANNOUNCEMENTS.pop(sp, None)
+
+
+async def stop_announcement(hass: HomeAssistant, speakers: Sequence[str], *,
+                            force: bool = False) -> Optional[dict]:
+    """Stop an in-flight announcement on ``speakers`` and return the interrupted
+    record, or None if nothing was stopped.
+
+    A grave/safety announcement is stopped only when ``force`` is True (an
+    explicit stop command). Casual speech (force False) leaves it playing and
+    returns None, so an evacuation or intrusion alert is never cut off by someone
+    talking over it."""
+    rec = active_announcement(speakers)
+    if rec is None:
+        return None
+    if rec.get("grave") and not force:
+        return None
+    targets = [sp for sp in rec.get("speakers", []) if sp]
+    if targets:
+        try:
+            await hass.services.async_call(
+                "media_player", "media_stop",
+                {"entity_id": targets}, blocking=False)
+        except Exception as exc:
+            _LOGGER.debug("barge-in media_stop failed: %s", exc)
+    clear_announcement(targets or speakers)
+    return rec
 
 
 # ─── TTS entity discovery ────────────────────────────────────────────────────
@@ -472,6 +558,13 @@ async def async_announce(
         return False
 
     _LOGGER.debug("JARVIS announce [%s]: %s → %s", context, tts_entity, speakers)
+
+    # Record what's now playing on these speakers so a later utterance can barge
+    # in and stop it (M13). Best-effort — never let bookkeeping block speech.
+    try:
+        register_announcement(speakers, context, text)
+    except Exception:
+        pass
 
     is_piper = "piper" in tts_entity.lower()
 
