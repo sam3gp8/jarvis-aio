@@ -309,6 +309,9 @@ def test_eight_observable_classes_share_one_ledger(
         "failure", "restart", "long_horizon", "security"}
     assert len(rep.closed_classes) == 8
     # the two classes observed from other live surfaces are simply absent from
-    # THIS partial ledger (not observed here), so it is not yet certified
-    assert set(rep.missing_classes) == {"conflicting_priorities", "cognitive_error"}
+    # THIS partial ledger (not observed here), and the four M12 classes have no
+    # automated surface at all — so it is not yet certified
+    assert set(rep.missing_classes) == {
+        "conflicting_priorities", "cognitive_error",
+        "privacy", "multimodal_handoff", "hazard", "optimization"}
     assert rep.is_certified is False
