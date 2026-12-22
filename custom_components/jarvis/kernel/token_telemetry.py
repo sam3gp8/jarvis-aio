@@ -141,6 +141,16 @@ class PriceBook:
             cached_tokens=cached_tokens,
         )
 
+    def price_known(self, model: str) -> bool:
+        """True when this book can price ``model`` (exact, substring, or default).
+
+        When False, :meth:`estimate_cost` returns ``0.0`` — the token counts are
+        still recorded, but the *cost* is unknown, not genuinely zero. Callers use
+        this (via :func:`pricing_coverage`) to surface a cost as a bounded lower
+        estimate rather than letting an unpriced model read as free. Never raises.
+        """
+        return self.price_for(model) is not None
+
 
 # ── Default price book ───────────────────────────────────────────────────────
 #
@@ -402,3 +412,32 @@ def by_correlation(records: Iterable[UsageRecord]) -> Dict[str, UsageTotals]:
     (``""``) group under the empty key, same as any other grouping here. Pure and
     total (MCU Tranche 1 — token cost accounting)."""
     return _group(records, "correlation_id")
+
+
+def pricing_coverage(records: Iterable[UsageRecord],
+                     pricebook: Optional[PriceBook] = None) -> dict:
+    """Surface how much of a cost total is actually priced (roadmap M11 —
+    unknown prices shown as bounded, never a silent zero).
+
+    An unpriced model contributes ``0.0`` to the summed cost, so without this a
+    cost total silently reads as complete when it is really a lower bound. Returns
+    the priced/unpriced call counts, the distinct unpriced model ids, and
+    ``cost_is_lower_bound=True`` whenever any call is unpriced — so a panel or the
+    owner can label the figure an estimate. Pure; never raises."""
+    pb = pricebook if isinstance(pricebook, PriceBook) else PriceBook()
+    priced = unpriced = 0
+    unknown_models = set()
+    for r in records:
+        if not isinstance(r, UsageRecord):
+            continue
+        if pb.price_known(r.model):
+            priced += 1
+        else:
+            unpriced += 1
+            unknown_models.add(r.model or "")
+    return {
+        "priced_calls": priced,
+        "unpriced_calls": unpriced,
+        "unpriced_models": sorted(unknown_models),
+        "cost_is_lower_bound": unpriced > 0,
+    }
