@@ -1,4 +1,4 @@
-## [9.305.0] — JARVIS can tell you what your network monitor found (`MCU-GCR-002` M18, gap 11)
+## [9.306.0] — JARVIS can tell you what your network monitor found (`MCU-GCR-002` M18, gap 11)
 
 M18 continues: JARVIS's own `sentinel.py` watches entities, not the network. Many homes already run a separate monitor — a Sentinel/AdGuard add-on, a router integration, Pi-hole, an IDS — that surfaces findings as Home Assistant entities. JARVIS can now *read* those into your briefing and answer "what's on the network?". JARVIS reports; your monitor acts.
 
