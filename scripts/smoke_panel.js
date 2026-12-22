@@ -2003,6 +2003,18 @@ setTimeout(async () => {
     );
   }
 
+  // ── M18 gap 10: photo input toggle is in the UI, ON by default.
+  {
+    const defHtml = el._photoChatRows({});
+    const offHtml = el._photoChatRows({ photo_chat_enabled: false });
+    checks.push(
+      ["M18 photo-input toggle renders", /data-cfg-key="photo_chat_enabled"/.test(defHtml)],
+      ["M18 photo-input defaults ON", /data-cfg-key="photo_chat_enabled"[^>]*>ON</.test(defHtml)],
+      ["M18 photo-input reflects OFF", /data-cfg-key="photo_chat_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M18 photo-input toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="photo_chat_enabled"')],
+    );
+  }
+
   // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
   {
     const defHtml = el._escalationRows({});

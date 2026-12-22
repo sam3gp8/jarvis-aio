@@ -1695,6 +1695,7 @@ class JarvisPanel extends HTMLElement {
     this._chatMessages = [];
     this._chatBusy = false;         // a request is in flight (disables send)
     this._chatConvId = null;        // HA conversation_id, for multi-turn context
+    this._pendingImage = null;      // {dataUrl, name} staged for a photo question (M18)
     this._knowledge = { facts: [], stats: {} }; // curated memory tab state
     this._knowledgeLoaded = false;
     this._logFilter = "all";       // log category filter
@@ -2839,7 +2840,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
                 : m.role === "error" ? "chat-msg chat-error"
                 : "chat-msg chat-jarvis";
       const who = m.role === "user" ? "YOU" : m.role === "error" ? "ERROR" : "JARVIS";
-      return `<div class="${cls}"><span class="chat-who">${who}</span><span class="chat-text">${this._esc(m.text)}</span></div>`;
+      const img = m.image ? `<img class="chat-img" src="${this._esc(m.image)}" alt="shared image">` : "";
+      return `<div class="${cls}"><span class="chat-who">${who}</span>${img}<span class="chat-text">${this._esc(m.text)}</span></div>`;
     }).join("");
     const typing = this._chatBusy
       ? `<div class="chat-msg chat-jarvis chat-typing"><span class="chat-who">JARVIS</span><span class="chat-text">…</span></div>`
@@ -2871,25 +2873,39 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (this._chatBusy) return;
     const input = this.shadowRoot?.getElementById("chat-input");
     const text = (input?.value || "").trim();
-    if (!text) return;
+    const image = this._pendingImage;           // {dataUrl, name} or null (M18)
+    if (!text && !image) return;
     if (input) input.value = "";
-    this._chatMessages.push({ role: "user", text });
+    this._chatMessages.push({ role: "user", text, image: image?.dataUrl });
+    this._pendingImage = null;
+    this._renderPendingImage();
     this._chatBusy = true;
     this._refreshChat();
     try {
-      const payload = {
-        type: "conversation/process",
-        text,
-        language: this._hass?.language || undefined,
-      };
-      const agent = this._jarvisAgentId();
-      if (agent) payload.agent_id = agent;
-      if (this._chatConvId) payload.conversation_id = this._chatConvId;
-      const res = await this._hass.callWS(payload);
-      this._chatConvId = res?.conversation_id || this._chatConvId;
-      const reply = res?.response?.speech?.plain?.speech
-        || "(JARVIS returned no text.)";
-      this._chatMessages.push({ role: "jarvis", text: reply });
+      if (image) {
+        // Photo question (M18 gap 10): route to the Vision role. The image is
+        // request-scoped — the backend holds it only for this one turn.
+        const res = await this._hass.callWS({
+          type: "jarvis/vision_chat",
+          image: image.dataUrl,
+          text: text || undefined,
+        });
+        this._chatMessages.push({ role: "jarvis", text: res?.response || "(JARVIS returned no text.)" });
+      } else {
+        const payload = {
+          type: "conversation/process",
+          text,
+          language: this._hass?.language || undefined,
+        };
+        const agent = this._jarvisAgentId();
+        if (agent) payload.agent_id = agent;
+        if (this._chatConvId) payload.conversation_id = this._chatConvId;
+        const res = await this._hass.callWS(payload);
+        this._chatConvId = res?.conversation_id || this._chatConvId;
+        const reply = res?.response?.speech?.plain?.speech
+          || "(JARVIS returned no text.)";
+        this._chatMessages.push({ role: "jarvis", text: reply });
+      }
     } catch (err) {
       this._chatMessages.push({
         role: "error",
@@ -2900,6 +2916,56 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._refreshChat();
       this.shadowRoot?.getElementById("chat-input")?.focus();
     }
+  }
+
+  // Stage an image for the next chat send (M18 gap 10). Reads the file as a data
+  // URL, caps the size client-side, and shows a small preview the user can clear.
+  _onChatImagePick(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type || "")) {
+      this._chatMessages.push({ role: "error", text: "That file isn't an image." });
+      this._refreshChat();
+      return;
+    }
+    const MAX = 8 * 1024 * 1024;
+    if (file.size > MAX) {
+      this._chatMessages.push({ role: "error", text: "That image is too large (limit 8 MB)." });
+      this._refreshChat();
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      this._pendingImage = { dataUrl: String(reader.result || ""), name: file.name || "image" };
+      this._renderPendingImage();
+    };
+    reader.onerror = () => {
+      this._chatMessages.push({ role: "error", text: "Couldn't read that image." });
+      this._refreshChat();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // The 📷 attach control, shown only when photo input is enabled (M18 gap 10).
+  // Returned as a built string (not an inline template ternary) so the chat-tab
+  // block stays a single clean template literal.
+  _chatAttachControls() {
+    if (this._data()?.config?.photo_chat_enabled === false) return "";
+    const dis = this._chatBusy ? "disabled" : "";
+    return '<input id="chat-image-file" class="chat-image-file" type="file" accept="image/*" hidden>'
+      + '<button id="chat-attach" class="chat-attach-btn" ' + dis
+      + ' title="Share a photo to ask about it">\u{1F4F7}</button>';
+  }
+
+  _renderPendingImage() {
+    const strip = this.shadowRoot?.getElementById("chat-attach-preview");
+    if (!strip) return;
+    if (!this._pendingImage) { strip.innerHTML = ""; strip.style.display = "none"; return; }
+    strip.style.display = "flex";
+    strip.innerHTML = `<img class="chat-attach-thumb" src="${this._esc(this._pendingImage.dataUrl)}" alt="attached">`
+      + `<span class="chat-attach-name">${this._esc(this._pendingImage.name)}</span>`
+      + `<button id="chat-attach-clear" class="chat-attach-clear" title="Remove">\u00d7</button>`;
+    const clr = this.shadowRoot?.getElementById("chat-attach-clear");
+    if (clr) clr.addEventListener("click", () => { this._pendingImage = null; this._renderPendingImage(); });
   }
 
   _render() {
@@ -3130,7 +3196,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._upkeepRows(cfg)}
       ${this._callAnnouncerRows(cfg)}
       ${this._visitorRows(cfg)}
-      ${this._interpreterRows(cfg)}`;
+      ${this._interpreterRows(cfg)}
+      ${this._photoChatRows(cfg)}`;
+  }
+
+  // Photo input (M18 gap 10): share a picture in the chat tab and ask about it.
+  // The image is routed to the Vision role and held only for that one turn —
+  // never stored, so another resident can't retrieve it later. On by default.
+  _photoChatRows(cfg) {
+    const on = !(cfg && cfg.photo_chat_enabled === false);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS answer questions about a photo you share in the Chat tab ('what kind of plant is this?', 'read me this label'). A 📷 button appears next to the chat box. The image is sent to your Vision model and kept only for that one answer — never stored, so no one else can retrieve it. Default on.">Photo input (ask about a picture)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="photo_chat_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
   }
 
   // Interpreter mode (M16): two-language live interpreting for a visitor or call.
@@ -8695,7 +8774,9 @@ ${this._renderExcludedEntities(d)}
         <span class="side">${this._chatAgentLabel()}</span>
       </div>
       <div id="chat-log" class="chat-log">${this._renderChatMessages()}</div>
+      <div id="chat-attach-preview" class="chat-attach-preview" style="display:none"></div>
       <div class="chat-compose">
+        ${this._chatAttachControls()}
         <textarea id="chat-input" class="chat-input" rows="1" placeholder="Type a message — Enter to send, Shift+Enter for a new line" ${this._chatBusy ? 'disabled' : ''} autocomplete="off"></textarea>
         <button id="chat-send" class="chat-send" ${this._chatBusy ? 'disabled' : ''} title="Send">${this._chatBusy ? '…' : 'SEND'}</button>
       </div>
@@ -9252,6 +9333,19 @@ ${this._renderExcludedEntities(d)}
     // Chat tab (issue #322) — send on button click or Enter (Shift+Enter = newline).
     const chatSend = this.shadowRoot.querySelector("#chat-send");
     if (chatSend) chatSend.addEventListener("click", () => this._sendChat());
+    // Photo input (M18 gap 10): the paperclip opens a file picker; the picked
+    // image is staged for the next send and shown in a preview strip.
+    const chatAttach = this.shadowRoot.querySelector("#chat-attach");
+    const chatImageFile = this.shadowRoot.querySelector("#chat-image-file");
+    if (chatAttach && chatImageFile) {
+      chatAttach.addEventListener("click", () => chatImageFile.click());
+      chatImageFile.addEventListener("change", (e) => {
+        const f = e.target.files && e.target.files[0];
+        this._onChatImagePick(f);
+        e.target.value = "";   // allow re-picking the same file
+      });
+      this._renderPendingImage();
+    }
     const chatInput = this.shadowRoot.querySelector("#chat-input");
     if (chatInput) {
       chatInput.addEventListener("keydown", (e) => {
@@ -17469,6 +17563,34 @@ ${this._renderExcludedEntities(d)}
     background: var(--cyan); color: var(--bg); border-color: var(--cyan);
   }
   .chat-send:disabled { opacity: 0.5; cursor: default; }
+  .chat-attach-btn {
+    flex: 0 0 auto;
+    background: rgba(0, 0, 0, 0.4);
+    border: 1px solid var(--line-hot);
+    border-radius: var(--radius);
+    height: 40px; width: 40px; padding: 0;
+    font-size: 16px; cursor: pointer; transition: all 0.18s;
+  }
+  .chat-attach-btn:hover:not(:disabled) { border-color: var(--cyan); }
+  .chat-attach-btn:disabled { opacity: 0.5; cursor: default; }
+  .chat-attach-preview {
+    display: flex; align-items: center; gap: 8px;
+    margin-top: 8px; padding: 6px 8px;
+    background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .chat-attach-thumb { height: 40px; width: 40px; object-fit: cover; border-radius: 4px; }
+  .chat-attach-name { flex: 1 1 auto; font-size: 11px; color: var(--text-dim);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-attach-clear {
+    flex: 0 0 auto; background: none; border: none; color: var(--text-faint);
+    font-size: 16px; cursor: pointer; padding: 0 4px;
+  }
+  .chat-attach-clear:hover { color: var(--text); }
+  .chat-img {
+    display: block; max-width: 220px; max-height: 220px;
+    border-radius: 6px; margin: 4px 0;
+  }
   .chat-hint {
     margin-top: 8px; font-size: 10px; color: var(--text-dim);
     display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
