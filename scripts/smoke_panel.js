@@ -2029,6 +2029,38 @@ setTimeout(async () => {
     );
   }
 
+  // The number value type renders a numeric input (used by the room-limit editor).
+  {
+    const html = el._mapValControl("number", "90");
+    checks.push(
+      ["number valType renders a number input", /type="number"/.test(html) && /value="90"/.test(html)],
+    );
+  }
+
+  // ── M17 gap 8: wellness check — toggle, morning rule, room limits, grace,
+  //    suppression; OFF by default and rendered in the Safety section.
+  {
+    const defHtml = el._wellnessRows({});
+    const onHtml = el._wellnessRows({ wellness_enabled: true, wellness_morning_check: true,
+      wellness_morning_time: "09:30", wellness_response_seconds: 240,
+      wellness_room_limits: { bathroom: 90 } });
+    checks.push(
+      ["M17 wellness toggle renders", /data-cfg-key="wellness_enabled"/.test(defHtml)],
+      ["M17 wellness defaults OFF", /data-cfg-key="wellness_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M17 wellness reflects ON", /data-cfg-key="wellness_enabled"[^>]*>ON</.test(onHtml)],
+      ["M17 wellness morning rule toggle", /data-cfg-key="wellness_morning_check"/.test(defHtml)],
+      ["M17 wellness morning time control", /data-cfg-key="wellness_morning_time"/.test(defHtml)],
+      ["M17 wellness morning time reflects config", onHtml.includes('value="09:30"')],
+      ["M17 wellness room-limits editor renders", /data-mkey="wellness_room_limits"/.test(defHtml)],
+      ["M17 wellness room-limits uses number valType", /data-mkey="wellness_room_limits"[^>]*data-vtype="number"/.test(onHtml)],
+      ["M17 wellness response grace control", /data-cfg-key="wellness_response_seconds"/.test(defHtml)],
+      ["M17 wellness suppress-away toggle", /data-cfg-key="wellness_suppress_when_away"/.test(defHtml)],
+      ["M17 wellness suppress-guests toggle", /data-cfg-key="wellness_suppress_with_guests"/.test(defHtml)],
+      ["M17 wellness morning rule defaults OFF", /data-cfg-key="wellness_morning_check"[^>]*>OFF</.test(defHtml)],
+      ["M17 wellness suppress-away defaults ON", /data-cfg-key="wellness_suppress_when_away"[^>]*>ON</.test(defHtml)],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {

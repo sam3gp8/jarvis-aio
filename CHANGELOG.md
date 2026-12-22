@@ -10,6 +10,20 @@ An **opt-in, display-only** Esri World Imagery satellite layer under the floor-p
 
 Contributed by @illuminaticaxt-glitch.
 
+## [9.302.0] — A gentle wellness check when a daily routine quietly breaks (`MCU-GCR-002` M17, gap 8)
+
+M17's care side: some concerns never trip a smoke or motion *alarm* — no one has stirred all morning, or a room has been occupied far longer than usual. JARVIS can now check in **gently, by voice, first** on a few plain rules you define for your own home, and only reach your emergency contacts if no one answers. It is supplementary, not a medical or monitored alarm, and it says so.
+
+- **Gentle first, escalate only on silence.** When a rule is met, JARVIS speaks a quiet in-home check-in ("are you all right? just say you're fine"). Movement, or you answering, clears it. Only an *unanswered* check-in, after a grace window you set, arms the emergency escalation ladder (9.299.0) to reach your outside contacts.
+- **Your rules, your home.** A **morning-movement** rule checks in if no movement has been detected anywhere by a time you choose, counting from a daytime start you set. **Room-limit** rules check in if a room you name has been occupied longer than the minutes you set (e.g. a bathroom beyond 90 minutes). Nothing is baked in — you name your own rooms, times and limits in Settings.
+- **Silence is never "all fine".** If the sensors can't tell what's happening — unavailable, dead, or absent — the check-in says exactly that and still lets you answer; missing data is never read as safety.
+- **Fires once, never nags.** A morning rule fires once a day; a room rule fires once per continuous occupancy episode.
+- **Stays out of the way.** Wellness checks pause while the house is confidently empty (no one to check on) and, by default, while a guest JARVIS doesn't recognise is present — both switchable. Deterministic and offline: this is a care path, so it never calls a language model.
+- **Off by default, fully in the panel.** A new **Wellness check** section in Safety carries the toggle, the morning rule and its times, the room-limit editor, the answer-grace window, and the two suppression switches. "Acknowledge the alert" / "I'm fine" clears a pending check-in and disarms any ladder it armed.
+- **Acceptance tests.** `tests/unit/test_m17_wellness.py` (29): rule building; every no-activity and room-occupancy outcome (ok / concern / can't-tell / dead-sensor / inert); away and guest suppression; a fresh concern speaks once per window; an unanswered check-in escalates exactly once; movement or an answer clears it; and the ladder's acknowledgement check routes back to wellness.
+
+This closes M17 (care & emergency reach): the escalation ladder (9.299.0), hazard reach (9.301.0), and now the wellness check.
+
 ## [9.301.0] — Smoke, CO and water reach the escalation ladder too (`MCU-GCR-002` M17, hazard-escalation slice)
 
 M17 gap 7, completed on the hazard side: the emergency escalation ladder (9.299.0) now triggers for **life-safety hazards**, not intrusion alone. A confirmed smoke, carbon-monoxide, gas or water alert that goes unacknowledged reaches your outside contacts exactly as an unacknowledged intrusion does.

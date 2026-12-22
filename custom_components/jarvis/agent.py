@@ -4147,13 +4147,16 @@ async def _exec_acknowledge_alert(hass: HomeAssistant, args: dict) -> str:
         res = intrusion.acknowledge(args.get("reason", ""))
         await _disarm_intrusion_escalation(hass)
         hazards = await _acknowledge_open_hazards(hass)
+        wellness_cleared = await _answer_wellness_checkins(hass)
         msg = ("Acknowledged — holding the automatic alert. "
                "I'll still escalate if I see a person on camera.")
         if hazards:
             msg = (f"Acknowledged {', '.join(hazards)} — holding the alert and "
                    "stopping the escalation. The physical hazard is still active.")
+        elif wellness_cleared:
+            msg = "Thanks for letting me know you're all right — I'll leave it."
         return json.dumps({"ok": True, **res, "hazards_acknowledged": hazards,
-                           "message": msg})
+                           "wellness_cleared": wellness_cleared, "message": msg})
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
@@ -4189,6 +4192,18 @@ async def _acknowledge_open_hazards(hass: HomeAssistant) -> list:
         return await hass.async_add_executor_job(_ack_sync)
     except Exception:
         return []
+
+
+async def _answer_wellness_checkins(hass: HomeAssistant) -> int:
+    """Clear any pending wellness check-in when the owner acknowledges — "I'm
+    fine" (M17 gap 8). Stops a gentle check-in from escalating, and disarms any
+    outside ladder a check-in already armed. Returns the count cleared. Never
+    raises."""
+    try:
+        from . import wellness
+        return await hass.async_add_executor_job(wellness.answer, hass)
+    except Exception:
+        return 0
 
 
 async def _disarm_intrusion_escalation(hass: HomeAssistant) -> None:

@@ -1238,6 +1238,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .hazard_watch import HazardWatcher
     hazard_watcher = HazardWatcher(hass)
 
+    # Wellness check (M17, gap 8) — evaluates the owner's gentle-care rules ("no
+    # movement by 10 AM", "a room occupied too long") on a slow tick, speaks a
+    # quiet in-home check-in first, and escalates via the ladder only if no one
+    # answers. Off by default; dormant until the owner enables it and adds a rule.
+    from .wellness import WellnessWatcher
+    wellness_watcher = WellnessWatcher(
+        hass,
+        honorific_getter=lambda: entry.options.get(
+            CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)),
+        tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+        speakers_getter=lambda: _get_speakers(hass, entry),
+    )
+
     # Hand every disposable to the resource registry so unload tears them all
     # down in one fail-safe call. The scheduler is a closeable (its shutdown()
     # cancels every timer); the listener unsubs are collected too.
@@ -1280,6 +1293,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "timer_watcher":      timer_watcher,
         "escalation_watcher": escalation_watcher,
         "hazard_watcher":     hazard_watcher,
+        "wellness_watcher":   wellness_watcher,
         "llm_provider_name":  llm_provider_name,
         "schema_version":     CURRENT_SCHEMA_VERSION,
         "event_bus":          event_bus,
@@ -1358,6 +1372,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await timer_watcher.async_start()
     await escalation_watcher.async_start()
     await hazard_watcher.async_start()
+    await wellness_watcher.async_start()
 
     # ── v5.2 Observer Mode ──────────────────────────────────────────────────
     # Observer subscribes to state_changed events and proactively announces
@@ -1515,6 +1530,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hazard_watcher = data.get("hazard_watcher")
     if hazard_watcher:
         await hazard_watcher.async_stop()
+
+    wellness_watcher = data.get("wellness_watcher")
+    if wellness_watcher:
+        await wellness_watcher.async_stop()
 
     # Stop observer if it's running
     if data.get("observer_running"):
