@@ -1,3 +1,13 @@
+## [9.305.0] — Pick the call voice from Home Assistant's own lists
+
+The calling settings asked for the *field names* of the voice payload (`tts_entity`, `voice`, `language`) as free text. Now they ask for the voice itself, from what Home Assistant actually has.
+
+- **Call voice.** Three pickers in Settings → Calling: a TTS engine (Home Assistant's `tts.*` entities), then one of that engine's languages (`tts/engine/get`), then a voice for that language (`tts/engine/voices`). Changing the engine clears the language and voice, and changing the language clears the voice, because each list belongs to the choice before it.
+- **Defaults keep today's behaviour.** "Same as JARVIS" (the default) speaks calls the way JARVIS speaks replies, as before. With an engine picked, "Engine default" leaves the language or voice to the engine, and JARVIS's own reply voice is not borrowed, since a voice ID only exists inside its engine. A voice is sent only with the language it was picked from.
+- **Field names moved aside.** The payload field-name boxes are still there for call services that name the fields differently, folded under "Change field names". Google Voice's `place_call` needs no change.
+- **Settings.** `sip_call_tts_engine`, `sip_call_tts_language`, `sip_call_tts_voice` (blank by default), panel-writable and echoed in `get_panel_data`.
+- **Tests.** `tests/unit/test_m16_sip_voice.py` (+6): picked engine, language and voice are sent; a picked Piper voice keeps its language; an engine alone uses the engine's defaults; a voice without a language is not sent; a blank engine keeps JARVIS's voice; the send-voice switch still wins. `scripts/smoke_panel.js` (+5) covers the pickers' rendering, defaults and cached lists.
+
 ## [9.304.0] — Show JARVIS a photo and ask about it (`MCU-GCR-002` M18, gap 10)
 
 M18 opens up new ways to *show* JARVIS things. First: until now vision ran only on your cameras — there was no way to just share a picture and ask. Now you can.

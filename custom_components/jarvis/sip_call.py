@@ -187,6 +187,29 @@ def send_voice(hass) -> bool:
     return _as_bool(v)
 
 
+def _picked_voice_fields(hass) -> dict:
+    """The engine, language and voice picked for calls in the panel, or ``{}``.
+
+    The panel lists these from Home Assistant itself (its TTS engines, then the
+    chosen engine's languages, then that language's voices), so they are sent as
+    picked. A blank engine means "speak calls the way JARVIS speaks" and returns
+    ``{}``; with an engine picked, a blank language or voice means the engine's
+    own default, and JARVIS's voice for its reply engine is NOT borrowed, because
+    a voice ID only exists inside its engine. The language goes with the voice
+    because the voice was picked from that language's list (Piper included)."""
+    engine = str(_opt(hass, "sip_call_tts_engine", "") or "").strip()
+    if not engine.startswith("tts."):
+        return {}
+    out = {_field_name(hass, "sip_call_tts_entity_field", "tts_entity"): engine}
+    language = str(_opt(hass, "sip_call_tts_language", "") or "").strip()
+    if language:
+        out[_field_name(hass, "sip_call_language_field", "language")] = language
+        voice = str(_opt(hass, "sip_call_tts_voice", "") or "").strip()
+        if voice:
+            out[_field_name(hass, "sip_call_voice_field", "voice")] = voice
+    return out
+
+
 def _voice_fields(hass) -> dict:
     """JARVIS's configured speaking voice as payload fields, or ``{}``.
 
@@ -201,6 +224,9 @@ def _voice_fields(hass) -> dict:
     (the call then uses the engine's own default voice)."""
     if not send_voice(hass):
         return {}
+    picked = _picked_voice_fields(hass)
+    if picked:
+        return picked
     try:
         from . import tts_helper
         configured = str(_opt(hass, "tts_engine", "auto") or "auto")

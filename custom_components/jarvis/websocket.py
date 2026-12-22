@@ -1028,6 +1028,9 @@ async def ws_get_panel_data(
                 "sip_call_tts_entity_field": str(_runtime_opt(hass, entry, "sip_call_tts_entity_field", "") or ""),
                 "sip_call_voice_field": str(_runtime_opt(hass, entry, "sip_call_voice_field", "") or ""),
                 "sip_call_language_field": str(_runtime_opt(hass, entry, "sip_call_language_field", "") or ""),
+                "sip_call_tts_engine": str(_runtime_opt(hass, entry, "sip_call_tts_engine", "") or ""),
+                "sip_call_tts_language": str(_runtime_opt(hass, entry, "sip_call_tts_language", "") or ""),
+                "sip_call_tts_voice": str(_runtime_opt(hass, entry, "sip_call_tts_voice", "") or ""),
                 "sip_password_set": _as_bool(_runtime_opt(hass, entry, "sip_password_set", False)),
                 "sip_transport_ready": _sip_transport_ready(hass),
                 "visual_output": bool(_runtime_opt(hass, entry, "visual_output", False)),
@@ -1983,6 +1986,9 @@ PANEL_WRITABLE_KEYS = {
     "sip_call_tts_entity_field",    # str (M16): payload field name for the TTS engine (default "tts_entity")
     "sip_call_voice_field",         # str (M16): payload field name for the engine voice ID (default "voice")
     "sip_call_language_field",      # str (M16): payload field name for the language (default "language")
+    "sip_call_tts_engine",          # str: TTS engine for calls, picked from HA's tts.* entities (blank = JARVIS's own voice)
+    "sip_call_tts_language",        # str: language for calls, picked from that engine's languages (blank = engine default)
+    "sip_call_tts_voice",           # str: voice for calls, picked from that language's voices (blank = engine default)
     "visual_output",                # bool (M14): let show_on_screen put a camera/agenda/weather/energy/chart on a display (default off; privacy-gated)
     "lists_enabled",                # bool (M15): let manage_list read/edit HA todo.* lists (default on)
     "timers_enabled",               # bool (M15): countdown timers — manage_timer + offline (default on)

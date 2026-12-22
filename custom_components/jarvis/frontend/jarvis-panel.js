@@ -4378,16 +4378,26 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <button class="toggle-btn ${voiceOn ? 'on' : 'off'}" data-cfg-key="sip_call_send_voice" data-cfg-val="${voiceOn ? 'false' : 'true'}">${voiceOn ? 'ON' : 'OFF'}</button>
           </div>
           <div class="toggle-row">
-            <span class="toggle-label">Voice payload fields</span>
-            <span class="toggle-desc">Field names for the TTS engine, voice ID and language, when the voice is sent. Pick a common name from the menu or type your own. Defaults in the boxes match Google Voice's place_call.</span>
+            <span class="toggle-label">Call voice</span>
+            <span class="toggle-desc">The text-to-speech engine, language and voice calls speak with, listed from Home Assistant. Pick an engine, then one of its languages, then a voice for that language. "Same as JARVIS" speaks calls the way JARVIS speaks; "Engine default" leaves that choice to the engine.</span>
             <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_tts_entity_field" list="jx-dl-sip-tts" autocomplete="off" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_tts_entity_field) || '')}" placeholder="tts_entity"/>${this._fieldNameDatalist('jx-dl-sip-tts', ['tts_entity', 'entity_id', 'engine', 'tts'])}
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_voice_field" list="jx-dl-sip-voice" autocomplete="off" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_voice_field) || '')}" placeholder="voice"/>${this._fieldNameDatalist('jx-dl-sip-voice', ['voice', 'voice_id', 'voice_name'])}
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_language_field" list="jx-dl-sip-language" autocomplete="off" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_language_field) || '')}" placeholder="language"/>${this._fieldNameDatalist('jx-dl-sip-language', ['language', 'lang', 'language_code', 'locale'])}
+              ${this._sipVoicePickers(cfg)}
             </span>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Voice field names</span>
+            <span class="toggle-desc">Only for a call service that names these fields differently. The defaults match Google Voice's place_call.</span>
+            <details>
+              <summary class="toggle-desc" style="cursor:pointer;">Change field names</summary>
+              <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+                <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_tts_entity_field" list="jx-dl-sip-tts" autocomplete="off" style="max-width:120px;"
+                  value="${this._esc((cfg && cfg.sip_call_tts_entity_field) || '')}" placeholder="tts_entity"/>${this._fieldNameDatalist('jx-dl-sip-tts', ['tts_entity', 'entity_id', 'engine', 'tts'])}
+                <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_voice_field" list="jx-dl-sip-voice" autocomplete="off" style="max-width:120px;"
+                  value="${this._esc((cfg && cfg.sip_call_voice_field) || '')}" placeholder="voice"/>${this._fieldNameDatalist('jx-dl-sip-voice', ['voice', 'voice_id', 'voice_name'])}
+                <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_language_field" list="jx-dl-sip-language" autocomplete="off" style="max-width:120px;"
+                  value="${this._esc((cfg && cfg.sip_call_language_field) || '')}" placeholder="language"/>${this._fieldNameDatalist('jx-dl-sip-language', ['language', 'lang', 'language_code', 'locale'])}
+              </span>
+            </details>
           </div>
           <div class="toggle-row">
             <span class="toggle-label">Caller ID</span>
@@ -4431,6 +4441,76 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>`;
   }
 
+  // Call voice pickers (sip_call_tts_engine/_language/_voice). Every choice
+  // comes from Home Assistant: the engines are its tts.* entities, the
+  // languages come from tts/engine/get and the voices from tts/engine/voices.
+  // Language and voice lists load once per engine/language and are cached, so
+  // a re-render draws them straight away; _wireSip fills them on first load.
+  _sipVoicePickers(cfg) {
+    const engine = String((cfg && cfg.sip_call_tts_engine) || '');
+    const lang = String((cfg && cfg.sip_call_tts_language) || '');
+    const voice = String((cfg && cfg.sip_call_tts_voice) || '');
+    const engineSel = `<select class="cfg-field" data-sip-voice="engine" style="max-width:180px;">${this._ttsEntityOptions(engine, { placeholder: 'Same as JARVIS' })}</select>`;
+    const langSel = `<select class="cfg-field" data-sip-voice="language" style="max-width:160px;"${engine ? '' : ' disabled'}>${this._sipLanguageOptions(engine, lang)}</select>`;
+    const voiceSel = `<select class="cfg-field" data-sip-voice="voice" style="max-width:200px;"${engine && lang ? '' : ' disabled'}>${this._sipVoiceOptions(engine, lang, voice)}</select>`;
+    return engineSel + langSel + voiceSel;
+  }
+
+  _sipLanguageOptions(engine, selected) {
+    if (!engine) return '<option value="">Same as JARVIS</option>';
+    const cache = (this._sipTtsLangs || {})[engine];
+    const langs = Array.isArray(cache) ? cache.slice() : [];
+    if (selected && !langs.includes(selected)) langs.unshift(selected);
+    const head = '<option value=""' + (!selected ? ' selected' : '') + '>' + (cache === undefined ? 'Loading languages…' : 'Engine default') + '</option>';
+    return head + langs.map(l => '<option value="' + this._esc(l) + '"' + (l === selected ? ' selected' : '') + '>' + this._esc(l) + '</option>').join('');
+  }
+
+  _sipVoiceOptions(engine, lang, selected) {
+    if (!engine) return '<option value="">Same as JARVIS</option>';
+    if (!lang) return '<option value="">Engine default (pick a language to choose a voice)</option>';
+    const cache = (this._sipTtsVoices || {})[engine + '|' + lang];
+    const voices = Array.isArray(cache) ? cache.slice() : [];
+    if (selected && !voices.some(v => v.voice_id === selected)) voices.unshift({ voice_id: selected, name: selected });
+    const head = '<option value=""' + (!selected ? ' selected' : '') + '>' + (cache === undefined ? 'Loading voices…' : (voices.length ? 'Engine default' : 'Engine default (no voices listed)')) + '</option>';
+    return head + voices.map(v => '<option value="' + this._esc(v.voice_id) + '"' + (v.voice_id === selected ? ' selected' : '') + '>' + this._esc(v.name || v.voice_id) + '</option>').join('');
+  }
+
+  // Load the language and voice lists the call voice pickers need, then redraw
+  // just those two selects. A list that fails to load is cached as empty, so the
+  // picker falls back to "Engine default" instead of retrying on every render.
+  async _sipLoadVoiceLists(root, cfg) {
+    if (!this._hass || !root) return;
+    const engine = String((cfg && cfg.sip_call_tts_engine) || '');
+    const lang = String((cfg && cfg.sip_call_tts_language) || '');
+    if (!engine) return;
+    this._sipTtsLangs = this._sipTtsLangs || {};
+    this._sipTtsVoices = this._sipTtsVoices || {};
+    if (this._sipTtsLangs[engine] === undefined) {
+      try {
+        const res = await this._hass.callWS({ type: 'tts/engine/get', engine_id: engine });
+        const langs = (res && res.provider && res.provider.supported_languages) || [];
+        this._sipTtsLangs[engine] = Array.from(new Set(langs.map(String))).sort();
+      } catch (_) {
+        this._sipTtsLangs[engine] = [];
+      }
+      const el = root.querySelector('select[data-sip-voice="language"]');
+      if (el) el.innerHTML = this._sipLanguageOptions(engine, lang);
+    }
+    const key = engine + '|' + lang;
+    if (lang && this._sipTtsVoices[key] === undefined) {
+      try {
+        const res = await this._hass.callWS({ type: 'tts/engine/voices', engine_id: engine, language: lang });
+        this._sipTtsVoices[key] = ((res && res.voices) || [])
+          .filter(v => v && v.voice_id)
+          .map(v => ({ voice_id: String(v.voice_id), name: String(v.name || v.voice_id) }));
+      } catch (_) {
+        this._sipTtsVoices[key] = [];
+      }
+      const el = root.querySelector('select[data-sip-voice="voice"]');
+      if (el) el.innerHTML = this._sipVoiceOptions(engine, lang, String((cfg && cfg.sip_call_tts_voice) || ''));
+    }
+  }
+
   _wireSip(root) {
     if (!root || !this._hass) return;
     const saveBtn = root.querySelector("#sip-pw-save");
@@ -4457,6 +4537,30 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       clearBtn._wired = true;
       clearBtn.addEventListener("click", () => setSecret(""));
     }
+    // Call voice pickers: changing the engine clears the language and voice,
+    // and changing the language clears the voice, because each list belongs to
+    // the choice before it.
+    const cfg = (this._data && this._data().config) || {};
+    root.querySelectorAll('select[data-sip-voice]').forEach(el => {
+      if (el._wired) return;
+      el._wired = true;
+      el.addEventListener('change', async () => {
+        const which = el.getAttribute('data-sip-voice');
+        const value = el.value;
+        if (which === 'engine') {
+          await this._saveConfig('sip_call_tts_engine', value);
+          await this._saveConfig('sip_call_tts_language', '');
+          await this._saveConfig('sip_call_tts_voice', '');
+        } else if (which === 'language') {
+          await this._saveConfig('sip_call_tts_language', value);
+          await this._saveConfig('sip_call_tts_voice', '');
+        } else {
+          await this._saveConfig('sip_call_tts_voice', value);
+        }
+        await this._fetchAndRender();
+      });
+    });
+    this._sipLoadVoiceLists(root, cfg);
     const probeBtn = root.querySelector("#sip-probe-btn");
     if (probeBtn && !probeBtn._wired) {
       probeBtn._wired = true;

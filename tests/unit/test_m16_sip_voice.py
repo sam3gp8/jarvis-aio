@@ -252,3 +252,66 @@ async def test_place_call_without_voice_stays_fire_and_forget(sip, monkeypatch):
     assert svc.calls[0][3] is False      # blocking=False, inline
     assert "voice" not in svc.calls[0][2]
     assert "tts_entity" not in svc.calls[0][2]
+
+
+# ── engine, language and voice picked from Home Assistant in the panel ─────────
+
+def test_picked_engine_language_and_voice_are_sent(sip, monkeypatch):
+    _opt_from(sip, monkeypatch, {
+        "sip_call_service": "google_voice.place_call",
+        "sip_call_tts_engine": "tts.google_cloud",
+        "sip_call_tts_language": "en-GB",
+        "sip_call_tts_voice": "en-GB-Neural2-B",
+    })
+    # JARVIS's own reply voice must not leak into a picked engine.
+    _stub_tts(monkeypatch, entity="tts.piper", voice="en_GB-jarvis-medium", language=None)
+    assert sip._voice_fields(FakeHass()) == {
+        "tts_entity": "tts.google_cloud",
+        "language": "en-GB",
+        "voice": "en-GB-Neural2-B",
+    }
+
+
+def test_picked_piper_voice_keeps_its_language(sip, monkeypatch):
+    # The voice came from that language's list, so the language goes with it.
+    _opt_from(sip, monkeypatch, {
+        "sip_call_send_voice": True,
+        "sip_call_tts_engine": "tts.piper",
+        "sip_call_tts_language": "en_US",
+        "sip_call_tts_voice": "en_US-lessac-medium",
+    })
+    _stub_tts(monkeypatch, entity="tts.piper", voice="en_GB-jarvis-medium", language=None)
+    assert sip._voice_fields(FakeHass()) == {
+        "tts_entity": "tts.piper", "language": "en_US", "voice": "en_US-lessac-medium"}
+
+
+def test_picked_engine_alone_uses_engine_defaults(sip, monkeypatch):
+    _opt_from(sip, monkeypatch, {"sip_call_send_voice": True,
+                                 "sip_call_tts_engine": "tts.google_cloud"})
+    _stub_tts(monkeypatch, entity="tts.piper", voice="en_GB-jarvis-medium", language=None)
+    assert sip._voice_fields(FakeHass()) == {"tts_entity": "tts.google_cloud"}
+
+
+def test_voice_without_language_is_not_sent(sip, monkeypatch):
+    # A voice ID only means something inside its language's list.
+    _opt_from(sip, monkeypatch, {"sip_call_send_voice": True,
+                                 "sip_call_tts_engine": "tts.google_cloud",
+                                 "sip_call_tts_voice": "en-GB-Neural2-B"})
+    _stub_tts(monkeypatch, entity="tts.piper", voice=None, language=None)
+    assert sip._voice_fields(FakeHass()) == {"tts_entity": "tts.google_cloud"}
+
+
+def test_blank_engine_keeps_jarvis_voice(sip, monkeypatch):
+    _opt_from(sip, monkeypatch, {"sip_call_send_voice": True, "sip_call_tts_engine": "",
+                                 "sip_call_tts_voice": "ignored"})
+    _stub_tts(monkeypatch, entity="tts.piper", voice="en_GB-jarvis-medium", language=None)
+    assert sip._voice_fields(FakeHass()) == {
+        "tts_entity": "tts.piper", "voice": "en_GB-jarvis-medium"}
+
+
+def test_picked_voice_off_switch_still_wins(sip, monkeypatch):
+    _opt_from(sip, monkeypatch, {"sip_call_send_voice": False,
+                                 "sip_call_tts_engine": "tts.google_cloud",
+                                 "sip_call_tts_language": "en-GB"})
+    _stub_tts(monkeypatch, entity="tts.piper", voice=None, language=None)
+    assert sip._voice_fields(FakeHass()) == {}
