@@ -507,6 +507,10 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # persistent store (M15, gap 3) — a utility data op, not home actuation; it
     # commands no device and changes no home state (firing just announces via TTS).
     "manage_timer",
+    # upkeep_report reads home health (low batteries, offline devices, pending
+    # updates, stale backup — M15, gap 6). Strictly read-only: it reports and
+    # commands no device, changes no home state, installs nothing.
+    "upkeep_report",
     "read_email", "look_at_camera", "who_do_you_see", "where_last_seen",
     # listen_to_camera captures a bounded window of a camera's audio and
     # transcribes it (#552 listen half) — a read, like look_at_camera: it

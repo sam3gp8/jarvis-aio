@@ -3126,7 +3126,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._reflexRows(cfg)}
       ${this._visualRows(cfg)}
       ${this._listsRows(cfg)}
-      ${this._timersRows(cfg)}`;
+      ${this._timersRows(cfg)}
+      ${this._upkeepRows(cfg)}`;
   }
 
   // To-do / shopping lists (M15): read and edit the household's Home Assistant
@@ -3151,6 +3152,37 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="model-hint model-thinking-row">
         <span title="Let JARVIS set countdown timers by voice — 'set a ten minute timer', 'set a pasta timer for 15 minutes', 'how long is left on the pasta timer', 'cancel the pasta timer'. Named timers survive a restart and ring on your speakers when they're up. Setting, checking and cancelling all work with the cloud down. Default on.">Timers</span>
         <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="timers_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Home upkeep watch (M15): a read-only health scan — low batteries, devices
+  // offline too long, pending updates, stale backup — surfaced in the briefing
+  // and via "what needs attention?". It only reports; it never installs or
+  // changes anything. On by default, with tunable thresholds.
+  _upkeepRows(cfg) {
+    const on = !(cfg && cfg.upkeep_watch === false);
+    const batt = (cfg && cfg.upkeep_battery_threshold != null) ? cfg.upkeep_battery_threshold : 20;
+    const hrs = (cfg && cfg.upkeep_unavailable_hours != null) ? cfg.upkeep_unavailable_hours : 24;
+    const days = (cfg && cfg.upkeep_backup_max_days != null) ? cfg.upkeep_backup_max_days : 7;
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="A read-only home health check: low batteries, devices that have been offline too long, pending Home Assistant / add-on / device updates, and a stale backup. Surfaced in your briefing and when you ask 'what needs attention?'. JARVIS only reports — it never installs an update or changes a device. Default on.">Home upkeep watch</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="upkeep_watch" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Flag a battery at or below this percentage.">Battery low below (%)</span>
+        <input class="cfg-field cfg-num" type="number" min="1" max="100" step="1"
+               data-cfg-key="upkeep_battery_threshold" value="${batt}" placeholder="20">
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Report a device that has been unavailable (offline) at least this many hours.">Offline for at least (hours)</span>
+        <input class="cfg-field cfg-num" type="number" min="1" max="720" step="1"
+               data-cfg-key="upkeep_unavailable_hours" value="${hrs}" placeholder="24">
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Flag when the last successful backup is older than this many days.">Backup stale after (days)</span>
+        <input class="cfg-field cfg-num" type="number" min="1" max="365" step="1"
+               data-cfg-key="upkeep_backup_max_days" value="${days}" placeholder="7">
       </div>`;
   }
 

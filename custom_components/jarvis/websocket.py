@@ -1031,6 +1031,10 @@ async def ws_get_panel_data(
                 "visual_output": bool(_runtime_opt(hass, entry, "visual_output", False)),
                 "lists_enabled": _as_bool(_runtime_opt(hass, entry, "lists_enabled", True)),
                 "timers_enabled": _as_bool(_runtime_opt(hass, entry, "timers_enabled", True)),
+                "upkeep_watch": _as_bool(_runtime_opt(hass, entry, "upkeep_watch", True)),
+                "upkeep_battery_threshold": _runtime_opt(hass, entry, "upkeep_battery_threshold", 20),
+                "upkeep_unavailable_hours": _runtime_opt(hass, entry, "upkeep_unavailable_hours", 24),
+                "upkeep_backup_max_days": _runtime_opt(hass, entry, "upkeep_backup_max_days", 7),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -1958,6 +1962,10 @@ PANEL_WRITABLE_KEYS = {
     "visual_output",                # bool (M14): let show_on_screen put a camera/agenda/weather/energy/chart on a display (default off; privacy-gated)
     "lists_enabled",                # bool (M15): let manage_list read/edit HA todo.* lists (default on)
     "timers_enabled",               # bool (M15): countdown timers — manage_timer + offline (default on)
+    "upkeep_watch",                 # bool (M15): home upkeep watch — briefing + upkeep_report (default on)
+    "upkeep_battery_threshold",     # int  (M15): battery % below which a device is "low" (default 20)
+    "upkeep_unavailable_hours",     # int  (M15): hours offline before a device is reported (default 24)
+    "upkeep_backup_max_days",       # int  (M15): days since last backup before it's "stale" (default 7)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)
