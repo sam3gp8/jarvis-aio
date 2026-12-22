@@ -106,6 +106,25 @@ down, and a ladder running before a restart keeps running after it. Calls need S
 calling set up, and SMS needs the Google Voice transport; a contact set to a transport
 you haven't configured is simply skipped.
 
+### …JARVIS to check in gently if a daily routine quietly breaks?
+Off by default. Turn on **Wellness check** (**`wellness_enabled`**) and define a rule or
+two for your own home. A **morning-movement** rule (**`wellness_morning_check`**) checks
+in if no movement has been detected anywhere by **check-by time**
+(**`wellness_morning_time`**, default 10:00), counting from the **day-starts-at** time
+(**`wellness_morning_since`**, default 00:00). **Room-limit** rules
+(**`wellness_room_limits`**, a map of room name → minutes) check in if a room you name
+has been occupied longer than that (e.g. a bathroom beyond 90 minutes). When a rule is
+met, JARVIS speaks a quiet in-home check-in first ("are you all right? just say you're
+fine"); movement or your answer clears it. Only if no one answers within the **wait for
+an answer** window (**`wellness_response_seconds`**, default 300) does it arm the same
+emergency ladder above to reach your contacts. If the sensors can't tell what's
+happening — unavailable, dead, or absent — the check-in says exactly that; missing data
+is never read as "all fine". A morning rule fires once a day, a room rule once per
+occupancy episode. Wellness checks pause while the house is confidently empty
+(**`wellness_suppress_when_away`**, default on) and while an unrecognised guest is
+present (**`wellness_suppress_with_guests`**, default on). It is deterministic and
+offline, and it is supplementary — not a medical or monitored alarm.
+
 ### …JARVIS to interpret between two languages?
 Off by default. Turn on **Interpreter mode** (**`interpreter_enabled`**), then say
 "interpret between English and Spanish" (for a visitor or a call). While it's on,

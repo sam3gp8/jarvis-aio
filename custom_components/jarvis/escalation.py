@@ -327,6 +327,9 @@ def default_ack_check(hass, kind: str, alert_key: str) -> bool:
                         return True
             # The episode is gone (cleared/resolved) → nothing to escalate.
             return not found
+        if kind == "wellness":
+            from . import wellness
+            return bool(wellness.is_answered(hass, alert_key))
     except Exception as exc:
         _LOGGER.debug("JARVIS: escalation ack check failed: %s", exc)
     return False

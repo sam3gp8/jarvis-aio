@@ -3195,6 +3195,57 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       </div>`;
   }
 
+  // Wellness check (M17, gap 8): gentle, owner-defined care rules. JARVIS speaks a
+  // quiet in-home check-in first ("are you all right?") and only escalates via the
+  // emergency contacts above if no one answers. Missing/dead sensors are reported
+  // honestly, never read as "all fine". Supplementary, non-medical, off by default.
+  _wellnessRows(cfg) {
+    const on = !!(cfg && cfg.wellness_enabled);
+    const morning = !!(cfg && cfg.wellness_morning_check);
+    const mtime = (cfg && cfg.wellness_morning_time) || '10:00';
+    const since = (cfg && cfg.wellness_morning_since) || '00:00';
+    const resp = (cfg && cfg.wellness_response_seconds != null) ? cfg.wellness_response_seconds : 300;
+    const away = !(cfg && cfg.wellness_suppress_when_away === false);
+    const guests = !(cfg && cfg.wellness_suppress_with_guests === false);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Wellness check</span>
+        <span class="toggle-desc">Gentle, owner-defined care rules. JARVIS speaks a quiet check-in first ("are you all right? just say you're fine") and only reaches the emergency contacts above if no one answers. A missing or dead sensor is reported honestly &mdash; silence is never read as "all fine". JARVIS is supplementary, not a medical or monitored alarm. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="wellness_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Morning movement</span>
+        <span class="toggle-desc">Check in if no movement has been detected anywhere in the house by the time below.</span>
+        <button class="toggle-btn ${morning ? 'on' : 'off'}" data-cfg-key="wellness_morning_check" data-cfg-val="${morning ? 'false' : 'true'}">${morning ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${(on && morning) ? '' : 'style="opacity:.5"'}>
+        <label>Check by <span class="cfg-sub">time of day (HH:MM) by which some movement is expected</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="wellness_morning_time" value="${this._esc(mtime)}" placeholder="10:00">
+      </div>
+      <div class="cfg-row" ${(on && morning) ? '' : 'style="opacity:.5"'}>
+        <label>Day starts at <span class="cfg-sub">movement counts from this time (HH:MM) &mdash; usually midnight</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="wellness_morning_since" value="${this._esc(since)}" placeholder="00:00">
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Room occupied too long <span class="mode-bind-sub">name a room &rarr; minutes before a gentle check-in</span></label>
+        ${this._renderKvMap('wellness_room_limits', (cfg && cfg.wellness_room_limits) || {}, { keyType: 'text', valType: 'number', addLabel: '+ Room', empty: 'None \u2014 name a room (e.g. bathroom) and set how many minutes is too long.' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Wait for an answer <span class="cfg-sub">seconds to wait after the spoken check-in before reaching your contacts</span></label>
+        <input class="cfg-field cfg-num" type="number" min="60" max="3600" step="30" data-cfg-key="wellness_response_seconds" value="${resp}" placeholder="300">
+      </div>
+      <div class="toggle-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Pause when everyone's away</span>
+        <span class="toggle-desc">Don't run wellness checks while the house is confidently empty.</span>
+        <button class="toggle-btn ${away ? 'on' : 'off'}" data-cfg-key="wellness_suppress_when_away" data-cfg-val="${away ? 'false' : 'true'}">${away ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Pause when a guest is present</span>
+        <span class="toggle-desc">Don't run wellness checks while someone JARVIS doesn't recognise is in the home.</span>
+        <button class="toggle-btn ${guests ? 'on' : 'off'}" data-cfg-key="wellness_suppress_with_guests" data-cfg-val="${guests ? 'false' : 'true'}">${guests ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
   // To-do / shopping lists (M15): read and edit the household's Home Assistant
   // todo.* lists by voice ("add milk to the shopping list"). Add and read also
   // work offline. On by default — a benign, always owner-initiated utility.
@@ -6352,6 +6403,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const body = opts.map(o => '<option value="' + this._esc(o) + '"' + (o === sel ? ' selected' : '') + '>' + this._esc(o) + '</option>').join('');
       return '<select class="jx-mv">' + body + '</select>';
     }
+    if (valType === 'number') return '<input class="jx-mv op-field" type="number" value="' + this._esc(sel) + '" placeholder="minutes\u2026" min="1">';
     if (valType === 'service') return '<input class="jx-mv op-field" type="text" list="jx-dl-services" value="' + this._esc(sel) + '" placeholder="domain.service\u2026" autocomplete="off">';
     if (valType === 'honorific') return '<input class="jx-mv op-field" type="text" list="jx-dl-honorific" value="' + this._esc(sel) + '" placeholder="sir / ma\u2019am / a name\u2026" autocomplete="off">';
     return '<input class="jx-mv op-field" type="text" value="' + this._esc(sel) + '" placeholder="value\u2026">';
@@ -7215,6 +7267,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             </button>
           </div>
           ${this._escalationRows(d.config || {})}
+          ${this._wellnessRows(d.config || {})}
           <div class="toggle-row">
             <span class="toggle-label">Observer</span>
             <span class="toggle-desc">AI event awareness (uses API)</span>
