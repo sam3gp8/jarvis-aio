@@ -4145,11 +4145,24 @@ async def _exec_acknowledge_alert(hass: HomeAssistant, args: dict) -> str:
     try:
         from . import intrusion
         res = intrusion.acknowledge(args.get("reason", ""))
+        await _disarm_intrusion_escalation(hass)
         return json.dumps({"ok": True, **res,
                            "message": "Acknowledged — holding the automatic alert. "
                                       "I'll still escalate if I see a person on camera."})
     except Exception as exc:
         return json.dumps({"error": str(exc)})
+
+
+async def _disarm_intrusion_escalation(hass: HomeAssistant) -> None:
+    """Stop any running emergency escalation ladder for the intrusion (M17). The
+    ladder would self-resolve on its next tick anyway (acknowledgement check), but
+    disarming here stops it at once. Never raises."""
+    try:
+        from . import escalation
+        await hass.async_add_executor_job(
+            escalation.store_resolve, "intrusion", "acknowledged")
+    except Exception:
+        pass
 
 
 async def _exec_dismiss_intrusion(hass: HomeAssistant, args: dict) -> str:
@@ -4170,6 +4183,13 @@ async def _exec_dismiss_intrusion(hass: HomeAssistant, args: dict) -> str:
             from .websocket import jarvis_log
             jarvis_log("SAFETY", "Intrusion called off by user (false alarm)"
                        + (f": {args.get('reason')}" if args.get("reason") else ""))
+        except Exception:
+            pass
+        # M17: a false-alarm call-off also stops the outside escalation ladder.
+        try:
+            from . import escalation
+            await hass.async_add_executor_job(
+                escalation.store_resolve, "intrusion", "called_off")
         except Exception:
             pass
         return json.dumps({"ok": True, **res,

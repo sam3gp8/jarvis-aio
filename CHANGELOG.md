@@ -7,6 +7,20 @@ When an MCU certification soak is needed (the owner-run, multi-day run on real H
 - **Safe to share.** Unlike the diagnostics dump, the soak file is **metrics-only and PII-scrubbed** — the readiness snapshot is built from an explicit allowlist of scalars and counts (entity totals and per-domain counts, service-health status, breaker state, authority-parity agreement, latency aggregates, token-locality counts), and the whole live half is run through a scrubber that strips any credential, entity id, phone number, email or IP. No person names, areas, or locations are ever read. It carries its own privacy assertion.
 - **Local-first and read-only.** The export reads live state and writes nothing; it changes no config, flips no switch, and needs no cloud. A fault in any one collector degrades that section and never fails the export.
 - **New `soak_export.py`** with a pure, deterministic report builder (no HA / IO / clock) plus a thin HA collector; new admin-only `jarvis/soak_export` websocket command; a soak-window anchor set at setup (resets on restart). Backed by `tests/unit/test_soak_export.py` (22) covering the builder, the gate, and the PII/credential scrubbers; `scripts/smoke_panel.js` and the panel audit stay green.
+## [9.299.0] — JARVIS reaches out when no one answers (`MCU-GCR-002` M17, emergency escalation slice)
+
+M17 gap 7: an **emergency escalation ladder**. The household push alone assumes someone is home to see it. Now, when a confirmed intrusion goes **unacknowledged**, JARVIS reaches owner-defined *outside* contacts — a real call where you configured one, otherwise an SMS or a push — and keeps trying, round after round, until someone acknowledges.
+
+- **Repeat-until-answered, every round journaled.** After a configurable grace window with no acknowledgement, the ladder reaches each contact through its own transport, waits, and repeats up to a maximum number of rounds. Each round fires a `jarvis_escalation` event and is recorded durably.
+- **A placed call is _not_ an acknowledgement.** A call that "completes" is indistinguishable from one that went to voicemail, so the ladder only ever stops on a *real* acknowledgement — the owner acknowledging or calling off the alert — never because a message was sent.
+- **Never dials emergency services.** It inherits the calling block on 911/988/N11/premium numbers. JARVIS is supplementary, and every outbound message says so.
+- **Deterministic and offline.** This is a safety path: it uses no language model and only the M16 communication seams (call / SMS / push), so it works with the cloud and every model down.
+- **Survives restart.** Active ladders live in SQLite, so an escalation already running before a restart keeps running after it.
+- **Off by default, owner-enabled, portable.** No contact or number is baked in. An **Emergency escalation** switch, a grace/repeat interval, a maximum-rounds setting, and a contacts editor (a phone number or a `notify.*` service → how to reach it) all live in the panel's safety section.
+- **Scope today: a confirmed intrusion only.** Smoke, CO and water alerts **do not trigger the ladder yet** — the engine is general and tested for them, but wiring their live detection through the hazard lifecycle to the ladder is the next M17 step, and M17 is not complete until that lands. The panel says so too.
+- **Acceptance tests.** `tests/unit/test_m17_escalation.py` (21): reaches the first outside contact within the configured window with all models down; acknowledgement at any step stops it and nobody outside is reached; a successful send is never treated as an acknowledgement; rounds exhaust and resolve; the ladder survives a restart; contacts normalise and drop half-filled rows; the non-emergency-services disclaimer is always attached.
+
+This opens M17 (care & emergency reach); the wellness-check slice (gap 8) follows.
 
 ## [9.298.0] — Notification call fields are drop menus you can still type into
 

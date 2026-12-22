@@ -88,6 +88,21 @@ payload field names are configurable
 (`sip_call_tts_entity_field` / `sip_call_voice_field` / `sip_call_language_field`) if
 your service names them differently; the defaults match `google_voice.place_call`.
 
+### …JARVIS to reach someone if a confirmed intrusion isn't acknowledged?
+Off by default. Turn on **Emergency escalation** (**`escalation_enabled`**) and add
+**Emergency contacts** — a phone number (for a call or SMS) or a `notify.*` service,
+each with how to reach it. When a confirmed intrusion goes unacknowledged for the
+**grace & repeat interval** (**`escalation_step_seconds`**, default 120), JARVIS
+reaches every contact, waits, and repeats up to **maximum rounds**
+(**`escalation_max_rounds`**, default 3). It stops the moment you acknowledge or call
+off the alert — a placed call is *not* an acknowledgement, because voicemail looks the
+same as an answer. Only a confirmed intrusion triggers the ladder for now; smoke, CO
+and water alerts don't yet. It never dials 911/988 or any emergency service: this is a
+supplementary heads-up, not a monitored alarm. It works with the cloud and every model
+down, and a ladder running before a restart keeps running after it. Calls need SIP
+calling set up, and SMS needs the Google Voice transport; a contact set to a transport
+you haven't configured is simply skipped.
+
 ### …JARVIS to interpret between two languages?
 Off by default. Turn on **Interpreter mode** (**`interpreter_enabled`**), then say
 "interpret between English and Spanish" (for a visitor or a call). While it's on,

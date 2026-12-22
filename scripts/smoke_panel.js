@@ -2003,6 +2003,32 @@ setTimeout(async () => {
     );
   }
 
+  // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
+  {
+    const defHtml = el._escalationRows({});
+    const onHtml = el._escalationRows({ escalation_enabled: true, escalation_step_seconds: 90,
+      escalation_max_rounds: 5, emergency_contacts: { "+15550001111": "sms" } });
+    checks.push(
+      ["M17 escalation toggle renders", /data-cfg-key="escalation_enabled"/.test(defHtml)],
+      ["M17 escalation defaults OFF", /data-cfg-key="escalation_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M17 escalation reflects ON", /data-cfg-key="escalation_enabled"[^>]*>ON</.test(onHtml)],
+      ["M17 escalation interval control", /data-cfg-key="escalation_step_seconds"/.test(defHtml)],
+      ["M17 escalation rounds control", /data-cfg-key="escalation_max_rounds"/.test(defHtml)],
+      ["M17 escalation interval reflects config", onHtml.includes('value="90"')],
+      ["M17 escalation contacts editor renders", /data-mkey="emergency_contacts"/.test(defHtml)],
+      ["M17 escalation contacts uses enum transport", /data-vtype="enum:call\|sms\|notify"/.test(onHtml)],
+    );
+  }
+
+  // The enum: value type produces a <select> option list (used by the contacts editor).
+  {
+    const html = el._mapValControl("enum:call|sms|notify", "sms");
+    checks.push(
+      ["enum valType renders a select", /^<select/.test(html)],
+      ["enum valType marks the selected option", /value="sms" selected/.test(html)],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {
