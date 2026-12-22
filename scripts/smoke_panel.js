@@ -2015,6 +2015,23 @@ setTimeout(async () => {
     );
   }
 
+  // ── M18 gap 11: network awareness toggle + sources, OFF by default.
+  {
+    const defHtml = el._networkRows({});
+    const onHtml = el._networkRows({ network_awareness_enabled: true,
+      network_finding_entities: ["binary_sensor.sentinel_new_device"],
+      network_finding_prefix: "pihole" });
+    checks.push(
+      ["M18 network toggle renders", /data-cfg-key="network_awareness_enabled"/.test(defHtml)],
+      ["M18 network defaults OFF", /data-cfg-key="network_awareness_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M18 network reflects ON", /data-cfg-key="network_awareness_enabled"[^>]*>ON</.test(onHtml)],
+      ["M18 network finding-entities picker", /data-mkey="network_finding_entities"/.test(defHtml)],
+      ["M18 network prefix control", /data-cfg-key="network_finding_prefix"/.test(defHtml)],
+      ["M18 network prefix reflects config", onHtml.includes('value="pihole"')],
+      ["M18 network toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="network_awareness_enabled"')],
+    );
+  }
+
   // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
   {
     const defHtml = el._escalationRows({});

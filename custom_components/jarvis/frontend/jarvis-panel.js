@@ -3197,7 +3197,31 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._callAnnouncerRows(cfg)}
       ${this._visitorRows(cfg)}
       ${this._interpreterRows(cfg)}
-      ${this._photoChatRows(cfg)}`;
+      ${this._photoChatRows(cfg)}
+      ${this._networkRows(cfg)}`;
+  }
+
+  // Network awareness (M18 gap 11): read the owner's network monitor's findings
+  // (new device, unusual destination, blocked/isolated host) into briefings and
+  // the network_status tool. Read-only — JARVIS reports; the monitor acts. Off
+  // by default; the owner points it at their monitor's entities.
+  _networkRows(cfg) {
+    const on = !!(cfg && cfg.network_awareness_enabled);
+    const prefix = (cfg && cfg.network_finding_prefix) || 'sentinel';
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Network awareness</span>
+        <span class="toggle-desc">Let JARVIS read what your network monitor (a Sentinel/AdGuard add-on, router, Pi-hole or IDS) finds — a new device, an unusual destination, a blocked host — into your briefing and a "what's on the network?" answer. Read-only: JARVIS reports; your monitor acts. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="network_awareness_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Finding entities <span class="mode-bind-sub">the sensors your monitor exposes for findings</span></label>
+        ${this._renderEntityMulti('network_finding_entities', (cfg && cfg.network_finding_entities), { placeholder: 'type to find a monitor sensor…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Auto-detect by name <span class="cfg-sub">also read any sensor whose name contains this (e.g. your add-on's name)</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="network_finding_prefix" value="${this._esc(prefix)}" placeholder="sentinel">
+      </div>`;
   }
 
   // Photo input (M18 gap 10): share a picture in the chat tab and ask about it.

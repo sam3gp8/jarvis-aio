@@ -511,6 +511,11 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # updates, stale backup — M15, gap 6). Strictly read-only: it reports and
     # commands no device, changes no home state, installs nothing.
     "upkeep_report",
+    # network_status reads the owner's network monitor's findings (new device,
+    # unusual destination, blocked/isolated host — M18, gap 11). Strictly
+    # read-only: JARVIS reports what the monitor found; it commands no device,
+    # changes no home or network state, and blocks/isolates nothing.
+    "network_status",
     # talk_to_visitor speaks to / listens to someone at a camera-doorbell and can
     # take a message (M16, gap 4). A communication action over the camera
     # backchannel, like camera_speak / listen_to_camera — it commands no device

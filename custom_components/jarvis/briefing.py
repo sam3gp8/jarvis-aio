@@ -480,6 +480,20 @@ async def async_briefing(
         except Exception:
             pass
 
+    # Network awareness (M18, gap 11): new device, unusual destination, or other
+    # findings from the owner's network monitor (Sentinel/AdGuard/router/IDS).
+    # A pull, surfaced once per finding. Read-only — JARVIS reports; the monitor
+    # acts.
+    if call.data.get("include_network", True):
+        try:
+            from . import network_watch
+            if network_watch.network_awareness_enabled(hass):
+                nw = network_watch.briefing_line(hass)
+                if nw:
+                    context_lines.append(nw)
+        except Exception:
+            pass
+
     # Active natural hazards near home (v6.78.0) — earthquakes, severe weather
     # warnings, wildfires. Read-only scan; silent when nothing is active.
     if call.data.get("include_hazards", True):
