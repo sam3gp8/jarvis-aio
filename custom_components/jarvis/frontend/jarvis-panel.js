@@ -4191,20 +4191,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>
           <div class="toggle-row">
             <span class="toggle-label">Call service</span>
-            <span class="toggle-desc">The HA service that places a call, as domain.service (e.g. voip.call or script.place_call). It should accept a <code>number</code> field.</span>
-            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_service"
-              value="${this._esc(svc)}" placeholder="domain.service"/>
+            <span class="toggle-desc">The HA service that places a call, as domain.service (e.g. voip.call or script.place_call). Pick one from the menu or type your own. It should accept a <code>number</code> field.</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_service" list="jx-dl-sip-service" autocomplete="off"
+              value="${this._esc(svc)}" placeholder="domain.service"/>${this._serviceDatalist('jx-dl-sip-service')}
           </div>
           <div class="toggle-row">
             <span class="toggle-label">Call payload fields</span>
-            <span class="toggle-desc">Field names JARVIS sends to the call service, so it matches your gateway's convention or any SIP server. Defaults in the boxes.</span>
+            <span class="toggle-desc">Field names JARVIS sends to the call service, so it matches your gateway's convention or any SIP server. Pick a common name from the menu or type your own. Defaults in the boxes.</span>
             <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_number_field" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_number_field) || '')}" placeholder="number"/>
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_message_field" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_message_field) || '')}" placeholder="message"/>
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_caller_id_field" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_caller_id_field) || '')}" placeholder="caller_id"/>
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_number_field" list="jx-dl-sip-number" autocomplete="off" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_number_field) || '')}" placeholder="number"/>${this._fieldNameDatalist('jx-dl-sip-number', ['number', 'to', 'target', 'phone', 'destination', 'called_number'])}
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_message_field" list="jx-dl-sip-message" autocomplete="off" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_message_field) || '')}" placeholder="message"/>${this._fieldNameDatalist('jx-dl-sip-message', ['message', 'text', 'body', 'tts'])}
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_caller_id_field" list="jx-dl-sip-callerid" autocomplete="off" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_caller_id_field) || '')}" placeholder="caller_id"/>${this._fieldNameDatalist('jx-dl-sip-callerid', ['caller_id', 'from', 'from_number', 'callerid'])}
             </span>
           </div>
           <div class="toggle-row">
@@ -4219,14 +4219,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>
           <div class="toggle-row">
             <span class="toggle-label">Voice payload fields</span>
-            <span class="toggle-desc">Field names for the TTS engine, voice ID and language, when the voice is sent. Defaults in the boxes match Google Voice's place_call.</span>
+            <span class="toggle-desc">Field names for the TTS engine, voice ID and language, when the voice is sent. Pick a common name from the menu or type your own. Defaults in the boxes match Google Voice's place_call.</span>
             <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_tts_entity_field" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_tts_entity_field) || '')}" placeholder="tts_entity"/>
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_voice_field" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_voice_field) || '')}" placeholder="voice"/>
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_language_field" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_language_field) || '')}" placeholder="language"/>
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_tts_entity_field" list="jx-dl-sip-tts" autocomplete="off" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_tts_entity_field) || '')}" placeholder="tts_entity"/>${this._fieldNameDatalist('jx-dl-sip-tts', ['tts_entity', 'entity_id', 'engine', 'tts'])}
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_voice_field" list="jx-dl-sip-voice" autocomplete="off" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_voice_field) || '')}" placeholder="voice"/>${this._fieldNameDatalist('jx-dl-sip-voice', ['voice', 'voice_id', 'voice_name'])}
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_language_field" list="jx-dl-sip-language" autocomplete="off" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_language_field) || '')}" placeholder="language"/>${this._fieldNameDatalist('jx-dl-sip-language', ['language', 'lang', 'language_code', 'locale'])}
             </span>
           </div>
           <div class="toggle-row">
@@ -6224,6 +6224,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       Object.keys(svcs[dom] || {}).sort().forEach(s => out.push(dom + '.' + s));
     });
     return '<datalist id="' + id + '">' + out.map(s => '<option value="' + this._esc(s) + '"></option>').join('') + '</datalist>';
+  }
+
+  // A type-to-search datalist of common field/variable names for a payload-field
+  // box: the usual names appear in the drop menu, but any custom variable name a
+  // gateway uses is still allowed (the <input list=…> stays free-type). `names`
+  // is the suggestion list; render it right after the matching input.
+  _fieldNameDatalist(id, names) {
+    return '<datalist id="' + id + '">'
+      + (names || []).map(n => '<option value="' + this._esc(n) + '"></option>').join('')
+      + '</datalist>';
   }
 
   // Coerce a stored list value (list, JSON string, or CSV string) to an array.

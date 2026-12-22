@@ -1899,6 +1899,13 @@ setTimeout(async () => {
       ["M16 send-voice defaults OFF", /data-cfg-key="sip_call_send_voice"[^>]*>OFF</.test(offHtml)],
       ["M16 send-voice reflects ON", /data-cfg-key="sip_call_send_voice"[^>]*>ON</.test(onHtml)],
       ["M16 voice payload field names render", /data-cfg-key="sip_call_tts_entity_field"/.test(offHtml) && /data-cfg-key="sip_call_voice_field"/.test(offHtml) && /data-cfg-key="sip_call_language_field"/.test(offHtml)],
+      // Notification fields are drop menus that still accept a custom variable name
+      // (an <input list=…> + a <datalist> of suggestions — free-type preserved).
+      ["M16 call service is a service combobox", /data-cfg-key="sip_call_service"[^>]*list="jx-dl-sip-service"/.test(offHtml) && /<datalist id="jx-dl-sip-service">/.test(offHtml)],
+      ["M16 call payload fields are comboboxes", /data-cfg-key="sip_call_number_field"[^>]*list="jx-dl-sip-number"/.test(offHtml) && /data-cfg-key="sip_call_message_field"[^>]*list="jx-dl-sip-message"/.test(offHtml) && /data-cfg-key="sip_call_caller_id_field"[^>]*list="jx-dl-sip-callerid"/.test(offHtml)],
+      ["M16 voice payload fields are comboboxes", /data-cfg-key="sip_call_tts_entity_field"[^>]*list="jx-dl-sip-tts"/.test(offHtml) && /data-cfg-key="sip_call_voice_field"[^>]*list="jx-dl-sip-voice"/.test(offHtml) && /data-cfg-key="sip_call_language_field"[^>]*list="jx-dl-sip-language"/.test(offHtml)],
+      ["M16 payload menus suggest common field names", /<datalist id="jx-dl-sip-number">[\s\S]*?value="to"/.test(offHtml) && /<datalist id="jx-dl-sip-tts">[\s\S]*?value="tts_entity"/.test(offHtml)],
+      ["M16 payload fields still accept a custom value (free-type input, not a locked select)", /<input[^>]*type="text"[^>]*data-cfg-key="sip_call_number_field"[^>]*list="jx-dl-sip-number"/.test(offHtml) && !/<select[^>]*data-cfg-key="sip_call_number_field"/.test(offHtml)],
     );
   }
 
