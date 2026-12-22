@@ -105,6 +105,11 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     # on the playback path; classified here because the checker sees a dynamic
     # domain.
     ("music.py", "_search_uri"): "music search (read) — music_assistant.search (#593)",
+    # user-/owner-requested SIP call placed through the owner's configured call
+    # service (sip_call_service, a dynamic domain) — an outbound communication
+    # like the notify/SMS paths, not a device state change. Grant/confirmation +
+    # rate-limit live in sip_call (M16 calling slice).
+    ("sip_call.py", "place_call"): "config-driven SIP call placement (communication)",
 }
 
 

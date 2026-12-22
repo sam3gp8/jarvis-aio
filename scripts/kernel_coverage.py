@@ -549,6 +549,13 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # — but for THIS coverage matrix (authority/plan/verify of consequential home
     # actuations) it is a display/disclosure surface, not a home-state actuation.
     "show_on_screen",
+    # place_call (M16 calling slice) rings a contact or a confirmed number over
+    # the owner's configured SIP call service. Like send_notification and the SMS
+    # path it is an OUTBOUND COMMUNICATION that leaves the house — it commands no
+    # device and changes no home state, so it is not a kernel actuation path. Its
+    # own grant/confirmation rule (sip_call: a saved contact or the owner's own
+    # number, else explicit confirmation) and rate limit live in sip_call.py.
+    "place_call",
 })
 
 

@@ -899,6 +899,47 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "place_call",
+            "description": (
+                "Place a phone call over SIP when the owner asks you to ring "
+                "someone — e.g. 'call Mum' or 'call 555-0142'. Put who to call in "
+                "'to' (a saved SIP contact's name, or a phone number). Optionally "
+                "give a short 'message' to speak when the call connects. Only "
+                "works when SIP calling is enabled in Settings → SIP. You may call "
+                "a saved contact or the owner's own number directly; for any other "
+                "number, first confirm with the owner that they want you to call "
+                "it, then set 'confirm' true. Never invent a number or call "
+                "someone the owner didn't ask you to. You CANNOT place emergency "
+                "or special-service calls (911, 988, …) — never imply you can; "
+                "tell the owner to dial those themselves. If it returns an error, "
+                "tell the owner and don't retry."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {
+                        "type": "string",
+                        "description": "A saved SIP contact's name, or a phone "
+                        "number / extension to call.",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Optional short message to speak when the "
+                        "call connects.",
+                    },
+                    "confirm": {
+                        "type": "boolean",
+                        "description": "Set true only after the owner confirms "
+                        "calling a number that is not a saved contact.",
+                    },
+                },
+                "required": ["to"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "relay_message",
             "description": (
                 "Pass a spoken message to someone in the household by announcing "
@@ -3381,6 +3422,24 @@ async def _exec_send_notification(hass: HomeAssistant, args: dict) -> str:
     return json.dumps({"success": True, "sent_via": ", ".join(sent_via)})
 
 
+async def _exec_place_call(hass: HomeAssistant, args: dict) -> str:
+    """place_call tool: ring a SIP contact or number via sip_call. The grant /
+    confirmation and rate-limit rules live in sip_call.place_call."""
+    to = str(args.get("to") or "").strip()
+    if not to:
+        return json.dumps({"error": "who should I call?"})
+    try:
+        from . import sip_call
+    except Exception:
+        return json.dumps({"error": "SIP calling is unavailable"})
+    result = await sip_call.place_call(
+        hass, to=to,
+        message=(args.get("message") or None),
+        confirm=bool(args.get("confirm")),
+    )
+    return json.dumps(result)
+
+
 # Rolling-window rate limit for relay announcements — a looping or confused
 # model must not be able to blast the household's speakers (#540).
 _RELAY_SEND_TS: list[float] = []
@@ -4235,6 +4294,7 @@ _TOOL_MAP = {
     "manage_goals":        _exec_manage_goals,
     "web_research":        _exec_web_research,
     "send_notification":   _exec_send_notification,
+    "place_call":          _exec_place_call,
     "relay_message":       _exec_relay_message,
     "notify_when_seen":    _exec_notify_when_seen,
     "calendar_agenda":     _exec_calendar_agenda,
@@ -5144,7 +5204,7 @@ _SLIM_TOOLS = {
     "run_scene_or_script", "get_area_devices", "bulk_control",
     "get_home_summary", "web_research", "calendar_agenda", "calendar_lookup",
     "calendar_create_event", "play_music", "weather_forecast",
-    "send_notification", "show_on_screen",
+    "send_notification", "show_on_screen", "place_call",
 }
 
 

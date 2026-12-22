@@ -1874,6 +1874,30 @@ setTimeout(async () => {
     );
   }
 
+  // ── M16: SIP calling section — enable off by default, a configurable call
+  //    service, a WRITE-ONLY password (never echoed; only a "set" indicator),
+  //    a contacts map, and the calling-readiness probe button.
+  {
+    const offHtml = el._sipRows({});
+    const onHtml = el._sipRows({ sip_enabled: true, sip_call_service: "voip.call",
+      sip_from: "+15551230000", sip_server: "sip.example.com", sip_username: "jarvis",
+      sip_password_set: true, sip_transport_ready: true,
+      sip_contacts: { Mum: "+15559870000" } });
+    checks.push(
+      ["M16 sip_enabled toggle renders", /data-cfg-key="sip_enabled"/.test(offHtml)],
+      ["M16 sip_enabled defaults OFF", /data-cfg-key="sip_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M16 sip_enabled reflects ON", /data-cfg-key="sip_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 call service field renders", /data-cfg-key="sip_call_service"/.test(offHtml)],
+      ["M16 call service shows stored value", onHtml.includes('value="voip.call"')],
+      ["M16 contacts map editor renders", onHtml.includes('sip_contacts')],
+      ["M16 write-only password save button renders", offHtml.includes('id="sip-pw-save"')],
+      ["M16 password field is type=password (never a cfg-key)", /id="sip-pw"[^>]*type="password"/.test(offHtml) && !/data-cfg-key="sip_password/.test(offHtml)],
+      ["M16 password input carries no value attribute (never echoed back)", !/id="sip-pw"[^>]*\svalue=/.test(onHtml)],
+      ["M16 password shows a 'set' indicator when stored", onHtml.includes('(set)')],
+      ["M16 calling-readiness probe button renders", offHtml.includes('id="sip-probe-btn"')],
+    );
+  }
+
   // ── M14: visual-output (show_on_screen) toggle is in the UI, off by default.
   {
     const offHtml = el._visualRows({});
