@@ -1232,6 +1232,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .escalation import EscalationWatcher
     escalation_watcher = EscalationWatcher(hass)
 
+    # Hazard watch (M17) — feeds smoke/CO/gas/water sensors through the hazard
+    # lifecycle and arms the escalation ladder on a confirmed, unacknowledged
+    # hazard. Reuses the Emergency-escalation switch; dormant while it's off.
+    from .hazard_watch import HazardWatcher
+    hazard_watcher = HazardWatcher(hass)
+
     # Hand every disposable to the resource registry so unload tears them all
     # down in one fail-safe call. The scheduler is a closeable (its shutdown()
     # cancels every timer); the listener unsubs are collected too.
@@ -1273,6 +1279,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "reminder_watcher":   reminder_watcher,
         "timer_watcher":      timer_watcher,
         "escalation_watcher": escalation_watcher,
+        "hazard_watcher":     hazard_watcher,
         "llm_provider_name":  llm_provider_name,
         "schema_version":     CURRENT_SCHEMA_VERSION,
         "event_bus":          event_bus,
@@ -1350,6 +1357,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await reminder_watcher.async_start()
     await timer_watcher.async_start()
     await escalation_watcher.async_start()
+    await hazard_watcher.async_start()
 
     # ── v5.2 Observer Mode ──────────────────────────────────────────────────
     # Observer subscribes to state_changed events and proactively announces
@@ -1503,6 +1511,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     escalation_watcher = data.get("escalation_watcher")
     if escalation_watcher:
         await escalation_watcher.async_stop()
+
+    hazard_watcher = data.get("hazard_watcher")
+    if hazard_watcher:
+        await hazard_watcher.async_stop()
 
     # Stop observer if it's running
     if data.get("observer_running"):

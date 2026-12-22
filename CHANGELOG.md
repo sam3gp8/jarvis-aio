@@ -1,3 +1,15 @@
+## [9.301.0] — Smoke, CO and water reach the escalation ladder too (`MCU-GCR-002` M17, hazard-escalation slice)
+
+M17 gap 7, completed on the hazard side: the emergency escalation ladder (9.299.0) now triggers for **life-safety hazards**, not intrusion alone. A confirmed smoke, carbon-monoxide, gas or water alert that goes unacknowledged reaches your outside contacts exactly as an unacknowledged intrusion does.
+
+- **Watches the life-safety sensors.** A new `hazard_watch` observes every `binary_sensor` with a `smoke` / `carbon_monoxide` / `gas` / `moisture` device class and drives each reading through the durable hazard lifecycle (`hazard_situation`) — detection, confirmation, and resolution — then arms the ladder on a confirmed, unacknowledged hazard.
+- **A dead sensor is reported, never read as safety.** An unavailable or stale safety sensor is surfaced through the lifecycle and never clears an open hazard — silence is not "all clear".
+- **Acknowledgement stops it; a cleared sensor stops it.** Say "acknowledge the alert" and JARVIS holds every open hazard and stops its ladder — without pretending the physical hazard is gone. When the sensor itself clears, the ladder resolves on its own.
+- **One switch, both kinds.** The existing **Emergency escalation** toggle now covers intrusion *and* hazards — no new control, dormant until you turn it on. Deterministic and offline like the rest of the ladder, and it never dials emergency services.
+- **Acceptance tests.** `tests/unit/test_m17_hazard_watch.py` (26): device-class→hazard mapping and state classification; a confirmed hazard arms the ladder; an already-open (deduplicated) or already-acknowledged hazard does not re-arm; a cleared sensor resolves and disarms; an unavailable sensor is reported but never escalated; the feature is dormant while the switch is off.
+
+With intrusion (9.299.0) and now smoke/CO/gas/water, M17's escalation reach is complete; the wellness-check slice (gap 8) is next.
+
 ## [9.300.0] — Export the certification soak evidence as one shareable file
 
 When an MCU certification soak is needed (the owner-run, multi-day run on real HAOS that the final certification gate — `MCU-GCR-002` M23 — depends on), the owner can now export the soak evidence from the panel as **one JSON file**, for review and for the sign-off. **Settings → General → System Diagnostics → ⬇ EXPORT SOAK.**
