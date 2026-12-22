@@ -46,7 +46,7 @@ emit), and **every** canonical class is accounted for.
 | 3 | long_horizon | `continuity.py` | long-horizon resume shadow tests | A real multi-day goal surviving ≥1 restart to completion |
 | 4 | delegation | `agent.py` | delegation shadow (scoped, budgeted, no escalation) | Live parent→child→result→synthesis under a real budget |
 | 5 | failure | `actuation.py` | failure-recovery shadow (`CERT.FAILURE`, no blind repeat) | A real HA action failure → recovery, verified no blind retry |
-| 6 | security | `identity.py` | security shadow; **live** authority-parity 96.06% agreement (see below) | Ambiguous identity → deny/confirm live; close the 41-call disagreement gap |
+| 6 | security | `identity.py` | security shadow; **live** authority-parity agreement tracked (see below) | Ambiguous identity → deny/confirm live; drive the residual shadow-vs-live disagreement to zero |
 | 7 | conflicting_priorities | `cognitive_core.py` | suppression test: convenience withheld while a safety situation outranks it | Live convenience-loses-to-safety on a real situation |
 | 8 | provider_failure | `agent.py` | M10 resilient-compute suite; breaker + offline envelope | Cloud/Ollama unavailable live → safe local degradation, measured |
 | 9 | cognitive_error | `intrusion.py` | false-alarm correction test (belief → BENIGN) | Live bad belief → new evidence → corrected belief |
@@ -56,36 +56,37 @@ emit), and **every** canonical class is accounted for.
 | 13 | **hazard** | — *(open)* | `hazard_situation` safety kill-switch exists (always-on) | Critical sensor lifecycle **persists through a restart**, observed live |
 | 14 | **optimization** | — *(open)* | M11 `optimize.measure_improvement` + RSI primitives | Safe tuning improves a real metric while forbidden settings stay unchanged |
 
-## Live field evidence (owner config-entry diagnostics, v9.284.1, 2026-12-21)
+## Reading readiness from a live install (config-entry diagnostics)
 
-The owner's running install gives the first real-world readiness signal. It
-corroborates the resilience and authority primitives and **quantifies the gap**
-between "primitive proven" and "closed-loop live":
+An install's own config-entry **diagnostics export** is the first real-world
+readiness signal — download it (Settings → Devices & Services → JARVIS →
+three-dot menu → *Download diagnostics*) and read the fields below. For a
+certification run, capture them from the deployment under soak; do **not**
+transcribe any one install's private figures into this shared, public doc.
 
-- **Platform:** HA 2026.12.3, JARVIS v9.284.1, **2,109 entities**, 13 local
-  Ollama models — a real multi-entity deployment, not a toy.
-- **Service health: ok.** LLM reachable, **circuit breaker closed**; embeddings
-  (nomic), TTS (`tts.piper`), STT all healthy — the local-first baseline holds.
-- **Authority parity (security):** `enforce_on=true`, 8 enforced capabilities
-  (alarm arm/disarm, cover open, lock open/unlock). Shadow-vs-live tally:
-  **agree 1000 / disagree 41 → 96.06% agreement.** Strong, but **not** the
-  no-violation bar M12 demands — the 41 disagreements are exactly what the soak
-  must investigate and drive down.
-- **Resilience (provider_failure):** lifetime **80,250 LLM calls**, 77,367 of them
-  vision (`qwen4-ha-vision`), estimated cost **$0.0** — all-local, and the exact
-  *unknown-price → bounded-not-zero* case M11 made honest. The breaker's 503
-  degradation path has been exercised in the field (see latency history).
-- **Latency budget:** voice deadline 45 s, long-form 180 s (recent window empty
-  at capture).
-- **Certification dashboard (shadow), 2026-12-21 logs:** the live kernel reported
-  `certification(shadow): exercised 2/10 (20%), closed 2/10` and
-  `integration(parity): closed 0/20 (0%)`, with cognitive-cycle ticks
-  `agree=True … emitted=0`. In other words the kernel runs in **shadow** and does
-  **not** yet close loops live. (With this milestone the dashboard denominator
-  becomes 14, so the same evidence reads `2/14` — more honest, still uncertified.)
+- **Platform & scale** (`manifest` version, HA version, entity total, local model
+  count): confirms the suite is judged on a real multi-entity deployment.
+- **`service_health`:** the local-first baseline must hold — LLM reachable with the
+  **circuit breaker closed**, and embeddings / TTS / STT engines healthy.
+- **`authority_parity` (security class):** `enforce_on` true, the enforced
+  capability set, and the shadow-vs-live **agreement rate**. A high rate shows the
+  kernel's authority model tracks the live path, but M12 demands a *no-violation*
+  bar — any residual disagreement is what the soak must investigate and drive to
+  zero.
+- **`token_telemetry_persisted` (provider_failure / optimization):** lifetime call
+  counts and locality. An all-local deployment with unpriced models is the exact
+  *unknown-price → bounded-not-zero* case M11 made honest; the breaker's
+  degradation path should show as exercised in the latency history.
+- **`turn_latency`:** the voice / long-form deadlines the install runs under.
+- **Certification dashboard (shadow):** the live `CERT certification(shadow): …`
+  and `LOOP integration(parity): …` log lines report exercised / closed counts.
+  The readiness gap to watch for is a kernel running in **shadow** with
+  `emitted=0` — loops that do **not** yet close live. That gap is exactly what the
+  soak closes.
 
-**Reading of the evidence:** the primitives are sound and the deployment is real,
-but closed-loop *live* evidence is near zero. That is the whole point of the soak.
+**Reading of the evidence:** a healthy install shows sound primitives and a real
+deployment, but — until the soak — closed-loop *live* evidence is typically near
+zero. Closing that gap, on the hardware, is the whole point of M21.
 
 ## CI gate (regression floor) — in place now
 
