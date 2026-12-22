@@ -151,6 +151,10 @@ def _workspace_tools(root: str) -> list[Any]:
         finally:
             os.close(directory_fd)
 
+    def read_workspace_file(path: str) -> str:
+        """Read one UTF-8 text file through a no-follow, workspace-rooted file descriptor."""
+        return read_file(parts_for(path))
+
     def search_workspace(query: str, path: str = ".") -> str:
         """Search UTF-8 text files without following symlinks."""
         needle = str(query or "").strip()
