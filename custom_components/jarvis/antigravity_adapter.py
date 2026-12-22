@@ -9,6 +9,7 @@ import asyncio
 import importlib
 import os
 import stat
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -263,19 +264,69 @@ class AntigravityAdapter:
             raise AntigravityAdapterError("Antigravity response exceeded the configured size limit.")
         return result
 
+    async def _execute_isolated(self, prompt: str) -> str:
+        """Run the complete SDK lifecycle on a private event loop in a worker thread.
+
+        The SDK's async API performs synchronous imports and local-harness
+        subprocess startup during Agent entry. Keeping the whole session on
+        this loop prevents those operations from blocking Home Assistant's
+        event loop and keeps SDK resources on the loop that owns them.
+        """
+        ready = threading.Event()
+        worker: dict[str, Any] = {}
+
+        def run_loop() -> None:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            worker["loop"] = loop
+            ready.set()
+            try:
+                loop.run_forever()
+            finally:
+                loop.run_until_complete(loop.shutdown_asyncgens())
+                loop.close()
+
+        thread = threading.Thread(
+            target=run_loop,
+            name="jarvis-antigravity",
+            daemon=True,
+        )
+        thread.start()
+        await asyncio.to_thread(ready.wait)
+        loop = worker["loop"]
+        sdk_future = asyncio.run_coroutine_threadsafe(
+            self._execute(self._load_sdk(), prompt), loop
+        )
+
+        # Stop the worker loop only after the SDK coroutine has completed or
+        # processed cancellation, so its async context manager can clean up.
+        def stop_loop(_future: Any) -> None:
+            loop.call_soon_threadsafe(loop.stop)
+
+        sdk_future.add_done_callback(stop_loop)
+        try:
+            return await asyncio.wait_for(
+                asyncio.wrap_future(sdk_future),
+                timeout=self.config.timeout_s,
+            )
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            sdk_future.cancel()
+            raise
+        finally:
+            await asyncio.to_thread(thread.join, 10)
+
     async def run_task(self, prompt: str) -> dict[str, Any]:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Antigravity task prompt must be a non-empty string.")
-        sdk = self._load_sdk()
         try:
-            result = await asyncio.wait_for(
-                self._execute(sdk, prompt.strip()), timeout=self.config.timeout_s
-            )
+            result = await self._execute_isolated(prompt.strip())
         except asyncio.TimeoutError:
             raise AntigravityTimeoutError(
                 "Antigravity task exceeded its configured time limit."
             ) from None
         except AntigravityAdapterError:
+            raise
+        except asyncio.CancelledError:
             raise
         except Exception:
             raise AntigravityAdapterError("Antigravity task execution failed.") from None
