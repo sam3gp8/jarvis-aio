@@ -2377,8 +2377,17 @@ async def ws_update_config(
             return
         if value:
             workspace_path = Path(os.path.expandvars(value)).expanduser()
-            if not workspace_path.is_absolute() or not await hass.async_add_executor_job(workspace_path.is_dir):
-                connection.send_error(msg["id"], "invalid_workspace", "Workspace must be an existing absolute directory path.")
+            if not workspace_path.is_absolute():
+                connection.send_error(msg["id"], "invalid_workspace", "Workspace must be an absolute directory path.")
+                return
+            try:
+                await hass.async_add_executor_job(
+                    lambda: workspace_path.mkdir(parents=True, exist_ok=True)
+                )
+                if not await hass.async_add_executor_job(workspace_path.is_dir):
+                    raise OSError("path is not a directory")
+            except OSError:
+                connection.send_error(msg["id"], "invalid_workspace", "JARVIS could not create the workspace directory. Check the path and permissions.")
                 return
     if key == "antigravity_model" and (not isinstance(value, str) or not value.strip() or len(value) > 200):
         connection.send_error(msg["id"], "invalid_model", "Enter a valid model identifier.")
