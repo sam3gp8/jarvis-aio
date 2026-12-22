@@ -136,6 +136,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from . import jarvis_config as _path_jc
     _path_jc.set_config_path(paths.config_path("jarvis", "config.json", hass=hass))
 
+    # Antigravity's default workspace is provisioned during integration setup so
+    # a fresh install/update is immediately ready for configuration. If an owner
+    # has already selected a workspace, ensure that directory remains present.
+    def _ensure_antigravity_workspace():
+        from pathlib import Path
+        configured = str(_path_jc.get("antigravity_workspace", "") or "").strip()
+        target = Path(configured).expanduser() if configured else paths.config_path(
+            "jarvis", "workspace", hass=hass
+        )
+        if not target.is_absolute():
+            _LOGGER.warning("JARVIS: Antigravity workspace must be an absolute path; leaving it unchanged")
+            return
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            if not configured:
+                _path_jc.set_many({"antigravity_workspace": str(target)})
+            _LOGGER.debug("JARVIS: Antigravity workspace ready at %s", target)
+        except OSError as exc:
+            _LOGGER.warning("JARVIS: could not provision Antigravity workspace %s: %s", target, exc)
+
+    await hass.async_add_executor_job(_ensure_antigravity_workspace)
+
     # External DB location (issue #491c): relocate the .db files to a configured
     # volume / network share. The setting lives in config.json (loaded just above,
     # from the default dir), so reading it never depends on the share. Off the loop
