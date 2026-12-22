@@ -27,9 +27,10 @@ each answered. Older versions expose the inbox only as a polled sensor
 ``read``), which can miss those; it is used only when the sensor does not say
 that events are fired. The inbox is checked once a minute, so a reply can lag
 by about that long. The sender is read from the conversation id
-(``t.+15551234567``); a group conversation or any other id form is ignored. A
-message is answered only while its conversation is unread, so a text the owner
-sends from Google Voice to someone else is never answered.
+(``t.+15551234567``); a group conversation or any other id form is ignored. The
+sensor does not say who wrote a text, so there a message is answered only while
+its conversation is unread; otherwise a text the owner sends from Google Voice
+to someone else would be answered. Events cover incoming texts only.
 
 Never raises into callers: every public coroutine returns a bool / None.
 """
@@ -58,6 +59,7 @@ DEDUP_WINDOW_S = 120.0
 # Inbound limits: a chatty or spoofed sender cannot run the model in a loop.
 IN_MAX_PER_WINDOW = 20
 IN_WINDOW_S = 3600.0
+REPLY_TIMEOUT_S = 180.0    # a stuck model must not hold up the next text
 HISTORY_TURNS = 6          # messages kept per sender for a follow-up question
 
 # Read-only tools a texted question may use. Nothing here changes the home.
@@ -290,9 +292,12 @@ def _approved_text(hass, thread_id, text: str) -> Optional[tuple[str, str, str]]
 
 def event_message(hass, data) -> Optional[tuple[str, str, str]]:
     """The same decision for a Google Voice message event, which is fired once
-    per new incoming text. Pure apart from reading config; no I/O."""
+    per new incoming text. Pure apart from reading config; no I/O.
+
+    ``read`` is not checked: it belongs to the conversation, so JARVIS's reply
+    to one text could mark the next one read before it is reported."""
     text = str(data.get("text") or "")
-    if not text.strip() or data.get("read") is not False:
+    if not text.strip():
         return None
     found = _approved_text(hass, data.get("thread_id"), text)
     sender = data.get("sender")
@@ -355,7 +360,7 @@ async def async_handle_inbound(hass, old_state, new_state, *, reply_fn=None) -> 
         found = inbound_message(hass, old_state, new_state)
         return bool(found) and await _answer(hass, *found, reply_fn=reply_fn)
     except Exception as exc:
-        _log(f"inbound text failed: {exc}")
+        _log(f"inbound text failed: {exc!r}")
         return False
 
 
@@ -368,7 +373,7 @@ async def async_handle_event(hass, data, *, reply_fn=None) -> bool:
         found = event_message(hass, data)
         return bool(found) and await _answer(hass, *found, reply_fn=reply_fn)
     except Exception as exc:
-        _log(f"inbound text failed: {exc}")
+        _log(f"inbound text failed: {exc!r}")
         return False
 
 
@@ -383,7 +388,8 @@ async def _answer(hass, number: str, thread_id: str, text: str, *, reply_fn=None
             return False
         _IN_TS.append(now)
         _log(f"text from {_mask(number)} ({len(text)} chars)")
-        reply = await (reply_fn or _default_reply)(hass, number, text)
+        reply = await asyncio.wait_for(
+            (reply_fn or _default_reply)(hass, number, text), REPLY_TIMEOUT_S)
         reply = _clip(reply or "")
         if not reply:
             return False

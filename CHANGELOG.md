@@ -3,7 +3,9 @@
 JARVIS read incoming texts from the Google Voice "latest" sensor, which only shows the newest one. Two texts within a minute could lose one, and the same text sent twice in a row was answered once.
 
 - **Each text is answered (`sms_link.py`).** Google Voice 0.6.0 reports every new incoming text as a `google_voice_message_received` event, and JARVIS now answers from that. Texts from one number are answered one at a time, in the order they arrived. With an older Google Voice, JARVIS keeps using the sensor, so **update Google Voice to 0.6.0** to get the fix.
-- **The limits are unchanged.** Only approved numbers, one-to-one conversations that are still unread, never JARVIS's own texts, read-only tools, and at most 20 answers per hour.
+- **Reading a conversation first no longer stops the answer.** With Google Voice 0.6.0, a text you already opened in Google Voice is answered too; the unread check could drop a second text after JARVIS replied to the first.
+- **The other limits are unchanged.** Only approved numbers, one-to-one conversations, never JARVIS's own texts, read-only tools, and at most 20 answers per hour. An answer that takes over three minutes is dropped so it can't hold up the next text.
+- **Not covered.** A text that arrives while Home Assistant restarts isn't answered, nor is one with exactly the same words as something JARVIS texted in the last hour (that check stops JARVIS from answering itself).
 - **Tests.** `test_sms_link.py` covers two texts at once, a repeated text, one answer when both the event and the sensor report a text, and every ignored case for events.
 
 ## [9.288.0] — JARVIS texts you, and answers your texts, through Google Voice (`MCU-GCR-002` M16, owner slice)

@@ -259,7 +259,6 @@ async def test_sensor_is_ignored_when_google_voice_fires_events(sms, monkeypatch
     _event("hi", "t.+15550001111", "+15550001111"),    # unknown number
     _event("hi", "g.Group Message.abc"),               # group conversation
     _event("hi", sender="+15550001111"),               # sender is someone else
-    _event("hi", read=True),                           # already read
     _event("  "),                                      # nothing to answer
     {},
 ])
@@ -267,6 +266,26 @@ async def test_ignored_events(sms, monkeypatch, data):
     h = _inbound_hass(sms, monkeypatch)
     assert await sms.async_handle_event(h, data, reply_fn=_reply) is False
     assert _texts(h) == []
+
+
+async def test_event_is_answered_after_the_conversation_was_read(sms, monkeypatch):
+    """JARVIS's reply to one text can mark the next one read before the check."""
+    h = _inbound_hass(sms, monkeypatch)
+    assert await sms.async_handle_event(
+        h, _event("and the garage?", read=True), reply_fn=_reply) is True
+
+
+async def test_stuck_answer_does_not_block_the_next_text(sms, monkeypatch):
+    h = _inbound_hass(sms, monkeypatch)
+    monkeypatch.setattr(sms, "REPLY_TIMEOUT_S", 0.01)
+
+    async def _stuck_on_first(h, number, text):
+        if text == "one":
+            await asyncio.Event().wait()
+        return f"re {text}"
+    assert await asyncio.gather(*(
+        sms.async_handle_event(h, _event(t), reply_fn=_stuck_on_first)
+        for t in ("one", "two"))) == [False, True]
 
 
 async def test_events_respect_the_switch(sms, monkeypatch):
