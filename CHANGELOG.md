@@ -1,3 +1,16 @@
+## [9.284.1] — Governance: show the four opt-in shadows the panel was hiding
+
+Four owner-opt-in enforce rungs were built, tested and kill-switched with their own config keys, but never joined the governance registry (`enforcement.py`). The Governance tab only renders registry switches, so these shadows kept running observe-only with no way to promote them from the panel:
+
+- **Working memory quiets announcements** (`output_gate.WORKING_MEMORY_ENFORCE`, `working_memory_enforce`, Phase K) — tighten-only.
+- **Presence alone doesn't identify a person** (`identity.IDENTITY_FABRIC_ENFORCE`, `identity_fabric_enforce`, Phase I½, #237).
+- **Kernel decides when the home is over peak** (`energy.ENVIRONMENT_ENFORCE`, `environment_enforce`, Phase X).
+- **Proactive loop runs as the cognitive cycle** (`cognitive_core.COGNITIVE_CYCLE_ENFORCE`, Phase J4, #239). Its config key lives in the entry config, so the switch drives the module flag, which the consumer already honours.
+
+All four join as **capabilities that ship OFF**, so nothing changes until you turn one on. None is `bulk_safe`: the one-click "enable all ready & fail-safe shadows" control still flips the same five switches.
+
+- **Tests (`tests/unit/test_enforcement.py`).** Seven new tests: the four are registered with the right module/attr/alias and reach the panel's capability list; each can be switched on; the one-click control leaves them alone; each alias is the key its consumer reads; every registered flag exists in its module with a matching default; and a guard that fails if any shipped-OFF `*_ENFORCE` flag in the package is missing from the registry again.
+
 ## [9.284.0] — M11 Self-Optimization & Research Agency (`MCU-GCR-001`)
 
 Completes Milestone M11 by proving — and closing the last gaps in — the self-optimization and research-agency primitives: per-request/per-tier/per-model/lifetime cost telemetry with honest unknown-price surfacing, a tiered tuning guardrail with measured-improvement comparison and immutable forbidden parameters, and bounded, claim-typed, provenanced research that can never self-authorize an action.
