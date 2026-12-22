@@ -11047,7 +11047,7 @@ ${this._renderExcludedEntities(d)}
     const _fhPanel = (ci) => this.shadowRoot.querySelector('.cam-fovhelp[data-ci="' + ci + '"]');
     const _fhSnap = (v) => Math.max(20, Math.min(170, Math.round(v / 5) * 5));
     const _fhApply = (cam, h, src, extra) => {
-      if (!cam || !isFinite(h)) return;
+      if (!cam || !isFinite(h) || h == null) return;   // isFinite(null) is true — guard first
       cam.fov = _fhSnap(h); cam.fov_src = src;
       if (extra) Object.assign(cam, extra);
       this._rerenderFloorEditor();
@@ -11078,9 +11078,11 @@ ${this._renderExcludedEntities(d)}
     this.shadowRoot.querySelectorAll('.cam-fh-preset').forEach(b => b.addEventListener('click', () => {
       const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
       if (!panel) return;
-      const lensEl = panel.querySelector('.cam-fh-lens');
+      const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor');
       if (lensEl) lensEl.value = b.getAttribute('data-mm');
-      _fhLensOut(ci);
+      // Presets apply immediately (not just the lens input) — otherwise the
+      // FOV slider visibly "snaps back" to the old value.
+      _fhApply(_fhCam(ci), this._camFovFromLens(parseFloat(b.getAttribute('data-mm')), senEl ? parseFloat(senEl.value) : 5.6), 'lens', { fov_lens: parseFloat(b.getAttribute('data-mm')), fov_sensor: senEl ? parseFloat(senEl.value) : 5.6 });
     }));
     this.shadowRoot.querySelectorAll('.cam-fh-apply-lens').forEach(b => b.addEventListener('click', () => {
       const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
