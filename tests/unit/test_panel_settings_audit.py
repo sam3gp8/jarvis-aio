@@ -143,6 +143,23 @@ def test_sat_calibration_two_point_and_tile_placement():
         "tiles drawn at origin-relative coords — the whole layer sits shifted by -org")
 
 
+def test_cam_fov_help_without_manual():
+    # FOV fallback for cameras with no (usable) manual: lens calculator,
+    # presets, diagonal->horizontal converter, default. The math is a pure
+    # function, unit-tested by extraction in tests/unit/cam-fov.test.js (node)
+    # — here we pin the wiring and that the values land in the EXISTING
+    # camera object (persisted via Save Layout / floor_plan_cameras), i.e.
+    # no new backend key and no update_config write.
+    js = _js()
+    assert "_camFovFromLens(focalMm, sensorWmm)" in js, "lens->horizontal formula missing"
+    assert "_camFovDiagToHorizontal(diagDeg, aspectW, aspectH)" in js, "diagonal->horizontal converter missing"
+    for frag in ('cam-fh-toggle', 'cam-fh-apply-lens', 'cam-fh-apply-diag', 'cam-fh-preset', 'cam-fh-default'):
+        assert frag in js, f"FOV help control missing: {frag}"
+    assert "cam.fov_src = 'manual'" in js, "manual slider edit must clear the ~est badge"
+    assert "cam.fov_src = src" in js, "helper Apply must record the estimate source"
+    assert "fov_lens" in js and "fov_sensor" in js, "helper must remember lens/sensor for re-open"
+
+
 def test_floor_plan_sat_is_writable_and_echoed():
     # Regression: the Esri satellite overlay saved via jarvis/update_config with
     # key 'floor_plan_sat' — without the allowlist entry every save was rejected
