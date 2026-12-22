@@ -1,4 +1,4 @@
-## [9.289.0] — JARVIS places phone calls over SIP, with a SIP settings section (`MCU-GCR-002` M16, calling slice)
+## [9.290.0] — JARVIS places phone calls over SIP, with a SIP settings section (`MCU-GCR-002` M16, calling slice)
 
 Advances Milestone M16 (gaps 4, 5, 17 — "communications beyond the room") with the **calling** half, the sibling of the texting slice in 9.288.0. JARVIS can now place a voice call over SIP — ring a saved contact ("call Mum") or a number the owner just spoke — through whatever call service the owner's own SIP/VoIP setup exposes. Ships **behind a `sip_enabled` switch, off by default** (roadmap rule 1), strictly additive, and fail-closed. SIP is an **optional, owner-configured outside-voice transport**: every other channel (notifications, texts, announcements) works with no SIP configured. Per the standing rule, the whole feature has a settings section in the Jarvis panel.
 
