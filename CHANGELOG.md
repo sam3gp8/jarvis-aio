@@ -1,3 +1,17 @@
+## [9.299.0] — JARVIS reaches out when no one answers (`MCU-GCR-002` M17, emergency escalation slice)
+
+M17 gap 7: an **emergency escalation ladder**. The household push alone assumes someone is home to see it. Now, when a confirmed intrusion goes **unacknowledged**, JARVIS reaches owner-defined *outside* contacts — a real call where you configured one, otherwise an SMS or a push — and keeps trying, round after round, until someone acknowledges.
+
+- **Repeat-until-answered, every round journaled.** After a configurable grace window with no acknowledgement, the ladder reaches each contact through its own transport, waits, and repeats up to a maximum number of rounds. Each round fires a `jarvis_escalation` event and is recorded durably.
+- **A placed call is _not_ an acknowledgement.** A call that "completes" is indistinguishable from one that went to voicemail, so the ladder only ever stops on a *real* acknowledgement — the owner acknowledging or calling off the alert — never because a message was sent.
+- **Never dials emergency services.** It inherits the calling block on 911/988/N11/premium numbers. JARVIS is supplementary, and every outbound message says so.
+- **Deterministic and offline.** This is a safety path: it uses no language model and only the M16 communication seams (call / SMS / push), so it works with the cloud and every model down.
+- **Survives restart.** Active ladders live in SQLite, so an escalation already running before a restart keeps running after it.
+- **Off by default, owner-enabled, portable.** No contact or number is baked in. An **Emergency escalation** switch, a grace/repeat interval, a maximum-rounds setting, and a contacts editor (a phone number or a `notify.*` service → how to reach it) all live in the panel's safety section. Intrusion is wired end-to-end; the ladder engine is general and ready to arm for smoke/CO/water once their lifecycle reports a confirmed reading.
+- **Acceptance tests.** `tests/unit/test_m17_escalation.py` (21): reaches the first outside contact within the configured window with all models down; acknowledgement at any step stops it and nobody outside is reached; a successful send is never treated as an acknowledgement; rounds exhaust and resolve; the ladder survives a restart; contacts normalise and drop half-filled rows; the non-emergency-services disclaimer is always attached.
+
+This opens M17 (care & emergency reach); the wellness-check slice (gap 8) follows.
+
 ## [9.297.0] — JARVIS interprets between two languages (`MCU-GCR-002` M16, interpreter slice — M16 complete)
 
 M16 gap 17: **interpreter mode**, and with it **M16 is complete**. The owner says "interpret between English and Spanish" (for a visitor or a call) and, while it's on, each spoken turn is translated into the other language and read straight back — until "stop interpreting", the stop tool, or an inactivity timeout.

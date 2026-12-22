@@ -3165,6 +3165,36 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       </div>`;
   }
 
+  // Emergency escalation ladder (M17): when a confirmed intrusion goes
+  // unacknowledged, reach owner-defined OUTSIDE contacts — a real call where
+  // configured, otherwise an SMS or a push — repeat-until-answered, every round
+  // journaled. A placed call is not an acknowledgement. Never dials emergency
+  // services; JARVIS is supplementary. Off by default, and it only ever reaches
+  // the contacts listed here.
+  _escalationRows(cfg) {
+    const on = !!(cfg && cfg.escalation_enabled);
+    const step = (cfg && cfg.escalation_step_seconds != null) ? cfg.escalation_step_seconds : 120;
+    const rounds = (cfg && cfg.escalation_max_rounds != null) ? cfg.escalation_max_rounds : 3;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Emergency escalation</span>
+        <span class="toggle-desc">If a confirmed intrusion isn't acknowledged, reach the contacts below &mdash; a call where you set one, otherwise an SMS or a push &mdash; and keep trying until someone acknowledges. A placed call is not an acknowledgement. Never dials 911/988 or any emergency service; this is a supplementary heads-up, not a monitored alarm. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="escalation_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Grace &amp; repeat interval <span class="cfg-sub">seconds to wait for an acknowledgement before reaching out, and between rounds</span></label>
+        <input class="cfg-field cfg-num" type="number" min="15" max="3600" step="15" data-cfg-key="escalation_step_seconds" value="${step}" placeholder="120">
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Maximum rounds <span class="cfg-sub">how many times to cycle the contacts before giving up</span></label>
+        <input class="cfg-field cfg-num" type="number" min="1" max="20" step="1" data-cfg-key="escalation_max_rounds" value="${rounds}" placeholder="3">
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Emergency contacts <span class="mode-bind-sub">a phone number (for call/SMS) or a notify.* service &rarr; how to reach it</span></label>
+        ${this._renderKvMap('emergency_contacts', (cfg && cfg.emergency_contacts) || {}, { keyType: 'text', valType: 'enum:call|sms|notify', addLabel: '+ Contact', empty: 'None \u2014 add a number or a notify.* service and pick how to reach it.' })}
+      </div>`;
+  }
+
   // To-do / shopping lists (M15): read and edit the household's Home Assistant
   // todo.* lists by voice ("add milk to the shopping list"). Add and read also
   // work offline. On by default — a benign, always owner-initiated utility.
@@ -6307,6 +6337,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const dom = String(valType).slice('entity:'.length);
       return '<select class="jx-mv">' + this._domainEntityOptions(dom, sel) + '</select>';
     }
+    if (String(valType).startsWith('enum:')) {
+      const opts = String(valType).slice('enum:'.length).split('|').filter(Boolean);
+      const body = opts.map(o => '<option value="' + this._esc(o) + '"' + (o === sel ? ' selected' : '') + '>' + this._esc(o) + '</option>').join('');
+      return '<select class="jx-mv">' + body + '</select>';
+    }
     if (valType === 'service') return '<input class="jx-mv op-field" type="text" list="jx-dl-services" value="' + this._esc(sel) + '" placeholder="domain.service\u2026" autocomplete="off">';
     if (valType === 'honorific') return '<input class="jx-mv op-field" type="text" list="jx-dl-honorific" value="' + this._esc(sel) + '" placeholder="sir / ma\u2019am / a name\u2026" autocomplete="off">';
     return '<input class="jx-mv op-field" type="text" value="' + this._esc(sel) + '" placeholder="value\u2026">';
@@ -7169,6 +7204,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
               ${(d.config?.intrusion_breach_only !== false) ? 'ON' : 'OFF'}
             </button>
           </div>
+          ${this._escalationRows(d.config || {})}
           <div class="toggle-row">
             <span class="toggle-label">Observer</span>
             <span class="toggle-desc">AI event awareness (uses API)</span>

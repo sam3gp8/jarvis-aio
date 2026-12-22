@@ -1495,6 +1495,19 @@ class SafetyManager:
                 })
             except Exception:
                 pass
+            # M17: arm the emergency escalation ladder so an unacknowledged
+            # confirmed intrusion reaches owner-defined outside contacts,
+            # repeat-until-answered. No-op unless the owner enabled escalation and
+            # set contacts; it self-resolves the moment the alert is acknowledged.
+            try:
+                from . import escalation
+
+                def _arm_escalation():
+                    return escalation.arm(self.hass, alert_key="intrusion",
+                                          kind="intrusion", message=msg)
+                await self.hass.async_add_executor_job(_arm_escalation)
+            except Exception:
+                pass
             # Log it for review/labeling. A CONFIRMED intrusion is never damped
             # by learning — it always alerts (v6.76.0).
             try:
