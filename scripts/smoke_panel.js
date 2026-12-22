@@ -1856,6 +1856,24 @@ setTimeout(async () => {
     );
   }
 
+  // ── M16 (owner slice): Google Voice texting rows are in the Notifications
+  //    panel, both switches off by default, and reflect stored state.
+  {
+    const offHtml = el._smsRows({});
+    const onHtml = el._smsRows({ sms_owner_enabled: true, sms_inbound_enabled: true,
+      sms_owner_number: "+15551230000", sms_allowed_numbers: ["+15559870000"],
+      sms_transport_ready: true });
+    checks.push(
+      ["M16 sms_owner_enabled toggle renders", /data-cfg-key="sms_owner_enabled"/.test(offHtml)],
+      ["M16 sms_inbound_enabled toggle renders", /data-cfg-key="sms_inbound_enabled"/.test(offHtml)],
+      ["M16 sms toggles default OFF", /data-cfg-key="sms_owner_enabled"[^>]*>OFF</.test(offHtml) && /data-cfg-key="sms_inbound_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M16 sms toggles reflect ON state", /data-cfg-key="sms_owner_enabled"[^>]*>ON</.test(onHtml) && /data-cfg-key="sms_inbound_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 owner number field shows stored number", /data-cfg-key="sms_owner_number"[\s\S]*value="\+15551230000"/.test(onHtml)],
+      ["M16 approved numbers field saves as a list", /data-cfg-key="sms_allowed_numbers" data-cfg-parse="csv"/.test(onHtml) && onHtml.includes('value="+15559870000"')],
+      ["M16 hint when Google Voice is missing", offHtml.includes("Needs the Google Voice integration")],
+    );
+  }
+
   // ── M14: visual-output (show_on_screen) toggle is in the UI, off by default.
   {
     const offHtml = el._visualRows({});

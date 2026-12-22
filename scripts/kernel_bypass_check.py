@@ -39,6 +39,9 @@ import sys
 _COMM_DOMAINS = frozenset({
     "notify", "persistent_notification", "tts", "assist_satellite",
     "conversation", "logbook",
+    # Google Voice integration: send_sms is an outbound text message, used only
+    # by sms_link to text the owner's own approved numbers.
+    "google_voice",
 })
 
 # literal (domain, service) that read or reload config rather than mutate devices

@@ -1313,5 +1313,14 @@
   "Morning · Sat & Sun": "Aamu · La & Su",
   "Evening · Sat & Sun": "Ilta · La & Su",
   "Different times on weekends": "Erilaiset ajat viikonloppuisin",
-  "Blank = same time as on weekdays. On/off above applies to every day.": "Tyhjä = sama aika kuin viikonpäivinä. Yllä oleva pätee joka päivä."
+  "Blank = same time as on weekdays. On/off above applies to every day.": "Tyhjä = sama aika kuin viikonpäivinä. Yllä oleva pätee joka päivä.",
+  "Text me (Google Voice)": "Lähetä minulle tekstiviestejä (Google Voice)",
+  "Also text alerts and reminders to my phone number below": "Lähetä hälytykset ja muistutukset myös tekstiviestinä alla olevaan numerooni",
+  "Needs the Google Voice integration installed and signed in": "Vaatii asennetun ja sisäänkirjautuneen Google Voice -integraation",
+  "My phone number": "Puhelinnumeroni",
+  "Where JARVIS texts you, e.g. +15551234567": "Mihin JARVIS lähettää viestit, esim. +15551234567",
+  "Answer my texts": "Vastaa tekstiviesteihini",
+  "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Vastaa viesteihin numerostani ja alla hyväksytyistä numeroista. Vain vastauksia: tekstiviestillä kotona ei muuteta mitään. Tarkistetaan noin kerran minuutissa.",
+  "Other approved numbers": "Muut hyväksytyt numerot",
+  "Comma-separated. Only these and my number get replies.": "Pilkuilla erotettuina. Vain nämä ja oma numeroni saavat vastauksen."
 }

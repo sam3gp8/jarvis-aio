@@ -49,6 +49,16 @@ Set **`notify_service`** to your Home Assistant companion‑app service, e.g.
 `notify.mobile_app_yourphone` (**Settings → Routing**, or the panel). JARVIS uses
 it when you're away or asleep, and for the `send_notification` tool.
 
+### …texts to my phone, and texting JARVIS back?
+Install and sign in to the **Google Voice** integration
+([sam3gp8/google-voice-ha](https://github.com/sam3gp8/google-voice-ha), 0.3.2 or
+later). Then in the panel (**Settings → Notifications**) enter **`sms_owner_number`**
+and turn on **`sms_owner_enabled`**: alerts and reminders also arrive as texts.
+To ask JARVIS things by text, turn on **`sms_inbound_enabled`** (restart Home
+Assistant once if Google Voice was installed after JARVIS). JARVIS answers texts
+from your number and any **`sms_allowed_numbers`**, about once a minute, and only
+looks things up: nothing in the home changes by text.
+
 ### …spoken announcements on my speakers?
 Set **`broadcast_group`** to a media_player group (typically your Chromecast/Nest
 home group) — used for critical and high‑urgency announcements. For a curated
@@ -306,6 +316,10 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | Setting | What it does |
 | --- | --- |
 | `notify_service` | Phone notify service (e.g. `notify.mobile_app_*`). |
+| `sms_owner_enabled` | Also text alerts, reminders and held messages to `sms_owner_number` through the Google Voice integration. Off by default. |
+| `sms_owner_number` | Your phone number for those texts, e.g. `+15551234567`. |
+| `sms_inbound_enabled` | Answer texts from your number and `sms_allowed_numbers` (read‑only: questions, not actions). Off by default. |
+| `sms_allowed_numbers` | Extra numbers allowed to text JARVIS. Nobody else gets a reply. |
 | `quiet_hours_push_critical_only` | During quiet hours, push only critical items. |
 | `departure_alerts_enabled` | "Leave now" / travel‑time heads‑ups for calendar events. |
 | `departure_require_location` | Only alert for events with a physical location. |

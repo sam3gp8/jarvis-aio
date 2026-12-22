@@ -1313,5 +1313,14 @@
   "Morning · Sat & Sun": "Sabah · Cmt & Paz",
   "Evening · Sat & Sun": "Akşam · Cmt & Paz",
   "Different times on weekends": "Hafta sonu farklı saatler",
-  "Blank = same time as on weekdays. On/off above applies to every day.": "Boş = hafta içi ile aynı saat. Yukarıdaki Açık/Kapalı her gün geçerlidir."
+  "Blank = same time as on weekdays. On/off above applies to every day.": "Boş = hafta içi ile aynı saat. Yukarıdaki Açık/Kapalı her gün geçerlidir.",
+  "Text me (Google Voice)": "Bana SMS gönder (Google Voice)",
+  "Also text alerts and reminders to my phone number below": "Uyarıları ve hatırlatıcıları aşağıdaki numarama SMS olarak da gönder",
+  "Needs the Google Voice integration installed and signed in": "Google Voice entegrasyonunun kurulu ve oturum açılmış olması gerekir",
+  "My phone number": "Telefon numaram",
+  "Where JARVIS texts you, e.g. +15551234567": "JARVIS'in size yazacağı yer, örn. +15551234567",
+  "Answer my texts": "SMS'lerimi yanıtla",
+  "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Numaramdan ve aşağıdaki onaylı numaralardan gelen SMS'leri yanıtlar. Yalnızca yanıt: SMS ile evde hiçbir şey değişmez. Yaklaşık dakikada bir kontrol edilir.",
+  "Other approved numbers": "Diğer onaylı numaralar",
+  "Comma-separated. Only these and my number get replies.": "Virgülle ayrılmış. Yalnızca bunlar ve benim numaram yanıt alır."
 }

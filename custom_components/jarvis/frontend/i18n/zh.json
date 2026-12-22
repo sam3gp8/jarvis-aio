@@ -1313,5 +1313,14 @@
   "Morning · Sat & Sun": "周末 上午",
   "Evening · Sat & Sun": "周末 晚上",
   "Different times on weekends": "周末时间不同",
-  "Blank = same time as on weekdays. On/off above applies to every day.": "空白=工作日相同时间。以上开关适用于每一天。"
+  "Blank = same time as on weekdays. On/off above applies to every day.": "空白=工作日相同时间。以上开关适用于每一天。",
+  "Text me (Google Voice)": "给我发短信（Google Voice）",
+  "Also text alerts and reminders to my phone number below": "同时将提醒和警报以短信发送到下方我的号码",
+  "Needs the Google Voice integration installed and signed in": "需要已安装并登录的 Google Voice 集成",
+  "My phone number": "我的电话号码",
+  "Where JARVIS texts you, e.g. +15551234567": "JARVIS 给你发短信的号码，例如 +15551234567",
+  "Answer my texts": "回复我的短信",
+  "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "回复来自我的号码和下方已批准号码的短信。仅回答问题：短信不能更改家中任何设置。大约每分钟检查一次。",
+  "Other approved numbers": "其他已批准号码",
+  "Comma-separated. Only these and my number get replies.": "用逗号分隔。只有这些号码和我的号码会收到回复。"
 }

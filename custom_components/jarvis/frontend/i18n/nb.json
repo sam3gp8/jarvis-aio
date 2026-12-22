@@ -1313,5 +1313,14 @@
   "Morning · Sat & Sun": "Morgen · lør & søn",
   "Evening · Sat & Sun": "Kveld · lør & søn",
   "Different times on weekends": "Ulike tider i helgene",
-  "Blank = same time as on weekdays. On/off above applies to every day.": "Tom = samme tid som på hverdager. På/av ovenfor gjelder hver dag."
+  "Blank = same time as on weekdays. On/off above applies to every day.": "Tom = samme tid som på hverdager. På/av ovenfor gjelder hver dag.",
+  "Text me (Google Voice)": "Send meg SMS (Google Voice)",
+  "Also text alerts and reminders to my phone number below": "Send også varsler og påminnelser som SMS til nummeret mitt nedenfor",
+  "Needs the Google Voice integration installed and signed in": "Krever at Google Voice-integrasjonen er installert og pålogget",
+  "My phone number": "Telefonnummeret mitt",
+  "Where JARVIS texts you, e.g. +15551234567": "Hvor JARVIS sender deg SMS, f.eks. +15551234567",
+  "Answer my texts": "Svar på SMS-ene mine",
+  "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Svarer på SMS fra nummeret mitt og de godkjente numrene nedenfor. Bare svar: ingenting i hjemmet endres via SMS. Sjekkes omtrent én gang i minuttet.",
+  "Other approved numbers": "Andre godkjente numre",
+  "Comma-separated. Only these and my number get replies.": "Kommaseparert. Bare disse og nummeret mitt får svar."
 }
