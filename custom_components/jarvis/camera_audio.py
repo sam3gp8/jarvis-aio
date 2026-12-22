@@ -291,6 +291,12 @@ async def _tts_audio_url(hass, entry, message: str) -> Optional[str]:
     if not tts_entity:
         return None
 
+    # Human-friendly clock times for speech (#789); English only, fail-safe.
+    try:
+        message = tts_helper.humanize_spoken_text(hass, message, tts_entity)
+    except Exception:
+        pass
+
     engine = tts_entity.split(".", 1)[1] if "." in tts_entity else tts_entity
     uri = f"media-source://tts/{engine}?message={quote(message)}"
     try:

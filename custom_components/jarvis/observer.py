@@ -1103,6 +1103,13 @@ async def _speak(message: str, *, targets: list[str]) -> None:
         _opts = {}
         _lang = None
 
+    # Human-friendly clock times for speech (#789); English only, fail-safe.
+    try:
+        from .tts_helper import humanize_spoken_text
+        message = humanize_spoken_text(hass, message, tts_entity, language=_lang)
+    except Exception:
+        pass
+
     for target in targets:
         try:
             _data = {
