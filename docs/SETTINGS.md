@@ -76,6 +76,16 @@ reference it from your SIP config as `!secret jarvis_sip_password`. **Check call
 runs your integration's calling‑readiness probe without placing a call. Every other
 channel (notifications, texts, announcements) works with no SIP configured.
 
+To make a spoken call sound like JARVIS rather than the engine's default voice, turn
+on **`sip_call_send_voice`** (off by default). JARVIS then sends its configured speech
+engine, voice and language with the call. Enable this only if your call service accepts
+those fields — for example `google_voice.place_call` from integration **0.8.0 or
+later** — otherwise leave it off (the call still speaks in the engine's default voice).
+If a service rejects the voice, JARVIS retries the call once without it, so a voice
+setting never loses a call. The payload field names are configurable
+(`sip_call_tts_entity_field` / `sip_call_voice_field` / `sip_call_language_field`) if
+your service names them differently; the defaults match `google_voice.place_call`.
+
 ### …spoken announcements on my speakers?
 Set **`broadcast_group`** to a media_player group (typically your Chromecast/Nest
 home group) — used for critical and high‑urgency announcements. For a curated
@@ -342,6 +352,8 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `sip_contacts` | Name → number the model may call directly ("call Mum"). Learning never adds one. |
 | `sip_from` | Caller ID / from‑number passed to the call service. |
 | `sip_server` / `sip_username` | Your SIP account host and username (informational). The password is write‑only in `secrets.yaml` as `jarvis_sip_password`. |
+| `sip_call_send_voice` | Speak calls in JARVIS's own voice (`tts_entity` + voice + language). Off by default; enable only on a call service that accepts these fields (e.g. `google_voice.place_call` 0.8.0+). A rejected voice is retried once without it. |
+| `sip_call_tts_entity_field` / `sip_call_voice_field` / `sip_call_language_field` | Payload field names for the voice, when sent. Defaults `tts_entity` / `voice` / `language` (match `google_voice.place_call`). |
 | `quiet_hours_push_critical_only` | During quiet hours, push only critical items. |
 | `departure_alerts_enabled` | "Leave now" / travel‑time heads‑ups for calendar events. |
 | `departure_require_location` | Only alert for events with a physical location. |

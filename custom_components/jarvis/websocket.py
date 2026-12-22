@@ -1011,6 +1011,10 @@ async def ws_get_panel_data(
                 "sip_call_message_field": str(_runtime_opt(hass, entry, "sip_call_message_field", "") or ""),
                 "sip_call_caller_id_field": str(_runtime_opt(hass, entry, "sip_call_caller_id_field", "") or ""),
                 "sip_call_extra": _get_runtime_json(hass, entry, "sip_call_extra", {}),
+                "sip_call_send_voice": _as_bool(_runtime_opt(hass, entry, "sip_call_send_voice", False)),
+                "sip_call_tts_entity_field": str(_runtime_opt(hass, entry, "sip_call_tts_entity_field", "") or ""),
+                "sip_call_voice_field": str(_runtime_opt(hass, entry, "sip_call_voice_field", "") or ""),
+                "sip_call_language_field": str(_runtime_opt(hass, entry, "sip_call_language_field", "") or ""),
                 "sip_password_set": _as_bool(_runtime_opt(hass, entry, "sip_password_set", False)),
                 "sip_transport_ready": _sip_transport_ready(hass),
                 "visual_output": bool(_runtime_opt(hass, entry, "visual_output", False)),
@@ -1934,6 +1938,10 @@ PANEL_WRITABLE_KEYS = {
     "sip_call_message_field",       # str (M16): payload field name for the spoken message (default "message")
     "sip_call_caller_id_field",     # str (M16): payload field name for the caller ID (default "caller_id")
     "sip_call_extra",               # map (M16): fixed extra fields merged into every call payload (trunk, from-extension, …)
+    "sip_call_send_voice",          # bool (M16): speak the call in JARVIS's own voice (tts_entity/voice/language); default off
+    "sip_call_tts_entity_field",    # str (M16): payload field name for the TTS engine (default "tts_entity")
+    "sip_call_voice_field",         # str (M16): payload field name for the engine voice ID (default "voice")
+    "sip_call_language_field",      # str (M16): payload field name for the language (default "language")
     "visual_output",                # bool (M14): let show_on_screen put a camera/agenda/weather/energy/chart on a display (default off; privacy-gated)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
