@@ -13,6 +13,16 @@ M17 gap 7: an **emergency escalation ladder**. The household push alone assumes 
 
 This opens M17 (care & emergency reach); the wellness-check slice (gap 8) follows.
 
+## [9.298.0] — Notification call fields are drop menus you can still type into
+
+The payload-field and call-service boxes under **Settings → Notifications** are now drop menus with sensible suggestions, while still accepting a custom value — so a field that takes a variable name no longer means guessing it from memory, and an unusual gateway convention is still typeable.
+
+- **Call service** is a type-to-search picker of the HA services on your install (e.g. `google_voice.place_call`, `voip.call`), with any `domain.service` still typeable.
+- **Call payload fields** (number / message / caller ID) and **Voice payload fields** (TTS engine / voice / language) each open a menu of the common field names for that slot (`number`/`to`/`target`…, `tts_entity`/`engine`/`tts`…), and any custom variable name a gateway uses is still allowed.
+- **No behaviour or storage change.** Each box is still the same free-type `<input>` saving the same string key — a `<datalist>` only adds the suggestions. Existing configs load unchanged; the picks are hints, not a restricted list.
+- Phone-number, SIP host/username and the write-only password fields stay free text (no sensible preset list).
+- Smoke coverage in `scripts/smoke_panel.js` pins each box as a combobox (input + datalist, free-type preserved) with its suggestion menu.
+
 ## [9.297.0] — JARVIS interprets between two languages (`MCU-GCR-002` M16, interpreter slice — M16 complete)
 
 M16 gap 17: **interpreter mode**, and with it **M16 is complete**. The owner says "interpret between English and Spanish" (for a visitor or a call) and, while it's on, each spoken turn is translated into the other language and read straight back — until "stop interpreting", the stop tool, or an inactivity timeout.
