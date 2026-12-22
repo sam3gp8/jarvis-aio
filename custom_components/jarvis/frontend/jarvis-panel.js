@@ -3178,7 +3178,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return `
       <div class="toggle-row">
         <span class="toggle-label">Emergency escalation</span>
-        <span class="toggle-desc">If a confirmed intrusion isn't acknowledged, reach the contacts below &mdash; a call where you set one, otherwise an SMS or a push &mdash; and keep trying until someone acknowledges. A placed call is not an acknowledgement. Never dials 911/988 or any emergency service; this is a supplementary heads-up, not a monitored alarm. Off by default.</span>
+        <span class="toggle-desc">If a confirmed intrusion isn't acknowledged, reach the contacts below &mdash; a call where you set one, otherwise an SMS or a push &mdash; and keep trying until someone acknowledges. A placed call is not an acknowledgement. <b>Only a confirmed intrusion triggers this for now &mdash; smoke, CO and water alerts don't yet.</b> Never dials 911/988 or any emergency service; this is a supplementary heads-up, not a monitored alarm. Off by default.</span>
         <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="escalation_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
       </div>
       <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>

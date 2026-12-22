@@ -96,7 +96,8 @@ each with how to reach it. When a confirmed intrusion goes unacknowledged for th
 reaches every contact, waits, and repeats up to **maximum rounds**
 (**`escalation_max_rounds`**, default 3). It stops the moment you acknowledge or call
 off the alert — a placed call is *not* an acknowledgement, because voicemail looks the
-same as an answer. It never dials 911/988 or any emergency service: this is a
+same as an answer. Only a confirmed intrusion triggers the ladder for now; smoke, CO
+and water alerts don't yet. It never dials 911/988 or any emergency service: this is a
 supplementary heads-up, not a monitored alarm. It works with the cloud and every model
 down, and a ladder running before a restart keeps running after it. Calls need SIP
 calling set up, and SMS needs the Google Voice transport; a contact set to a transport
