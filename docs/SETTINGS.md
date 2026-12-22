@@ -288,6 +288,25 @@ once on your announcement speakers when it's up. Setting, checking and cancellin
 all work with the cloud down. Turn it off with the **Timers** switch
 (**`timers_enabled`**) in the panel.
 
+### …JARVIS to keep an eye on home upkeep?
+On by default. JARVIS runs a **read-only** health check of your home and surfaces
+what needs attention — in your briefing, and when you ask ("what needs attention
+around the house?", "anything running low?", "is anything offline?"). It watches:
+
+- **Low batteries** — battery sensors at or below a threshold (default 20%), and
+  "battery low" binary sensors.
+- **Offline devices** — anything that has been `unavailable` longer than a
+  threshold (default 24 hours).
+- **Pending updates** — Home Assistant / add-on / device updates that are
+  available. JARVIS **only reports** them; it never installs anything.
+- **Stale backup** — when your last successful backup is older than a threshold
+  (default 7 days), read from a backup timestamp sensor.
+
+Turn it off with the **Home upkeep watch** switch (**`upkeep_watch`**), and tune
+the thresholds (**`upkeep_battery_threshold`**, **`upkeep_unavailable_hours`**,
+**`upkeep_backup_max_days`**) in the panel. Upkeep appears once per briefing, not
+on every state change.
+
 ### …let JARVIS act on its own (FRIDAY / autonomy)?
 This is deliberately gated:
 - **`friday_automator`** enables the FRIDAY sub‑agent, which **can control

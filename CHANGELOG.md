@@ -1,3 +1,13 @@
+## [9.294.0] — JARVIS keeps an eye on home upkeep (`MCU-GCR-002` M15, upkeep slice)
+
+Final slice of Milestone M15 (gap 6): a read-only **home upkeep watch**. JARVIS notices low batteries, devices that have been offline too long, pending Home Assistant / add-on / device updates, and a stale last backup — and surfaces them in your briefing and when you ask "what needs attention around the house?". It **only ever reports**: it never installs an update and never touches a device. This completes M15 (lists + timers + upkeep).
+
+- **What it watches** — battery sensors below a threshold (and binary low-battery sensors); any entity that has been `unavailable` longer than a threshold; `update.*` entities with an update available (with the version jump); and a backup-timestamp sensor whose last success is older than a threshold. Portable: it reads device classes and domains, not hardcoded entity ids, so it works on any install.
+- **Surfaced as a pull, not a nag.** Upkeep appears once per briefing, not on every state change — the opposite of the observer, which deliberately ignores battery noise. There's also an `upkeep_report` agent tool for on-demand "what needs attention?" questions. Both are read-only and classified as such in the coverage gate.
+- **Never auto-installs.** JARVIS reports a pending update; applying it stays a human decision. The report carries a "read-only; nothing was changed or installed" note.
+- **Tunable, in the panel** (per the UI rule): a **Home upkeep watch** switch plus three thresholds — battery %, offline hours, and backup-stale days.
+- **Acceptance tests.** `tests/unit/test_m15_upkeep.py` (23): a low battery (numeric and binary) is reported and a healthy one isn't; a device unavailable past the threshold is reported and a recently-offline one isn't; pending updates are reported, never applied; a stale backup is flagged and a fresh one isn't; the briefing line is idempotent (shows once per briefing); and the whole report is JSON-safe for the tool path.
+
 ## [9.293.0] — JARVIS sets kitchen timers that survive a restart (`MCU-GCR-002` M15, timers slice)
 
 Second slice of Milestone M15: countdown timers by voice — "set a ten minute timer", "set a pasta timer for fifteen minutes", "how long is left on the pasta timer", "cancel the pasta timer". A timer is **data**, like a reminder, not a device. JARVIS keeps its own small persistent store (one SQLite row per timer) rather than leaning on HA's in-memory satellite timer manager, so a **named timer survives a Home Assistant restart and still rings once** when it's up — which the roadmap's acceptance bar requires and the satellite manager can't do. On by default, with a **Timers** switch in the panel.

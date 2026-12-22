@@ -1323,6 +1323,21 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "upkeep_report",
+            "description": (
+                "Report on home upkeep: low batteries, devices that have been "
+                "unavailable (offline) too long, pending Home Assistant / add-on "
+                "/ device updates, and whether the last backup is stale. Use when "
+                "the user asks what needs attention, what's running low, what's "
+                "offline, or whether anything needs updating. Read-only — it "
+                "reports; it never installs an update or changes a device."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "play_music",
             "description": (
                 "Play music — a song, artist, album, playlist, or radio "
@@ -3699,6 +3714,17 @@ async def _exec_manage_timer(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_upkeep_report(hass: HomeAssistant, args: dict) -> str:
+    """Report home upkeep — low batteries, offline devices, pending updates,
+    stale backup (M15, gap 6). Read-only: it reports, never installs or changes
+    anything. Never raises."""
+    try:
+        from . import upkeep
+        return json.dumps(upkeep.report(hass))
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_play_music(hass: HomeAssistant, args: dict,
                            user_input: Optional[Any] = None) -> str:
     """Play music via Music Assistant (#593). The model supplies only *what* to
@@ -4410,6 +4436,7 @@ _TOOL_MAP = {
     "calendar_create_event": _exec_calendar_create_event,
     "manage_list":          _exec_manage_list,
     "manage_timer":         _exec_manage_timer,
+    "upkeep_report":        _exec_upkeep_report,
     "play_music":          _exec_play_music,
     "show_on_screen":      _exec_show_on_screen,
     "read_email":          _exec_read_email,

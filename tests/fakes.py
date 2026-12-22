@@ -11,12 +11,17 @@ import types
 
 class FakeState:
     """Mirrors the handful of attributes the cores read off a hass state."""
-    __slots__ = ("entity_id", "state", "attributes")
+    __slots__ = ("entity_id", "state", "attributes", "last_changed", "last_updated")
 
-    def __init__(self, entity_id: str, state, attributes: dict | None = None):
+    def __init__(self, entity_id: str, state, attributes: dict | None = None,
+                 last_changed=None, last_updated=None):
         self.entity_id = entity_id
         self.state = state
         self.attributes = attributes or {}
+        # HA State exposes last_changed/last_updated (aware UTC datetimes); mirror
+        # them so modules that read "how long has this been in this state" work.
+        self.last_changed = last_changed
+        self.last_updated = last_updated if last_updated is not None else last_changed
 
     def __repr__(self):  # pragma: no cover - debugging aid
         return f"<FakeState {self.entity_id}={self.state!r} {self.attributes}>"
@@ -30,7 +35,11 @@ class FakeStates:
         self._d: dict[str, FakeState] = {}
 
     def set(self, entity_id: str, state, **attributes) -> FakeState:
-        st = FakeState(entity_id, state, attributes)
+        # last_changed/last_updated are top-level State fields, not attributes.
+        last_changed = attributes.pop("last_changed", None)
+        last_updated = attributes.pop("last_updated", None)
+        st = FakeState(entity_id, state, attributes,
+                       last_changed=last_changed, last_updated=last_updated)
         self._d[entity_id] = st
         return st
 

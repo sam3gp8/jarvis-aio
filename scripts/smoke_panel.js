@@ -1938,6 +1938,23 @@ setTimeout(async () => {
     );
   }
 
+  // ── M15: upkeep watch toggle + thresholds are in the UI, on by default.
+  {
+    const defHtml = el._upkeepRows({});
+    const offHtml = el._upkeepRows({ upkeep_watch: false });
+    const setHtml = el._upkeepRows({ upkeep_battery_threshold: 15, upkeep_unavailable_hours: 48, upkeep_backup_max_days: 3 });
+    checks.push(
+      ["M15 upkeep toggle renders", /data-cfg-key="upkeep_watch"/.test(defHtml)],
+      ["M15 upkeep defaults ON", /data-cfg-key="upkeep_watch"[^>]*>ON</.test(defHtml)],
+      ["M15 upkeep reflects OFF", /data-cfg-key="upkeep_watch"[^>]*>OFF</.test(offHtml)],
+      ["M15 upkeep battery threshold control", /data-cfg-key="upkeep_battery_threshold"/.test(defHtml)],
+      ["M15 upkeep unavailable-hours control", /data-cfg-key="upkeep_unavailable_hours"/.test(defHtml)],
+      ["M15 upkeep backup-days control", /data-cfg-key="upkeep_backup_max_days"/.test(defHtml)],
+      ["M15 upkeep thresholds reflect config", setHtml.includes('value="15"') && setHtml.includes('value="48"') && setHtml.includes('value="3"')],
+      ["M15 upkeep toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="upkeep_watch"')],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {
