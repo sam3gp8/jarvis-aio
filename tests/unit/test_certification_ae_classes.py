@@ -12,9 +12,12 @@ event could close them:
   belief is corrected to BENIGN by a false-alarm dismissal
   (``intrusion._mirror_situation_sync``) — and observes the class *closed*.
 
-With both wired, all ten AE classes fold into the one shared ledger, so the
-certification dashboard can reach ``is_certified``. Observe-only throughout — the
-emits never change the suppression or the transition.
+With both wired, all ten live-observed AE classes fold into the one shared
+ledger. The four M12-required classes (privacy, multimodal_handoff, hazard,
+optimization) have no automated surface yet, so driving every live observer alone
+closes 10 of the 14 canonical classes — the dashboard stays un-certified until the
+physical soak (M21). Observe-only throughout — the emits never change the
+suppression or the transition.
 """
 import pytest
 
@@ -98,13 +101,34 @@ def test_no_cognitive_error_without_a_live_belief(cc, load):
         assert "cognitive_error" not in led.report().closed_classes
 
 
-# ── the whole suite can now certify ──────────────────────────────────────────
+# ── the whole suite can certify only when every canonical class closes ────────
 
-def test_all_ten_classes_certify(cc, load):
+def test_all_classes_certify_when_every_class_observed(cc, load):
+    # Observing EVERY canonical class closed — the four M12 classes included —
+    # certifies. (This is the pure kernel property; the live surfaces alone cannot
+    # reach it, which test_live_observers_alone_do_not_certify pins below.)
     CERT = load("kernel.certification")
     for c in CERT.CLASSES:
         cc.certification_observe(c, closed_loop=True)
     rep = cc.certification_ledger().report()
-    assert len(CERT.CLASSES) == 10
-    assert len(rep.closed_classes) == 10
+    assert len(CERT.CLASSES) == 14
+    assert len(rep.closed_classes) == 14
     assert rep.is_certified is True
+
+
+def test_live_observers_alone_do_not_certify(cc, load):
+    # The honest M12 truth: the ten live-wired classes close, but the four classes
+    # with no automated surface (privacy, multimodal_handoff, hazard, optimization)
+    # stay missing — so automated evidence alone can never fake a certified verdict.
+    CERT = load("kernel.certification")
+    live = (CERT.CONVERSATIONAL, CERT.PROACTIVE, CERT.LONG_HORIZON,
+            CERT.DELEGATION, CERT.FAILURE, CERT.SECURITY,
+            CERT.CONFLICTING_PRIORITIES, CERT.PROVIDER_FAILURE,
+            CERT.COGNITIVE_ERROR, CERT.RESTART)
+    for c in live:
+        cc.certification_observe(c, closed_loop=True)
+    rep = cc.certification_ledger().report()
+    assert len(rep.closed_classes) == 10
+    assert rep.is_certified is False
+    assert set(rep.missing_classes) == {
+        CERT.PRIVACY, CERT.MULTIMODAL_HANDOFF, CERT.HAZARD, CERT.OPTIMIZATION}
