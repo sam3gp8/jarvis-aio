@@ -1,3 +1,16 @@
+## [9.296.0] — JARVIS talks to a visitor at the door — and gives nothing away (`MCU-GCR-002` M16, visitor-dialogue slice)
+
+M16 gap 4: **visitor dialogue**. JARVIS can hold a short back-and-forth with someone at a camera/doorbell over the go2rtc backchannel — the owner says "ask who's at the door" or "tell the visitor I'll be right there", and JARVIS greets, listens, replies, and can take a message. **A visitor is the restricted audience**: JARVIS never discloses who is home, whether anyone is home, names, or schedules.
+
+- **"Is anyone home?" learns nothing.** The stranger-audience responder is **deterministic and fail-closed** — occupancy, presence, name, and schedule questions all map to a fixed deflection ("I'm not able to share that. I can pass a message along"), with no yes/no leak either way. It holds even with no LLM and even if a model would over-share. A request to come in is refused (JARVIS can't open a door here). Anything unrecognised becomes an offer to take a message — never a disclosure.
+- **Take a message.** "Tell them the quote is ready" is captured inline and delivered to the owner through the existing owner-text channel; a bare "take a message" invites the message on the next turn. Each taken message also fires a `jarvis_visitor_message` event.
+- **Owner can take over.** With the owner's dictated words, JARVIS speaks them verbatim to the visitor (owner audience, not restricted) — "tell the visitor I'm on my way".
+- **A `talk_to_visitor` agent tool** (camera, optional `say`), classified as a communication action in the coverage gate — like `camera_speak` / `listen_to_camera`, it commands no device and cannot open a door. The loop is bounded (a few turns, stops on goodbye, after a message, or on silence) and rides the camera backchannel, which itself ships muted.
+- **Off by default**, with a **Talk to visitors at the door** panel switch.
+- **Acceptance tests.** `tests/unit/test_m16_visitor_dialogue.py` (26): occupancy/schedule questions are refused with no leak; delivery, entry-request, leaving, and take-a-message intents; the fail-closed default; the full bounded loop (privacy denial then an inline message taken and delivered); stop-on-silence; abort when the camera can't talk back; and owner-dictated verbatim speech.
+
+This is the visitor-dialogue slice of the remaining M16 work; interpreter mode follows next and finishes M16.
+
 ## [9.295.0] — JARVIS announces incoming calls in the room (`MCU-GCR-002` M16, call-announcer slice)
 
 Picks the M16 roadmap back up (gap 5): a **call announcer**. When a companion-app phone-state sensor goes to "ringing", JARVIS announces "<caller> is calling" on your announcement speakers — but **stays silent during sleep / quiet hours unless the caller is one you've flagged urgent**. It reads a phone-state sensor and only announces; it never places or answers a call (that's the SIP work). **Off by default**, since it's a proactive interruption.

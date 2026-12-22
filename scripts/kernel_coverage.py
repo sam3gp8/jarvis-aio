@@ -511,6 +511,11 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # updates, stale backup — M15, gap 6). Strictly read-only: it reports and
     # commands no device, changes no home state, installs nothing.
     "upkeep_report",
+    # talk_to_visitor speaks to / listens to someone at a camera-doorbell and can
+    # take a message (M16, gap 4). A communication action over the camera
+    # backchannel, like camera_speak / listen_to_camera — it commands no device
+    # and changes no home state (it cannot open a door).
+    "talk_to_visitor",
     "read_email", "look_at_camera", "who_do_you_see", "where_last_seen",
     # listen_to_camera captures a bounded window of a camera's audio and
     # transcribes it (#552 listen half) — a read, like look_at_camera: it
