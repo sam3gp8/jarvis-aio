@@ -1030,6 +1030,7 @@ async def ws_get_panel_data(
                 "sip_transport_ready": _sip_transport_ready(hass),
                 "visual_output": bool(_runtime_opt(hass, entry, "visual_output", False)),
                 "lists_enabled": _as_bool(_runtime_opt(hass, entry, "lists_enabled", True)),
+                "timers_enabled": _as_bool(_runtime_opt(hass, entry, "timers_enabled", True)),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -1956,6 +1957,7 @@ PANEL_WRITABLE_KEYS = {
     "sip_call_language_field",      # str (M16): payload field name for the language (default "language")
     "visual_output",                # bool (M14): let show_on_screen put a camera/agenda/weather/energy/chart on a display (default off; privacy-gated)
     "lists_enabled",                # bool (M15): let manage_list read/edit HA todo.* lists (default on)
+    "timers_enabled",               # bool (M15): countdown timers — manage_timer + offline (default on)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)

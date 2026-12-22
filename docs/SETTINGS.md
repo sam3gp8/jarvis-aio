@@ -277,6 +277,17 @@ name the one you mean. Add and read also work with the cloud down. Turn it off w
 the **To-do lists** switch (**`lists_enabled`**) in the panel. JARVIS never creates a
 list — it uses the ones Home Assistant already has.
 
+### …JARVIS to set countdown timers?
+On by default. Set kitchen-style timers by voice: "set a ten minute timer", "set
+a pasta timer for fifteen minutes", "how long is left on the pasta timer", "cancel
+the pasta timer". Durations are spoken plainly ("ten minutes", "1 hour 30
+minutes", "90 seconds"). Name a timer so you can ask after it or cancel it by
+name; with only one running you can leave the name out. A named timer is kept in
+JARVIS's own store, so it **survives a Home Assistant restart** and still rings
+once on your announcement speakers when it's up. Setting, checking and cancelling
+all work with the cloud down. Turn it off with the **Timers** switch
+(**`timers_enabled`**) in the panel.
+
 ### …let JARVIS act on its own (FRIDAY / autonomy)?
 This is deliberately gated:
 - **`friday_automator`** enables the FRIDAY sub‑agent, which **can control

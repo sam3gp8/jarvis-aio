@@ -172,10 +172,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from . import ha_secrets as _path_hs
     from . import reminders as _path_reminders
     from . import routines as _path_routines
+    from . import timers as _path_timers
     from . import websocket as _path_ws
     _path_db.DB_PATH = paths.config_path("jarvis", "conversations.db", hass=hass)
     _path_hs.SECRETS_PATH = paths.config_path("secrets.yaml", hass=hass)
     _path_reminders.DB_PATH = paths.config_path("jarvis", "reminders.db", hass=hass)
+    _path_timers.DB_PATH = paths.config_path("jarvis", "timers.db", hass=hass)
     _path_routines.ROUTINE_FILE = paths.config_path_str("jarvis_routines.yaml", hass=hass)
     _path_ws._LOG_FILE = paths.config_path("jarvis", "jarvis.log", hass=hass)
 
@@ -1205,6 +1207,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         speakers_getter=lambda: _get_speakers(hass, entry),
     )
 
+    # Timer watcher (M15) — fires due countdown timers on the speakers. Timers
+    # persist in SQLite, so one set before a restart still rings afterwards (once).
+    from .timers import TimerWatcher
+    timer_watcher = TimerWatcher(
+        hass,
+        honorific_getter=lambda: entry.options.get(
+            CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)
+        ),
+        tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+        speakers_getter=lambda: _get_speakers(hass, entry),
+    )
+
     # Hand every disposable to the resource registry so unload tears them all
     # down in one fail-safe call. The scheduler is a closeable (its shutdown()
     # cancels every timer); the listener unsubs are collected too.
@@ -1229,6 +1243,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "resources":          resources,
         "scheduler":          sched,
         "reminder_watcher":   reminder_watcher,
+        "timer_watcher":      timer_watcher,
         "llm_provider_name":  llm_provider_name,
         "schema_version":     CURRENT_SCHEMA_VERSION,
         "event_bus":          event_bus,
@@ -1304,6 +1319,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Auto-start Sentinel + Reminder watcher
     await sentinel.async_start()
     await reminder_watcher.async_start()
+    await timer_watcher.async_start()
 
     # ── v5.2 Observer Mode ──────────────────────────────────────────────────
     # Observer subscribes to state_changed events and proactively announces
@@ -1449,6 +1465,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     reminder_watcher = data.get("reminder_watcher")
     if reminder_watcher:
         await reminder_watcher.async_stop()
+
+    timer_watcher = data.get("timer_watcher")
+    if timer_watcher:
+        await timer_watcher.async_stop()
 
     # Stop observer if it's running
     if data.get("observer_running"):

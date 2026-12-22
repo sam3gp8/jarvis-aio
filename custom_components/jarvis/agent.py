@@ -1282,6 +1282,47 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "manage_timer",
+            "description": (
+                "Set, check, or cancel a countdown timer (a kitchen-style timer, "
+                "not a calendar reminder). Use when the user wants to start a "
+                "timer ('set a ten minute timer', 'set a pasta timer for 15 "
+                "minutes'), ask how long is left ('how long on the pasta timer'), "
+                "or cancel one ('cancel the pasta timer'). 'duration' is how long "
+                "to run, as a plain phrase like 'ten minutes' or '1 hour 30 "
+                "minutes' (required for set). 'label' names the timer (e.g. "
+                "'pasta', 'laundry'); omit it for an unnamed timer, and when "
+                "checking or cancelling with only one timer running. A timer "
+                "survives a restart and rings on the speakers when it is up."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["set", "query", "cancel"],
+                        "description": "set a new timer, query time left on "
+                                       "running timers, or cancel one.",
+                    },
+                    "duration": {
+                        "type": "string",
+                        "description": "How long the timer runs, as a phrase: "
+                                       "'ten minutes', '90 seconds', '1 hour 30 "
+                                       "minutes'. Required for 'set'.",
+                    },
+                    "label": {
+                        "type": "string",
+                        "description": "The timer's name (e.g. 'pasta'). Optional. "
+                                       "For 'cancel', 'all' cancels every timer.",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "play_music",
             "description": (
                 "Play music — a song, artist, album, playlist, or radio "
@@ -3643,6 +3684,21 @@ async def _exec_manage_list(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_manage_timer(hass: HomeAssistant, args: dict) -> str:
+    """Set / query / cancel a countdown timer (M15). A timer is data, not a
+    device; user-initiated, and fires locally (no cloud). Never raises."""
+    try:
+        from . import timers
+        return json.dumps(await timers.manage(
+            hass,
+            action=str(args.get("action") or "").strip(),
+            duration=(args.get("duration") or None),
+            label=(args.get("label") or None),
+        ))
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_play_music(hass: HomeAssistant, args: dict,
                            user_input: Optional[Any] = None) -> str:
     """Play music via Music Assistant (#593). The model supplies only *what* to
@@ -4353,6 +4409,7 @@ _TOOL_MAP = {
     "calendar_lookup":     _exec_calendar_lookup,
     "calendar_create_event": _exec_calendar_create_event,
     "manage_list":          _exec_manage_list,
+    "manage_timer":         _exec_manage_timer,
     "play_music":          _exec_play_music,
     "show_on_screen":      _exec_show_on_screen,
     "read_email":          _exec_read_email,
