@@ -503,6 +503,10 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # (M15, gap 3) — a data read/write to a list backend, the same class as
     # calendar_create_event; it commands no device and changes no home state.
     "manage_list",
+    # manage_timer sets/queries/cancels a countdown timer in JARVIS's own
+    # persistent store (M15, gap 3) — a utility data op, not home actuation; it
+    # commands no device and changes no home state (firing just announces via TTS).
+    "manage_timer",
     "read_email", "look_at_camera", "who_do_you_see", "where_last_seen",
     # listen_to_camera captures a bounded window of a camera's audio and
     # transcribes it (#552 listen half) — a read, like look_at_camera: it

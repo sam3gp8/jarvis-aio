@@ -1926,6 +1926,18 @@ setTimeout(async () => {
     );
   }
 
+  // ── M15: timers toggle is in the UI, on by default.
+  {
+    const defHtml = el._timersRows({});
+    const offHtml = el._timersRows({ timers_enabled: false });
+    checks.push(
+      ["M15 timers toggle renders", /data-cfg-key="timers_enabled"/.test(defHtml)],
+      ["M15 timers defaults ON", /data-cfg-key="timers_enabled"[^>]*>ON</.test(defHtml)],
+      ["M15 timers reflects OFF", /data-cfg-key="timers_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M15 timers toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="timers_enabled"')],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {

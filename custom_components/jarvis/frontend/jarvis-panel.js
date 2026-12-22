@@ -3125,7 +3125,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       </div>
       ${this._reflexRows(cfg)}
       ${this._visualRows(cfg)}
-      ${this._listsRows(cfg)}`;
+      ${this._listsRows(cfg)}
+      ${this._timersRows(cfg)}`;
   }
 
   // To-do / shopping lists (M15): read and edit the household's Home Assistant
@@ -3137,6 +3138,19 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="model-hint model-thinking-row">
         <span title="Let JARVIS read and edit your Home Assistant to-do / shopping lists — 'add milk to the shopping list', 'what's on the shopping list', 'tick milk off'. Add and read also work with the cloud down. Default on.">To-do lists</span>
         <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="lists_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Countdown timers (M15): kitchen-style timers by voice ("set a ten minute
+  // timer", "how long on the pasta timer", "cancel it"). Named timers survive a
+  // restart and ring on the speakers. Set/query/cancel all work offline. On by
+  // default — a benign, always owner-initiated utility.
+  _timersRows(cfg) {
+    const on = !(cfg && cfg.timers_enabled === false);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS set countdown timers by voice — 'set a ten minute timer', 'set a pasta timer for 15 minutes', 'how long is left on the pasta timer', 'cancel the pasta timer'. Named timers survive a restart and ring on your speakers when they're up. Setting, checking and cancelling all work with the cloud down. Default on.">Timers</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="timers_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
       </div>`;
   }
 
