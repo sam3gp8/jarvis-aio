@@ -1,3 +1,15 @@
+## [9.303.0] — Satellite background for the floor-plan editor (#779, first slice)
+
+An **opt-in, display-only** Esri World Imagery satellite layer under the floor-plan editor, so the drawn house can be aligned to the real one. Room and lot measurements are unchanged — the plan's fixed scale still governs m²; the satellite `mpu` only calibrates the overlay. First slice of the #779 map overhaul, built to the agreed guardrails.
+
+- **Settings (`floor_plan_sat`, JSON, display-only).** `{enabled, lat, lon, rot, zoom, opacity, mpu, ox, oy}`, default OFF. Panel-writable and echoed in `get_panel_data` (parity kept).
+- **Alignment tools.** "Use HA home coordinates" (defaults the anchor to `hass.config` lat/lon — no hard-coded location), "Origin = house centre" (median of room centres, so large outdoor/lot rooms don't drag it), drag-to-shift, a rotation slider with ±15° quick buttons, and a **two-point calibration** that solves rotation, scale (`mpu`) and origin from two plan points matched to two satellite features — with warnings for a too-short baseline or an off-scale `mpu`.
+- **Local-first & privacy.** Tiles are fetched directly in the browser from Esri (standard Web Mercator XYZ, attribution: Esri, Maxar, Earthstar Geographics); coordinates and `mpu` are local panel settings only — never sent to a cloud model, never logged raw. The overlay is advisory/visual and feeds no reasoning or alarm path. The Esri tile URL and attribution are isolated in one place, ready to swap for another source.
+- **Camera FOV help.** For cameras without a usable manual, lens presets (default ~100° estimate) write a one-time value into the existing `fov`/`fov_src` fields — nothing is fetched at runtime.
+- **Tests.** `tests/unit/sat-calib.test.js` (two-point solve), `tests/unit/cam-fov.test.js`, and an extended `tests/unit/test_panel_settings_audit.py`.
+
+Contributed by @illuminaticaxt-glitch.
+
 ## [9.302.0] — A gentle wellness check when a daily routine quietly breaks (`MCU-GCR-002` M17, gap 8)
 
 M17's care side: some concerns never trip a smoke or motion *alarm* — no one has stirred all morning, or a room has been occupied far longer than usual. JARVIS can now check in **gently, by voice, first** on a few plain rules you define for your own home, and only reach your emergency contacts if no one answers. It is supplementary, not a medical or monitored alarm, and it says so.
