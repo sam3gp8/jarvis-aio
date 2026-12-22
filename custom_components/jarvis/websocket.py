@@ -174,6 +174,17 @@ def _sip_transport_ready(hass) -> bool:
         return False
 
 
+def _sip_send_voice(hass) -> bool:
+    """The EFFECTIVE "speak in JARVIS's voice" state, so the panel switch shows the
+    default (on for Google Voice, off otherwise) until the owner sets it. Never
+    raises."""
+    try:
+        from . import sip_call
+        return sip_call.send_voice(hass)
+    except Exception:
+        return False
+
+
 def _as_bool(v, default: bool = False) -> bool:
     """Coerce a stored config flag to a real boolean for the panel payload. A
     bespoke toggle that saved its state as the STRING ``"false"`` (#542) reads
@@ -1011,7 +1022,7 @@ async def ws_get_panel_data(
                 "sip_call_message_field": str(_runtime_opt(hass, entry, "sip_call_message_field", "") or ""),
                 "sip_call_caller_id_field": str(_runtime_opt(hass, entry, "sip_call_caller_id_field", "") or ""),
                 "sip_call_extra": _get_runtime_json(hass, entry, "sip_call_extra", {}),
-                "sip_call_send_voice": _as_bool(_runtime_opt(hass, entry, "sip_call_send_voice", False)),
+                "sip_call_send_voice": _sip_send_voice(hass),
                 "sip_call_tts_entity_field": str(_runtime_opt(hass, entry, "sip_call_tts_entity_field", "") or ""),
                 "sip_call_voice_field": str(_runtime_opt(hass, entry, "sip_call_voice_field", "") or ""),
                 "sip_call_language_field": str(_runtime_opt(hass, entry, "sip_call_language_field", "") or ""),

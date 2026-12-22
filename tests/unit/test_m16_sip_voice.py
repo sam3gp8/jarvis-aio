@@ -90,6 +90,42 @@ def test_voice_field_names_are_configurable(sip, monkeypatch):
     }
 
 
+# ── default: on for Google Voice, off for other services, switch overrides ──────
+
+def test_default_on_for_google_voice(sip, monkeypatch):
+    # No explicit switch, Google Voice call service → voice is sent by default.
+    _opt_from(sip, monkeypatch, {"sip_call_service": "google_voice.place_call"})
+    _stub_tts(monkeypatch, entity="tts.piper", voice="en_GB-jarvis-medium", language=None)
+    assert sip.send_voice(FakeHass()) is True
+    assert sip._voice_fields(FakeHass()) == {
+        "tts_entity": "tts.piper", "voice": "en_GB-jarvis-medium"}
+
+
+def test_default_off_for_other_service(sip, monkeypatch):
+    # No explicit switch, an unknown service → the voice fields are NOT sent.
+    _opt_from(sip, monkeypatch, {"sip_call_service": "voip.call"})
+    _stub_tts(monkeypatch, entity="tts.piper", voice="en_GB-jarvis-medium", language=None)
+    assert sip.send_voice(FakeHass()) is False
+    assert sip._voice_fields(FakeHass()) == {}
+
+
+def test_explicit_off_overrides_google_voice(sip, monkeypatch):
+    _opt_from(sip, monkeypatch, {"sip_call_service": "google_voice.place_call",
+                                 "sip_call_send_voice": False})
+    _stub_tts(monkeypatch, entity="tts.piper", voice="en_GB-jarvis-medium", language=None)
+    assert sip.send_voice(FakeHass()) is False
+    assert sip._voice_fields(FakeHass()) == {}
+
+
+def test_explicit_on_overrides_other_service(sip, monkeypatch):
+    _opt_from(sip, monkeypatch, {"sip_call_service": "voip.call",
+                                 "sip_call_send_voice": True})
+    _stub_tts(monkeypatch, entity="tts.cloud", voice="ryan", language="en-US")
+    assert sip.send_voice(FakeHass()) is True
+    assert sip._voice_fields(FakeHass()) == {
+        "tts_entity": "tts.cloud", "voice": "ryan", "language": "en-US"}
+
+
 # ── dispatch + retry-without-voice ──────────────────────────────────────────────
 
 class _RecServices:
@@ -168,13 +204,13 @@ async def test_validation_error_without_voice_field_is_not_retried(sip):
 # ── place_call wiring ────────────────────────────────────────────────────────
 
 async def test_place_call_with_voice_backgrounds_and_sends_voice(sip, monkeypatch):
-    """send_voice ON: place_call returns 'calling' at once and the backgrounded
-    dispatch carries JARVIS's voice (blocking=True)."""
+    """Google Voice (voice on by default): place_call returns 'calling' at once and
+    the backgrounded dispatch carries JARVIS's voice (blocking=True)."""
     _opt_from(sip, monkeypatch, {
         "sip_enabled": True,
         "sip_call_service": "google_voice.place_call",
         "sip_contacts": {"Mum": MUM},
-        "sip_call_send_voice": True,
+        # no explicit sip_call_send_voice → on by default for Google Voice
     })
     _stub_tts(monkeypatch, entity="tts.piper", voice="en_GB-jarvis-medium", language=None)
     svc = _RecServices(registered=(("google_voice", "place_call"),))

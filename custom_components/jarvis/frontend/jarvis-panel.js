@@ -4093,7 +4093,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>
           <div class="toggle-row">
             <span class="toggle-label">Speak calls in JARVIS's voice</span>
-            <span class="toggle-desc">Send JARVIS's own voice with each call so it doesn't sound like the engine's default. Enable only if your call service accepts it (e.g. Google Voice 0.8.0+). A rejected voice is retried once without it, so a call isn't lost.</span>
+            <span class="toggle-desc">Send JARVIS's own voice with each call so it doesn't sound like the engine's default. On by default for Google Voice (which accepts it); off for other call services. A rejected voice is retried once without it, so a call isn't lost. Turn it off here to use the engine's default voice.</span>
             <button class="toggle-btn ${voiceOn ? 'on' : 'off'}" data-cfg-key="sip_call_send_voice" data-cfg-val="${voiceOn ? 'false' : 'true'}">${voiceOn ? 'ON' : 'OFF'}</button>
           </div>
           <div class="toggle-row">

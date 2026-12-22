@@ -164,10 +164,27 @@ def build_payload(hass, dest: str, message: str | None) -> dict:
     return data
 
 
+def _service_supports_voice(hass) -> bool:
+    """True when the configured call service is one JARVIS KNOWS accepts the voice
+    fields — the Google Voice place-call service (``tts_entity``/``language`` since
+    0.7.0, ``voice`` since 0.8.0; an older build rejects the ``voice`` field and the
+    call is retried without it). Any other service is unknown, so the voice fields
+    are not sent by default — the owner can still turn them on for it explicitly."""
+    return call_service(hass).split(".", 1)[0].strip().lower() == "google_voice"
+
+
 def send_voice(hass) -> bool:
-    """Owner opt-in (default OFF) to speak the call in JARVIS's own voice rather
-    than the call engine's default. Off keeps the earlier payload exactly."""
-    return _as_bool(_opt(hass, "sip_call_send_voice", False))
+    """Whether to speak the call in JARVIS's own voice (``tts_entity``/voice/
+    language) rather than the call engine's default.
+
+    ON by default wherever the call service is known to accept the fields (Google
+    Voice); OFF for any other service, which may not have them. An explicit panel
+    value wins either way, so the owner can turn it off for Google Voice or on for
+    another service. A service without the fields is never sent them by default."""
+    v = _opt(hass, "sip_call_send_voice", None)
+    if v in (None, ""):
+        return _service_supports_voice(hass)
+    return _as_bool(v)
 
 
 def _voice_fields(hass) -> dict:
