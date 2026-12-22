@@ -5726,6 +5726,7 @@ async def run_agent(
     turn_context: Optional[str] = None,
     interactive: bool = True,
     requester: Optional[Any] = None,
+    on_text_delta: Optional[Any] = None,
 ) -> str:
     """
     Run the JARVIS agentic LLM loop (v5.7.07).
@@ -5757,6 +5758,7 @@ async def run_agent(
             turn_context=turn_context,
             interactive=interactive,
             requester=_CURRENT_REQUESTER.get(),
+            on_text_delta=on_text_delta,
         )
     finally:
         _CURRENT_REQUESTER.reset(_req_token)
@@ -5782,6 +5784,7 @@ async def _run_agent_impl(
     turn_context: Optional[str] = None,
     interactive: bool = True,
     requester: Optional[Any] = None,
+    on_text_delta: Optional[Any] = None,
 ) -> str:
     from .llm_provider import create_provider
 
@@ -6119,12 +6122,41 @@ async def _run_agent_impl(
             return _deadline_reply(config)
         _budget.attach(llm_run_state)
         try:
-            result = await hass.async_add_executor_job(
-                lambda: client.chat(
-                    working, tools or None, 1024, temperature,
-                    run_state=llm_run_state,
-                ),
-            )
+            # M13: stream this turn when the caller wants deltas and the client
+            # can stream, so TTS can start on the first sentence. Fail-closed —
+            # a stream that yields nothing (couldn't start, server rejected the
+            # params, or a mid-flight break before any token) returns an empty
+            # result and we fall through to the blocking chat() call, so every
+            # bit of the whole-answer path's error recovery (Responses-API retry,
+            # tool-unsupported drop, 413 slim retry, reasoning-tier fallback)
+            # still runs. Only the primary call streams; the recovery branches
+            # below stay whole-answer. Because an empty stream never emits a text
+            # delta, the fallback can't double-speak.
+            _stream_turn = (on_text_delta is not None
+                            and bool(getattr(client, "supports_streaming",
+                                             lambda: False)()))
+            result = None
+            if _stream_turn:
+                try:
+                    from . import tool_driver as _td_stream
+                    _skw = dict(messages=working, tools=tools or None,
+                                max_tokens=1024, temperature=temperature)
+                    if _td_stream._supports_kw(client.chat_stream, "run_state"):
+                        _skw["run_state"] = llm_run_state
+                    result = await _td_stream._collect_stream(
+                        hass, client, _skw, on_text_delta)
+                except Exception:
+                    result = None
+                if result is not None and not result.get("text") \
+                        and not result.get("tool_calls"):
+                    result = None  # nothing streamed — use the robust path
+            if result is None:
+                result = await hass.async_add_executor_job(
+                    lambda: client.chat(
+                        working, tools or None, 1024, temperature,
+                        run_state=llm_run_state,
+                    ),
+                )
             # A real agent call round-tripped → LLM is genuinely up.
             try:
                 from .diagnostics.service_health import record_usage
