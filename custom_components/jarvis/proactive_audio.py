@@ -735,11 +735,6 @@ async def _speak_tts(
     except Exception:
         pass
     tts_entity = _resolve_tts_entity(hass)
-    payload = {
-        "entity_id": tts_entity,
-        "media_player_entity_id": targets,
-        "message": message,
-    }
     # Merge the configured JARVIS voice so jarvis.speak uses it on every engine,
     # not just the engine default (issue #400).
     options = dict(_tts_options(profile) or {})
@@ -749,6 +744,17 @@ async def _speak_tts(
         _lang = voice_language(hass, tts_entity)
     except Exception:
         _lang = None
+    # Human-friendly clock times for speech (#789); English only, fail-safe.
+    try:
+        from .tts_helper import humanize_spoken_text
+        message = humanize_spoken_text(hass, message, tts_entity, language=_lang)
+    except Exception:
+        pass
+    payload = {
+        "entity_id": tts_entity,
+        "media_player_entity_id": targets,
+        "message": message,
+    }
     # Language is a top-level service field, NOT an option — tts.speak rejects it
     # inside options (#404).
     if _lang:
