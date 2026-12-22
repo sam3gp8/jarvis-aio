@@ -86,6 +86,7 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_semantic_search)
         websocket_api.async_register_command(hass, ws_diagnostics)
         websocket_api.async_register_command(hass, ws_download_diagnostics)
+        websocket_api.async_register_command(hass, ws_soak_export)
         websocket_api.async_register_command(hass, ws_voice_confirm_test)
         websocket_api.async_register_command(hass, ws_announce)
         websocket_api.async_register_command(hass, ws_intrusion)
@@ -4554,6 +4555,33 @@ async def ws_download_diagnostics(
     except Exception as exc:
         _LOGGER.exception("ws_download_diagnostics failed: %s", exc)
         connection.send_error(msg["id"], "diagnostics_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/soak_export",
+})
+@websocket_api.async_response
+async def ws_soak_export(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Build the MCU certification soak-evidence artifact and hand it to the panel
+    to download as one JSON file (M23 soak + sign-off). Unlike the diagnostics
+    dump, this is metrics-only and PII-scrubbed — safe for the owner to share for
+    the certification sign-off on the public repo. Admin only."""
+    if _deny_non_admin(connection, msg):
+        return
+    try:
+        from . import soak_export
+        from .const import DOMAIN
+        entries = hass.config_entries.async_entries(DOMAIN)
+        entry = entries[0] if entries else None
+        data = await soak_export.async_build_soak_evidence(hass, entry)
+        connection.send_result(msg["id"], data)
+    except Exception as exc:
+        _LOGGER.exception("ws_soak_export failed: %s", exc)
+        connection.send_error(msg["id"], "soak_export_failed", str(exc))
 
 
 @websocket_api.websocket_command({
