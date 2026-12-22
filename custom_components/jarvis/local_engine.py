@@ -945,6 +945,39 @@ def _output_lang(hass, lang=None):
         return "en"
 
 
+# ── M15: to-do / shopping lists, offline (works with the cloud down) ─────────
+# "add milk to the shopping list", "what's on the shopping list". Add + read are
+# the common spoken forms and run locally; tick-off / remove are left to the
+# agent online. Each requires the literal word "list" so ordinary commands and
+# queries ("read my email", "what's on tv") are never mis-caught; the list name
+# is optional (one list → that list). Matched on the normalized (lowercased) text.
+_LIST_ADD_RE = re.compile(
+    r"^(?:please\s+)?(?:add|put)\s+(.+?)\s+(?:to|onto|on)\s+(?:my\s+|the\s+)?(.*?)\s*list$")
+_LIST_READ_RE = re.compile(
+    r"^(?:(?:what(?:'?s| is)?)\s+on|read|show(?:\s+me)?)\s+(?:my\s+|the\s+)?(.*?)\s*list$")
+
+
+async def _try_list_command(hass, normalized, h="sir"):
+    """Handle an offline to-do list add/read, or return None to fall through."""
+    from . import lists as _lists
+    m = _LIST_ADD_RE.match(normalized)
+    if m:
+        res = await _lists.add_item(hass, m.group(1).strip(), (m.group(2).strip() or None))
+        if res.get("success"):
+            return LocalResult(text=f"Added {res['added']} to {res['list']}, {h}.", success=True)
+        return LocalResult(text=res.get("error", "I couldn't update the list."), success=False)
+    m = _LIST_READ_RE.match(normalized)
+    if m:
+        res = await _lists.read_list(hass, (m.group(1).strip() or None))
+        if res.get("success"):
+            items = res.get("items", [])
+            if not items:
+                return LocalResult(text=f"Your {res['list']} is empty, {h}.", success=True)
+            return LocalResult(text=f"On {res['list']}: {', '.join(items)}, {h}.", success=True)
+        return LocalResult(text=res.get("error", "I couldn't read the list."), success=False)
+    return None
+
+
 async def try_local(hass, text, honorific="sir", force=False, lang=None, device_id=None):
     """
     PRIMARY handler. Returns LocalResult if handled, None for LLM fallback.
@@ -977,6 +1010,18 @@ async def try_local(hass, text, honorific="sir", force=False, lang=None, device_
         _LOGGER.debug("Local: '%s' names a button.* entity — deferring to "
                       "press_button (#709)", text[:60])
         return None
+
+    # M15: to-do / shopping lists run locally (cloud down), before the complexity
+    # gate so a list command is never shunted to the LLM. Gated by lists_enabled.
+    try:
+        from . import lists as _lists
+        if _lists.lists_enabled(hass):
+            _lr = await _try_list_command(hass, normalized, honorific)
+            if _lr is not None:
+                _LOGGER.info("Local list command handled")
+                return _lr
+    except Exception:
+        pass
 
     complexity = score_complexity(text)
 
