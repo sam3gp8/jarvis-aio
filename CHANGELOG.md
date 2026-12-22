@@ -1,3 +1,14 @@
+## [9.289.0] — Spoken clock times sound human (#789)
+
+JARVIS now speaks clock times the way a person says them, instead of letting the TTS engine read the raw numeric string. With Piper/espeak, `8:00 PM` was read as "eight zero zero P M" and `00:00` as "zero zero zero zero" — robotic and momentarily confusing on briefings, reminders and announcements.
+
+- **Shared humanizer at every speech egress (`tts_helper.humanize_spoken_text`).** Applied in `tts_helper.async_announce`, `observer._speak`, `proactive_audio._speak_tts` and `camera_audio._tts_audio_url`, so every spoken path is consistent. `8:00 PM → "8 pm"`, `12:00 AM / 00:00 → "midnight"`, `12:00 PM → "noon"`, `8:30 PM → "8:30 pm"`, `20:30 → "8:30 pm"`. Spoken/display text only — entity states, schedules and stored timestamps are untouched.
+- **English only, so other languages are never corrupted (#334).** The spoken base language is resolved from the explicit language, else the Piper voice name (`en_GB-jarvis-*` / `de_DE-*`), else the English default; non-English speech is returned unchanged so no English words leak into a German or Russian voice. Fail-safe: any error returns the original text.
+- **Conservative, no false positives.** 12-hour times always carry am/pm so they are safe; bare 24-hour times are rewritten only for an unambiguous leading-zero hour (00–09) or 13–23, so a timer/score/ratio like "2:30 left" or "3:1" is left alone. A negative lookahead prevents the 24-hour pass from re-tagging a time the 12-hour pass already produced.
+- **Tests.** `tests/unit/test_tts_humanize_times.py` — 34 cases covering phrasing, ambiguity guards, no double-substitution, language gating and fail-safe behaviour.
+
+Reported by @epajfl00.
+
 ## [9.288.0] — JARVIS texts you, and answers your texts, through Google Voice (`MCU-GCR-002` M16, owner slice)
 
 Advances Milestone M16 (gap 5, "calls and messages outside the house") for the owner only. JARVIS can now reach the owner's phone by text message, and the owner can text JARVIS a question, through the separate **Google Voice** integration ([sam3gp8/google-voice-ha](https://github.com/sam3gp8/google-voice-ha), 0.3.2+). Both abilities ship **behind their own switches, off by default** (roadmap rule 1). JARVIS only ever texts numbers the owner typed into the panel, so nothing reaches anyone outside the household without the owner's grant, and learning can never add a number (rule 4). Google Voice is disposable transport: the numbers and the journal stay inside JARVIS (rule 7).
