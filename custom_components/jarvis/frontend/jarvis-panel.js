@@ -5974,7 +5974,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         ' title="' + (_fpLocked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
         (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
-      + '<button class="ctrl' + (this._fpEditMode ? ' primary' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
+      + '<button class="ctrl' + (this._fpEditMode ? ' warn' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Edit (orange) = move objects</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas">';
     html += this._renderEditableSVG(plan, floor);
@@ -6495,8 +6495,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '</div>'
       + '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-home" style="padding:5px 10px;font-size:9px;">Use HA home coordinates</button>'
       + '<button class="ctrl" id="fp-sat-center" style="padding:5px 10px;font-size:9px;"' + dis + '>Origin = house center</button>'
-      + '<button class="ctrl' + (this._satShiftMode ? ' primary' : '') + '" id="fp-sat-shift" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Drag on the plan to shift the satellite background until the house matches">\u270b Move satellite</button>'
-      + '<button class="ctrl' + (this._satCalib ? ' primary' : '') + '" id="fp-sat-calib" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Align the map exactly: click two plan points and the same two features on the satellite image — rotation, scale and position are solved automatically">\ud83c\udfaf Calibrate · 2 points</button></div>'
+      + '<button class="ctrl' + (this._satShiftMode ? ' warn' : '') + '" id="fp-sat-shift" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Drag on the plan to shift the satellite background until the house matches">\u270b Move satellite</button>'
+      + '<button class="ctrl' + (this._satCalib ? ' warn' : '') + '" id="fp-sat-calib" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Align the map exactly: click two plan points and the same two features on the satellite image — rotation, scale and position are solved automatically">\ud83c\udfaf Calibrate · 2 points</button></div>'
       + this._renderSatCalib(floor)
       + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-sat-rot" type="range" min="0" max="360" step="1" value="' + s.rot + '"' + dis + '> <span id="fp-sat-rot-val">' + Math.round(s.rot) + '\u00b0</span></label>'
       + '<button class="ctrl" id="fp-sat-rot-m15" style="padding:5px 8px;font-size:9px;"' + dis + ' title="Rotate 15° counter-clockwise">\u221215\u00b0</button>'
