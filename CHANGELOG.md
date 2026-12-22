@@ -10,6 +10,16 @@ Advances Milestone M16 (gaps 4, 5, 17 — "communications beyond the room") with
 - **Acceptance tests.** Off by default dials nothing; a saved contact and the owner's own number are called directly; an unsaved number is refused without confirmation and placed with it; an unknown contact or an unavailable call service fails with a clear reason; calls are rate-limited and de-duplicated; the payload field names are configurable; the readiness probe places no call; and the password is write-only (absent from panel-writable keys and the readback, redacted in diagnostics, surfaced only as presence).
 
 **Note on availability:** placing a call needs a call service to point at. One such service now exists — `google_voice.place_call` (Google Voice integration 0.7.0 + SIP gateway add-on), which takes `number` + `message` and matches JARVIS's default payload out of the box; set `sip_call_service` to it. Any other `voip.*` / SIP / PBX service works too via the configurable field names. Calling has **not yet been verified on real hardware**, so this slice ships the settings, credentials, safety rules and the `place_call` plumbing — on-device confirmation that a call actually connects is the owner's, as with earlier physical milestones. Reporting how a call ended (the service's `status` / `reason` / `google_voice_call_ended` event) is a follow-up, and M17's escalation ladder will treat "completed" as not yet acknowledged, since voicemail is indistinguishable.
+## [9.289.1] — JARVIS answers every text, not only the newest
+
+JARVIS read incoming texts from the Google Voice "latest" sensor, which only shows the newest one. Two texts within a minute could lose one, and the same text sent twice in a row was answered once.
+
+- **Each text is answered (`sms_link.py`).** Google Voice 0.6.0 reports every new incoming text as a `google_voice_message_received` event, and JARVIS now answers from that. Texts from one number are answered one at a time, in the order they arrived. With an older Google Voice, JARVIS keeps using the sensor, so **update Google Voice to 0.6.0** to get the fix.
+- **Reading a conversation first no longer stops the answer.** With Google Voice 0.6.0, a text you already opened in Google Voice is answered too; the unread check could drop a second text after JARVIS replied to the first.
+- **The other limits are unchanged.** Only approved numbers, one-to-one conversations, never JARVIS's own texts, read-only tools, and at most 20 answers per hour. An answer that takes over three minutes is dropped so it can't hold up the next text.
+- **Not covered.** A text that arrives while Home Assistant restarts isn't answered, nor is one with exactly the same words as something JARVIS texted in the last hour (that check stops JARVIS from answering itself).
+- **Tests.** `test_sms_link.py` covers two texts at once, a repeated text, one answer when both the event and the sensor report a text, and every ignored case for events.
+
 ## [9.289.0] — Spoken clock times sound human (#789)
 
 JARVIS now speaks clock times the way a person says them, instead of letting the TTS engine read the raw numeric string. With Piper/espeak, `8:00 PM` was read as "eight zero zero P M" and `00:00` as "zero zero zero zero" — robotic and momentarily confusing on briefings, reminders and announcements.

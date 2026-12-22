@@ -54,10 +54,12 @@ Install and sign in to the **Google Voice** integration
 ([sam3gp8/google-voice-ha](https://github.com/sam3gp8/google-voice-ha), 0.3.2 or
 later). Then in the panel (**Settings → Notifications**) enter **`sms_owner_number`**
 and turn on **`sms_owner_enabled`**: alerts and reminders also arrive as texts.
-To ask JARVIS things by text, turn on **`sms_inbound_enabled`** (restart Home
-Assistant once if Google Voice was installed after JARVIS). JARVIS answers texts
-from your number and any **`sms_allowed_numbers`**, about once a minute, and only
-looks things up: nothing in the home changes by text.
+To ask JARVIS things by text, turn on **`sms_inbound_enabled`**. JARVIS answers
+texts from your number and any **`sms_allowed_numbers`**, about once a minute, and
+only looks things up: nothing in the home changes by text. Google Voice 0.6.0 or
+later is needed for JARVIS to answer every text when several arrive close
+together or the same text is sent twice; with an older version, also restart Home
+Assistant once if Google Voice was installed after JARVIS.
 
 ### …JARVIS to place phone calls (SIP)?
 Optional and off by default. JARVIS places a call through whatever Home Assistant

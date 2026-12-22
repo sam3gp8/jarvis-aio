@@ -1213,8 +1213,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     resources.add_closeable(sched)
 
     # Texts from the owner's approved numbers through the Google Voice
-    # integration (sms_link). Listens only when Google Voice is installed; the
-    # handler does nothing until the owner turns on sms_inbound_enabled.
+    # integration (sms_link). The handler does nothing until the owner turns on sms_inbound_enabled.
     try:
         from . import sms_link
         resources.add_unsubs([sms_link.async_setup(hass, entry)])

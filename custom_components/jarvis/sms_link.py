@@ -20,17 +20,23 @@ number, approved numbers and the journal stay inside JARVIS. Only numbers the
 owner typed into JARVIS are ever texted, so nothing reaches anyone outside the
 household without the owner's own grant (rule 4); learning cannot add a number.
 
-Google Voice exposes the inbox only as a polled sensor (``Google Voice
-latest``: the newest conversation's text, ``thread_id`` and ``read``), checked
-once a minute, so a reply can lag by about that long. The sender is read from
-the conversation id (``t.+15551234567``); a group conversation or any other id
-form is ignored. A message is answered only while its conversation is unread,
-so a text the owner sends from Google Voice to someone else is never answered.
+Google Voice 0.6.0 and later fires ``google_voice_message_received`` for each
+new incoming text, so several texts in one check, or the same text twice, are
+each answered. Older versions expose the inbox only as a polled sensor
+(``Google Voice latest``: the newest conversation's text, ``thread_id`` and
+``read``), which can miss those; it is used only when the sensor does not say
+that events are fired. The inbox is checked once a minute, so a reply can lag
+by about that long. The sender is read from the conversation id
+(``t.+15551234567``); a group conversation or any other id form is ignored. The
+sensor does not say who wrote a text, so there a message is answered only while
+its conversation is unread; otherwise a text the owner sends from Google Voice
+to someone else would be answered. Events cover incoming texts only.
 
 Never raises into callers: every public coroutine returns a bool / None.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -41,6 +47,7 @@ _LOGGER = logging.getLogger(__name__)
 
 GV_DOMAIN = "google_voice"
 GV_SEND = "send_sms"
+GV_EVENT = "google_voice_message_received"
 
 # Owner-text limits: one text is short, and a looping alert must not be able to
 # flood the owner's phone or burn the Google Voice account's sending reputation.
@@ -52,6 +59,7 @@ DEDUP_WINDOW_S = 120.0
 # Inbound limits: a chatty or spoofed sender cannot run the model in a loop.
 IN_MAX_PER_WINDOW = 20
 IN_WINDOW_S = 3600.0
+REPLY_TIMEOUT_S = 180.0    # a stuck model must not hold up the next text
 HISTORY_TURNS = 6          # messages kept per sender for a follow-up question
 
 # Read-only tools a texted question may use. Nothing here changes the home.
@@ -66,6 +74,7 @@ _IN_TS: list[float] = []
 _RECENT: dict[str, float] = {}           # owner-text dedup: text -> sent at
 _ECHOES: deque = deque(maxlen=50)        # (normalized text, sent at) we sent
 _HISTORY: dict[str, list[dict]] = {}     # number -> chat messages
+_REPLYING: dict[str, asyncio.Lock] = {}  # number -> one answer at a time
 _ENTRY = {"entry": None}                 # config entry, for the model config
 
 
@@ -75,6 +84,7 @@ def reset_for_tests() -> None:
     _RECENT.clear()
     _ECHOES.clear()
     _HISTORY.clear()
+    _REPLYING.clear()
     _ENTRY["entry"] = None
 
 
@@ -259,18 +269,41 @@ def inbound_message(hass, old_state, new_state) -> Optional[tuple[str, str, str]
         return None       # startup / reconnect: the inbox snapshot is not news
     text = new_state.state
     attrs = new_state.attributes or {}
+    if attrs.get("message_event") == GV_EVENT:
+        return None       # this text also arrives as an event; answer it once
     if text == old_state.state and attrs.get("thread_id") == (
             old_state.attributes or {}).get("thread_id"):
         return None
     if attrs.get("read") is not False:
         return None       # outgoing, or already handled on a phone
-    thread_id = attrs.get("thread_id")
+    return _approved_text(hass, attrs.get("thread_id"), text)
+
+
+def _approved_text(hass, thread_id, text: str) -> Optional[tuple[str, str, str]]:
+    """(number, thread_id, text) for a one-to-one text from an approved number
+    that JARVIS did not send itself, else None."""
     number = sender_from_thread(thread_id)
     if not number or number not in approved_numbers(hass):
         return None
     if _is_echo(text):
         return None
     return number, str(thread_id), text
+
+
+def event_message(hass, data) -> Optional[tuple[str, str, str]]:
+    """The same decision for a Google Voice message event, which is fired once
+    per new incoming text. Pure apart from reading config; no I/O.
+
+    ``read`` is not checked: it belongs to the conversation, so JARVIS's reply
+    to one text could mark the next one read before it is reported."""
+    text = str(data.get("text") or "")
+    if not text.strip():
+        return None
+    found = _approved_text(hass, data.get("thread_id"), text)
+    sender = data.get("sender")
+    if found and sender and normalize_number(sender) != found[0]:
+        return None       # the sender and the conversation disagree
+    return found
 
 
 async def _default_reply(hass, number: str, text: str) -> str:
@@ -325,9 +358,29 @@ async def async_handle_inbound(hass, old_state, new_state, *, reply_fn=None) -> 
         if not inbound_enabled(hass):
             return False
         found = inbound_message(hass, old_state, new_state)
-        if not found:
+        return bool(found) and await _answer(hass, *found, reply_fn=reply_fn)
+    except Exception as exc:
+        _log(f"inbound text failed: {exc!r}")
+        return False
+
+
+async def async_handle_event(hass, data, *, reply_fn=None) -> bool:
+    """Answer a text reported by a Google Voice event. True when a reply was
+    sent. Never raises."""
+    try:
+        if not inbound_enabled(hass):
             return False
-        number, thread_id, text = found
+        found = event_message(hass, data)
+        return bool(found) and await _answer(hass, *found, reply_fn=reply_fn)
+    except Exception as exc:
+        _log(f"inbound text failed: {exc!r}")
+        return False
+
+
+async def _answer(hass, number: str, thread_id: str, text: str, *, reply_fn=None) -> bool:
+    """Rate limit, then reply in the same conversation. Texts from one number
+    are answered one at a time, in order, so each sees the previous exchange."""
+    async with _REPLYING.setdefault(number, asyncio.Lock()):
         now = time.monotonic()
         _IN_TS[:] = [t for t in _IN_TS if now - t < IN_WINDOW_S]
         if len(_IN_TS) >= IN_MAX_PER_WINDOW:
@@ -335,7 +388,8 @@ async def async_handle_inbound(hass, old_state, new_state, *, reply_fn=None) -> 
             return False
         _IN_TS.append(now)
         _log(f"text from {_mask(number)} ({len(text)} chars)")
-        reply = await (reply_fn or _default_reply)(hass, number, text)
+        reply = await asyncio.wait_for(
+            (reply_fn or _default_reply)(hass, number, text), REPLY_TIMEOUT_S)
         reply = _clip(reply or "")
         if not reply:
             return False
@@ -343,9 +397,6 @@ async def async_handle_inbound(hass, old_state, new_state, *, reply_fn=None) -> 
             return False
         _log(f"replied to {_mask(number)} ({len(reply)} chars)")
         return True
-    except Exception as exc:
-        _log(f"inbound text failed: {exc}")
-        return False
 
 
 def _latest_sensor_ids(hass) -> list[str]:
@@ -360,13 +411,10 @@ def _latest_sensor_ids(hass) -> list[str]:
 
 
 def async_setup(hass, entry=None):
-    """Listen for new texts. Returns an unsubscribe callable (a no-op when
-    Google Voice is not installed). Cheap when the switch is off: the handler
-    returns at the first check."""
+    """Listen for new texts. Returns an unsubscribe callable. Cheap when the
+    switch is off or Google Voice is not installed: the event never fires, or
+    the handler returns at the first check."""
     _ENTRY["entry"] = entry
-    ids = _latest_sensor_ids(hass)
-    if not ids:
-        return lambda: None
     try:
         from homeassistant.core import callback
         from homeassistant.helpers.event import async_track_state_change_event
@@ -374,10 +422,26 @@ def async_setup(hass, entry=None):
         return lambda: None
 
     @callback
+    def _received(event) -> None:
+        hass.async_create_task(async_handle_event(hass, event.data))
+
+    unsub_event = hass.bus.async_listen(GV_EVENT, _received)
+    ids = _latest_sensor_ids(hass)
+    if not ids:
+        return unsub_event
+
+    # Google Voice before 0.6.0 only has the sensor.
+    @callback
     def _changed(event) -> None:
         data = event.data
         hass.async_create_task(async_handle_inbound(
             hass, data.get("old_state"), data.get("new_state")))
 
     _log(f"listening for texts on {', '.join(ids)}")
-    return async_track_state_change_event(hass, ids, _changed)
+    unsub_sensor = async_track_state_change_event(hass, ids, _changed)
+
+    def _unsub() -> None:
+        unsub_event()
+        unsub_sensor()
+
+    return _unsub
