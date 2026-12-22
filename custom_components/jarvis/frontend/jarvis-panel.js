@@ -4809,6 +4809,53 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const v = this._editVB; if (!v || !svgEl) return;
     svgEl.setAttribute('viewBox', v.x + ' ' + v.y + ' ' + v.w + ' ' + v.h);
     svgEl.querySelectorAll('.fp-grid-rect').forEach(r => { r.setAttribute('x', v.x); r.setAttribute('y', v.y); r.setAttribute('width', v.w); r.setAttribute('height', v.h); });
+    this._refreshSatTiles(svgEl);   // satellite tiles follow pan/zoom
+    this._updateSatOverlay();      // scale bar follows pan/zoom
+  }
+  // Compass + scale-bar overlay for the satellite background. The rose is
+  // drawn with N up and rotated by -rot (SVG rotate(-rot) maps up to the
+  // true north direction in plan coords), so it always shows where north
+  // is, whatever rotation the layer uses. The scale bar picks a "nice"
+  // distance from the current viewBox zoom + mpu.
+  _satOverlayHTML(s) {
+    const rot = ((-s.rot % 360) + 360) % 360;
+    return '<div class="fp-sat-overlay" id="fp-sat-overlay">'
+      + '<div class="fp-sat-compass" title="North — plan rotation ' + Math.round(rot) + '° (0° = north up)">'
+      + '<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">'
+      + '<circle cx="32" cy="32" r="30" fill="rgba(0,20,30,0.55)" stroke="rgba(0,242,254,0.6)" stroke-width="1"/>'
+      + '<g transform="rotate(' + (-rot).toFixed(1) + ' 32 32)">'
+      + '<path d="M32 6 L37 33 L27 33 Z" fill="#ff6b6b"/>'
+      + '<path d="M32 58 L37 31 L27 31 Z" fill="rgba(255,255,255,0.75)"/>'
+      + '<text x="32" y="15" text-anchor="middle" font-size="11" font-weight="bold" fill="#ffd7d7">N</text>'
+      + '<text x="52" y="36" text-anchor="middle" font-size="11" font-weight="bold" fill="#cfe">E</text>'
+      + '<text x="32" y="54" text-anchor="middle" font-size="11" font-weight="bold" fill="#cfe">S</text>'
+      + '<text x="12" y="36" text-anchor="middle" font-size="11" font-weight="bold" fill="#cfe">W</text>'
+      + '</g><circle cx="32" cy="32" r="2.5" fill="var(--cyan)"/>'
+      + '</svg><div class="fp-sat-compass-lbl">rot ' + Math.round(rot) + '°</div>'
+      + '</div>'
+      + '<div class="fp-sat-scale"><div class="fp-sat-scale-lbl" id="fp-sat-scale-lbl">—</div>'
+      + '<div class="fp-sat-scale-bar" id="fp-sat-scale-bar"><span class="fp-sat-seg on"></span><span class="fp-sat-seg"></span><span class="fp-sat-seg on"></span><span class="fp-sat-seg"></span></div></div>'
+      + '</div>';
+  }
+  _updateSatOverlay() {
+    const bar = this.shadowRoot.querySelector('#fp-sat-scale-bar');
+    const svgEl = this.shadowRoot.querySelector('#fp-editor-svg');
+    if (!bar || !svgEl) return;
+    const s = this._satSettings();
+    if (!s.enabled || !Number.isFinite(s.mpu) || s.mpu <= 0) return;
+    const p = (svgEl.getAttribute('viewBox') || '').split(/\s+/).map(Number);
+    if (p.length < 4 || !p.every(isFinite) || !(p[2] > 0)) return;
+    const pxPerUnit = svgEl.getBoundingClientRect().width / p[2];
+    if (!(pxPerUnit > 0)) return;
+    const nice = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+    let meters = nice[0]; // fallback: even 0.5 m is wider than 170 px
+    for (let i = nice.length - 1; i >= 0; i--) {
+      if ((nice[i] / s.mpu) * pxPerUnit <= 170) { meters = nice[i]; break; }
+    }
+    const px = Math.max(24, Math.min(170, (meters / s.mpu) * pxPerUnit));
+    bar.style.width = px.toFixed(1) + 'px';
+    const lbl = this.shadowRoot.querySelector('#fp-sat-scale-lbl');
+    if (lbl) lbl.textContent = meters + ' m';
   }
   _zonePoints(r) {
     if (r && Array.isArray(r.points) && r.points.length >= 3) return r.points;
@@ -6057,13 +6104,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         ' title="' + (_fpLocked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
         (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
-      + '<button class="ctrl' + (this._fpEditMode ? ' primary' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
+      + '<button class="ctrl' + (this._fpEditMode ? ' warn' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Edit (orange) = move objects</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas">';
     html += this._renderEditableSVG(plan, floor);
+    const _satOv = this._satSettings();
+    if (_satOv.enabled && Number.isFinite(_satOv.lat) && Number.isFinite(_satOv.lon)) {
+      html += this._satOverlayHTML(_satOv);
+    }
     html += '</div></div>';  // close .fp-main
     html += '<aside class="fp-side">'
       + this._fpSideSection('bg', 'BACKGROUND · IMPORTED PLAN', this._renderBgSection(floor))
+      + this._fpSideSection('sat', 'SATELLITE · Esri World Imagery', this._renderSatSection(floor))
       + this._fpSideSection('openings', 'OPENINGS · Windows, Doors & Dormers', this._renderOpenings(floor))
       + this._fpSideSection('cameras', 'CAMERAS · Field of View', this._renderCameras(floor))
       + this._fpSideSection('entities', 'DEVICES ON PLAN', this._renderPlanEntities(floor))
@@ -6206,6 +6258,19 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (rooms.some(r => r.type === 'stairs')) out.push('open staircase');
     return out;
   }
+  // FOV fallback for cameras with no (usable) manual — "China junk" included.
+  // The cone needs the HORIZONTAL angle; manuals often quote the diagonal,
+  // so the diagonal -> horizontal conversion lives next to the lens formula.
+  // Pure functions — unit-tested by extraction (tests/unit/cam-fov.test.js).
+  _camFovFromLens(focalMm, sensorWmm) {
+    if (!isFinite(focalMm) || !isFinite(sensorWmm) || focalMm <= 0 || sensorWmm <= 0) return null;
+    return 2 * Math.atan(sensorWmm / (2 * focalMm)) * 180 / Math.PI;
+  }
+  _camFovDiagToHorizontal(diagDeg, aspectW, aspectH) {
+    if (!isFinite(diagDeg) || !isFinite(aspectW) || !isFinite(aspectH) || diagDeg <= 0 || diagDeg >= 180 || aspectW <= 0 || aspectH <= 0) return null;
+    // tan(h/2) = tan(diag/2) * (sensor width / sensor diagonal)
+    return 2 * Math.atan(Math.tan(diagDeg * Math.PI / 360) * aspectW / Math.hypot(aspectW, aspectH)) * 180 / Math.PI;
+  }
   _renderCameras(floor) {
     const cams = this._camsFor(floor), uL = this._fpUnitLabel();
     const geo = cams.length ? this._planGeometry(floor) : null;
@@ -6221,6 +6286,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + ' <select class="cam-field" data-cam="entity" data-ci="' + i + '" title="camera entity">' + this._cameraEntityOptions(c.entity || '') + '</select>'
         + ' <label class="cam-lbl">aim <input class="cam-field" data-cam="angle" data-ci="' + i + '" type="range" min="0" max="359" step="1" value="' + (c.angle != null ? c.angle : 270) + '" title="facing direction"></label>'
         + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="20" max="170" step="5" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
+        + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
+        + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
         + ' <label class="cam-lbl">range <input class="cam-field cam-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
         + ' <button class="cam-io ' + (c.indoor === false ? 'out' : 'in') + '" data-ci="' + i + '" title="indoor = bounded by walls, outdoor = by range">' + (c.indoor === false ? 'OUTDOOR' : 'INDOOR') + '</button>'
         + ' <button class="op-del cam-del" data-ci="' + i + '" title="Remove">\u00d7</button>'
@@ -6229,12 +6296,43 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const llmLine = (cvg && cvg.reason)
         ? '<div class="cam-cov-llm">' + ((cvg.covered && cvg.covered.length) ? '<span class="cam-cov-conf">\u2713 confirms ' + cvg.covered.map(r => this._esc(r)).join(', ') + '</span> \u2014 ' : '') + '<span class="cam-cov-reason">' + this._esc(cvg.reason) + '</span></div>'
         : '';
-      return '<div class="cam-item">' + row + covLine + llmLine + '</div>';
+      return '<div class="cam-item">' + row + this._renderCamFovHelp(c, i) + covLine + llmLine + '</div>';
     }).join('');
     return '<div class="fp-cameras">'
       + '<div class="op-hint" style="margin-bottom:8px;">drop a camera, bind its entity, aim it \u00b7 drag the dot on the plan to move \u00b7 indoor sees until walls, outdoor by range \u00b7 right-click a dot to delete</div>'
       + '<div class="op-add"><button class="ctrl" id="cam-add">+ Camera</button>' + (cams.length ? '<button class="ctrl" id="cam-compute" title="AI: judge what each camera can confirm + describe it">Compute coverage</button>' : '') + '</div>'
       + (rows || '<div class="op-empty">No cameras placed on this floor yet \u2014 add one above.</div>')
+      + '</div>';
+  }
+  // FOV helper (no manual needed): lens calculator, presets, and a
+  // diagonal->horizontal converter for manual quotes. Collapsed by default;
+  // which camera's panel is open survives re-renders via _camFovHelpOpen.
+  _renderCamFovHelp(c, i) {
+    const sensors = [
+      { k: '5.6', label: '1/2.8\u2033 \u00b7 5.6 mm' },
+      { k: '4.8', label: '1/3\u2033 \u00b7 4.8 mm' },
+      { k: '5.3', label: '1/2.7\u2033 \u00b7 5.3 mm' },
+      { k: '6.4', label: '1/2.5\u2033 \u00b7 6.4 mm' },
+      { k: '7.7', label: '1/1.8\u2033 \u00b7 7.7 mm' },
+    ];
+    const lens = (c.fov_lens != null && isFinite(c.fov_lens)) ? c.fov_lens : 2.8;
+    const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '5.6';
+    const hLens = this._camFovFromLens(lens, parseFloat(sensor));
+    const hDiag = this._camFovDiagToHorizontal(110, 16, 9);
+    return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
+      + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
+      + '<label class="cam-lbl">Sensor <select class="cam-fh-sensor" data-ci="' + i + '">' + sensors.map(s => '<option value="' + s.k + '"' + (s.k === sensor ? ' selected' : '') + '>' + s.label + '</option>').join('') + '</select></label>'
+      + '<span class="cam-fh-out">\u2192 <b>' + (hLens != null ? Math.round(hLens * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
+      + '<button class="ctrl cam-fh-apply-lens" data-ci="' + i + '">Apply</button></div>'
+      + '<div class="fp-bg-row"><button class="ctrl cam-fh-preset" data-mm="2.8" data-ci="' + i + '">Wide 2.8mm</button>'
+      + '<button class="ctrl cam-fh-preset" data-mm="3.6" data-ci="' + i + '">Standard 3.6mm</button>'
+      + '<button class="ctrl cam-fh-preset" data-mm="6" data-ci="' + i + '">Tele 6mm</button></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal <input class="cam-fh-diag" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">\u00b0</label>'
+      + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9">16:9</option><option value="4:3">4:3</option></select></label>'
+      + '<span class="cam-fh-diag-out">\u2192 <b>' + (hDiag != null ? Math.round(hDiag * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
+      + '<button class="ctrl cam-fh-apply-diag" data-ci="' + i + '">Apply</button></div>'
+      + '<div class="fp-bg-row"><button class="ctrl cam-fh-default" data-ci="' + i + '">No idea? Use default 100\u00b0 (estimated)</button></div>'
       + '</div>';
   }
   // Grundriss r4: collapsible side-panel section. Open state persists per key
@@ -6279,6 +6377,222 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_bg_transform', value: val });
     if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_bg_transform = map;
   }
+
+  // ---- Satellite background (Esri World Imagery, XYZ tiles) ----
+  // Additive and opt-in (default OFF). Tiles are <image> elements in plan
+  // units, so pan/zoom moves them for free like the imported background.
+  // Display only: room/lot m² still come from the fixed 0.2 ft/unit plan
+  // scale — `mpu` here only calibrates the satellite overlay itself.
+  _satSettings() {
+    let raw = this._data().config?.floor_plan_sat;
+    let s = {};
+    try { s = (typeof raw === 'string') ? (JSON.parse(raw || '{}') || {}) : (raw || {}); } catch (_) { s = {}; }
+    if (!s || typeof s !== 'object') s = {};
+    const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : null; };
+    const rot = num(s.rot), mpu = num(s.mpu), op = num(s.opacity);
+    const zoom = parseInt(s.zoom, 10);
+    return {
+      enabled: s.enabled === true,
+      lat: num(s.lat), lon: num(s.lon),
+      rot: rot == null ? 0 : ((rot % 360) + 360) % 360,
+      mpu: (mpu != null && mpu > 0) ? mpu : 0.06096,
+      zoom: (zoom >= 12 && zoom <= 19) ? zoom : 17,
+      opacity: (op != null && op >= 0.1 && op <= 1) ? op : 0.85,
+      ox: num(s.ox), oy: num(s.oy),
+    };
+  }
+  async _saveSatSettings(s) {
+    this._satTileKeyCache = null;
+    const val = JSON.stringify(s);
+    await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_sat', value: val });
+    if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_sat = s;
+  }
+  // Robust house centre: median of the room centres. A bounding-box centre
+  // is dragged off the house by huge lot/outdoor rooms (Garten, Strasse,
+  // Vorgarten…), which are common on the ground floor; the median is not.
+  _satHouseCentre(floor) {
+    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+    const pts = rooms.filter(r => r && isFinite(r.x) && isFinite(r.y))
+      .map(r => ({ x: r.x + (r.w || 0) / 2, y: r.y + (r.h || r.d || 0) / 2 }));
+    if (!pts.length) return null;
+    const med = arr => { const a = arr.slice().sort((p, q) => p - q); const m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+    return { x: med(pts.map(p => p.x)), y: med(pts.map(p => p.y)) };
+  }
+  // Plan-unit origin: stored ox/oy, else the current floor's house centre.
+  _satOrigin(floor) {
+    const s = this._satSettings();
+    if (Number.isFinite(s.ox) && Number.isFinite(s.oy)) return { x: s.ox, y: s.oy };
+    return this._satHouseCentre(floor) || { x: 0, y: 0 };
+  }
+  // rot = plan rotation, degrees clockwise from north-up (rot 0: +x east, +y south).
+  _satPlanToLatLon(dx, dy, s) {
+    const r = s.rot * Math.PI / 180, m = s.mpu;
+    const east = m * (dx * Math.cos(r) - dy * Math.sin(r));
+    const north = m * (-dx * Math.sin(r) - dy * Math.cos(r));
+    return { lat: s.lat + north / 111320, lon: s.lon + east / (111320 * Math.cos(s.lat * Math.PI / 180)) };
+  }
+  _satLatLonToPlan(lat, lon, s) {
+    const r = s.rot * Math.PI / 180;
+    const east = (lon - s.lon) * 111320 * Math.cos(s.lat * Math.PI / 180);
+    const north = (lat - s.lat) * 111320;
+    return { x: (east * Math.cos(r) - north * Math.sin(r)) / s.mpu, y: (-east * Math.sin(r) - north * Math.cos(r)) / s.mpu };
+  }
+  // Two-point similarity calibration (GIS control points). Given two plan
+  // points (absolute plan coords, exact) and the SAME two physical features
+  // as lat/lon, solve the full transform the renderer uses: rotation, mpu
+  // and the origin's lat/lon. Pure function — no `this` — so it can be
+  // unit-tested by extraction. Uses the same 111320 / cos(lat) convention as
+  // _satPlanToLatLon, so the solved values round-trip through the tile
+  // renderer. Returns null for degenerate input (coincident points).
+  _satCalibSolve(p1, p2, g1, g2, org) {
+    if (!p1 || !p2 || !g1 || !g2 || !org) return null;
+    if (!isFinite(p1.x) || !isFinite(p1.y) || !isFinite(p2.x) || !isFinite(p2.y)) return null;
+    if (!isFinite(g1.lat) || !isFinite(g1.lon) || !isFinite(g2.lat) || !isFinite(g2.lon)) return null;
+    const dPlanX = p2.x - p1.x, dPlanY = p2.y - p1.y;
+    const planLen = Math.hypot(dPlanX, dPlanY);
+    if (!(planLen > 0)) return null;
+    // g2 in local tangent-plane metres relative to g1 (same convention as
+    // _satPlanToLatLon: 111320 m/deg, cos(lat) for longitude).
+    const east = (g2.lon - g1.lon) * 111320 * Math.cos(g1.lat * Math.PI / 180);
+    const north = (g2.lat - g1.lat) * 111320;
+    const geoLen = Math.hypot(east, north);
+    if (!(geoLen > 0)) return null;
+    const mpu = geoLen / planLen;
+    // Angle of the geo vector clockwise from east toward south (plan +y is
+    // southward) minus the same angle of the plan vector => plan rotation.
+    const rot = ((Math.atan2(-north, east) - Math.atan2(dPlanY, dPlanX)) * 180 / Math.PI + 360) % 360;
+    const r = rot * Math.PI / 180;
+    // Origin's geo position: p1 sits at plan offset (p1 - org); its geo
+    // offset from the origin follows the same rotation/scale as the renderer.
+    const dx1 = p1.x - org.x, dy1 = p1.y - org.y;
+    const eastOff = mpu * (dx1 * Math.cos(r) - dy1 * Math.sin(r));
+    const northOff = mpu * (-dx1 * Math.sin(r) - dy1 * Math.cos(r));
+    const lat = g1.lat - northOff / 111320;
+    const lon = g1.lon - eastOff / (111320 * Math.cos(g1.lat * Math.PI / 180));
+    const warnings = [];
+    if (geoLen < 8) warnings.push('short baseline (' + geoLen.toFixed(1) + ' m) — rotation is unreliable; pick features far apart');
+    if (Math.abs(mpu - 0.06096) / 0.06096 > 0.15) warnings.push('derived mpu ' + mpu.toFixed(5) + ' differs >15% from the plan scale 0.06096 — the drawing is off-scale; the calibration still aligns the map');
+    return { lat, lon, rot, mpu, baselineM: geoLen, warnings };
+  }
+  _satTileXY(lat, lon, z) {
+    const n = Math.pow(2, z), la = Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI / 180;
+    return { x: Math.floor(n * (lon + 180) / 360), y: Math.floor(n * (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2) };
+  }
+  _satTileNW(tx, ty, z) {
+    const n = Math.pow(2, z);
+    return { lon: tx / n * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * ty / n))) * 180 / Math.PI };
+  }
+  // Tiles covering `vb` (plan units), as plan-space rectangles. The grid is
+  // capped at 9x9 by lowering the zoom — never above the user's detail pick.
+  _satTilesForVB(vb, floor) {
+    const s = this._satSettings();
+    if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || !vb || !(vb.w > 0) || !(vb.h > 0)) return { tiles: [], key: '' };
+    const org = this._satOrigin(floor);
+    // All four viewBox corners in lat/lon: with rotation the extremes are
+    // NOT at the NW/SE plan corners — using only two left black triangles
+    // at the other two corners.
+    const corners = [
+      this._satPlanToLatLon(vb.x - org.x, vb.y - org.y, s),
+      this._satPlanToLatLon(vb.x + vb.w - org.x, vb.y - org.y, s),
+      this._satPlanToLatLon(vb.x + vb.w - org.x, vb.y + vb.h - org.y, s),
+      this._satPlanToLatLon(vb.x - org.x, vb.y + vb.h - org.y, s)
+    ];
+    // Zoomed in (viewBox smaller than the plan's room extent) -> allow
+    // sharper tiles up to z19; at the fit view / zoomed out, cap at the
+    // user's Detail pick so the tile count stays sane.
+    let zMax = s.zoom;
+    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+    if (rooms.length) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
+      if (isFinite(x0) && isFinite(x1) && vb.w * vb.h < (x1 - x0) * (y1 - y0)) zMax = 19;
+    }
+    let z = zMax, a, b;
+    do {
+      const xs = [], ys = [];
+      corners.forEach(c => { const t = this._satTileXY(c.lat, c.lon, z); xs.push(t.x); ys.push(t.y); });
+      const x0 = Math.min(...xs), x1 = Math.max(...xs);
+      const y0 = Math.min(...ys), y1 = Math.max(...ys);
+      if ((x1 - x0 + 1) <= 9 && (y1 - y0 + 1) <= 9) { a = { x: x0, y: y0 }; b = { x: x1, y: y1 }; break; }
+      z--;
+    } while (z > 12);
+    // Final normalization (also covers the z-floor exit above).
+    a = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) };
+    b = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) };
+    const tiles = [];
+    for (let ty = a.y; ty <= b.y; ty++) {
+      for (let tx = a.x; tx <= b.x; tx++) {
+        const c = this._satTileNW(tx, ty, z);
+        const p = this._satLatLonToPlan(c.lat, c.lon, s);
+        const pE = this._satLatLonToPlan(c.lat, c.lon + 360 / Math.pow(2, z), s);
+        const cS = this._satTileNW(tx, ty + 1, z);
+        const pS = this._satLatLonToPlan(cS.lat, c.lon, s);
+        tiles.push({
+          // p is origin-RELATIVE (_satLatLonToPlan inverts _satPlanToLatLon,
+          // which takes dx/dy from the origin) — the SVG is in ABSOLUTE plan
+          // coords, so the tile must be drawn at p + org. Without this the
+          // whole layer sat shifted by -org (and the Move-satellite drag,
+          // which only changes ox/oy, never moved the image at all).
+          x: p.x + org.x, y: p.y + org.y,
+          w: Math.hypot(pE.x - p.x, pE.y - p.y),
+          h: Math.hypot(pS.x - p.x, pS.y - p.y),
+          // Esri REST API tile order is level/row/column (z/ty/tx) — NOT the
+          // OGC XYZ z/x/y order. z/x/y loads a tile near lat -10, lon -61
+          // (Amazon rainforest) instead of the house.
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + ty + '/' + tx
+        });
+      }
+    }
+    return { tiles, key: z + ':' + a.x + ',' + a.y + ':' + b.x + ',' + b.y + ':' + s.rot + ':' + org.x + ',' + org.y + ':' + s.mpu };
+  }
+  _satTilesInner(tiles, s) {
+    let h = '';
+    tiles.forEach(t => {
+      h += '<g transform="translate(' + t.x.toFixed(2) + ' ' + t.y.toFixed(2) + ') rotate(' + (-s.rot).toFixed(2) + ')">'
+        + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + t.url + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
+    });
+    return h;
+  }
+  _satLayerHTML(vb, floor) {
+    const r = this._satTilesForVB(vb, floor);
+    if (!r.tiles.length) return '';
+    return '<g id="fp-sat-layer" class="fp-sat-layer" pointer-events="none">' + this._satTilesInner(r.tiles, this._satSettings()) + '</g>';
+  }
+  // Crosshair markers for the two-point calibration plan points picked so
+  // far (state in this._satCalib). Rebuilt with every editor render, so they
+  // survive pan/zoom and _rerenderFloorEditor.
+  _satCalibMarkersHTML() {
+    const c = this._satCalib;
+    if (!c) return '';
+    let h = '<g id="fp-sat-calib-markers" pointer-events="none">';
+    const mark = (p, label) => {
+      if (!p) return '';
+      return '<g stroke="#ffd166" stroke-width="1.2" fill="none">'
+        + '<circle cx="' + p.x + '" cy="' + p.y + '" r="4"/>'
+        + '<path d="M ' + (p.x - 7) + ' ' + p.y + ' L ' + (p.x + 7) + ' ' + p.y + ' M ' + p.x + ' ' + (p.y - 7) + ' L ' + p.x + ' ' + (p.y + 7) + '"/>'
+        + '<text x="' + (p.x + 9) + '" y="' + (p.y - 6) + '" fill="#ffd166" stroke="none" font-size="4" font-family="JetBrains Mono">' + label + '</text></g>';
+    };
+    h += mark(c.pA, 'A');
+    h += mark(c.pB, 'B');
+    return h + '</g>';
+  }
+  // Pan/zoom only touches the viewBox — rebuild just the tile group, and
+  // only when the visible tile range actually changed.
+  _refreshSatTiles(svgEl) {
+    if (!svgEl || typeof svgEl.querySelector !== 'function') return;
+    const g = svgEl.querySelector('#fp-sat-layer');
+    if (!g) return;
+    const vbAttr = svgEl.getAttribute('viewBox');
+    if (!vbAttr) return;
+    const p = vbAttr.split(/\s+/).map(Number);
+    if (p.length < 4 || !p.every(isFinite)) return;
+    const floor = this._editorFloor || '1f';
+    const r = this._satTilesForVB({ x: p[0], y: p[1], w: p[2], h: p[3] }, floor);
+    if (!r.tiles.length) { if (g.innerHTML) g.innerHTML = ''; return; }
+    if (r.key && r.key === this._satTileKeyCache) return;
+    this._satTileKeyCache = r.key;
+    g.innerHTML = this._satTilesInner(r.tiles, this._satSettings());
+  }
   // Grundriss r4: imported-plan controls live in the side column (opacity,
   // position/size, fit, delete) instead of a buried footer under the devices.
   _renderBgSection(floor) {
@@ -6297,6 +6611,70 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl" id="fp-bg-rot-r" style="padding:5px 10px;font-size:9px;" title="Rotate 90\u00b0 clockwise">+90\u00b0 \u27f3</button></div>'
       + '<div class="fp-bg-row"><button class="ctrl" id="fp-bg-fit" style="padding:5px 10px;font-size:9px;">Fit to rooms</button>'
       + '<button class="ctrl" id="fp-bg-del" style="padding:5px 10px;font-size:9px;color:#ff8a8a;">\u2715 Delete imported plan</button></div>';
+  }
+  _renderSatSection(floor) {
+    const s = this._satSettings();
+    const org = this._satOrigin(floor);
+    const dis = s.enabled ? '' : ' disabled';
+    const needGeo = s.enabled && (!Number.isFinite(s.lat) || !Number.isFinite(s.lon));
+    return '<div class="op-hint" style="margin-bottom:8px;">Esri World Imagery satellite background under the plan — align lat/lon/rotation so the house matches the plan. Display only: room sizes stay exactly as drawn.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl"><input type="checkbox" id="fp-sat-on"' + (s.enabled ? ' checked' : '') + '> Show satellite background</label></div>'
+      + '<div class="fp-bg-coord-grid">'
+      + '<label class="cam-lbl">Lat <input id="fp-sat-lat" class="op-field" type="number" step="0.0001" value="' + (s.lat != null ? s.lat : '') + '"></label>'
+      + '<label class="cam-lbl">Lon <input id="fp-sat-lon" class="op-field" type="number" step="0.0001" value="' + (s.lon != null ? s.lon : '') + '"></label>'
+      + '</div>'
+      + '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-home" style="padding:5px 10px;font-size:9px;">Use HA home coordinates</button>'
+      + '<button class="ctrl" id="fp-sat-center" style="padding:5px 10px;font-size:9px;"' + dis + '>Origin = house center</button>'
+      + '<button class="ctrl' + (this._satShiftMode ? ' warn' : '') + '" id="fp-sat-shift" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Drag on the plan to shift the satellite background until the house matches">\u270b Move satellite</button>'
+      + '<button class="ctrl' + (this._satCalib ? ' warn' : '') + '" id="fp-sat-calib" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Align the map exactly: click two plan points and the same two features on the satellite image — rotation, scale and position are solved automatically">\ud83c\udfaf Calibrate · 2 points</button></div>'
+      + this._renderSatCalib(floor)
+      + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-sat-rot" type="range" min="0" max="360" step="1" value="' + s.rot + '"' + dis + '> <span id="fp-sat-rot-val">' + Math.round(s.rot) + '\u00b0</span></label>'
+      + '<button class="ctrl" id="fp-sat-rot-m15" style="padding:5px 8px;font-size:9px;"' + dis + ' title="Rotate 15° counter-clockwise">\u221215\u00b0</button>'
+      + '<button class="ctrl" id="fp-sat-rot-p15" style="padding:5px 8px;font-size:9px;"' + dis + ' title="Rotate 15° clockwise">+15\u00b0</button>'
+      + '<button class="ctrl" id="fp-sat-rot-0" style="padding:5px 8px;font-size:9px;"' + dis + ' title="North up">0\u00b0</button></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Detail <select id="fp-sat-zoom" class="op-field"' + dis + '>' + [15, 16, 17, 18, 19].map(z => '<option value="' + z + '"' + (z === s.zoom ? ' selected' : '') + '>z' + z + '</option>').join('') + '</select></label>'
+      + '<label class="cam-lbl">Opacity <input id="fp-sat-op" type="range" min="0.3" max="1" step="0.05" value="' + s.opacity + '"' + dis + '> <span id="fp-sat-op-val">' + Math.round(s.opacity * 100) + '%</span></label></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">m / plan unit <input id="fp-sat-mpu" class="op-field" type="number" step="0.001" min="0.001" value="' + s.mpu + '"' + dis + '></label>'
+      + '<button class="ctrl" id="fp-sat-mpu-reset" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Reset to the plan scale (0.2 ft per unit)">Plan scale 0.06096</button></div>'
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">The plan itself is drawn at 0.06096 m/unit (0.2 ft) — only change this if your plan was drawn off-scale. A value ~14× larger zooms the satellite layer way out (forest instead of house).</div>'
+      + (needGeo ? '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Enter lat/lon — or use HA home coordinates — then the satellite layer appears.</div>' : '')
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from Esri — no data goes to JARVIS. Attribution: Esri, Maxar, Earthstar Geographics.</div>';
+  }
+  // Solved transform for the current calibration picks, or null while
+  // incomplete / degenerate. Shared by the review UI and the APPLY handler.
+  _satCalibReview() {
+    const c = this._satCalib;
+    if (!c || !c.pA || !c.gA || !c.pB || !c.gB) return null;
+    return this._satCalibSolve(c.pA, c.pB, c.gA, c.gB, this._satOrigin(this._editorFloor || '1f'));
+  }
+  // Calibration status in the sidebar: step instructions while picking,
+  // the solved values + APPLY/CANCEL once both pairs are in.
+  _renderSatCalib(floor) {
+    const c = this._satCalib;
+    if (!c) return '';
+    const steps = [
+      '1/4 — Click <b>plan point A</b> on the drawing (e.g. a house corner).',
+      '2/4 — Click the <b>same feature</b> on the satellite image (the roof corner).',
+      '3/4 — Click <b>plan point B</b> — far from A (opposite corner).',
+      '4/4 — Click the <b>same feature B</b> on the satellite image.',
+    ];
+    let h = '<div class="fp-bg-row" style="border:1px solid #ffd166;padding:8px;">'
+      + '<div style="font-size:9px;color:#ffd166;font-family:var(--font-mono);">🎯 CALIBRATING — the map moves, the house stays the anchor.</div>'
+      + '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">' + steps[c.step] + '</div>';
+    if (c.step >= 4) {
+      const r = this._satCalibReview();
+      if (!r) {
+        h += '<div style="font-size:9px;color:#ff8a8a;font-family:var(--font-mono);">Could not solve (points too close together?). Pick again.</div>';
+      } else {
+        h += '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Baseline ' + r.baselineM.toFixed(1) + ' m · rotation ' + r.rot.toFixed(1) + '° · mpu ' + r.mpu.toFixed(5) + ' m/unit · origin ' + r.lat.toFixed(6) + ', ' + r.lon.toFixed(6) + '</div>';
+        r.warnings.forEach(w => { h += '<div style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">⚠ ' + w + '</div>'; });
+        h += '<div class="fp-bg-row"><button class="ctrl primary" id="fp-sat-calib-apply" style="padding:5px 10px;font-size:9px;">✓ Apply calibration</button>'
+          + '<button class="ctrl" id="fp-sat-calib-cancel" style="padding:5px 10px;font-size:9px;">✕ Cancel</button></div>';
+      }
+    } else {
+      h += '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-calib-cancel" style="padding:5px 10px;font-size:9px;">✕ Cancel</button></div>';
+    }
+    return h + '</div>';
   }
   _renderPlanEntities(floor) {
     const ents = this._entsFor(floor);
@@ -6710,6 +7088,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-sm)"/>';
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-lg)"/>';
 
+    // Satellite background (Esri World Imagery) — under the imported plan,
+    // rooms and cones. Display only; no effect on plan geometry or m² math.
+    try { svg += this._satLayerHTML({ x: _gx, y: _gy, w: _gw, h: _gh }, floor); } catch (_) {}
+    // Two-point calibration markers (plan points picked so far).
+    svg += this._satCalibMarkersHTML();
+
     // Axis labels across the whole viewBox
     for (let x = Math.ceil(_gx / 50) * 50; x < _gx + _gw; x += 50) {
       svg += '<text x="' + x + '" y="' + (_gy + 8) + '" fill="rgba(0,242,254,0.15)" font-size="3" font-family="JetBrains Mono">' + x + '</text>';
@@ -6825,11 +7209,24 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     var _cams = [];
     try { _cams = this._camsFor(floor) || []; } catch (_) { _cams = []; }
     var _camGeo = _cams.length ? this._planGeometry(floor) : null;
+    // Satellite on + property line drawn: split outdoor cones by the
+    // property — red = cone beyond the line (overshoot), orange = inside.
+    var _satOn = false, _propPts = [];
+    try { var _ss = this._satSettings(); _satOn = _ss.enabled && Number.isFinite(_ss.lat) && Number.isFinite(_ss.lon); _propPts = this._propertyPts() || []; } catch (_) {}
+    if (_satOn && _propPts.length >= 3) {
+      svg += '<defs><clipPath id="fp-prop-clip"><polygon points="' + _propPts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ') + '"/></clipPath></defs>';
+    }
     for (var _ci = 0; _ci < _cams.length; _ci++) {
       var _cam = _cams[_ci], _out = _cam.indoor === false;
-      svg += '<g class="fp-cam" data-cam-idx="' + _ci + '">'
-        + '<path class="fp-cam-cone" d="' + this._clippedCone(_cam, _camGeo) + '" fill="' + (_out ? 'rgba(255,170,60,0.10)' : 'rgba(255,80,80,0.10)') + '" stroke="' + (_out ? 'rgba(255,185,90,0.6)' : 'rgba(255,110,110,0.6)') + '" stroke-width="0.7" pointer-events="none"/>'
-        + '<circle class="fp-cam-dot" cx="' + _cam.x + '" cy="' + _cam.y + '" r="3.2" fill="' + (_out ? '#ffaa3c' : '#ff5a5a') + '" stroke="#fff" stroke-width="0.7" style="cursor:grab"/>'
+      var _d = this._clippedCone(_cam, _camGeo);
+      svg += '<g class="fp-cam" data-cam-idx="' + _ci + '">';
+      if (_out && _satOn && _propPts.length >= 3) {
+        svg += '<path class="fp-cam-cone" d="' + _d + '" fill="rgba(255,80,80,0.10)" stroke="rgba(255,110,110,0.6)" stroke-width="0.7" pointer-events="none"/>'
+          + '<path class="fp-cam-cone-in" d="' + _d + '" clip-path="url(#fp-prop-clip)" fill="rgba(255,170,60,0.16)" stroke="rgba(255,185,90,0.7)" stroke-width="0.7" pointer-events="none"/>';
+      } else {
+        svg += '<path class="fp-cam-cone" d="' + _d + '" fill="' + (_out ? 'rgba(255,170,60,0.10)' : 'rgba(255,80,80,0.10)') + '" stroke="' + (_out ? 'rgba(255,185,90,0.6)' : 'rgba(255,110,110,0.6)') + '" stroke-width="0.7" pointer-events="none"/>';
+      }
+      svg += '<circle class="fp-cam-dot" cx="' + _cam.x + '" cy="' + _cam.y + '" r="3.2" fill="' + (_out ? '#ffaa3c' : '#ff5a5a') + '" stroke="#fff" stroke-width="0.7" style="cursor:grab"/>'
         + '<text x="' + _cam.x + '" y="' + (_cam.y - 5) + '" text-anchor="middle" fill="' + (_out ? '#ffaa3c' : '#ff7a7a') + '" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">' + (_ci + 1) + '</text>'
         + '</g>';
     }
@@ -10347,6 +10744,97 @@ ${this._renderExcludedEntities(d)}
       });
     });
 
+    // Satellite background (Esri World Imagery) — display-only overlay.
+    const _satReadForm = () => {
+      const q = (id) => this.shadowRoot.querySelector('#' + id);
+      const _pf = (el) => { const n = el ? parseFloat(el.value) : NaN; return isFinite(n) ? n : null; };
+      const org = this._satOrigin(this._editorFloor || '1f');
+      return {
+        enabled: !!(q('fp-sat-on') && q('fp-sat-on').checked),
+        lat: _pf(q('fp-sat-lat')), lon: _pf(q('fp-sat-lon')),
+        rot: _pf(q('fp-sat-rot')) || 0,
+        zoom: parseInt(q('fp-sat-zoom') ? q('fp-sat-zoom').value : '17', 10) || 17,
+        opacity: _pf(q('fp-sat-op')) || 0.85,
+        mpu: _pf(q('fp-sat-mpu')) || 0.06096,
+        ox: org.x, oy: org.y,
+      };
+    };
+    const _satSave = async () => {
+      try { await this._saveSatSettings(_satReadForm()); this._rerenderFloorEditor(); }
+      catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Could not save satellite settings')), 'err'); }
+    };
+    const _satOn = this.shadowRoot.querySelector('#fp-sat-on');
+    if (_satOn) _satOn.addEventListener('change', _satSave);
+    ['fp-sat-lat', 'fp-sat-lon', 'fp-sat-mpu'].forEach(id => {
+      const el = this.shadowRoot.querySelector('#' + id);
+      if (el) el.addEventListener('change', _satSave);
+    });
+    const _satRot = this.shadowRoot.querySelector('#fp-sat-rot');
+    if (_satRot) {
+      const _rv = this.shadowRoot.querySelector('#fp-sat-rot-val');
+      _satRot.addEventListener('input', () => { if (_rv) _rv.textContent = Math.round(parseFloat(_satRot.value)) + '\u00b0'; });
+      _satRot.addEventListener('change', _satSave);
+    }
+    const _satRotBtn = (id, apply) => { const el = this.shadowRoot.querySelector('#' + id); if (el) el.addEventListener('click', async () => { try { const s = _satReadForm(); apply(s); await _saveSatSettings(s); this._rerenderFloorEditor(); } catch (err) { this._toast('\u2717 Could not save rotation', 'err'); } }); };
+    _satRotBtn('fp-sat-rot-m15', s => { s.rot = ((s.rot - 15) % 360 + 360) % 360; });
+    _satRotBtn('fp-sat-rot-p15', s => { s.rot = ((s.rot + 15) % 360 + 360) % 360; });
+    _satRotBtn('fp-sat-rot-0', s => { s.rot = 0; });
+    const _satShift = this.shadowRoot.querySelector('#fp-sat-shift');
+    if (_satShift) _satShift.addEventListener('click', () => { this._satShiftMode = !this._satShiftMode; this._rerenderFloorEditor(); });
+    const _satCalibBtn = this.shadowRoot.querySelector('#fp-sat-calib');
+    if (_satCalibBtn) _satCalibBtn.addEventListener('click', () => {
+      const s = this._satSettings();
+      if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) { this._toast('Enable the satellite background and set lat/lon first', 'err'); return; }
+      this._satCalib = { step: 0, pA: null, gA: null, pB: null, gB: null };
+      this._rerenderFloorEditor();
+    });
+    const _satCalibApply = this.shadowRoot.querySelector('#fp-sat-calib-apply');
+    if (_satCalibApply) _satCalibApply.addEventListener('click', async () => {
+      const r = this._satCalibReview();
+      if (!r) { this._toast('Calibration could not be solved', 'err'); return; }
+      try {
+        const s = _satReadForm();   // keeps ox/oy, zoom, opacity, enabled
+        s.lat = r.lat; s.lon = r.lon; s.rot = r.rot; s.mpu = r.mpu;
+        await this._saveSatSettings(s);
+        this._satCalib = null;
+        this._rerenderFloorEditor();
+        this._toast('Satellite calibrated — map aligned to the house', 'ok');
+      } catch (err) { this._toast('\u2717 Could not save calibration', 'err'); }
+    });
+    const _satCalibCancel = this.shadowRoot.querySelector('#fp-sat-calib-cancel');
+    if (_satCalibCancel) _satCalibCancel.addEventListener('click', () => { this._satCalib = null; this._rerenderFloorEditor(); });
+    const _satZoom = this.shadowRoot.querySelector('#fp-sat-zoom');
+    if (_satZoom) _satZoom.addEventListener('change', _satSave);
+    const _satOp = this.shadowRoot.querySelector('#fp-sat-op');
+    if (_satOp) {
+      const _ov = this.shadowRoot.querySelector('#fp-sat-op-val');
+      _satOp.addEventListener('input', () => { if (_ov) _ov.textContent = Math.round(parseFloat(_satOp.value) * 100) + '%'; });
+      _satOp.addEventListener('change', _satSave);
+    }
+    const _satHome = this.shadowRoot.querySelector('#fp-sat-home');
+    if (_satHome) _satHome.addEventListener('click', async () => {
+      const hc = this._hass && this._hass.config;
+      if (!hc || !isFinite(hc.latitude) || !isFinite(hc.longitude)) { this._toast('HA has no home coordinates set', 'err'); return; }
+      const la = this.shadowRoot.querySelector('#fp-sat-lat'), lo = this.shadowRoot.querySelector('#fp-sat-lon');
+      if (la) la.value = Number(hc.latitude).toFixed(5);
+      if (lo) lo.value = Number(hc.longitude).toFixed(5);
+      await _satSave();
+    });
+    const _satCenter = this.shadowRoot.querySelector('#fp-sat-center');
+    if (_satCenter) _satCenter.addEventListener('click', async () => {
+      const floor = this._editorFloor || '1f';
+      const c = this._satHouseCentre(floor);
+      if (!c) { this._toast('No rooms on this floor yet', 'err'); return; }
+      try { const s = _satReadForm(); s.ox = c.x; s.oy = c.y; await this._saveSatSettings(s); this._rerenderFloorEditor(); }
+      catch (err) { this._toast('\u2717 Could not save satellite origin', 'err'); }
+    });
+    const _satMpuReset = this.shadowRoot.querySelector('#fp-sat-mpu-reset');
+    if (_satMpuReset) _satMpuReset.addEventListener('click', async () => {
+      const el = this.shadowRoot.querySelector('#fp-sat-mpu');
+      if (el) el.value = '0.06096';
+      await _satSave();
+    });
+
     // Save
     const fpSave = this.shadowRoot.querySelector("#fp-save");
     if (fpSave) {
@@ -10677,7 +11165,7 @@ ${this._renderExcludedEntities(d)}
       if (!cam) return null;
       const k = f.getAttribute('data-cam');
       if (k === 'range') cam.range = this._fpFromReal(parseFloat(f.value) || 10);
-      else if (k === 'angle' || k === 'fov') cam[k] = parseFloat(f.value);
+      else if (k === 'angle' || k === 'fov') { cam[k] = parseFloat(f.value); if (k === 'fov') cam.fov_src = 'manual'; }
       else cam[k] = f.value;
       return cam;
     };
@@ -10698,6 +11186,68 @@ ${this._renderExcludedEntities(d)}
     this.shadowRoot.querySelectorAll('.cam-del').forEach(b => b.addEventListener('click', () => {
       this._camsFor(this._editorFloor || '1f').splice(parseInt(b.getAttribute('data-ci')), 1);
       this._rerenderFloorEditor();
+    }));
+    // FOV help (no manual needed): lens calculator, presets, diagonal
+    // converter, default. Values land in the existing cam.fov (slider
+    // range 20-170, step 5) + fov_src so the row shows a ~est badge.
+    const _fhCam = (ci) => this._camsFor(this._editorFloor || '1f')[parseInt(ci)];
+    const _fhPanel = (ci) => this.shadowRoot.querySelector('.cam-fovhelp[data-ci="' + ci + '"]');
+    const _fhSnap = (v) => Math.max(20, Math.min(170, Math.round(v / 5) * 5));
+    const _fhApply = (cam, h, src, extra) => {
+      if (!cam || !isFinite(h) || h == null) return;   // isFinite(null) is true — guard first
+      cam.fov = _fhSnap(h); cam.fov_src = src;
+      if (extra) Object.assign(cam, extra);
+      this._rerenderFloorEditor();
+    };
+    this.shadowRoot.querySelectorAll('.cam-fh-toggle').forEach(b => b.addEventListener('click', () => {
+      const ci = parseInt(b.getAttribute('data-ci'));
+      this._camFovHelpOpen = (this._camFovHelpOpen === ci) ? null : ci;
+      this._rerenderFloorEditor();
+    }));
+    // Live readouts while typing (no re-render — just the computed spans).
+    const _fhLensOut = (ci) => {
+      const panel = _fhPanel(ci); if (!panel) return;
+      const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor'), out = panel.querySelector('.cam-fh-out');
+      if (!lensEl || !senEl || !out) return;
+      const h = this._camFovFromLens(parseFloat(lensEl.value), parseFloat(senEl.value));
+      out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+    };
+    const _fhDiagOut = (ci) => {
+      const panel = _fhPanel(ci); if (!panel) return;
+      const dEl = panel.querySelector('.cam-fh-diag'), aEl = panel.querySelector('.cam-fh-aspect'), out = panel.querySelector('.cam-fh-diag-out');
+      if (!dEl || !aEl || !out) return;
+      const parts = aEl.value.split(':').map(Number);
+      const h = this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]);
+      out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+    };
+    this.shadowRoot.querySelectorAll('.cam-fh-lens, .cam-fh-sensor').forEach(el => el.addEventListener('input', () => _fhLensOut(el.getAttribute('data-ci'))));
+    this.shadowRoot.querySelectorAll('.cam-fh-diag, .cam-fh-aspect').forEach(el => el.addEventListener('input', () => _fhDiagOut(el.getAttribute('data-ci'))));
+    this.shadowRoot.querySelectorAll('.cam-fh-preset').forEach(b => b.addEventListener('click', () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor');
+      if (lensEl) lensEl.value = b.getAttribute('data-mm');
+      // Presets apply immediately (not just the lens input) — otherwise the
+      // FOV slider visibly "snaps back" to the old value.
+      _fhApply(_fhCam(ci), this._camFovFromLens(parseFloat(b.getAttribute('data-mm')), senEl ? parseFloat(senEl.value) : 5.6), 'lens', { fov_lens: parseFloat(b.getAttribute('data-mm')), fov_sensor: senEl ? parseFloat(senEl.value) : 5.6 });
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-apply-lens').forEach(b => b.addEventListener('click', () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor');
+      if (!lensEl || !senEl) return;
+      _fhApply(_fhCam(ci), this._camFovFromLens(parseFloat(lensEl.value), parseFloat(senEl.value)), 'lens', { fov_lens: parseFloat(lensEl.value), fov_sensor: parseFloat(senEl.value) });
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-apply-diag').forEach(b => b.addEventListener('click', () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const dEl = panel.querySelector('.cam-fh-diag'), aEl = panel.querySelector('.cam-fh-aspect');
+      if (!dEl || !aEl) return;
+      const parts = aEl.value.split(':').map(Number);
+      _fhApply(_fhCam(ci), this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]), 'diagonal');
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-default').forEach(b => b.addEventListener('click', () => {
+      _fhApply(_fhCam(b.getAttribute('data-ci')), 100, 'default');
     }));
 
     // Devices on plan: add / remove (positions saved with the plan) + bg opacity (saved immediately)
@@ -10804,6 +11354,7 @@ ${this._renderExcludedEntities(d)}
   _wireFloorPlanDrag() {
     const svgEl = this.shadowRoot.querySelector("#fp-editor-svg");
     if (!svgEl) return;
+    this._updateSatOverlay();   // initial scale-bar sizing for the fitted view
     const self = this;
     const plan = this._getEditingPlan(); // shared editing copy
     const floor = this._editorFloor || '1f';
@@ -11192,6 +11743,19 @@ ${this._renderExcludedEntities(d)}
     });
 
     svgEl.addEventListener("mousemove", (e) => {
+      if (dragging && dragging.satShift) {
+        // Live preview: shift the origin, redraw the tiles from _liveData.
+        const pt = svgPoint(e);
+        if (self._liveData && self._liveData.config) {
+          const cur = (typeof self._liveData.config.floor_plan_sat === 'string') ? JSON.parse(self._liveData.config.floor_plan_sat || '{}') : Object.assign({}, self._liveData.config.floor_plan_sat);
+          cur.ox = dragging.origOx + (pt.x - dragging.startX);
+          cur.oy = dragging.origOy + (pt.y - dragging.startY);
+          self._liveData.config.floor_plan_sat = cur;
+        }
+        self._satTileKeyCache = null;
+        self._refreshSatTiles(svgEl);
+        return;
+      }
       if (dragging && (dragging.bgMove || dragging.bgResize)) {
         const pt = svgPoint(e);
         const img = svgEl.querySelector('.fp-bg-img'), hd = svgEl.querySelector('.fp-bg-handle');
@@ -11359,6 +11923,15 @@ ${this._renderExcludedEntities(d)}
     const endDrag = () => {
       if (panning) { panning = null; return; }
       if (!dragging) return;
+      if (dragging.satShift) {
+        // Persist the shifted origin (the live preview already moved it).
+        try {
+          const s = self._satSettings();
+          self._saveSatSettings(s).then(() => self._rerenderFloorEditor()).catch(() => {});
+        } catch (_) {}
+        dragging = null;
+        return;
+      }
       if (dragging.bgMove || dragging.bgResize) {
         const img = svgEl.querySelector('.fp-bg-img');
         if (img) {
@@ -11414,6 +11987,39 @@ ${this._renderExcludedEntities(d)}
       self._editVB = { x: p.x - (p.x - v.x) * fx, y: p.y - (p.y - v.y) * fy, w: nw, h: nh };
       self._applyEditVB(svgEl);
     }, { passive: false });
+    // Two-point calibration (capture phase): while calibrating, every click
+    // is a control point, never a drag. Plan points (steps 0/2) are exact;
+    // image clicks (steps 1/3) are inverted through the CURRENT transform —
+    // the image was rendered with it, so its inverse recovers the true geo
+    // of the clicked feature no matter how rough the current alignment is.
+    svgEl.addEventListener("mousedown", (e) => {
+      if (!self._satCalib || e.button !== 0) return;
+      const s = self._satSettings();
+      if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const pt = svgPoint(e);
+      const org = self._satOrigin(self._editorFloor || '1f');
+      const c = self._satCalib;
+      if (c.step === 0) { c.pA = { x: pt.x, y: pt.y }; c.step = 1; }
+      else if (c.step === 1) { c.gA = self._satPlanToLatLon(pt.x - org.x, pt.y - org.y, s); c.step = 2; }
+      else if (c.step === 2) { c.pB = { x: pt.x, y: pt.y }; c.step = 3; }
+      else if (c.step === 3) { c.gB = self._satPlanToLatLon(pt.x - org.x, pt.y - org.y, s); c.step = 4; }
+      self._rerenderFloorEditor();
+    }, true);
+    // Satellite shift mode (capture phase): the satellite map is the movable
+    // layer — the house drawing stays the fixed anchor, like the imported
+    // background. This fires BEFORE the room/camera/zone drag handlers on
+    // the elements themselves, so every left-drag shifts the satellite
+    // (origin) instead of moving plan objects or panning.
+    svgEl.addEventListener("mousedown", (e) => {
+      if (!self._satShiftMode || !self._satSettings().enabled || e.button !== 0) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const pt = svgPoint(e);
+      const org = self._satOrigin(self._editorFloor || '1f');
+      dragging = { satShift: true, startX: pt.x, startY: pt.y, origOx: org.x, origOy: org.y };
+    }, true);
     svgEl.addEventListener("mousedown", (e) => {
       if (self._viewLock && self._viewLock.editor) return;   // #717: locked 2D view ignores pan
       if (dragging) return;   // an object drag started first (its handler ran)
@@ -15193,6 +15799,9 @@ ${this._renderExcludedEntities(d)}
   .op-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 2px 5px; font-family: var(--font-mono); font-size: 10px; }
   .fp-cameras { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
+  .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
+  .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px; margin: 4px 0 4px 56px; }
+  .cam-fovhelp .cam-fh-out, .cam-fovhelp .cam-fh-diag-out { font-family: var(--font-mono); font-size: 10px; color: var(--cyan); }
   .cam-tag { flex-shrink: 0; min-width: 52px; text-align: center; padding: 2px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; background: rgba(255,90,90,0.14); color: #ff8a8a; border: 1px solid rgba(255,90,90,0.4); }
   .cam-tag.out { background: rgba(255,170,60,0.14); color: #ffbb5c; border-color: rgba(255,170,60,0.4); }
   .cam-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 2px 5px; font-family: var(--font-mono); font-size: 10px; }
@@ -16250,7 +16859,16 @@ ${this._renderExcludedEntities(d)}
      a flex-grown parent (indefinite height), so the SVG used to stick at its
      320px min-height while the canvas grew around it. Column direction is
      essential: in a row container flex-grow only widens the SVG. */
-  .fp-editor-canvas { flex: 1 1 auto; min-height: 320px; display: flex; flex-direction: column; }
+  .fp-editor-canvas { flex: 1 1 auto; min-height: 320px; display: flex; flex-direction: column; position: relative; }
+  /* Satellite compass + scale bar: fixed over the plan, never intercepts drags. */
+  .fp-sat-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  .fp-sat-compass { position: absolute; top: 10px; right: 12px; text-align: center; }
+  .fp-sat-compass-lbl { font-size: 9px; font-family: var(--font-mono); color: var(--cyan); margin-top: 2px; }
+  .fp-sat-scale { position: absolute; left: 12px; bottom: 12px; text-align: center; }
+  .fp-sat-scale-lbl { font-size: 10px; font-family: var(--font-mono); color: var(--cyan); margin-bottom: 3px; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
+  .fp-sat-scale-bar { display: flex; height: 6px; border: 1px solid var(--cyan); background: rgba(0,20,30,0.55); }
+  .fp-sat-seg { flex: 1 1 0; }
+  .fp-sat-seg.on { background: var(--cyan); }
   /* max-height: none undoes .fp-svg's 240px cap (min-height then wins over
      it, which is why the editor SVG used to stick at exactly 320px). */
   #fp-editor-svg { flex: 1 1 0; min-height: 320px; max-height: none; }
@@ -16276,6 +16894,11 @@ ${this._renderExcludedEntities(d)}
   .fp-bg-coord-grid .cam-lbl { display: flex; align-items: center; gap: 6px; }
   .fp-bg-coord-grid .cam-lbl input { flex: 1 1 auto; min-width: 0; }
   .fp-bg-coord { width: 66px; }
+  /* Lat/Lon: identical geometry, no number spinners (the Firefox spinner
+     made one field look shifted/wider than the other). */
+  #fp-sat-lat, #fp-sat-lon { width: 100%; box-sizing: border-box; height: 22px; -moz-appearance: textfield; appearance: textfield; }
+  #fp-sat-lat::-webkit-outer-spin-button, #fp-sat-lat::-webkit-inner-spin-button,
+  #fp-sat-lon::-webkit-outer-spin-button, #fp-sat-lon::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   @media (max-width: 900px) {
     .fp-workbench { flex-direction: column; height: auto; min-height: 0; }
     .fp-main { flex: none; }
