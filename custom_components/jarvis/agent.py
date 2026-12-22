@@ -1372,6 +1372,41 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "start_interpreter",
+            "description": (
+                "Start live interpreting between two languages, for a visitor or "
+                "a call. Use when the owner asks JARVIS to interpret / translate "
+                "between people ('interpret between English and Spanish', 'be our "
+                "translator for French'). While on, each spoken turn is translated "
+                "into the other language and read back, until 'stop interpreting' "
+                "or a timeout. Give both languages as names or codes."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "language_a": {"type": "string",
+                                   "description": "One language (name or code), "
+                                                  "e.g. 'English' or 'en'."},
+                    "language_b": {"type": "string",
+                                   "description": "The other language, e.g. "
+                                                  "'Spanish' or 'es'."},
+                },
+                "required": ["language_a", "language_b"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "stop_interpreter",
+            "description": ("Stop live interpreting / translation mode. Use when "
+                            "the owner says to stop interpreting or translating."),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "play_music",
             "description": (
                 "Play music — a song, artist, album, playlist, or radio "
@@ -3777,6 +3812,32 @@ async def _exec_talk_to_visitor(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_start_interpreter(hass: HomeAssistant, args: dict) -> str:
+    """Start two-language interpreting (M16, gap 17). Communication/mode tool;
+    changes no home state. Never raises."""
+    try:
+        from . import interpreter
+        if not interpreter.interpreter_enabled(hass):
+            return json.dumps({"error": "Interpreter mode is off. Turn on "
+                               "'Interpreter mode' in Settings."})
+        return json.dumps(interpreter.start(
+            hass, str(args.get("language_a") or ""), str(args.get("language_b") or "")))
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+async def _exec_stop_interpreter(hass: HomeAssistant, args: dict) -> str:
+    """Stop interpreting mode (M16). Never raises."""
+    try:
+        from . import interpreter
+        res = interpreter.stop("command")
+        res["message"] = ("Interpreter mode off." if res.get("stopped")
+                          else "Interpreter mode wasn't running.")
+        return json.dumps(res)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_play_music(hass: HomeAssistant, args: dict,
                            user_input: Optional[Any] = None) -> str:
     """Play music via Music Assistant (#593). The model supplies only *what* to
@@ -4490,6 +4551,8 @@ _TOOL_MAP = {
     "manage_timer":         _exec_manage_timer,
     "upkeep_report":        _exec_upkeep_report,
     "talk_to_visitor":      _exec_talk_to_visitor,
+    "start_interpreter":    _exec_start_interpreter,
+    "stop_interpreter":     _exec_stop_interpreter,
     "play_music":          _exec_play_music,
     "show_on_screen":      _exec_show_on_screen,
     "read_email":          _exec_read_email,

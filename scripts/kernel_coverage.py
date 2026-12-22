@@ -516,6 +516,10 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # backchannel, like camera_speak / listen_to_camera — it commands no device
     # and changes no home state (it cannot open a door).
     "talk_to_visitor",
+    # start_interpreter / stop_interpreter toggle two-language interpreting mode
+    # (M16, gap 17) — a conversation/communication mode; they translate speech and
+    # command no device, change no home state.
+    "start_interpreter", "stop_interpreter",
     "read_email", "look_at_camera", "who_do_you_see", "where_last_seen",
     # listen_to_camera captures a bounded window of a camera's audio and
     # transcribes it (#552 listen half) — a read, like look_at_camera: it

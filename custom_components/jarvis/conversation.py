@@ -1135,6 +1135,26 @@ class JarvisAgent(conversation.ConversationEntity):
                 conversation_id=user_input.conversation_id or device_id or "default",
             )
 
+        # Interpreter mode (M16): while a two-language session is active, each
+        # turn is translated into the other language and read back, bypassing
+        # normal handling — until "stop interpreting", the stop tool, or a
+        # timeout. Runs after dedup, before the ambient gates, so both speakers
+        # are interpreted regardless of presence/relevance.
+        try:
+            from . import interpreter
+            if interpreter.is_active(self.hass):
+                spoken = await interpreter.async_handle_turn(self.hass, user_input.text)
+                if spoken is not None:
+                    ir = intent.IntentResponse(language=user_input.language)
+                    ir.async_set_speech(spoken)
+                    return conversation.ConversationResult(
+                        response=ir,
+                        conversation_id=(user_input.conversation_id
+                                         or device_id or "default"),
+                    )
+        except Exception as exc:
+            _LOGGER.debug("JARVIS interpreter hook skipped: %s", exc)
+
         # #554: a turn arriving over a VoIP/SIP call (HA's built-in `voip`
         # integration, or a configured call integration) is a caller speaking TO
         # JARVIS over an open, full-duplex line — not ambient room audio from an

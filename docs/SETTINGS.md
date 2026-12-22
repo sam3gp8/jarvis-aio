@@ -88,6 +88,16 @@ payload field names are configurable
 (`sip_call_tts_entity_field` / `sip_call_voice_field` / `sip_call_language_field`) if
 your service names them differently; the defaults match `google_voice.place_call`.
 
+### …JARVIS to interpret between two languages?
+Off by default. Turn on **Interpreter mode** (**`interpreter_enabled`**), then say
+"interpret between English and Spanish" (for a visitor or a call). While it's on,
+each spoken turn is translated into the other language and read back. It ends when
+you say "stop interpreting", when the stop runs, or after an inactivity timeout
+(**`interpreter_timeout_s`**, default 180 seconds). Translation uses your
+configured reasoning model; with no model reachable it says so and stays on rather
+than failing. It takes over the normal chat while active, which is why it's
+opt-in.
+
 ### …JARVIS to talk to someone at the door?
 Off by default. Turn on **Talk to visitors at the door**
 (**`visitor_dialogue_enabled`**) — it also needs camera audio on (Settings →
