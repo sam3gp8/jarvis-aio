@@ -5204,7 +5204,7 @@ _SLIM_TOOLS = {
     "run_scene_or_script", "get_area_devices", "bulk_control",
     "get_home_summary", "web_research", "calendar_agenda", "calendar_lookup",
     "calendar_create_event", "play_music", "weather_forecast",
-    "send_notification", "show_on_screen", "place_call",
+    "send_notification", "show_on_screen",
 }
 
 
