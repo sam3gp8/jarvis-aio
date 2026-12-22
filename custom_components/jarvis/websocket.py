@@ -106,6 +106,8 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_step_up_authenticate)
         websocket_api.async_register_command(hass, ws_step_up_status)
         websocket_api.async_register_command(hass, ws_step_up_set_pin)
+        websocket_api.async_register_command(hass, ws_set_sip_secret)
+        websocket_api.async_register_command(hass, ws_sip_probe)
         websocket_api.async_register_command(hass, ws_floorplan_sources)
         websocket_api.async_register_command(hass, ws_import_floorplan)
         websocket_api.async_register_command(hass, ws_segment_floorplan_rooms)
@@ -158,6 +160,16 @@ def _sms_transport_ready(hass) -> bool:
     try:
         from . import sms_link
         return sms_link.transport_ready(hass)
+    except Exception:
+        return False
+
+
+def _sip_transport_ready(hass) -> bool:
+    """Whether the configured SIP call service exists (panel hint for the SIP
+    rows). Never raises."""
+    try:
+        from . import sip_call
+        return sip_call.transport_ready(hass)
     except Exception:
         return False
 
@@ -989,6 +1001,18 @@ async def ws_get_panel_data(
                 "sms_owner_number": str(_runtime_opt(hass, entry, "sms_owner_number", "") or ""),
                 "sms_allowed_numbers": _runtime_opt(hass, entry, "sms_allowed_numbers", "") or "",
                 "sms_transport_ready": _sms_transport_ready(hass),
+                "sip_enabled": _as_bool(_runtime_opt(hass, entry, "sip_enabled", False)),
+                "sip_call_service": str(_runtime_opt(hass, entry, "sip_call_service", "") or ""),
+                "sip_server": str(_runtime_opt(hass, entry, "sip_server", "") or ""),
+                "sip_username": str(_runtime_opt(hass, entry, "sip_username", "") or ""),
+                "sip_from": str(_runtime_opt(hass, entry, "sip_from", "") or ""),
+                "sip_contacts": _get_runtime_json(hass, entry, "sip_contacts", {}),
+                "sip_call_number_field": str(_runtime_opt(hass, entry, "sip_call_number_field", "") or ""),
+                "sip_call_message_field": str(_runtime_opt(hass, entry, "sip_call_message_field", "") or ""),
+                "sip_call_caller_id_field": str(_runtime_opt(hass, entry, "sip_call_caller_id_field", "") or ""),
+                "sip_call_extra": _get_runtime_json(hass, entry, "sip_call_extra", {}),
+                "sip_password_set": _as_bool(_runtime_opt(hass, entry, "sip_password_set", False)),
+                "sip_transport_ready": _sip_transport_ready(hass),
                 "visual_output": bool(_runtime_opt(hass, entry, "visual_output", False)),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
@@ -1900,6 +1924,16 @@ PANEL_WRITABLE_KEYS = {
     "sms_owner_number",             # str (M16): the owner's phone number JARVIS texts (+15551234567)
     "sms_inbound_enabled",          # bool (M16): answer texts from approved numbers, read-only tools (default off)
     "sms_allowed_numbers",          # list/str (M16): extra numbers allowed to text JARVIS (owner number always is)
+    "sip_enabled",                  # bool (M16): let place_call ring a SIP contact / confirmed number (default off)
+    "sip_call_service",             # str (M16): the HA service (domain.service) JARVIS calls to place a SIP call
+    "sip_server",                   # str (M16): SIP registrar/server host (informational; referenced by the owner's SIP config)
+    "sip_username",                 # str (M16): SIP account username (the password is a secret in secrets.yaml, never here)
+    "sip_from",                     # str (M16): caller ID / from-number passed to the call service
+    "sip_contacts",                 # map (M16): owner-entered name→number the model may call directly (learning never adds one)
+    "sip_call_number_field",        # str (M16): payload field name for the destination (default "number"; adapt to the call service)
+    "sip_call_message_field",       # str (M16): payload field name for the spoken message (default "message")
+    "sip_call_caller_id_field",     # str (M16): payload field name for the caller ID (default "caller_id")
+    "sip_call_extra",               # map (M16): fixed extra fields merged into every call payload (trunk, from-extension, …)
     "visual_output",                # bool (M14): let show_on_screen put a camera/agenda/weather/energy/chart on a display (default off; privacy-gated)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
@@ -2660,6 +2694,77 @@ async def ws_step_up_set_pin(
     except Exception as exc:
         _LOGGER.warning("ws_step_up_set_pin failed: %s", exc)
         connection.send_error(msg["id"], "step_up_set_pin_failed", str(exc))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/set_sip_secret",
+    vol.Required("value"): str,
+})
+@websocket_api.async_response
+async def ws_set_sip_secret(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Store (or clear, with an empty value) the SIP account password in Home
+    Assistant's secrets.yaml as ``jarvis_sip_password``. The value is persisted
+    but NEVER logged or echoed back (like the step-up PIN) — the panel only ever
+    sees the ``sip_password_set`` presence flag. The owner references the secret
+    from their own SIP config as ``!secret jarvis_sip_password``."""
+    if _deny_non_admin(connection, msg):
+        return
+    value = msg.get("value") or ""
+
+    def _save():
+        from . import ha_secrets, jarvis_config
+        skey = ha_secrets.secret_key_for("sip_password")
+        path = ha_secrets._path_from_hass(hass)
+        ok = ha_secrets.set_secret_sync(skey, str(value) if value else "", path)
+        present = bool(value) and ok
+        # A non-secret presence flag so the panel can show "set" without ever
+        # reading the secret back. The password itself is only in secrets.yaml.
+        try:
+            jarvis_config.set_many({"sip_password_set": bool(present)})
+        except Exception:
+            pass
+        return ok, present
+
+    try:
+        ok, present = await hass.async_add_executor_job(_save)
+        if not ok:
+            connection.send_error(msg["id"], "set_sip_secret_failed",
+                                  "could not write the SIP password")
+            return
+        _LOGGER.info("JARVIS panel: SIP password %s",
+                     "set" if present else "cleared")
+        connection.send_result(msg["id"], {"ok": True, "set": present})
+    except Exception as exc:
+        _LOGGER.warning("ws_set_sip_secret failed: %s", exc)
+        connection.send_error(msg["id"], "set_sip_secret_failed", str(exc))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/sip_probe",
+})
+@websocket_api.async_response
+async def ws_sip_probe(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Run the Google Voice calling-readiness probe for the SIP settings section.
+    Places no call; returns ``{"available": bool, "detail": str}``."""
+    if _deny_non_admin(connection, msg):
+        return
+    try:
+        from . import sip_call
+        result = await sip_call.probe_calling(hass)
+        connection.send_result(msg["id"], result)
+    except Exception as exc:
+        _LOGGER.warning("ws_sip_probe failed: %s", exc)
+        connection.send_error(msg["id"], "sip_probe_failed", str(exc))
 
 
 @websocket_api.require_admin

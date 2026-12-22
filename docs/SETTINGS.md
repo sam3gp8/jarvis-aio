@@ -61,6 +61,21 @@ later is needed for JARVIS to answer every text when several arrive close
 together or the same text is sent twice; with an older version, also restart Home
 Assistant once if Google Voice was installed after JARVIS.
 
+### …JARVIS to place phone calls (SIP)?
+Optional and off by default. JARVIS places a call through whatever Home Assistant
+service your own SIP/VoIP setup exposes — point **`sip_call_service`** at it (a
+`voip.*` service, a `notify.*` SIP bridge, or a `script`/`rest_command` that tells
+your PBX to originate a call; it should accept a `number` field). Then in the panel
+(**Settings → Notifications → Place calls (SIP)**) turn on **`sip_enabled`** and add
+your people under **SIP contacts** (name → number). JARVIS will ring a saved contact
+or your own number directly; any other number must be confirmed on the turn —
+learning never adds a contact. Say "call Mum" or "call 555‑0142". The SIP
+**password** is write‑only: it is stored in Home Assistant's `secrets.yaml` as
+`jarvis_sip_password` (shown back only as "set ✓", never echoed), so you can
+reference it from your SIP config as `!secret jarvis_sip_password`. **Check calling**
+runs your integration's calling‑readiness probe without placing a call. Every other
+channel (notifications, texts, announcements) works with no SIP configured.
+
 ### …spoken announcements on my speakers?
 Set **`broadcast_group`** to a media_player group (typically your Chromecast/Nest
 home group) — used for critical and high‑urgency announcements. For a curated
@@ -322,6 +337,11 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `sms_owner_number` | Your phone number for those texts, e.g. `+15551234567`. |
 | `sms_inbound_enabled` | Answer texts from your number and `sms_allowed_numbers` (read‑only: questions, not actions). Off by default. |
 | `sms_allowed_numbers` | Extra numbers allowed to text JARVIS. Nobody else gets a reply. |
+| `sip_enabled` | Let JARVIS place phone calls over SIP via `sip_call_service`. Off by default. |
+| `sip_call_service` | The HA service (`domain.service`) that places a call; it should accept a `number` field. |
+| `sip_contacts` | Name → number the model may call directly ("call Mum"). Learning never adds one. |
+| `sip_from` | Caller ID / from‑number passed to the call service. |
+| `sip_server` / `sip_username` | Your SIP account host and username (informational). The password is write‑only in `secrets.yaml` as `jarvis_sip_password`. |
 | `quiet_hours_push_critical_only` | During quiet hours, push only critical items. |
 | `departure_alerts_enabled` | "Leave now" / travel‑time heads‑ups for calendar events. |
 | `departure_require_location` | Only alert for events with a physical location. |

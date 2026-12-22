@@ -4047,6 +4047,135 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>`;
   }
 
+  // Place phone calls over SIP (sip_call.py). Off by default. JARVIS calls
+  // through whatever HA service you point it at (sip_call_service); it only
+  // dials a saved contact, your own number, or a number you confirm on the turn.
+  // The SIP password is write-only: it is stored in secrets.yaml as
+  // jarvis_sip_password and only ever shown back as "set ✓".
+  _sipRows(cfg) {
+    const on = !!(cfg && cfg.sip_enabled);
+    const svc = (cfg && cfg.sip_call_service) || '';
+    const server = (cfg && cfg.sip_server) || '';
+    const user = (cfg && cfg.sip_username) || '';
+    const from = (cfg && cfg.sip_from) || '';
+    const ready = !!(cfg && cfg.sip_transport_ready);
+    const pwSet = !!(cfg && cfg.sip_password_set);
+    const contacts = (cfg && cfg.sip_contacts) || {};
+    return `
+          <div class="toggle-row">
+            <span class="toggle-label">Place calls (SIP)</span>
+            <span class="toggle-desc">${svc ? (ready ? 'Let JARVIS ring a saved contact or a number you confirm' : 'The call service below isn\u2019t available right now') : 'Set a call service below, then turn this on'}</span>
+            <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="sip_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Call service</span>
+            <span class="toggle-desc">The HA service that places a call, as domain.service (e.g. voip.call or script.place_call). It should accept a <code>number</code> field.</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_service"
+              value="${this._esc(svc)}" placeholder="domain.service"/>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Call payload fields</span>
+            <span class="toggle-desc">Field names JARVIS sends to the call service, so it matches your gateway's convention or any SIP server. Defaults in the boxes.</span>
+            <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_number_field" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_number_field) || '')}" placeholder="number"/>
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_message_field" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_message_field) || '')}" placeholder="message"/>
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_caller_id_field" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_caller_id_field) || '')}" placeholder="caller_id"/>
+            </span>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Extra call fields</span>
+            <span class="toggle-desc">Fixed fields merged into every call (e.g. a trunk or from-extension your service needs).</span>
+            ${this._renderKvMap('sip_call_extra', (cfg && cfg.sip_call_extra) || {}, { keyType: 'text', valType: 'text', addLabel: '+ Field', empty: 'None \u2014 just number, message and caller ID.' })}
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Caller ID</span>
+            <span class="toggle-desc">Optional from-number shown to the person you call, e.g. +15551234567</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_from"
+              value="${this._esc(from)}" placeholder="+15551234567"/>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">SIP server</span>
+            <span class="toggle-desc">Optional registrar/host for your SIP account (informational)</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_server"
+              value="${this._esc(server)}" placeholder="sip.example.com"/>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">SIP username</span>
+            <span class="toggle-desc">Optional SIP account username</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_username"
+              value="${this._esc(user)}" placeholder="username"/>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">SIP password</span>
+            <span class="toggle-desc">${pwSet ? 'Stored (set \u2713). Enter a new value to replace it, or Clear to remove it. Never shown back. Reference it in your config as !secret jarvis_sip_password.' : 'Stored write-only in secrets.yaml as jarvis_sip_password. Reference it in your config as !secret jarvis_sip_password.'}</span>
+            <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input id="sip-pw" type="password" autocomplete="off" placeholder="${pwSet ? '•••••• (set)' : 'SIP password'}" class="cfg-field cfg-text"/>
+              <button id="sip-pw-save" class="toggle-btn on no-knob" style="flex:0 0 auto;">Save</button>
+              <button id="sip-pw-clear" class="toggle-btn off no-knob" style="flex:0 0 auto;">Clear</button>
+            </span>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">SIP contacts</span>
+            <span class="toggle-desc">Name a contact \u2192 their number. JARVIS may call these directly ("call Mum"); any other number must be confirmed. Only what you enter here is callable.</span>
+            ${this._renderKvMap('sip_contacts', contacts, { keyType: 'text', valType: 'text', addLabel: '+ Contact', empty: 'None \u2014 no saved contacts.' })}
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Check calling</span>
+            <span class="toggle-desc">Run the Google Voice calling-readiness probe (places no call).</span>
+            <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button id="sip-probe-btn" class="toggle-btn on no-knob" style="flex:0 0 auto;">Check calling</button>
+              <span id="sip-probe-result" class="toggle-desc"></span>
+            </span>
+          </div>`;
+  }
+
+  _wireSip(root) {
+    if (!root || !this._hass) return;
+    const saveBtn = root.querySelector("#sip-pw-save");
+    const clearBtn = root.querySelector("#sip-pw-clear");
+    const setSecret = async (value) => {
+      try {
+        const res = await this._hass.callWS({ type: "jarvis/set_sip_secret", value });
+        this._toast(res && res.set ? "✓ SIP password set" : "✓ SIP password cleared", "ok");
+        const p = root.querySelector("#sip-pw"); if (p) p.value = "";
+        this._fetchLiveData && this._fetchLiveData();
+      } catch (err) {
+        this._toast(`✗ ${err?.message || err}`, "err");
+      }
+    };
+    if (saveBtn && !saveBtn._wired) {
+      saveBtn._wired = true;
+      saveBtn.addEventListener("click", () => {
+        const v = root.querySelector("#sip-pw")?.value || "";
+        if (!v) { this._toast("Enter a password to save", "err"); return; }
+        setSecret(v);
+      });
+    }
+    if (clearBtn && !clearBtn._wired) {
+      clearBtn._wired = true;
+      clearBtn.addEventListener("click", () => setSecret(""));
+    }
+    const probeBtn = root.querySelector("#sip-probe-btn");
+    if (probeBtn && !probeBtn._wired) {
+      probeBtn._wired = true;
+      probeBtn.addEventListener("click", async () => {
+        const out = root.querySelector("#sip-probe-result");
+        if (out) out.textContent = "Checking…";
+        try {
+          const res = await this._hass.callWS({ type: "jarvis/sip_probe" });
+          if (out) out.textContent = res && res.available
+            ? (res.detail || "calling is available")
+            : (res && res.detail) || "no calling service installed";
+        } catch (err) {
+          if (out) out.textContent = `✗ ${err?.message || err}`;
+        }
+      });
+    }
+  }
+
   _renderNotifyOptions(d) {
     const svcs = d.config?.notify_services_available || [];
     const current = d.config?.notify_service || '';
@@ -7296,6 +7425,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             </select>
           </div>
           ${this._smsRows(d.config || {})}
+          ${this._sipRows(d.config || {})}
         </div>
       </div>
       <!-- MUTED ANNOUNCEMENTS (#181) -->
@@ -9075,6 +9205,8 @@ ${this._renderExcludedEntities(d)}
     this._wirePickers();
 
     this._wireConfigToggles(this.shadowRoot);
+
+    this._wireSip(this.shadowRoot);
 
     // Voice Confirmation: announce test (v7.94.0)
     // Manual "Analyze Now" — force a pattern-analysis pass (bypasses only the
