@@ -6128,6 +6128,19 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (rooms.some(r => r.type === 'stairs')) out.push('open staircase');
     return out;
   }
+  // FOV fallback for cameras with no (usable) manual — "China junk" included.
+  // The cone needs the HORIZONTAL angle; manuals often quote the diagonal,
+  // so the diagonal -> horizontal conversion lives next to the lens formula.
+  // Pure functions — unit-tested by extraction (tests/unit/cam-fov.test.js).
+  _camFovFromLens(focalMm, sensorWmm) {
+    if (!isFinite(focalMm) || !isFinite(sensorWmm) || focalMm <= 0 || sensorWmm <= 0) return null;
+    return 2 * Math.atan(sensorWmm / (2 * focalMm)) * 180 / Math.PI;
+  }
+  _camFovDiagToHorizontal(diagDeg, aspectW, aspectH) {
+    if (!isFinite(diagDeg) || !isFinite(aspectW) || !isFinite(aspectH) || diagDeg <= 0 || diagDeg >= 180 || aspectW <= 0 || aspectH <= 0) return null;
+    // tan(h/2) = tan(diag/2) * (sensor width / sensor diagonal)
+    return 2 * Math.atan(Math.tan(diagDeg * Math.PI / 360) * aspectW / Math.hypot(aspectW, aspectH)) * 180 / Math.PI;
+  }
   _renderCameras(floor) {
     const cams = this._camsFor(floor), uL = this._fpUnitLabel();
     const geo = cams.length ? this._planGeometry(floor) : null;
@@ -6143,6 +6156,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + ' <select class="cam-field" data-cam="entity" data-ci="' + i + '" title="camera entity">' + this._cameraEntityOptions(c.entity || '') + '</select>'
         + ' <label class="cam-lbl">aim <input class="cam-field" data-cam="angle" data-ci="' + i + '" type="range" min="0" max="359" step="1" value="' + (c.angle != null ? c.angle : 270) + '" title="facing direction"></label>'
         + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="20" max="170" step="5" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
+        + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
+        + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
         + ' <label class="cam-lbl">range <input class="cam-field cam-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
         + ' <button class="cam-io ' + (c.indoor === false ? 'out' : 'in') + '" data-ci="' + i + '" title="indoor = bounded by walls, outdoor = by range">' + (c.indoor === false ? 'OUTDOOR' : 'INDOOR') + '</button>'
         + ' <button class="op-del cam-del" data-ci="' + i + '" title="Remove">\u00d7</button>'
@@ -6151,12 +6166,43 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const llmLine = (cvg && cvg.reason)
         ? '<div class="cam-cov-llm">' + ((cvg.covered && cvg.covered.length) ? '<span class="cam-cov-conf">\u2713 confirms ' + cvg.covered.map(r => this._esc(r)).join(', ') + '</span> \u2014 ' : '') + '<span class="cam-cov-reason">' + this._esc(cvg.reason) + '</span></div>'
         : '';
-      return '<div class="cam-item">' + row + covLine + llmLine + '</div>';
+      return '<div class="cam-item">' + row + this._renderCamFovHelp(c, i) + covLine + llmLine + '</div>';
     }).join('');
     return '<div class="fp-cameras">'
       + '<div class="op-hint" style="margin-bottom:8px;">drop a camera, bind its entity, aim it \u00b7 drag the dot on the plan to move \u00b7 indoor sees until walls, outdoor by range \u00b7 right-click a dot to delete</div>'
       + '<div class="op-add"><button class="ctrl" id="cam-add">+ Camera</button>' + (cams.length ? '<button class="ctrl" id="cam-compute" title="AI: judge what each camera can confirm + describe it">Compute coverage</button>' : '') + '</div>'
       + (rows || '<div class="op-empty">No cameras placed on this floor yet \u2014 add one above.</div>')
+      + '</div>';
+  }
+  // FOV helper (no manual needed): lens calculator, presets, and a
+  // diagonal->horizontal converter for manual quotes. Collapsed by default;
+  // which camera's panel is open survives re-renders via _camFovHelpOpen.
+  _renderCamFovHelp(c, i) {
+    const sensors = [
+      { k: '5.6', label: '1/2.8\u2033 \u00b7 5.6 mm' },
+      { k: '4.8', label: '1/3\u2033 \u00b7 4.8 mm' },
+      { k: '5.3', label: '1/2.7\u2033 \u00b7 5.3 mm' },
+      { k: '6.4', label: '1/2.5\u2033 \u00b7 6.4 mm' },
+      { k: '7.7', label: '1/1.8\u2033 \u00b7 7.7 mm' },
+    ];
+    const lens = (c.fov_lens != null && isFinite(c.fov_lens)) ? c.fov_lens : 2.8;
+    const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '5.6';
+    const hLens = this._camFovFromLens(lens, parseFloat(sensor));
+    const hDiag = this._camFovDiagToHorizontal(110, 16, 9);
+    return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
+      + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
+      + '<label class="cam-lbl">Sensor <select class="cam-fh-sensor" data-ci="' + i + '">' + sensors.map(s => '<option value="' + s.k + '"' + (s.k === sensor ? ' selected' : '') + '>' + s.label + '</option>').join('') + '</select></label>'
+      + '<span class="cam-fh-out">\u2192 <b>' + (hLens != null ? Math.round(hLens * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
+      + '<button class="ctrl cam-fh-apply-lens" data-ci="' + i + '">Apply</button></div>'
+      + '<div class="fp-bg-row"><button class="ctrl cam-fh-preset" data-mm="2.8" data-ci="' + i + '">Wide 2.8mm</button>'
+      + '<button class="ctrl cam-fh-preset" data-mm="3.6" data-ci="' + i + '">Standard 3.6mm</button>'
+      + '<button class="ctrl cam-fh-preset" data-mm="6" data-ci="' + i + '">Tele 6mm</button></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal <input class="cam-fh-diag" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">\u00b0</label>'
+      + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9">16:9</option><option value="4:3">4:3</option></select></label>'
+      + '<span class="cam-fh-diag-out">\u2192 <b>' + (hDiag != null ? Math.round(hDiag * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
+      + '<button class="ctrl cam-fh-apply-diag" data-ci="' + i + '">Apply</button></div>'
+      + '<div class="fp-bg-row"><button class="ctrl cam-fh-default" data-ci="' + i + '">No idea? Use default 100\u00b0 (estimated)</button></div>'
       + '</div>';
   }
   // Grundriss r4: collapsible side-panel section. Open state persists per key
@@ -10972,7 +11018,7 @@ ${this._renderExcludedEntities(d)}
       if (!cam) return null;
       const k = f.getAttribute('data-cam');
       if (k === 'range') cam.range = this._fpFromReal(parseFloat(f.value) || 10);
-      else if (k === 'angle' || k === 'fov') cam[k] = parseFloat(f.value);
+      else if (k === 'angle' || k === 'fov') { cam[k] = parseFloat(f.value); if (k === 'fov') cam.fov_src = 'manual'; }
       else cam[k] = f.value;
       return cam;
     };
@@ -10993,6 +11039,66 @@ ${this._renderExcludedEntities(d)}
     this.shadowRoot.querySelectorAll('.cam-del').forEach(b => b.addEventListener('click', () => {
       this._camsFor(this._editorFloor || '1f').splice(parseInt(b.getAttribute('data-ci')), 1);
       this._rerenderFloorEditor();
+    }));
+    // FOV help (no manual needed): lens calculator, presets, diagonal
+    // converter, default. Values land in the existing cam.fov (slider
+    // range 20-170, step 5) + fov_src so the row shows a ~est badge.
+    const _fhCam = (ci) => this._camsFor(this._editorFloor || '1f')[parseInt(ci)];
+    const _fhPanel = (ci) => this.shadowRoot.querySelector('.cam-fovhelp[data-ci="' + ci + '"]');
+    const _fhSnap = (v) => Math.max(20, Math.min(170, Math.round(v / 5) * 5));
+    const _fhApply = (cam, h, src, extra) => {
+      if (!cam || !isFinite(h)) return;
+      cam.fov = _fhSnap(h); cam.fov_src = src;
+      if (extra) Object.assign(cam, extra);
+      this._rerenderFloorEditor();
+    };
+    this.shadowRoot.querySelectorAll('.cam-fh-toggle').forEach(b => b.addEventListener('click', () => {
+      const ci = parseInt(b.getAttribute('data-ci'));
+      this._camFovHelpOpen = (this._camFovHelpOpen === ci) ? null : ci;
+      this._rerenderFloorEditor();
+    }));
+    // Live readouts while typing (no re-render — just the computed spans).
+    const _fhLensOut = (ci) => {
+      const panel = _fhPanel(ci); if (!panel) return;
+      const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor'), out = panel.querySelector('.cam-fh-out');
+      if (!lensEl || !senEl || !out) return;
+      const h = this._camFovFromLens(parseFloat(lensEl.value), parseFloat(senEl.value));
+      out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+    };
+    const _fhDiagOut = (ci) => {
+      const panel = _fhPanel(ci); if (!panel) return;
+      const dEl = panel.querySelector('.cam-fh-diag'), aEl = panel.querySelector('.cam-fh-aspect'), out = panel.querySelector('.cam-fh-diag-out');
+      if (!dEl || !aEl || !out) return;
+      const parts = aEl.value.split(':').map(Number);
+      const h = this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]);
+      out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+    };
+    this.shadowRoot.querySelectorAll('.cam-fh-lens, .cam-fh-sensor').forEach(el => el.addEventListener('input', () => _fhLensOut(el.getAttribute('data-ci'))));
+    this.shadowRoot.querySelectorAll('.cam-fh-diag, .cam-fh-aspect').forEach(el => el.addEventListener('input', () => _fhDiagOut(el.getAttribute('data-ci'))));
+    this.shadowRoot.querySelectorAll('.cam-fh-preset').forEach(b => b.addEventListener('click', () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const lensEl = panel.querySelector('.cam-fh-lens');
+      if (lensEl) lensEl.value = b.getAttribute('data-mm');
+      _fhLensOut(ci);
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-apply-lens').forEach(b => b.addEventListener('click', () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor');
+      if (!lensEl || !senEl) return;
+      _fhApply(_fhCam(ci), this._camFovFromLens(parseFloat(lensEl.value), parseFloat(senEl.value)), 'lens', { fov_lens: parseFloat(lensEl.value), fov_sensor: parseFloat(senEl.value) });
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-apply-diag').forEach(b => b.addEventListener('click', () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const dEl = panel.querySelector('.cam-fh-diag'), aEl = panel.querySelector('.cam-fh-aspect');
+      if (!dEl || !aEl) return;
+      const parts = aEl.value.split(':').map(Number);
+      _fhApply(_fhCam(ci), this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]), 'diagonal');
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-default').forEach(b => b.addEventListener('click', () => {
+      _fhApply(_fhCam(b.getAttribute('data-ci')), 100, 'default');
     }));
 
     // Devices on plan: add / remove (positions saved with the plan) + bg opacity (saved immediately)
@@ -15544,6 +15650,9 @@ ${this._renderExcludedEntities(d)}
   .op-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 2px 5px; font-family: var(--font-mono); font-size: 10px; }
   .fp-cameras { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
+  .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
+  .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px; margin: 4px 0 4px 56px; }
+  .cam-fovhelp .cam-fh-out, .cam-fovhelp .cam-fh-diag-out { font-family: var(--font-mono); font-size: 10px; color: var(--cyan); }
   .cam-tag { flex-shrink: 0; min-width: 52px; text-align: center; padding: 2px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; background: rgba(255,90,90,0.14); color: #ff8a8a; border: 1px solid rgba(255,90,90,0.4); }
   .cam-tag.out { background: rgba(255,170,60,0.14); color: #ffbb5c; border-color: rgba(255,170,60,0.4); }
   .cam-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 2px 5px; font-family: var(--font-mono); font-size: 10px; }
