@@ -1,3 +1,13 @@
+## [9.300.0] — Export the certification soak evidence as one shareable file
+
+When an MCU certification soak is needed (the owner-run, multi-day run on real HAOS that the final certification gate — `MCU-GCR-002` M23 — depends on), the owner can now export the soak evidence from the panel as **one JSON file**, for review and for the sign-off. **Settings → General → System Diagnostics → ⬇ EXPORT SOAK.**
+
+- **One self-contained artifact.** The file carries the soak window (how long this continuous run has been going, against the 72 h hard floor / 7-day recommended), the live **14-class certification dashboard** enriched per class with whether an automated observer backs it and the exact physical-soak step it still needs, the scripted **failure-injection checklist** the soak must drive to closure, a curated readiness snapshot, and an honest **sign-off gate**.
+- **Honest gate, never a rubber stamp.** The export can only read `ready_for_owner_review` when **every** required scenario class has closed its loop (the anti-inflation core of M12 — no verdict on a subset) **and** the soak has met its hard-floor duration; otherwise it lists exactly what still blocks sign-off. The owner-decision fields ship blank for the owner to fill.
+- **Safe to share.** Unlike the diagnostics dump, the soak file is **metrics-only and PII-scrubbed** — the readiness snapshot is built from an explicit allowlist of scalars and counts (entity totals and per-domain counts, service-health status, breaker state, authority-parity agreement, latency aggregates, token-locality counts), and the whole live half is run through a scrubber that strips any credential, entity id, phone number, email or IP. No person names, areas, or locations are ever read. It carries its own privacy assertion.
+- **Local-first and read-only.** The export reads live state and writes nothing; it changes no config, flips no switch, and needs no cloud. A fault in any one collector degrades that section and never fails the export.
+- **New `soak_export.py`** with a pure, deterministic report builder (no HA / IO / clock) plus a thin HA collector; new admin-only `jarvis/soak_export` websocket command; a soak-window anchor set at setup (resets on restart). Backed by `tests/unit/test_soak_export.py` (22) covering the builder, the gate, and the PII/credential scrubbers; `scripts/smoke_panel.js` and the panel audit stay green.
+
 ## [9.298.0] — Notification call fields are drop menus you can still type into
 
 The payload-field and call-service boxes under **Settings → Notifications** are now drop menus with sensible suggestions, while still accepting a custom value — so a field that takes a variable name no longer means guessing it from memory, and an unusual gateway convention is still typeable.

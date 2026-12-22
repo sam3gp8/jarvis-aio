@@ -128,6 +128,12 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up JARVIS from a config entry."""
     hass.data.setdefault(DOMAIN, {})
+    # Soak-window anchor (MCU M23 certification soak): when this continuous run
+    # began, so the soak-evidence export can report elapsed duration honestly.
+    # Survives a config-entry reload, resets on a Home Assistant restart.
+    if "_boot_ts" not in hass.data[DOMAIN]:
+        import time as _time
+        hass.data[DOMAIN]["_boot_ts"] = _time.time()
     from . import paths
     paths.set_config_dir_from_hass(hass)
 

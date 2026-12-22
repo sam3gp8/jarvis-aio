@@ -7775,6 +7775,7 @@ ${this._renderExcludedEntities(d)}
         <div class="doclib-controls">
           <button class="cam-diag-btn" id="diag-refresh">⟳ RUN CHECK</button>
           <button class="cam-diag-btn" id="diag-download" title="Download JARVIS's full diagnostics as a JSON file (credential-redacted) — for sharing when reporting an issue.">⬇ DOWNLOAD DIAG</button>
+          <button class="cam-diag-btn" id="soak-export" title="Export MCU certification soak evidence as one JSON file (metrics-only, credential- and PII-scrubbed) — for an M23 certification soak and sign-off.">⬇ EXPORT SOAK</button>
         </div>
         <div class="diag-body" id="diag-body">
           <div class="mmwave-empty">Loading…</div>
@@ -13048,6 +13049,35 @@ ${this._renderExcludedEntities(d)}
         this._toast(`✗ Diagnostics download failed — ${err?.message || err}`, "err");
       } finally {
         dl.disabled = false; dl.textContent = orig;
+      }
+    });
+
+    // Export the MCU certification soak evidence — one metrics-only, PII-scrubbed
+    // JSON file for an M23 soak and the certification sign-off. Same browser-side
+    // build-and-download path as the diagnostics dump; the backend payload is
+    // already scrubbed and JSON-safe.
+    const soak = this.shadowRoot?.getElementById("soak-export");
+    soak?.addEventListener("click", async () => {
+      if (!this._hass) return;
+      soak.disabled = true;
+      const orig = soak.textContent;
+      soak.textContent = "⬇ BUILDING…";
+      try {
+        const data = await this._hass.callWS({ type: "jarvis/soak_export" });
+        const text = JSON.stringify(data, null, 2);
+        const blob = new Blob([text], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        a.href = url;
+        a.download = `jarvis-soak-evidence-${stamp}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        this._toast("✓ Soak evidence exported", "ok");
+      } catch (err) {
+        this._toast(`✗ Soak export failed — ${err?.message || err}`, "err");
+      } finally {
+        soak.disabled = false; soak.textContent = orig;
       }
     });
   }
