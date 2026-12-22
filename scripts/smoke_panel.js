@@ -1842,6 +1842,20 @@ setTimeout(async () => {
     );
   }
 
+  // ── M13: conversational-reflex toggles (streaming replies + barge-in) are in
+  //    the UI, off by default, and reflect stored state.
+  {
+    const offHtml = el._reflexRows({});
+    const onHtml = el._reflexRows({ streaming_reply: true, barge_in: true });
+    checks.push(
+      ["M13 streaming_reply toggle renders", /data-cfg-key="streaming_reply"/.test(offHtml)],
+      ["M13 barge_in toggle renders", /data-cfg-key="barge_in"/.test(offHtml)],
+      ["M13 reflex toggles default OFF", /data-cfg-key="streaming_reply"[^>]*>OFF</.test(offHtml) && /data-cfg-key="barge_in"[^>]*>OFF</.test(offHtml)],
+      ["M13 reflex toggles reflect ON state", /data-cfg-key="streaming_reply"[^>]*>ON</.test(onHtml) && /data-cfg-key="barge_in"[^>]*>ON</.test(onHtml)],
+      ["M13 reflex toggles are inside Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="streaming_reply"')],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {

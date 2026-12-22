@@ -972,6 +972,8 @@ async def ws_get_panel_data(
                 "ollama_num_ctx": _runtime_opt(hass, entry, "ollama_num_ctx", 8192),
                 "ollama_keep_alive": str(_runtime_opt(hass, entry, "ollama_keep_alive", "30m") or "30m"),
                 "fast_chat_enabled": bool(_runtime_opt(hass, entry, "fast_chat_enabled", False)),
+                "streaming_reply": bool(_runtime_opt(hass, entry, "streaming_reply", False)),
+                "barge_in": bool(_runtime_opt(hass, entry, "barge_in", False)),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -1876,6 +1878,8 @@ PANEL_WRITABLE_KEYS = {
     "ollama_num_ctx",               # int: Ollama context window for local models
     "ollama_keep_alive",            # str/int: how long Ollama holds the model in VRAM (30m, -1=forever, 0=unload)
     "fast_chat_enabled",            # bool: route simple conversational turns to a small/fast model (latency)
+    "streaming_reply",              # bool (M13): stream the reply into HA's chat log so TTS starts on the first sentence (default off)
+    "barge_in",                     # bool (M13): a new utterance stops JARVIS mid-announcement (grave alerts protected; default off)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)

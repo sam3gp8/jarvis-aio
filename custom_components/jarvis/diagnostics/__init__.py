@@ -224,6 +224,16 @@ async def async_get_config_entry_diagnostics(hass, entry) -> dict:
     except Exception as exc:
         diag["turn_latency_error"] = str(exc)
 
+    # Time-to-first-audio (M13 conversational reflex): per provider/tier, how
+    # soon the first spoken token streamed, so the owner can see whether
+    # streaming actually lowered median first-audio vs. the whole-answer path.
+    # Counts and millisecond timings only — no prompts, text, or credentials.
+    try:
+        from .. import llm_provider as _llm
+        diag["first_audio"] = _llm.first_audio_stats()
+    except Exception as exc:
+        diag["first_audio_error"] = str(exc)[:200]
+
     # Rough entity/domain counts (no entity_ids — could reveal layout)
     try:
         from collections import Counter

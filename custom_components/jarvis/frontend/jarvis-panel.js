@@ -3122,6 +3122,27 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <button class="toggle-btn" type="button" data-fast-test
                 title="List the fast provider's models and check the fast model is there. Never downloads anything.">Test fast model</button>
         <span class="fast-chat-test-result" data-fast-test-result></span>
+      </div>
+      ${this._reflexRows(cfg)}`;
+  }
+
+  // Conversational reflex (M13): stream the reply so TTS starts on the first
+  // sentence, and let a new utterance interrupt JARVIS mid-answer. Both ship off
+  // — streaming uses HA's chat-log TTS pipeline (needs HA 2025.7+) instead of
+  // Cast routing, and barge-in stops an in-flight announcement (grave/safety
+  // alerts are never cut by casual speech). Turn on and measure first-audio in
+  // the diagnostics download.
+  _reflexRows(cfg) {
+    const stream = !!(cfg && cfg.streaming_reply);
+    const barge = !!(cfg && cfg.barge_in);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Stream the reply into Home Assistant's chat log so text-to-speech starts on the first sentence while the rest generates. Uses HA's own voice pipeline (2025.7+) rather than Cast routing. Default off.">Streaming replies (first-sentence TTS)</span>
+        <button class="toggle-btn ${stream ? 'on' : 'off'}" data-cfg-key="streaming_reply" data-cfg-val="${stream ? 'false' : 'true'}">${stream ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row">
+        <span title="Let a new utterance stop JARVIS while it is speaking, and answer the follow-up in context. Safety and emergency announcements are never cut off by casual speech. Default off.">Barge-in (interrupt mid-answer)</span>
+        <button class="toggle-btn ${barge ? 'on' : 'off'}" data-cfg-key="barge_in" data-cfg-val="${barge ? 'false' : 'true'}">${barge ? 'ON' : 'OFF'}</button>
       </div>`;
   }
 
