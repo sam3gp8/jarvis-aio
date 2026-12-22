@@ -604,7 +604,46 @@ failure semantics, documentation discipline). In addition:
 -   **i18n:** new spoken and panel strings land in all 20 panel
     languages (issue #334 shows the cost of skipping this).
 
-## 7. Final position
+## 7. After M23 --- ongoing work (not milestones)
+
+M13--M23 each have a definite end, and M23 certifies them. What follows
+has no finish line and is **not a numbered milestone** --- M23 does not
+gate or certify it. It is the standing work that keeps a certified
+JARVIS good, over and above bug fixes and user requests. (Embodiment ---
+a body, holograms, open-ended invention, agency far beyond the home ---
+stays out of reach and out of scope, as §2 and `docs/MCU_FIDELITY.md`
+state.) Three strands:
+
+1.  **Track Home Assistant.** Each HA release adds abilities and retires
+    others; M21 and M22 came straight from HA's 2025--2026 releases.
+    Review every release against this roadmap and the integration: fold
+    a genuinely new household ability in as work, port any breaking
+    change, and record a one-line verdict per release --- no inflation
+    PRs.
+
+2.  **Harden daily use --- the focus.** Much of M8--M23 ships behind
+    default-off switches and is unproven in a real home. The
+    highest-leverage work after M23 is turning those on in the owner's
+    house and tuning them: latency (time-to-first-audio, turn
+    deadlines), false alerts (package, intrusion, unrecognized-person,
+    wellness), and when JARVIS should speak versus stay quiet (ambient
+    TV and quiet-hours gating, proactivity thresholds). Measured from
+    diagnostics, changed one lever at a time, with the owner's sign-off
+    for any enforce or safety switch. This lifts the felt product more
+    than new capability does.
+
+3.  **Adopt better local models.** A stronger local model (reasoning or
+    vision) can raise quality at constant cost, but each is verified
+    before it becomes a default --- turn latency, truncation, VRAM
+    residency, false-alert rates, and the recognition and vision
+    quality the safety-adjacent features depend on --- the way the
+    `qwen4-ha-vision` switch was validated. Local-first stays the
+    baseline; cloud remains an optional accelerator.
+
+Strand 2 is the focus after M23; strands 1 and 3 run continuously
+alongside it.
+
+## 8. Final position
 
 M0--M12 builds and certifies the mind. MCU-GCR-002 gives it the
 everyday reach the films take for granted: it answers as you speak,
