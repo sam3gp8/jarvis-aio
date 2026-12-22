@@ -3127,7 +3127,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._visualRows(cfg)}
       ${this._listsRows(cfg)}
       ${this._timersRows(cfg)}
-      ${this._upkeepRows(cfg)}`;
+      ${this._upkeepRows(cfg)}
+      ${this._callAnnouncerRows(cfg)}`;
   }
 
   // To-do / shopping lists (M15): read and edit the household's Home Assistant
@@ -3183,6 +3184,33 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <span title="Flag when the last successful backup is older than this many days.">Backup stale after (days)</span>
         <input class="cfg-field cfg-num" type="number" min="1" max="365" step="1"
                data-cfg-key="upkeep_backup_max_days" value="${days}" placeholder="7">
+      </div>`;
+  }
+
+  // Call announcer (M16): announce "<caller> is calling" on a ringing phone-state
+  // sensor, in the house's announcement speakers — silent in sleep / quiet hours
+  // unless the caller is flagged urgent. Reads a phone sensor; never places or
+  // answers a call. Off by default (a proactive interruption surface).
+  _callAnnouncerRows(cfg) {
+    const on = !!(cfg && cfg.call_announcer_enabled);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Announce incoming calls ('Alice is calling') on your speakers when a phone-state sensor rings. Silent during sleep / quiet hours unless the caller is in your urgent list. JARVIS only announces — it never places or answers the call. Default off.">Announce incoming calls</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="call_announcer_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label style="flex:1">Phone-state sensors <span class="mode-bind-sub">which sensors ring (empty = auto-detect *_phone_state)</span></label>
+        ${this._renderEntityMulti('call_announce_sensors', cfg && cfg.call_announce_sensors, { domain: 'sensor', placeholder: 'type to find a phone-state sensor…' })}
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Comma-separated names or numbers that should be announced even during sleep / quiet hours.">Urgent callers (announce even when quiet)</span>
+        <input class="cfg-field" type="text" data-cfg-key="call_announce_urgent" data-cfg-parse="csv"
+               value="${this._cfgCsv ? this._cfgCsv(cfg && cfg.call_announce_urgent) : ((cfg && cfg.call_announce_urgent || []).join(', '))}" placeholder="e.g. Mum, Work, 555-0100">
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Optional: the sensor attribute that holds the caller's name or number, if your setup exposes one.">Caller-id attribute (optional)</span>
+        <input class="cfg-field" type="text" data-cfg-key="call_announce_caller_attribute"
+               value="${(cfg && cfg.call_announce_caller_attribute) || ''}" placeholder="e.g. caller">
       </div>`;
   }
 

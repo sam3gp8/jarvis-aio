@@ -1,3 +1,15 @@
+## [9.295.0] — JARVIS announces incoming calls in the room (`MCU-GCR-002` M16, call-announcer slice)
+
+Picks the M16 roadmap back up (gap 5): a **call announcer**. When a companion-app phone-state sensor goes to "ringing", JARVIS announces "<caller> is calling" on your announcement speakers — but **stays silent during sleep / quiet hours unless the caller is one you've flagged urgent**. It reads a phone-state sensor and only announces; it never places or answers a call (that's the SIP work). **Off by default**, since it's a proactive interruption.
+
+- **Watches your phone-state sensors.** Lists the sensors you name, or auto-detects `sensor.*_phone_state` (the Home Assistant Android companion app's call-state sensor). Fires only on the edge into "ringing", so it announces once per call. Caller id, where your setup exposes it, comes from a configurable attribute; otherwise the announcement is a generic "There's an incoming call."
+- **Respects sleep and quiet hours.** The decision reuses JARVIS's existing sleep detection (bedroom occupancy + quiet-hours window): if the house is asleep and the caller isn't on your **urgent callers** list, JARVIS says nothing. An urgent caller is announced through (and bypasses mutes and rate-limits as a critical announcement). It also honours the standard announcement gate — a blanket shush silences it.
+- **Reads only.** This slice never dials, answers, or hangs up. It doesn't require a SIP transport and doesn't touch one.
+- **Panel** (per the UI rule): an **Announce incoming calls** switch, a phone-state-sensor picker, an **urgent callers** list, and an optional caller-id attribute field.
+- **Acceptance tests.** `tests/unit/test_m16_call_announcer.py` (19): the core rule (silent asleep unless urgent, announced awake), urgent-caller matching (names/numbers, substring, CSV config), caller-id extraction, ringing-edge detection, sensor auto-discovery, and the end-to-end decide-and-announce path.
+
+This is the call-announcer slice of the remaining M16 work; visitor dialogue at the door and interpreter mode follow in their own releases.
+
 ## [9.294.0] — JARVIS keeps an eye on home upkeep (`MCU-GCR-002` M15, upkeep slice)
 
 Final slice of Milestone M15 (gap 6): a read-only **home upkeep watch**. JARVIS notices low batteries, devices that have been offline too long, pending Home Assistant / add-on / device updates, and a stale last backup — and surfaces them in your briefing and when you ask "what needs attention around the house?". It **only ever reports**: it never installs an update and never touches a device. This completes M15 (lists + timers + upkeep).
