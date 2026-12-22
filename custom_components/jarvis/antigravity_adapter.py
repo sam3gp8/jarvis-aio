@@ -100,6 +100,9 @@ def _workspace_tools(root: str) -> list[Any]:
                 os.close(fd)
                 fd = next_fd
             return fd
+        except OSError:
+            os.close(fd)
+            raise ValueError("Requested path is unavailable or crosses a symlink boundary.") from None
         except Exception:
             os.close(fd)
             raise
@@ -109,7 +112,10 @@ def _workspace_tools(root: str) -> list[Any]:
             raise ValueError("A file path is required.")
         parent_fd = open_directory(parts[:-1])
         try:
-            fd = os.open(parts[-1], file_flags, dir_fd=parent_fd)
+            try:
+                fd = os.open(parts[-1], file_flags, dir_fd=parent_fd)
+            except OSError:
+                raise ValueError("Requested file is unavailable or is a symlink.") from None
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode):
