@@ -1,3 +1,15 @@
+## [9.303.0] — Show JARVIS a photo and ask about it (`MCU-GCR-002` M18, gap 10)
+
+M18 opens up new ways to *show* JARVIS things. First: until now vision ran only on your cameras — there was no way to just share a picture and ask. Now you can.
+
+- **Share a picture in chat.** A 📷 button sits next to the Chat box. Pick an image, type your question ("what kind of plant is this?", "read me this label", "is this ripe?"), and JARVIS answers from the picture using your configured Vision model.
+- **Private to the moment.** The image is held only for that one answer — it is never stored, cached, written to disk, or logged. There is nothing for another resident to retrieve later, and nothing to clean up.
+- **Guarded.** On by default (you're asking about a picture you chose), behind a **Photo input** switch in Settings → Fast chat, with an 8 MB size cap and an allow-list of image types. If your vision model can't take images, JARVIS says so plainly.
+- **Reuses the vision path.** Routed through the same Vision provider/model the camera analysis uses (`vision_provider` / `vision_model`); a reasoning model's `<think>` scratchpad is stripped from the answer.
+- **Acceptance tests.** `tests/unit/test_m18_vision_chat.py` (21): data-URL parsing (type allow-list, base64 validity, size cap); the question routes to the vision seam as an `image_url` part; an empty question defaults sensibly; the honorific is used; an empty model reply and a provider error both fail cleanly without raising; `<think>` is stripped; and two calls never share image state (nothing is retained).
+
+Network awareness and the rich button / camera-event inputs are the next M18 slices.
+
 ## [9.302.0] — A gentle wellness check when a daily routine quietly breaks (`MCU-GCR-002` M17, gap 8)
 
 M17's care side: some concerns never trip a smoke or motion *alarm* — no one has stirred all morning, or a room has been occupied far longer than usual. JARVIS can now check in **gently, by voice, first** on a few plain rules you define for your own home, and only reach your emergency contacts if no one answers. It is supplementary, not a medical or monitored alarm, and it says so.

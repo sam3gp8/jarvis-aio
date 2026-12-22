@@ -112,6 +112,7 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_floorplan_sources)
         websocket_api.async_register_command(hass, ws_import_floorplan)
         websocket_api.async_register_command(hass, ws_segment_floorplan_rooms)
+        websocket_api.async_register_command(hass, ws_vision_chat)
     except Exception as exc:
         _LOGGER.debug("WS command register note: %s", exc)
 
@@ -1055,6 +1056,7 @@ async def ws_get_panel_data(
                 "wellness_response_seconds": _runtime_opt(hass, entry, "wellness_response_seconds", 300),
                 "wellness_suppress_when_away": _as_bool(_runtime_opt(hass, entry, "wellness_suppress_when_away", True)),
                 "wellness_suppress_with_guests": _as_bool(_runtime_opt(hass, entry, "wellness_suppress_with_guests", True)),
+                "photo_chat_enabled": _as_bool(_runtime_opt(hass, entry, "photo_chat_enabled", True)),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -2005,6 +2007,7 @@ PANEL_WRITABLE_KEYS = {
     "wellness_response_seconds",    # int  (M17 gap 8): grace before escalating a check-in
     "wellness_suppress_when_away",  # bool (M17 gap 8): hold checks while away (default on)
     "wellness_suppress_with_guests",# bool (M17 gap 8): hold checks with a guest (default on)
+    "photo_chat_enabled",           # bool (M18 gap 10): share a photo in chat to ask about it (default on)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)
@@ -4521,6 +4524,41 @@ async def ws_announce(
     except Exception as exc:
         _LOGGER.exception("ws_announce failed: %s", exc)
         connection.send_error(msg["id"], "announce_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/vision_chat",
+    vol.Required("image"): str,          # data: URL of the shared image
+    vol.Optional("text"): str,           # the owner's question about it
+})
+@websocket_api.async_response
+async def ws_vision_chat(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """M18 (gap 10): answer a question about an image the owner shares in the
+    panel chat, routed to the Vision role. The image is held only for this one
+    turn — never stored, cached or logged — so there is nothing for another
+    resident to retrieve later. Off switch: photo_chat_enabled."""
+    try:
+        from . import vision_chat
+        honorific = str(_runtime_opt(hass, None, "honorific", "") or "").strip()
+        res = await vision_chat.ask(
+            hass,
+            text=str(msg.get("text", "") or ""),
+            image=str(msg.get("image", "") or ""),
+            honorific=honorific or None,
+        )
+        if res.get("ok"):
+            jarvis_log("AGENT", "panel photo question answered")
+            connection.send_result(msg["id"], {"response": res.get("response", "")})
+        else:
+            connection.send_error(msg["id"], "vision_chat_failed",
+                                  res.get("error", "could not analyse the image"))
+    except Exception as exc:
+        _LOGGER.exception("ws_vision_chat failed: %s", exc)
+        connection.send_error(msg["id"], "vision_chat_failed", str(exc))
 
 
 @websocket_api.websocket_command({

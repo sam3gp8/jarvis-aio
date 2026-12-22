@@ -135,6 +135,17 @@ configured reasoning model; with no model reachable it says so and stays on rath
 than failing. It takes over the normal chat while active, which is why it's
 opt-in.
 
+### …JARVIS to answer questions about a photo?
+On by default. In the **Chat** tab a 📷 button sits next to the message box: pick
+an image, type a question about it, and JARVIS answers using your configured Vision
+model (`vision_provider` / `vision_model` — the same one camera analysis uses). The
+image is held only for that one answer — never stored, cached, written to disk or
+logged — so there is nothing for anyone else to retrieve afterwards. Turn it off with
+**Photo input** (**`photo_chat_enabled`**) in Settings → Fast chat if you'd rather no
+picture ever leave the box (your vision model may be a cloud one). There is an 8 MB
+size cap and only standard image types (JPEG, PNG, WebP, GIF) are accepted; if your
+vision model can't take images, JARVIS tells you plainly.
+
 ### …JARVIS to talk to someone at the door?
 Off by default. Turn on **Talk to visitors at the door**
 (**`visitor_dialogue_enabled`**) — it also needs camera audio on (Settings →
