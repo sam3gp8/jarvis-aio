@@ -4146,11 +4146,49 @@ async def _exec_acknowledge_alert(hass: HomeAssistant, args: dict) -> str:
         from . import intrusion
         res = intrusion.acknowledge(args.get("reason", ""))
         await _disarm_intrusion_escalation(hass)
-        return json.dumps({"ok": True, **res,
-                           "message": "Acknowledged — holding the automatic alert. "
-                                      "I'll still escalate if I see a person on camera."})
+        hazards = await _acknowledge_open_hazards(hass)
+        msg = ("Acknowledged — holding the automatic alert. "
+               "I'll still escalate if I see a person on camera.")
+        if hazards:
+            msg = (f"Acknowledged {', '.join(hazards)} — holding the alert and "
+                   "stopping the escalation. The physical hazard is still active.")
+        return json.dumps({"ok": True, **res, "hazards_acknowledged": hazards,
+                           "message": msg})
     except Exception as exc:
         return json.dumps({"error": str(exc)})
+
+
+async def _acknowledge_open_hazards(hass: HomeAssistant) -> list:
+    """Acknowledge every open, unacknowledged hazard episode (smoke/CO/gas/water)
+    and stop its escalation ladder (M17). Acknowledgement holds the alert without
+    pretending the physical hazard is gone. Returns the hazard kinds acknowledged.
+    Never raises."""
+    def _ack_sync():
+        done = []
+        try:
+            from . import hazard_situation, escalation
+            mgr = hazard_situation._get_manager(hass)
+            if mgr is None:
+                return done
+            for h in mgr.active_hazards():
+                if h.get("acknowledged"):
+                    continue
+                hk = str(h.get("hazard_kind", ""))
+                sensor = str(h.get("sensor_id", ""))
+                try:
+                    mgr.acknowledge(hk, sensor, by="owner")
+                    escalation.store_resolve(
+                        escalation.hazard_alert_key(hk, sensor), "acknowledged")
+                    done.append(hk)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        return done
+    try:
+        return await hass.async_add_executor_job(_ack_sync)
+    except Exception:
+        return []
 
 
 async def _disarm_intrusion_escalation(hass: HomeAssistant) -> None:
