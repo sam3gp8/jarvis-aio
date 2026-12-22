@@ -1042,6 +1042,10 @@ async def ws_get_panel_data(
                 "visitor_dialogue_enabled": _as_bool(_runtime_opt(hass, entry, "visitor_dialogue_enabled", False)),
                 "interpreter_enabled": _as_bool(_runtime_opt(hass, entry, "interpreter_enabled", False)),
                 "interpreter_timeout_s": _runtime_opt(hass, entry, "interpreter_timeout_s", 180),
+                "escalation_enabled": _as_bool(_runtime_opt(hass, entry, "escalation_enabled", False)),
+                "escalation_step_seconds": _runtime_opt(hass, entry, "escalation_step_seconds", 120),
+                "escalation_max_rounds": _runtime_opt(hass, entry, "escalation_max_rounds", 3),
+                "emergency_contacts": _runtime_opt(hass, entry, "emergency_contacts", []),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -1980,6 +1984,10 @@ PANEL_WRITABLE_KEYS = {
     "visitor_dialogue_enabled",     # bool (M16): talk to a visitor at the door (default off)
     "interpreter_enabled",          # bool (M16): two-language interpreter mode (default off)
     "interpreter_timeout_s",        # int  (M16): interpreter inactivity timeout, seconds (default 180)
+    "escalation_enabled",           # bool (M17): emergency escalation ladder (default off)
+    "escalation_step_seconds",      # int  (M17): grace/repeat interval, seconds (default 120)
+    "escalation_max_rounds",        # int  (M17): max contact rounds before giving up (default 3)
+    "emergency_contacts",           # list (M17): [{name, transport, address}] outside contacts
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)
@@ -3953,6 +3961,17 @@ async def ws_mode(
         connection.send_error(msg["id"], "mode_failed", str(exc))
 
 
+async def _disarm_intrusion_escalation(hass: HomeAssistant, reason: str) -> None:
+    """Stop any running M17 emergency escalation ladder for the intrusion when it
+    is acknowledged or called off from the panel. Never raises."""
+    try:
+        from . import escalation
+        await hass.async_add_executor_job(
+            escalation.store_resolve, "intrusion", reason)
+    except Exception:
+        pass
+
+
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/intrusion",
     vol.Required("action"): vol.In(["status", "dismiss", "acknowledge",
@@ -3988,10 +4007,12 @@ async def ws_intrusion(
             except Exception:
                 pass
             jarvis_log("SAFETY", "Intrusion called off from panel (false alarm)")
+            await _disarm_intrusion_escalation(hass, "called_off")
             connection.send_result(msg["id"], {**res, **intrusion.status()})
         elif msg["action"] == "acknowledge":
             res = intrusion.acknowledge(msg.get("reason", "panel"))
             jarvis_log("SAFETY", "Intrusion acknowledged from panel (holding escalation)")
+            await _disarm_intrusion_escalation(hass, "acknowledged")
             connection.send_result(msg["id"], {**res, **intrusion.status()})
         elif msg["action"] == "log":
             # Reviewable event history with snapshots (v6.76.0)

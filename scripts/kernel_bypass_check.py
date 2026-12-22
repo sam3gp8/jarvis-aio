@@ -115,6 +115,11 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     # rate-limit live in sip_call (M16 calling slice).
     ("sip_call.py", "place_call"): "config-driven SIP call placement (communication)",
     ("sip_call.py", "_dispatch_with_voice_retry"): "config-driven SIP call placement with JARVIS-voice retry (communication)",
+    # M17 — emergency escalation ladder. The 'notify' transport reaches an
+    # owner-configured notify.* service (an outbound communication, like the
+    # call/SMS paths); the call and SMS transports reuse the already-classified
+    # sip_call / sms_link seams. Off by default, owner-enabled, never 911/988.
+    ("escalation.py", "_default_send"): "config-driven emergency contact reach — notify transport (communication, M17)",
 }
 
 
