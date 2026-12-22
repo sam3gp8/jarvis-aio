@@ -16747,6 +16747,11 @@ ${this._renderExcludedEntities(d)}
   .fp-bg-coord-grid .cam-lbl { display: flex; align-items: center; gap: 6px; }
   .fp-bg-coord-grid .cam-lbl input { flex: 1 1 auto; min-width: 0; }
   .fp-bg-coord { width: 66px; }
+  /* Lat/Lon: identical geometry, no number spinners (the Firefox spinner
+     made one field look shifted/wider than the other). */
+  #fp-sat-lat, #fp-sat-lon { width: 100%; box-sizing: border-box; height: 22px; -moz-appearance: textfield; appearance: textfield; }
+  #fp-sat-lat::-webkit-outer-spin-button, #fp-sat-lat::-webkit-inner-spin-button,
+  #fp-sat-lon::-webkit-outer-spin-button, #fp-sat-lon::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   @media (max-width: 900px) {
     .fp-workbench { flex-direction: column; height: auto; min-height: 0; }
     .fp-main { flex: none; }
