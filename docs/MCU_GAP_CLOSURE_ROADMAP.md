@@ -793,6 +793,9 @@ operational.
 
 ## 11. Final position
 
+> **Next roadmap:** once M12 certifies, work continues in
+> [MCU-GCR-002](MCU_GAP_CLOSURE_ROADMAP_2.md) (M13--M21).
+
 JARVIS AIO is a substantial and rapidly evolving Home Assistant
 intelligence platform. It is not yet certified as an MCU-equivalent
 cognitive and agency system.
