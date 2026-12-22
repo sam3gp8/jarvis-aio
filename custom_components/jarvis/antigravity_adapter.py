@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -61,90 +62,141 @@ class AntigravityAdapterConfig:
 
 
 def _workspace_tools(root: str) -> list[Any]:
-    """Create read-only tools whose path arguments cannot escape root."""
+    """Create read-only tools using descriptor-relative, no-follow filesystem access."""
     base = Path(root).resolve(strict=True)
-    excluded = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".aws", ".config"}
-    sensitive_names = {".env", ".netrc", ".npmrc", ".pypirc", "secrets.yaml", "secret.yaml"}
+    excluded_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".aws", ".config"}
+    sensitive_names = {".netrc", ".npmrc", ".pypirc", "secrets.yaml", "secret.yaml"}
     sensitive_suffixes = {".pem", ".key", ".p12", ".pfx"}
     max_file_bytes = 256 * 1024
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
 
-    def resolve_inside(path: str, *, must_exist: bool = True) -> Path:
-        raw = str(path or ".").strip()
-        candidate = Path(raw)
+    def is_sensitive(name: str) -> bool:
+        lower = name.lower()
+        return (lower.startswith(".env") or lower in sensitive_names
+                or lower.startswith(("secrets.yaml.", "secret.yaml."))
+                or lower.endswith((".bak", ".backup", ".old", ".orig", ".swp", ".swo"))
+                or Path(lower).suffix in sensitive_suffixes)
+
+    def parts_for(path: str) -> list[str]:
+        candidate = Path(str(path or ".").strip())
         if candidate.is_absolute():
             raise ValueError("Use a workspace-relative path.")
-        target = (base / candidate).resolve(strict=must_exist)
-        try:
-            relative = target.relative_to(base)
-        except ValueError:
-            raise ValueError("Requested path is outside the configured workspace.") from None
-        if any(part in excluded or part.lower() in sensitive_names for part in relative.parts):
+        parts = [part for part in candidate.parts if part not in ("", ".")]
+        if any(part == ".." for part in parts):
+            raise ValueError("Requested path is outside the configured workspace.")
+        if any(part in excluded_dirs or is_sensitive(part) for part in parts):
             raise ValueError("Requested path is excluded from delegated workspace access.")
-        if target.suffix.lower() in sensitive_suffixes:
-            raise ValueError("Credential and private-key files are excluded from delegated workspace access.")
-        return target
+        return parts
+
+    def open_directory(parts: list[str]) -> int:
+        fd = os.open(str(base), dir_flags)
+        try:
+            for part in parts:
+                next_fd = os.open(part, dir_flags, dir_fd=fd)
+                os.close(fd)
+                fd = next_fd
+            return fd
+        except Exception:
+            os.close(fd)
+            raise
+
+    def read_file(parts: list[str]) -> str:
+        if not parts:
+            raise ValueError("A file path is required.")
+        parent_fd = open_directory(parts[:-1])
+        try:
+            fd = os.open(parts[-1], file_flags, dir_fd=parent_fd)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("Requested path is not a regular file.")
+                if info.st_size > max_file_bytes:
+                    raise ValueError("File exceeds the 256 KiB read limit.")
+                chunks, remaining = [], max_file_bytes + 1
+                while remaining:
+                    chunk = os.read(fd, min(65536, remaining))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+                data = b"".join(chunks)
+                if len(data) > max_file_bytes:
+                    raise ValueError("File exceeds the 256 KiB read limit.")
+                try:
+                    return data.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise ValueError("Only UTF-8 text files can be read.") from None
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent_fd)
 
     def list_workspace(path: str = ".") -> str:
         """List files and directories at a workspace-relative path."""
-        directory = resolve_inside(path)
-        if not directory.is_dir():
-            raise ValueError("Requested path is not a directory.")
-        rows = []
-        for child in sorted(directory.iterdir(), key=lambda item: item.name.lower()):
-            if child.name in excluded or child.name.lower() in sensitive_names or child.suffix.lower() in sensitive_suffixes or child.is_symlink():
-                continue
-            rows.append(("[dir] " if child.is_dir() else "[file] ") + child.name)
-            if len(rows) >= 200:
-                rows.append("… listing truncated at 200 entries")
-                break
-        return "\n".join(rows) or "(empty directory)"
-
-    def read_workspace_file(path: str) -> str:
-        """Read a UTF-8 text file inside the configured workspace."""
-        target = resolve_inside(path)
-        if not target.is_file():
-            raise ValueError("Requested path is not a regular file.")
-        if target.stat().st_size > max_file_bytes:
-            raise ValueError("File exceeds the 256 KiB read limit.")
+        directory_fd = open_directory(parts_for(path))
         try:
-            return target.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            raise ValueError("Only UTF-8 text files can be read.") from None
+            rows = []
+            for name in sorted(os.listdir(directory_fd), key=str.lower):
+                if name in excluded_dirs or is_sensitive(name):
+                    continue
+                info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
+                    continue
+                rows.append(("[dir] " if stat.S_ISDIR(info.st_mode) else "[file] ") + name)
+                if len(rows) >= 200:
+                    rows.append("… listing truncated at 200 entries")
+                    break
+            return "\n".join(rows) or "(empty directory)"
+        finally:
+            os.close(directory_fd)
 
     def search_workspace(query: str, path: str = ".") -> str:
-        """Search UTF-8 text files under a workspace-relative directory."""
+        """Search UTF-8 text files without following symlinks."""
         needle = str(query or "").strip()
         if not needle:
             raise ValueError("Search query must not be blank.")
-        directory = resolve_inside(path)
-        if not directory.is_dir():
-            raise ValueError("Search path is not a directory.")
-        matches = []
-        scanned = 0
-        for candidate in directory.rglob("*"):
-            if candidate.is_symlink() or not candidate.is_file():
-                continue
-            try:
-                candidate = resolve_inside(str(candidate.relative_to(base)))
-            except ValueError:
-                continue
-            scanned += 1
-            if scanned > 1000:
-                matches.append("Search truncated after 1,000 files.")
-                break
-            try:
-                if candidate.stat().st_size > max_file_bytes:
+        root_parts = parts_for(path)
+        root_fd = open_directory(root_parts)
+        matches, scanned = [], 0
+
+        def walk(directory_fd: int, relative_parts: list[str]) -> None:
+            nonlocal scanned
+            for name in sorted(os.listdir(directory_fd), key=str.lower):
+                if name in excluded_dirs or is_sensitive(name):
                     continue
-                lines = candidate.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError):
-                continue
-            for line_no, line in enumerate(lines, 1):
-                if needle.casefold() in line.casefold():
-                    rel = candidate.relative_to(base)
-                    matches.append(f"{rel}:{line_no}: {line[:500]}")
-                    if len(matches) >= 100:
-                        matches.append("Results truncated at 100 matches.")
-                        return "\n".join(matches)
+                info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
+                    continue
+                child_parts = relative_parts + [name]
+                if stat.S_ISDIR(info.st_mode):
+                    child_fd = os.open(name, dir_flags, dir_fd=directory_fd)
+                    try:
+                        walk(child_fd, child_parts)
+                    finally:
+                        os.close(child_fd)
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                scanned += 1
+                if scanned > 1000:
+                    matches.append("Search truncated after 1,000 files.")
+                    return
+                try:
+                    content = read_file(child_parts)
+                except (OSError, ValueError):
+                    continue
+                for line_no, line in enumerate(content.splitlines(), 1):
+                    if needle.casefold() in line.casefold():
+                        matches.append(f"{'/'.join(child_parts)}:{line_no}: {line[:500]}")
+                        if len(matches) >= 100:
+                            matches.append("Results truncated at 100 matches.")
+                            return
+
+        try:
+            walk(root_fd, root_parts)
+        finally:
+            os.close(root_fd)
         return "\n".join(matches) or "No matches found."
 
     return [list_workspace, read_workspace_file, search_workspace]
