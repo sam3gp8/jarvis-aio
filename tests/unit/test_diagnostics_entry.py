@@ -235,3 +235,26 @@ async def test_diagnostics_surfaces_presence_follow(diag, load):
     pf = out.get("presence_follow")
     assert pf is not None, out.get("presence_follow_error")
     assert "enforce" in pf and "shadow" in pf           # state always reported
+
+
+async def test_diagnostics_surfaces_time_to_first_audio(diag, load):
+    # M13: the TTFA tally must surface per provider/tier so the owner can see
+    # whether streaming lowered median first-audio. Timings only, JSON-safe.
+    llm = load("llm_provider")          # registers jc.llm_provider for the import
+    llm.reset_first_audio_stats()
+    llm._log_first_audio_latency("openai", "gpt", 0.42, tier="reasoning")
+    llm._log_first_audio_latency("openai", "gpt", 0.30, tier="reasoning")
+    hass = _AuthHass()
+
+    class _Entry:
+        version = 1
+        data = {}
+        options = {}
+
+    out = await diag.async_get_config_entry_diagnostics(hass, _Entry())
+    fa = out.get("first_audio")
+    assert fa, out.get("first_audio_error")
+    rec = [r for r in fa if r["provider"] == "openai" and r["tier"] == "reasoning"]
+    assert rec and rec[0]["count"] == 2
+    assert rec[0]["avg_ms"] == 360.0 and rec[0]["min_ms"] == 300.0
+    llm.reset_first_audio_stats()

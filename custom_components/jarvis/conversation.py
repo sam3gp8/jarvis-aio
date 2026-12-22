@@ -1296,6 +1296,7 @@ class JarvisAgent(conversation.ConversationEntity):
         hass_api = await self._get_hass_api(user_input) if self._use_hass_api() else None
 
         cast_routed = False  # tracks whether Cast speaker is handling TTS
+        streamed_to_chat_log = False  # M13: HA's chat log streamed the reply's TTS
         reopen_speaker: str | None = None   # separate speaker the reply played on
         reopen_device: str | None = None    # the wake/voice satellite's device_id
 
@@ -1400,6 +1401,41 @@ class JarvisAgent(conversation.ConversationEntity):
             ir = intent.IntentResponse(language=user_input.language)
             ir.async_set_speech("")  # silence — do not respond to ambient speech
             return conversation.ConversationResult(response=ir, conversation_id=cid)
+
+        # M13 barge-in: this utterance is addressed to JARVIS (it passed the
+        # relevance gate). If JARVIS is still speaking an announcement on this
+        # device's speaker, stop it so the user isn't talked over, and remember
+        # what was cut off so this turn can answer the correction in context. A
+        # grave/safety announcement is only cut by an explicit stop command.
+        # Default off (a capability switch), fail-closed.
+        try:
+            if bool(self._opt("barge_in", False)):
+                _bi_device = getattr(user_input, "device_id", None)
+                _bi_speakers = self._speakers(_bi_device) if _bi_device else []
+                if _bi_speakers:
+                    from . import tts_helper as _tts
+                    _force = _is_stop_command(user_input.text)
+                    _interrupted = await _tts.stop_announcement(
+                        self.hass, _bi_speakers, force=_force)
+                    if _interrupted:
+                        from . import continued_conversation as _cc
+                        _itext = (_interrupted.get("text", "") or "")[:400]
+                        _cc.note_interruption(
+                            _bi_device, _itext, _interrupted.get("context", ""))
+                        # Carry the cut-off answer into THIS turn so a correction
+                        # ("no, the other one") resolves against what JARVIS was
+                        # saying, not from cold.
+                        if _itext:
+                            turn_context = (turn_context + "\n\n"
+                                            + "The user interrupted you while you "
+                                            "were saying: \"" + _itext + "\". Treat "
+                                            "this new message as a correction or "
+                                            "follow-up to that, not a fresh topic.")
+                        jarvis_log("BARGE-IN", "stopped announcement "
+                                   f"({_interrupted.get('context') or 'reply'}) "
+                                   f"on {_bi_device}")
+        except Exception as _bi_exc:
+            _LOGGER.debug("barge-in check failed: %s", _bi_exc)
 
         try:
             # v5.7.00: Local engine is PRIMARY. Complexity scoring decides
@@ -1521,8 +1557,7 @@ class JarvisAgent(conversation.ConversationEntity):
                     # _turn_requester was resolved before memory/knowledge recall above (#M2/#M3).
 
                     try:
-                        response_text = await run_agent(
-                            self.hass,
+                        _agent_kwargs = dict(
                             messages=history,
                             persona=persona,
                             provider_name=provider_name,
@@ -1536,6 +1571,40 @@ class JarvisAgent(conversation.ConversationEntity):
                             turn_context=turn_context,
                             requester=_turn_requester,
                         )
+                        # M13 conversational reflex: when the owner has turned on
+                        # streaming_reply and this HA exposes the chat-log delta
+                        # API, stream the answer's tokens into the chat log so TTS
+                        # starts on the first sentence. Fail-closed: any problem,
+                        # or a provider that can't stream, leaves response_text set
+                        # by the normal whole-answer path and streamed stays False.
+                        _want_stream = False
+                        try:
+                            from . import reply_streaming as _rs
+                            _want_stream = _rs.wants_streaming(eff_config, chat_log)
+                        except Exception:
+                            _want_stream = False
+                        if _want_stream:
+                            try:
+                                _bridge = _rs.ReplyStreamBridge()
+                                _agent_id = (getattr(self, "entity_id", None)
+                                             or "conversation.jarvis")
+                                response_text = await _rs.run_streamed(
+                                    lambda: run_agent(
+                                        self.hass,
+                                        on_text_delta=_bridge.on_delta,
+                                        **_agent_kwargs),
+                                    _bridge, chat_log, _agent_id)
+                                streamed_to_chat_log = bool(_bridge.spoke)
+                            except Exception as _stream_exc:
+                                _LOGGER.warning(
+                                    "Streaming reply failed, using whole answer: %s",
+                                    _stream_exc)
+                                streamed_to_chat_log = False
+                                response_text = await run_agent(
+                                    self.hass, **_agent_kwargs)
+                        else:
+                            response_text = await run_agent(
+                                self.hass, **_agent_kwargs)
                         # Agent returns a connectivity sentinel string on total
                         # failure; treat that as a breaker failure + salvage.
                         if _is_connectivity_failure(response_text):
@@ -1602,7 +1671,10 @@ class JarvisAgent(conversation.ConversationEntity):
             # Settings determine which speaker each satellite uses.
             try:
                 device_id_route = getattr(user_input, 'device_id', None)
-                if device_id_route:
+                # M13: when the reply already streamed through HA's chat log, HA's
+                # own voice pipeline speaks it — do not also route it to a Cast
+                # speaker, or the answer would play twice.
+                if device_id_route and not streamed_to_chat_log:
                     from .audio_routing import reply_target
                     # Read satellite_pairings from runtime_config
                     sat_pairings = None
@@ -1751,8 +1823,10 @@ class JarvisAgent(conversation.ConversationEntity):
         # satellite speaker — only the Cast device should talk. If Cast
         # routing failed or wasn't attempted, let the pipeline play through
         # the satellite as fallback.
-        if cast_routed:
-            ir.async_set_speech("")  # silence satellite — Cast has it
+        if cast_routed or streamed_to_chat_log:
+            # Cast is speaking, or HA already streamed the reply through its chat
+            # log — either way, don't hand the pipeline the whole answer again.
+            ir.async_set_speech("")
         else:
             ir.async_set_speech(response_text)  # fallback: satellite speaks
         result = conversation.ConversationResult(response=ir, conversation_id=cid)

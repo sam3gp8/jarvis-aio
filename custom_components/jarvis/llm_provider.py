@@ -386,6 +386,68 @@ def _log_call_latency(provider: str, model: str, elapsed_s: float,
         pass
 
 
+# ── time-to-first-audio (M13, conversational reflex) ─────────────────────────
+# Streaming lets TTS speak the first sentence while the rest still generates, so
+# the figure that matters for perceived latency is time-to-FIRST-token, not the
+# whole round-trip. Record it per provider+tier so diagnostics can show whether
+# streaming actually lowered it against the whole-answer baseline (M13 DoD).
+_FIRST_AUDIO_STATS: dict[str, dict] = {}
+_FIRST_AUDIO_LOCK = threading.Lock()
+
+
+def _log_first_audio_latency(provider: str, model: str, elapsed_s: float,
+                             tier: str = "", streamed: bool = True) -> None:
+    """Record time-to-first-token for one streamed turn — a proxy for
+    time-to-first-audio (TTS begins once the first text arrives). Best-effort;
+    never raises into the call path."""
+    try:
+        ms = float(elapsed_s) * 1000.0
+        key = f"{provider}:{tier or 'unknown'}"
+        with _FIRST_AUDIO_LOCK:
+            s = _FIRST_AUDIO_STATS.setdefault(
+                key, {"provider": provider, "tier": tier or "unknown", "count": 0,
+                      "total_ms": 0.0, "min_ms": None, "max_ms": None, "streamed": 0})
+            s["count"] += 1
+            s["total_ms"] += ms
+            s["min_ms"] = ms if s["min_ms"] is None else min(s["min_ms"], ms)
+            s["max_ms"] = ms if s["max_ms"] is None else max(s["max_ms"], ms)
+            if streamed:
+                s["streamed"] += 1
+        _LOGGER.debug("time-to-first-audio: %s/%s %d ms (tier=%s)", provider, model,
+                      int(ms), tier or "unknown")
+    except Exception:
+        pass
+
+
+def first_audio_stats() -> list[dict]:
+    """Snapshot of time-to-first-audio per provider+tier, for diagnostics: count,
+    average/min/max ms, and how many of those turns actually streamed."""
+    try:
+        with _FIRST_AUDIO_LOCK:
+            out = []
+            for s in _FIRST_AUDIO_STATS.values():
+                n = s["count"] or 1
+                out.append({
+                    "provider": s["provider"], "tier": s["tier"], "count": s["count"],
+                    "avg_ms": round(s["total_ms"] / n, 1),
+                    "min_ms": round(s["min_ms"], 1) if s["min_ms"] is not None else None,
+                    "max_ms": round(s["max_ms"], 1) if s["max_ms"] is not None else None,
+                    "streamed": s["streamed"],
+                })
+            return sorted(out, key=lambda d: (d["provider"], d["tier"]))
+    except Exception:
+        return []
+
+
+def reset_first_audio_stats() -> None:
+    """Clear the time-to-first-audio tally (used by tests)."""
+    try:
+        with _FIRST_AUDIO_LOCK:
+            _FIRST_AUDIO_STATS.clear()
+    except Exception:
+        pass
+
+
 class LLMProvider(ABC):
     """Abstract base for all LLM backends."""
 
@@ -460,6 +522,33 @@ class LLMProvider(ABC):
         different capabilities. Such backends opt into the one-shot path here;
         cloud backends drive the loop, so this stays False for them."""
         return False
+
+    def supports_streaming(self) -> bool:
+        """Whether this backend can stream tokens as they generate, so TTS can
+        speak the first sentence before the whole answer exists (M13). A backend
+        that returns False still works through chat_stream()'s whole-answer
+        fallback — it simply emits the finished answer as one delta."""
+        return False
+
+    def chat_stream(self, messages, tools=None, max_tokens=512, temperature=0.7,
+                    model_override=None, thinking=None, run_state=None):
+        """Stream a chat completion as an iterator of event dicts:
+
+            {"type": "text",  "delta": str}      zero or more visible-text chunks
+            {"type": "final", "result": {...}}   terminal; the dict chat() returns
+
+        Tool calls are surfaced ONLY in the final event, never as spoken text, so
+        a tool call split across deltas executes once and only after it is whole
+        and has cleared authority. The base implementation is the whole-answer
+        fallback: it runs chat() and emits the answer as a single text delta, so
+        every backend is streamable even without native token streaming."""
+        result = self.chat(messages, tools=tools, max_tokens=max_tokens,
+                            temperature=temperature, model_override=model_override,
+                            thinking=thinking, run_state=run_state)
+        text = (result or {}).get("text") or ""
+        if text:
+            yield {"type": "text", "delta": text}
+        yield {"type": "final", "result": result or {"text": "", "tool_calls": []}}
 
 
 # ─── Groq (default) ──────────────────────────────────────────────────────────
@@ -835,6 +924,138 @@ class OpenAIProvider(LLMProvider):
             "finish_reason": getattr(choice, "finish_reason", None),
             "reasoning": _message_reasoning(choice.message),
         }
+
+    def supports_streaming(self) -> bool:
+        return True
+
+    def _stream_context(self):
+        """Context manager held for the lifetime of an active stream. Default is
+        a no-op; OllamaProvider overrides it with its concurrency-gate slot so a
+        streamed voice turn counts against the same gate as a blocking call."""
+        return contextlib.nullcontext()
+
+    def _open_stream(self, kwargs: dict):
+        """Open the streaming completion. A hook so OllamaProvider can add its
+        503 backoff without re-implementing the delta loop."""
+        return self._client.chat.completions.create(**kwargs)
+
+    def chat_stream(self, messages, tools=None, max_tokens=512, temperature=0.7,
+                    model_override=None, thinking=None, run_state=None):
+        model = model_override or self.model
+        # The Responses-API repair and the reasoning-empty retry live in chat();
+        # for such a model stream via the whole-answer fallback so none is lost.
+        if tools and model in _RESPONSES_API_MODELS:
+            yield from LLMProvider.chat_stream(
+                self, messages, tools, max_tokens, temperature, model_override,
+                thinking, run_state)
+            return
+        kwargs: dict[str, Any] = {
+            "model": model, "messages": messages, "max_tokens": max_tokens,
+            "temperature": temperature, "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+        extra = self._extra_body(thinking)
+        if extra:
+            kwargs["extra_body"] = extra
+        import time as _time
+        import types as _types
+        _t0 = _time.perf_counter()
+        text_parts: list[str] = []
+        tool_acc: dict[int, dict] = {}
+        finish_reason = None
+        usage = None
+        started = False
+        # Hold the stream context (Ollama's gate slot) ONLY while actually
+        # streaming — entered/exited by hand so the whole-answer fallback below
+        # runs OUTSIDE it (chat() self-gates, so wrapping it would double-count /
+        # risk a nested-gate wait). The finally releases the slot even on an early
+        # close (a barge-in that stops consuming raises GeneratorExit at the yield).
+        ctx = self._stream_context()
+        entered = False
+        try:
+            ctx.__enter__()
+            entered = True
+        except Exception:
+            entered = False
+        try:
+            try:
+                stream = self._open_stream(kwargs)
+            except Exception:
+                stream = None
+            if stream is not None:
+                for chunk in stream:
+                    if getattr(chunk, "usage", None) is not None:
+                        usage = chunk.usage
+                    choices = getattr(chunk, "choices", None) or []
+                    if not choices:
+                        continue
+                    ch0 = choices[0]
+                    if getattr(ch0, "finish_reason", None):
+                        finish_reason = ch0.finish_reason
+                    delta = getattr(ch0, "delta", None)
+                    if delta is None:
+                        continue
+                    piece = getattr(delta, "content", None)
+                    if piece:
+                        if not started:
+                            started = True
+                            _log_first_audio_latency(
+                                self.name, model, _time.perf_counter() - _t0,
+                                tier=getattr(self, "tier", ""))
+                        text_parts.append(piece)
+                        yield {"type": "text", "delta": piece}
+                    for tc in (getattr(delta, "tool_calls", None) or []):
+                        idx = getattr(tc, "index", 0) or 0
+                        slot = tool_acc.setdefault(
+                            idx, {"id": None, "name": None, "args": ""})
+                        if getattr(tc, "id", None):
+                            slot["id"] = tc.id
+                        fn = getattr(tc, "function", None)
+                        if fn is not None:
+                            if getattr(fn, "name", None):
+                                slot["name"] = fn.name
+                            if getattr(fn, "arguments", None):
+                                slot["args"] += fn.arguments
+            # (an exception inside the loop propagates — a mid-stream break keeps
+            # whatever partial text already streamed; see below)
+        except Exception:
+            pass
+        finally:
+            if entered:
+                try:
+                    ctx.__exit__(None, None, None)
+                except Exception:
+                    pass
+        if not started and not tool_acc:
+            # Nothing streamed (couldn't start, or the server rejected the stream
+            # params) — fall back to the robust whole-answer path, now ungated.
+            yield from LLMProvider.chat_stream(
+                self, messages, tools, max_tokens, temperature, model_override,
+                thinking, run_state)
+            return
+        tool_calls = []
+        for idx in sorted(tool_acc):
+            slot = tool_acc[idx]
+            if slot.get("name"):
+                tool_calls.append({"id": slot.get("id"), "name": slot["name"],
+                                   "args": _safe_parse_tool_args(slot.get("args") or "")})
+        _log_call_latency(self.name, model, _time.perf_counter() - _t0, bool(tools))
+        if usage is not None:
+            try:
+                _record_usage_shadow(_types.SimpleNamespace(usage=usage), self.name,
+                                     model, tier=getattr(self, "tier", ""))
+            except Exception:
+                pass
+        yield {"type": "final", "result": {
+            "text": "".join(text_parts).strip(),
+            "tool_calls": tool_calls,
+            "raw": None,
+            "finish_reason": finish_reason,
+            "reasoning": "",
+        }}
 
     def _chat_via_responses(self, messages, tools, max_tokens, temperature,
                             model, thinking=None):
@@ -1447,6 +1668,32 @@ class OllamaProvider(OpenAIProvider):
                 _LOGGER.debug("recovered %d Gemma-native tool call(s) from content",
                               len(recovered))
         return result
+
+    def _stream_context(self):
+        # Hold one Ollama concurrency slot for the whole stream — released on
+        # exhaustion OR early close (a barge-in that stops consuming), so a
+        # streamed voice turn counts against the same gate as a blocking call.
+        return _OLLAMA_GATE.slot()
+
+    def _open_stream(self, kwargs):
+        # 503 backoff on OPENING the stream only (once tokens flow a 503 can't
+        # occur); mirrors _run_with_ollama_resilience without wrapping the
+        # generator, whose lifetime the gate slot already covers.
+        last_busy = None
+        for attempt in range(OLLAMA_BUSY_MAX_RETRIES + 1):
+            try:
+                return self._client.chat.completions.create(**kwargs)
+            except Exception as exc:  # noqa: BLE001 — re-raised unless it's a 503
+                if attempt < OLLAMA_BUSY_MAX_RETRIES and _is_ollama_busy_error(exc):
+                    last_busy = exc
+                    delay = min(OLLAMA_BUSY_BACKOFF_BASE_S * (2 ** attempt),
+                                OLLAMA_BUSY_BACKOFF_CAP_S)
+                    time.sleep(delay)
+                    continue
+                raise
+        if last_busy is not None:  # pragma: no cover
+            raise last_busy
+        raise RuntimeError("unreachable")  # pragma: no cover
 
     def warm(self, model: Optional[str] = None) -> dict:
         """Load & pin a model (+ its exact num_ctx) in Ollama's VRAM so the first

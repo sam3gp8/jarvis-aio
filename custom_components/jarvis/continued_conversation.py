@@ -134,6 +134,40 @@ def consume_followup(device_id: str | None) -> bool:
     return exp is not None and _time.monotonic() <= exp
 
 
+# ── Interruption context (M13 barge-in) ──────────────────────────────────────
+# When a new utterance cuts off JARVIS mid-announcement, the next turn must see
+# what it was saying, so a correction ("no, the OTHER lamp") resolves against the
+# interrupted answer rather than starting cold. The interrupted text + its
+# context are stashed per device and consumed by the turn that interrupted.
+_INTERRUPTED: dict[str, dict] = {}       # device_id -> {text, context, at}
+_INTERRUPTED_MAX = 64
+_INTERRUPTION_TTL = 30.0
+
+
+def note_interruption(device_id: str | None, text: str,
+                      context: str = "", ttl: float = _INTERRUPTION_TTL) -> None:
+    """Record that JARVIS was cut off mid-``text`` on ``device_id``."""
+    if not device_id or not text:
+        return
+    now = _time.monotonic()
+    _INTERRUPTED[device_id] = {"text": text, "context": context or "",
+                               "expires": now + max(1.0, ttl)}
+    if len(_INTERRUPTED) > _INTERRUPTED_MAX:
+        for k in [k for k, v in _INTERRUPTED.items() if v["expires"] < now]:
+            _INTERRUPTED.pop(k, None)
+
+
+def consume_interruption(device_id: str | None) -> dict | None:
+    """The interrupted announcement on ``device_id`` if still fresh, else None.
+    Single-shot: cleared on read so only the immediately following turn sees it."""
+    if not device_id:
+        return None
+    rec = _INTERRUPTED.pop(device_id, None)
+    if rec is None or _time.monotonic() > rec["expires"]:
+        return None
+    return rec
+
+
 # ── Speaker-aware follow-up reopen ──────────────────────────────────────────
 # For a mic-only satellite whose reply plays on a SEPARATE speaker, Home
 # Assistant's continue_conversation reopens the mic based on the satellite's own
