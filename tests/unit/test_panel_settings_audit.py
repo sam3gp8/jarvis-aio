@@ -124,6 +124,25 @@ def test_no_duplicate_keys_in_config_block():
     assert not dups, f"duplicate keys in the get_panel_data config block: {dups}"
 
 
+def test_sat_calibration_two_point_and_tile_placement():
+    # Two-point similarity calibration (GIS control points) + the tile
+    # placement fix. The solver is a pure function, unit-tested by extraction
+    # in tests/unit/sat-calib.test.js (node) — here we pin the wiring:
+    # the CALIBRATE button, the capture-phase click handler, the review /
+    # APPLY path, and that calibration persists through the SAME writable
+    # key 'floor_plan_sat' (no new backend key, no new backend code).
+    js = _js()
+    assert "_satCalibSolve(p1, p2, g1, g2, org)" in js, "two-point solver missing"
+    assert 'id="fp-sat-calib"' in js, "CALIBRATE button missing"
+    assert "this._satCalib = { step: 0" in js, "calibration state init missing"
+    assert "c.gA = self._satPlanToLatLon" in js, "image-click geo recovery missing"
+    assert "_satCalibReview()" in js, "calibration review missing"
+    assert "_saveSatSettings" in js and "s.lat = r.lat" in js, "APPLY must persist solved lat/lon/rot/mpu"
+    # Tile placement must add the origin back (p is origin-relative).
+    assert "x: p.x + org.x, y: p.y + org.y" in js, (
+        "tiles drawn at origin-relative coords — the whole layer sits shifted by -org")
+
+
 def test_floor_plan_sat_is_writable_and_echoed():
     # Regression: the Esri satellite overlay saved via jarvis/update_config with
     # key 'floor_plan_sat' — without the allowlist entry every save was rejected

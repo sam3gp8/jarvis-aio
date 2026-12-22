@@ -6261,6 +6261,43 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const north = (lat - s.lat) * 111320;
     return { x: (east * Math.cos(r) - north * Math.sin(r)) / s.mpu, y: (-east * Math.sin(r) - north * Math.cos(r)) / s.mpu };
   }
+  // Two-point similarity calibration (GIS control points). Given two plan
+  // points (absolute plan coords, exact) and the SAME two physical features
+  // as lat/lon, solve the full transform the renderer uses: rotation, mpu
+  // and the origin's lat/lon. Pure function — no `this` — so it can be
+  // unit-tested by extraction. Uses the same 111320 / cos(lat) convention as
+  // _satPlanToLatLon, so the solved values round-trip through the tile
+  // renderer. Returns null for degenerate input (coincident points).
+  _satCalibSolve(p1, p2, g1, g2, org) {
+    if (!p1 || !p2 || !g1 || !g2 || !org) return null;
+    if (!isFinite(p1.x) || !isFinite(p1.y) || !isFinite(p2.x) || !isFinite(p2.y)) return null;
+    if (!isFinite(g1.lat) || !isFinite(g1.lon) || !isFinite(g2.lat) || !isFinite(g2.lon)) return null;
+    const dPlanX = p2.x - p1.x, dPlanY = p2.y - p1.y;
+    const planLen = Math.hypot(dPlanX, dPlanY);
+    if (!(planLen > 0)) return null;
+    // g2 in local tangent-plane metres relative to g1 (same convention as
+    // _satPlanToLatLon: 111320 m/deg, cos(lat) for longitude).
+    const east = (g2.lon - g1.lon) * 111320 * Math.cos(g1.lat * Math.PI / 180);
+    const north = (g2.lat - g1.lat) * 111320;
+    const geoLen = Math.hypot(east, north);
+    if (!(geoLen > 0)) return null;
+    const mpu = geoLen / planLen;
+    // Angle of the geo vector clockwise from east toward south (plan +y is
+    // southward) minus the same angle of the plan vector => plan rotation.
+    const rot = ((Math.atan2(-north, east) - Math.atan2(dPlanY, dPlanX)) * 180 / Math.PI + 360) % 360;
+    const r = rot * Math.PI / 180;
+    // Origin's geo position: p1 sits at plan offset (p1 - org); its geo
+    // offset from the origin follows the same rotation/scale as the renderer.
+    const dx1 = p1.x - org.x, dy1 = p1.y - org.y;
+    const eastOff = mpu * (dx1 * Math.cos(r) - dy1 * Math.sin(r));
+    const northOff = mpu * (-dx1 * Math.sin(r) - dy1 * Math.cos(r));
+    const lat = g1.lat - northOff / 111320;
+    const lon = g1.lon - eastOff / (111320 * Math.cos(g1.lat * Math.PI / 180));
+    const warnings = [];
+    if (geoLen < 8) warnings.push('short baseline (' + geoLen.toFixed(1) + ' m) — rotation is unreliable; pick features far apart');
+    if (Math.abs(mpu - 0.06096) / 0.06096 > 0.15) warnings.push('derived mpu ' + mpu.toFixed(5) + ' differs >15% from the plan scale 0.06096 — the drawing is off-scale; the calibration still aligns the map');
+    return { lat, lon, rot, mpu, baselineM: geoLen, warnings };
+  }
   _satTileXY(lat, lon, z) {
     const n = Math.pow(2, z), la = Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI / 180;
     return { x: Math.floor(n * (lon + 180) / 360), y: Math.floor(n * (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2) };
@@ -6315,7 +6352,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const cS = this._satTileNW(tx, ty + 1, z);
         const pS = this._satLatLonToPlan(cS.lat, c.lon, s);
         tiles.push({
-          x: p.x, y: p.y,
+          // p is origin-RELATIVE (_satLatLonToPlan inverts _satPlanToLatLon,
+          // which takes dx/dy from the origin) — the SVG is in ABSOLUTE plan
+          // coords, so the tile must be drawn at p + org. Without this the
+          // whole layer sat shifted by -org (and the Move-satellite drag,
+          // which only changes ox/oy, never moved the image at all).
+          x: p.x + org.x, y: p.y + org.y,
           w: Math.hypot(pE.x - p.x, pE.y - p.y),
           h: Math.hypot(pS.x - p.x, pS.y - p.y),
           // Esri REST API tile order is level/row/column (z/ty/tx) — NOT the
@@ -6339,6 +6381,24 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const r = this._satTilesForVB(vb, floor);
     if (!r.tiles.length) return '';
     return '<g id="fp-sat-layer" class="fp-sat-layer" pointer-events="none">' + this._satTilesInner(r.tiles, this._satSettings()) + '</g>';
+  }
+  // Crosshair markers for the two-point calibration plan points picked so
+  // far (state in this._satCalib). Rebuilt with every editor render, so they
+  // survive pan/zoom and _rerenderFloorEditor.
+  _satCalibMarkersHTML() {
+    const c = this._satCalib;
+    if (!c) return '';
+    let h = '<g id="fp-sat-calib-markers" pointer-events="none">';
+    const mark = (p, label) => {
+      if (!p) return '';
+      return '<g stroke="#ffd166" stroke-width="1.2" fill="none">'
+        + '<circle cx="' + p.x + '" cy="' + p.y + '" r="4"/>'
+        + '<path d="M ' + (p.x - 7) + ' ' + p.y + ' L ' + (p.x + 7) + ' ' + p.y + ' M ' + p.x + ' ' + (p.y - 7) + ' L ' + p.x + ' ' + (p.y + 7) + '"/>'
+        + '<text x="' + (p.x + 9) + '" y="' + (p.y - 6) + '" fill="#ffd166" stroke="none" font-size="4" font-family="JetBrains Mono">' + label + '</text></g>';
+    };
+    h += mark(c.pA, 'A');
+    h += mark(c.pB, 'B');
+    return h + '</g>';
   }
   // Pan/zoom only touches the viewBox — rebuild just the tile group, and
   // only when the visible tile range actually changed.
@@ -6389,7 +6449,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '</div>'
       + '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-home" style="padding:5px 10px;font-size:9px;">Use HA home coordinates</button>'
       + '<button class="ctrl" id="fp-sat-center" style="padding:5px 10px;font-size:9px;"' + dis + '>Origin = house center</button>'
-      + '<button class="ctrl' + (this._satShiftMode ? ' primary' : '') + '" id="fp-sat-shift" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Drag on the plan to shift the satellite background until the house matches">\u270b Move satellite</button></div>'
+      + '<button class="ctrl' + (this._satShiftMode ? ' primary' : '') + '" id="fp-sat-shift" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Drag on the plan to shift the satellite background until the house matches">\u270b Move satellite</button>'
+      + '<button class="ctrl' + (this._satCalib ? ' primary' : '') + '" id="fp-sat-calib" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Align the map exactly: click two plan points and the same two features on the satellite image — rotation, scale and position are solved automatically">\ud83c\udfaf Calibrate · 2 points</button></div>'
+      + this._renderSatCalib(floor)
       + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-sat-rot" type="range" min="0" max="360" step="1" value="' + s.rot + '"' + dis + '> <span id="fp-sat-rot-val">' + Math.round(s.rot) + '\u00b0</span></label>'
       + '<button class="ctrl" id="fp-sat-rot-m15" style="padding:5px 8px;font-size:9px;"' + dis + ' title="Rotate 15° counter-clockwise">\u221215\u00b0</button>'
       + '<button class="ctrl" id="fp-sat-rot-p15" style="padding:5px 8px;font-size:9px;"' + dis + ' title="Rotate 15° clockwise">+15\u00b0</button>'
@@ -6401,6 +6463,42 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">The plan itself is drawn at 0.06096 m/unit (0.2 ft) — only change this if your plan was drawn off-scale. A value ~14× larger zooms the satellite layer way out (forest instead of house).</div>'
       + (needGeo ? '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Enter lat/lon — or use HA home coordinates — then the satellite layer appears.</div>' : '')
       + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from Esri — no data goes to JARVIS. Attribution: Esri, Maxar, Earthstar Geographics.</div>';
+  }
+  // Solved transform for the current calibration picks, or null while
+  // incomplete / degenerate. Shared by the review UI and the APPLY handler.
+  _satCalibReview() {
+    const c = this._satCalib;
+    if (!c || !c.pA || !c.gA || !c.pB || !c.gB) return null;
+    return this._satCalibSolve(c.pA, c.pB, c.gA, c.gB, this._satOrigin(this._editorFloor || '1f'));
+  }
+  // Calibration status in the sidebar: step instructions while picking,
+  // the solved values + APPLY/CANCEL once both pairs are in.
+  _renderSatCalib(floor) {
+    const c = this._satCalib;
+    if (!c) return '';
+    const steps = [
+      '1/4 — Click <b>plan point A</b> on the drawing (e.g. a house corner).',
+      '2/4 — Click the <b>same feature</b> on the satellite image (the roof corner).',
+      '3/4 — Click <b>plan point B</b> — far from A (opposite corner).',
+      '4/4 — Click the <b>same feature B</b> on the satellite image.',
+    ];
+    let h = '<div class="fp-bg-row" style="border:1px solid #ffd166;padding:8px;">'
+      + '<div style="font-size:9px;color:#ffd166;font-family:var(--font-mono);">🎯 CALIBRATING — the map moves, the house stays the anchor.</div>'
+      + '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">' + steps[c.step] + '</div>';
+    if (c.step >= 4) {
+      const r = this._satCalibReview();
+      if (!r) {
+        h += '<div style="font-size:9px;color:#ff8a8a;font-family:var(--font-mono);">Could not solve (points too close together?). Pick again.</div>';
+      } else {
+        h += '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Baseline ' + r.baselineM.toFixed(1) + ' m · rotation ' + r.rot.toFixed(1) + '° · mpu ' + r.mpu.toFixed(5) + ' m/unit · origin ' + r.lat.toFixed(6) + ', ' + r.lon.toFixed(6) + '</div>';
+        r.warnings.forEach(w => { h += '<div style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">⚠ ' + w + '</div>'; });
+        h += '<div class="fp-bg-row"><button class="ctrl primary" id="fp-sat-calib-apply" style="padding:5px 10px;font-size:9px;">✓ Apply calibration</button>'
+          + '<button class="ctrl" id="fp-sat-calib-cancel" style="padding:5px 10px;font-size:9px;">✕ Cancel</button></div>';
+      }
+    } else {
+      h += '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-calib-cancel" style="padding:5px 10px;font-size:9px;">✕ Cancel</button></div>';
+    }
+    return h + '</div>';
   }
   _renderPlanEntities(floor) {
     const ents = this._entsFor(floor);
@@ -6816,6 +6914,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // Satellite background (Esri World Imagery) — under the imported plan,
     // rooms and cones. Display only; no effect on plan geometry or m² math.
     try { svg += this._satLayerHTML({ x: _gx, y: _gy, w: _gw, h: _gh }, floor); } catch (_) {}
+    // Two-point calibration markers (plan points picked so far).
+    svg += this._satCalibMarkersHTML();
 
     // Axis labels across the whole viewBox
     for (let x = Math.ceil(_gx / 50) * 50; x < _gx + _gw; x += 50) {
@@ -10488,6 +10588,28 @@ ${this._renderExcludedEntities(d)}
     _satRotBtn('fp-sat-rot-0', s => { s.rot = 0; });
     const _satShift = this.shadowRoot.querySelector('#fp-sat-shift');
     if (_satShift) _satShift.addEventListener('click', () => { this._satShiftMode = !this._satShiftMode; this._rerenderFloorEditor(); });
+    const _satCalibBtn = this.shadowRoot.querySelector('#fp-sat-calib');
+    if (_satCalibBtn) _satCalibBtn.addEventListener('click', () => {
+      const s = this._satSettings();
+      if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) { this._toast('Enable the satellite background and set lat/lon first', 'err'); return; }
+      this._satCalib = { step: 0, pA: null, gA: null, pB: null, gB: null };
+      this._rerenderFloorEditor();
+    });
+    const _satCalibApply = this.shadowRoot.querySelector('#fp-sat-calib-apply');
+    if (_satCalibApply) _satCalibApply.addEventListener('click', async () => {
+      const r = this._satCalibReview();
+      if (!r) { this._toast('Calibration could not be solved', 'err'); return; }
+      try {
+        const s = _satReadForm();   // keeps ox/oy, zoom, opacity, enabled
+        s.lat = r.lat; s.lon = r.lon; s.rot = r.rot; s.mpu = r.mpu;
+        await this._saveSatSettings(s);
+        this._satCalib = null;
+        this._rerenderFloorEditor();
+        this._toast('Satellite calibrated — map aligned to the house', 'ok');
+      } catch (err) { this._toast('\u2717 Could not save calibration', 'err'); }
+    });
+    const _satCalibCancel = this.shadowRoot.querySelector('#fp-sat-calib-cancel');
+    if (_satCalibCancel) _satCalibCancel.addEventListener('click', () => { this._satCalib = null; this._rerenderFloorEditor(); });
     const _satZoom = this.shadowRoot.querySelector('#fp-sat-zoom');
     if (_satZoom) _satZoom.addEventListener('change', _satSave);
     const _satOp = this.shadowRoot.querySelector('#fp-sat-op');
@@ -11610,6 +11732,26 @@ ${this._renderExcludedEntities(d)}
       self._editVB = { x: p.x - (p.x - v.x) * fx, y: p.y - (p.y - v.y) * fy, w: nw, h: nh };
       self._applyEditVB(svgEl);
     }, { passive: false });
+    // Two-point calibration (capture phase): while calibrating, every click
+    // is a control point, never a drag. Plan points (steps 0/2) are exact;
+    // image clicks (steps 1/3) are inverted through the CURRENT transform —
+    // the image was rendered with it, so its inverse recovers the true geo
+    // of the clicked feature no matter how rough the current alignment is.
+    svgEl.addEventListener("mousedown", (e) => {
+      if (!self._satCalib || e.button !== 0) return;
+      const s = self._satSettings();
+      if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const pt = svgPoint(e);
+      const org = self._satOrigin(self._editorFloor || '1f');
+      const c = self._satCalib;
+      if (c.step === 0) { c.pA = { x: pt.x, y: pt.y }; c.step = 1; }
+      else if (c.step === 1) { c.gA = self._satPlanToLatLon(pt.x - org.x, pt.y - org.y, s); c.step = 2; }
+      else if (c.step === 2) { c.pB = { x: pt.x, y: pt.y }; c.step = 3; }
+      else if (c.step === 3) { c.gB = self._satPlanToLatLon(pt.x - org.x, pt.y - org.y, s); c.step = 4; }
+      self._rerenderFloorEditor();
+    }, true);
     // Satellite shift mode (capture phase): the satellite map is the movable
     // layer — the house drawing stays the fixed anchor, like the imported
     // background. This fires BEFORE the room/camera/zone drag handlers on
