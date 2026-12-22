@@ -201,6 +201,70 @@ _REGISTRY: List[Switch] = [
             "space/time model. Fail-safe."),
         config_alias="space_time_enforce",
     ),
+    # The four owner-opt-in enforce rungs below were built and tested (each with
+    # its own `*_enforce` config key) but never joined this registry, so their
+    # shadows ran with no way to promote them from the panel. None is bulk_safe:
+    # each stays a per-switch decision, exactly like the autonomy grant.
+    Switch(
+        key="working_memory", module="output_gate",
+        attr="WORKING_MEMORY_ENFORCE", default=False,
+        category=CATEGORY_CAPABILITY, phase="K",
+        name="Working memory quiets announcements",
+        explanation=(
+            "Let attention read the shared working set when deciding whether to "
+            "speak: when the house is known to be asleep, a non-critical "
+            "announcement the old gate would have let through is held back. OFF "
+            "(default): the working-memory shadow only logs what it WOULD change. "
+            "Tighten-only — it can only withhold, never surface; critical alerts "
+            "always bypass it. Fail-safe: an empty working set or any error keeps "
+            "the old decision."),
+        config_alias="working_memory_enforce",
+    ),
+    Switch(
+        key="identity_fabric", module="identity",
+        attr="IDENTITY_FABRIC_ENFORCE", default=False,
+        category=CATEGORY_CAPABILITY, phase="I½",
+        name="Presence alone doesn't identify a person",
+        explanation=(
+            "Only a face or voiceprint establishes WHO someone is. ON: a 'known "
+            "person' verdict that rests only on presence signals (sole occupant, "
+            "home prior, room, phone proximity) becomes 'unknown' until a face "
+            "or voice confirms it. OFF (default): the "
+            "identity-fabric shadow only logs where it disagrees. More cautious, "
+            "not looser — but households that rely on presence alone will be "
+            "asked who they are more often. Fail-safe: any error keeps the old "
+            "verdict."),
+        config_alias="identity_fabric_enforce",
+    ),
+    Switch(
+        key="environment", module="energy",
+        attr="ENVIRONMENT_ENFORCE", default=False,
+        category=CATEGORY_CAPABILITY, phase="X",
+        name="Kernel decides when the home is over peak",
+        explanation=(
+            "Let the kernel's environment recommender decide whether the home is "
+            "'over peak' when JARVIS considers a proactive energy offer, instead "
+            "of the plain watts-over-threshold check. OFF (default): the "
+            "environment shadow only logs where the two agree or differ. The "
+            "existing guard still needs two or more sheddable loads before any "
+            "offer is made. Fail-safe: missing readings or any error fall back to "
+            "the threshold check."),
+        config_alias="environment_enforce",
+    ),
+    Switch(
+        key="cognitive_cycle", module="cognitive_core",
+        attr="COGNITIVE_CYCLE_ENFORCE", default=False,
+        category=CATEGORY_CAPABILITY, phase="J4",
+        name="Proactive loop runs as the cognitive cycle",
+        explanation=(
+            "Make the proactive dispatch loop run through the kernel's "
+            "perceive → interpret → decide → act → reflect cycle, whose decide "
+            "step produces the ordered list of proactive actions. OFF (default): "
+            "the legacy loop dispatches and the cycle shadow only records a "
+            "trace. Non-safety (no intrusion, freeze or lockdown action goes "
+            "through it). Fail-safe: any cycle error falls back to the legacy "
+            "order, and each action still runs exactly once."),
+    ),
     Switch(
         key="agency_orchestration", module="agent",
         attr="AGENCY_ORCHESTRATION_ENFORCE", default=True,
