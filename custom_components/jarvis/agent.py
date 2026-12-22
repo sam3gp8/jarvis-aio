@@ -959,7 +959,7 @@ JARVIS_TOOLS = [
                     "backend": {
                         "type": "string",
                         "enum": ["jarvis", "antigravity"],
-                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity only when the owner has enabled and configured it in JARVIS Settings; it can inspect only the explicitly configured workspace.",
+                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity only when enabled and configured in JARVIS Settings. For Antigravity, omit profile; capability is optional metadata only and does not grant JARVIS or Home Assistant tools. Antigravity can inspect only the configured workspace.",
                     },
                 },
                 "required": ["objective"],
@@ -5026,8 +5026,8 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
     if backend == "antigravity":
         # Antigravity is an optional external agent runtime. It receives no JARVIS
         # tools or Home Assistant context; only the configured workspace is exposed.
-        if profile or capability:
-            return json.dumps({"error": "Antigravity delegation does not accept JARVIS profiles or capability groups."})
+        if profile:
+            return json.dumps({"error": "Antigravity delegation does not support JARVIS sub-agent profiles. Omit profile and retry."})
         if not isinstance(config, dict) or not config.get("antigravity_enabled"):
             return json.dumps({"error": "Antigravity is disabled or not configured in JARVIS Settings."})
         workspace = str(config.get("antigravity_workspace", "") or "").strip()
