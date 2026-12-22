@@ -499,6 +499,10 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # (#554) — a data write to a calendar backend that commands no device and
     # changes no home state, the same class as create_automation below.
     "calendar_create_event",
+    # manage_list reads/edits a Home Assistant to-do list via the todo.* services
+    # (M15, gap 3) — a data read/write to a list backend, the same class as
+    # calendar_create_event; it commands no device and changes no home state.
+    "manage_list",
     "read_email", "look_at_camera", "who_do_you_see", "where_last_seen",
     # listen_to_camera captures a bounded window of a camera's audio and
     # transcribes it (#552 listen half) — a read, like look_at_camera: it

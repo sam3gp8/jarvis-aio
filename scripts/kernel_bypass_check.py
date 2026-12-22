@@ -96,6 +96,10 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     # user-requested calendar write: creates a calendar entry via
     # calendar.create_event — calendar data, not a physical device state change.
     ("comms.py", "create_event"): "calendar data write — calendar.create_event (#554)",
+    # user-requested to-do list read/write via the native todo.* services (M15,
+    # gap 3) — list data, not a physical device state change. All todo.* calls
+    # funnel through this one site.
+    ("lists.py", "_todo_call"): "to-do list data read/write — todo.* (M15)",
     # user-requested music playback: music_assistant.play_media starts audio on a
     # Music Assistant speaker (#593) — a house-speaker playback action, the same
     # communication/entertainment class as the announce/TTS paths above, not a

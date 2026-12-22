@@ -1245,6 +1245,43 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "manage_list",
+            "description": (
+                "Read or edit a Home Assistant to-do / shopping list. Use when "
+                "the user wants to add something to a list ('add milk to the "
+                "shopping list'), hear what's on one ('what's on the shopping "
+                "list'), tick an item off, or remove one. 'list' is the list's "
+                "name (e.g. 'shopping', 'groceries'); omit it if the user didn't "
+                "name one and there's only one list. 'item' is the thing to add / "
+                "complete / remove (not needed for read)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["add", "complete", "remove", "read"],
+                        "description": "add an item, complete (tick off) an item, "
+                                       "remove an item, or read the list.",
+                    },
+                    "item": {
+                        "type": "string",
+                        "description": "The item to add / complete / remove. "
+                                       "Not required for 'read'.",
+                    },
+                    "list": {
+                        "type": "string",
+                        "description": "The list's name. Optional when there is "
+                                       "only one list.",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "play_music",
             "description": (
                 "Play music — a song, artist, album, playlist, or radio "
@@ -3591,6 +3628,21 @@ async def _exec_calendar_create_event(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_manage_list(hass: HomeAssistant, args: dict) -> str:
+    """Read or edit a to-do list via the native todo.* services (M15). A list is
+    data, not a device; user-initiated. Never raises into the loop."""
+    try:
+        from . import lists
+        return json.dumps(await lists.manage(
+            hass,
+            action=str(args.get("action") or "").strip(),
+            item=(args.get("item") or None),
+            list_name=(args.get("list") or None),
+        ))
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_play_music(hass: HomeAssistant, args: dict,
                            user_input: Optional[Any] = None) -> str:
     """Play music via Music Assistant (#593). The model supplies only *what* to
@@ -4300,6 +4352,7 @@ _TOOL_MAP = {
     "calendar_agenda":     _exec_calendar_agenda,
     "calendar_lookup":     _exec_calendar_lookup,
     "calendar_create_event": _exec_calendar_create_event,
+    "manage_list":          _exec_manage_list,
     "play_music":          _exec_play_music,
     "show_on_screen":      _exec_show_on_screen,
     "read_email":          _exec_read_email,

@@ -1,3 +1,14 @@
+## [9.292.0] — JARVIS keeps your to-do and shopping lists (`MCU-GCR-002` M15, lists slice)
+
+First slice of Milestone M15 (household utilities, gap 3): JARVIS reads and edits your Home Assistant to-do / shopping lists by voice — "add milk to the shopping list", "what's on the shopping list", "tick milk off", "take eggs off the list". A list is **data**, like a calendar, not a device: every change goes through the native `todo.*` services your own lists already expose, so JARVIS stays portable (Local To-do, Shopping List, Google/Microsoft Tasks — whatever `todo.*` entities you have) and embeds no list backend. On by default, with a **To-do lists** switch in the panel to turn it off.
+
+- **A `manage_list` tool** with one compact action set — add, complete (tick off), remove, read — over whichever list you name ("the shopping list"); with a single list, the name is optional. Reads show pending items only; complete/remove match an item by its text. The tool is classified as a data read/write in the actuator-bypass and coverage gates, not a home-state actuation (all `todo.*` calls funnel through one site).
+- **Works with the cloud down.** "Add milk to the shopping list" and "what's on the shopping list" are handled by the offline engine (local_engine), so lists keep working when no LLM is reachable. Each offline form requires the word "list", so ordinary commands and questions ("read my email", "what's on TV") are never mistaken for a list command. Tick-off and remove run through the agent online.
+- **Never guesses the wrong list.** With more than one list and no name given, JARVIS asks which one rather than picking; an unknown name lists what you have.
+- **Acceptance tests.** `tests/unit/test_m15_lists.py` (18): add/read/complete/remove over `todo.*`; pending-only reads; single-list default and the ask-which-one cases; the enable switch blocks every op when off; and the offline add/read path, which also leaves non-list commands alone.
+
+This is the lists half of M15; timers and the upkeep watch (low batteries, long-unavailable devices, pending updates, backup age) follow in their own releases.
+
 ## [9.291.0] — SIP calls can speak in JARVIS's own voice (`MCU-GCR-002` M16, calling slice)
 
 Builds on the 9.290.0 calling slice. Where a call service supports it, JARVIS now places the call **in its own voice** instead of the call engine's default — so a spoken call sounds like JARVIS, the same voice it answers in. Strictly additive.

@@ -268,6 +268,15 @@ for routed alerts (`driving_suppress_home_audio`).
 The password is **not** stored in the panel — put it in `secrets.yaml` under the
 key named by **`imap_secret_key`** (default `jarvis_imap_password`).
 
+### …JARVIS to keep my to-do / shopping lists?
+On by default. JARVIS reads and edits your Home Assistant to-do lists (`todo.*`
+entities — Local To-do, Shopping List, Google/Microsoft Tasks, whatever you have):
+"add milk to the shopping list", "what's on the shopping list", "tick milk off",
+"take eggs off the list". With one list, you can leave the name out; with several,
+name the one you mean. Add and read also work with the cloud down. Turn it off with
+the **To-do lists** switch (**`lists_enabled`**) in the panel. JARVIS never creates a
+list — it uses the ones Home Assistant already has.
+
 ### …let JARVIS act on its own (FRIDAY / autonomy)?
 This is deliberately gated:
 - **`friday_automator`** enables the FRIDAY sub‑agent, which **can control

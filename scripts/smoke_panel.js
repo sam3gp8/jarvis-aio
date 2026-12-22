@@ -1914,6 +1914,18 @@ setTimeout(async () => {
     );
   }
 
+  // ── M15: to-do lists toggle is in the UI, on by default.
+  {
+    const defHtml = el._listsRows({});
+    const offHtml = el._listsRows({ lists_enabled: false });
+    checks.push(
+      ["M15 lists toggle renders", /data-cfg-key="lists_enabled"/.test(defHtml)],
+      ["M15 lists defaults ON", /data-cfg-key="lists_enabled"[^>]*>ON</.test(defHtml)],
+      ["M15 lists reflects OFF", /data-cfg-key="lists_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M15 lists toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="lists_enabled"')],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {

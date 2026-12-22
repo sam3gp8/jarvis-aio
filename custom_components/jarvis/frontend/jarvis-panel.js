@@ -3124,7 +3124,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <span class="fast-chat-test-result" data-fast-test-result></span>
       </div>
       ${this._reflexRows(cfg)}
-      ${this._visualRows(cfg)}`;
+      ${this._visualRows(cfg)}
+      ${this._listsRows(cfg)}`;
+  }
+
+  // To-do / shopping lists (M15): read and edit the household's Home Assistant
+  // todo.* lists by voice ("add milk to the shopping list"). Add and read also
+  // work offline. On by default — a benign, always owner-initiated utility.
+  _listsRows(cfg) {
+    const on = !(cfg && cfg.lists_enabled === false);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS read and edit your Home Assistant to-do / shopping lists — 'add milk to the shopping list', 'what's on the shopping list', 'tick milk off'. Add and read also work with the cloud down. Default on.">To-do lists</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="lists_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
   }
 
   // Visual output (M14): let JARVIS put a camera feed, agenda, weather, energy or
