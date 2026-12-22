@@ -309,6 +309,91 @@ def _base_lang(code) -> str:
     return code.strip().replace("_", "-").split("-")[0].lower()
 
 
+# ── Human-friendly clock times for speech (#789) ──────────────────────────────
+# Piper/espeak read "8:00 PM" as "eight zero zero P M" and "00:00" as
+# "zero zero zero zero", which sounds robotic and is momentarily confusing.
+# Rewrite clock times in the final spoken text the way a person says them
+# ("8 pm", "midnight", "noon") right before it is handed to TTS.
+#
+# English only: :func:`humanize_spoken_text` applies this solely when the spoken
+# language is English, so a German or Russian voice never gets English words
+# injected (#334 — JARVIS now speaks 22 languages). This touches spoken/display
+# text only; entity states, schedules and stored timestamps are unaffected.
+
+# 12-hour clock with an explicit am/pm — unambiguously a wall-clock time, so it
+# is always safe to rewrite. Consumes the am/pm so the 24h pass can't re-tag it.
+_SPEAK_TIME_12H_RE = re.compile(r"\b(\d{1,2}):([0-5]\d)\s*([AaPp])\.?[Mm]\.?\b")
+
+# 24-hour clock WITHOUT am/pm. Only the unambiguous forms — a leading-zero hour
+# (00–09) or an hour of 13–23 — are rewritten, so a bare "2:30" / "8:30" / "12:00"
+# (a timer, score or ratio, not a wall clock) is left alone. JARVIS's own time
+# strings use "%I:%M %p" (am/pm → 12h pass) or "%H:%M" (zero-padded → here), so
+# both of its formats are covered without touching ambiguous free text. The
+# negative lookahead stops a re-match of a time the 12h pass already tagged.
+_SPEAK_TIME_24H_RE = re.compile(r"\b(0\d|1[3-9]|2[0-3]):([0-5]\d)\b(?!\s*[AaPp]\.?[Mm])")
+
+
+def _humanize_times_en(text: str) -> str:
+    """Rewrite English clock times in ``text`` the way a person says them, for
+    TTS. Pure and total: returns ``text`` unchanged when there is nothing to do,
+    and never raises on normal string input."""
+    if not text or ":" not in text:
+        return text
+
+    def _repl_12h(m: "re.Match") -> str:
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if not (1 <= hour <= 12):
+            return m.group(0)  # e.g. "13:00 PM" — malformed, leave as-is
+        ampm = "am" if m.group(3).lower() == "a" else "pm"
+        if minute == 0:
+            if hour == 12:
+                return "midnight" if ampm == "am" else "noon"
+            return f"{hour} {ampm}"
+        return f"{hour}:{minute:02d} {ampm}"
+
+    def _repl_24h(m: "re.Match") -> str:
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if hour == 0 and minute == 0:
+            return "midnight"
+        if hour == 12 and minute == 0:
+            return "noon"
+        ampm = "am" if hour < 12 else "pm"
+        h12 = hour % 12 or 12
+        if minute == 0:
+            return f"{h12} {ampm}"
+        return f"{h12}:{minute:02d} {ampm}"
+
+    text = _SPEAK_TIME_12H_RE.sub(_repl_12h, text)
+    text = _SPEAK_TIME_24H_RE.sub(_repl_24h, text)
+    return text
+
+
+def humanize_spoken_text(hass, text, tts_entity, language=None, runtime_configs=None) -> str:
+    """Make ``text`` sound natural when spoken, for the shared TTS egress paths
+    (#789). Currently: human-friendly clock times, English only.
+
+    The spoken base language is taken from ``language`` when given, else from the
+    resolved voice name (a Piper ``en_GB-jarvis-*`` / ``de_DE-*`` voice encodes
+    it), else assumed English — the default install. Non-English speech is
+    returned unchanged so no English words leak into another language (#334).
+    Fail-safe: any error returns the original ``text``."""
+    try:
+        if not text:
+            return text
+        base = _base_lang(language)
+        if not base:
+            try:
+                voice, lang, _is_piper = _resolve_voice_language(hass, tts_entity, runtime_configs)
+                base = _base_lang(lang) or _base_lang(voice)
+            except Exception:
+                base = ""
+        if base and base != "en":
+            return text
+        return _humanize_times_en(text)
+    except Exception:
+        return text
+
+
 def pipeline_voice_for_language(hass: HomeAssistant, language, agent_id=None):
     """``(tts_engine, tts_voice, tts_language)`` of the Assist pipeline that
     speaks ``language``, or ``(None, None, None)``.
@@ -546,6 +631,10 @@ async def async_announce(
         text = tidy_address(text)
     except Exception:
         pass
+
+    # Speak clock times the way a person says them — "8 pm", not "eight zero zero
+    # P M" (#789). English only; non-English speech is left untouched.
+    text = humanize_spoken_text(hass, text, tts_entity, language=language)
 
     # Final safety net: never speak through a TV/movie player, whatever routing
     # produced this list. Logs (with context) if it has to drop one.
