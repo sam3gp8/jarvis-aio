@@ -70,6 +70,9 @@ def _workspace_tools(root: str) -> list[Any]:
     max_file_bytes = 256 * 1024
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    # Pin the configured workspace root for this adapter session. Subsequent
+    # path operations start from this descriptor, not a re-resolved pathname.
+    workspace_root_fd = os.open(str(base), dir_flags)
 
     def is_sensitive(name: str) -> bool:
         lower = name.lower()
@@ -90,7 +93,7 @@ def _workspace_tools(root: str) -> list[Any]:
         return parts
 
     def open_directory(parts: list[str]) -> int:
-        fd = os.open(str(base), dir_flags)
+        fd = os.dup(workspace_root_fd)
         try:
             for part in parts:
                 next_fd = os.open(part, dir_flags, dir_fd=fd)
