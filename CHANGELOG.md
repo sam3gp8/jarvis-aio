@@ -1,4 +1,4 @@
-## [9.288.1] — JARVIS answers every text, not only the newest
+## [9.289.1] — JARVIS answers every text, not only the newest
 
 JARVIS read incoming texts from the Google Voice "latest" sensor, which only shows the newest one. Two texts within a minute could lose one, and the same text sent twice in a row was answered once.
 
@@ -7,6 +7,17 @@ JARVIS read incoming texts from the Google Voice "latest" sensor, which only sho
 - **The other limits are unchanged.** Only approved numbers, one-to-one conversations, never JARVIS's own texts, read-only tools, and at most 20 answers per hour. An answer that takes over three minutes is dropped so it can't hold up the next text.
 - **Not covered.** A text that arrives while Home Assistant restarts isn't answered, nor is one with exactly the same words as something JARVIS texted in the last hour (that check stops JARVIS from answering itself).
 - **Tests.** `test_sms_link.py` covers two texts at once, a repeated text, one answer when both the event and the sensor report a text, and every ignored case for events.
+
+## [9.289.0] — Spoken clock times sound human (#789)
+
+JARVIS now speaks clock times the way a person says them, instead of letting the TTS engine read the raw numeric string. With Piper/espeak, `8:00 PM` was read as "eight zero zero P M" and `00:00` as "zero zero zero zero" — robotic and momentarily confusing on briefings, reminders and announcements.
+
+- **Shared humanizer at every speech egress (`tts_helper.humanize_spoken_text`).** Applied in `tts_helper.async_announce`, `observer._speak`, `proactive_audio._speak_tts` and `camera_audio._tts_audio_url`, so every spoken path is consistent. `8:00 PM → "8 pm"`, `12:00 AM / 00:00 → "midnight"`, `12:00 PM → "noon"`, `8:30 PM → "8:30 pm"`, `20:30 → "8:30 pm"`. Spoken/display text only — entity states, schedules and stored timestamps are untouched.
+- **English only, so other languages are never corrupted (#334).** The spoken base language is resolved from the explicit language, else the Piper voice name (`en_GB-jarvis-*` / `de_DE-*`), else the English default; non-English speech is returned unchanged so no English words leak into a German or Russian voice. Fail-safe: any error returns the original text.
+- **Conservative, no false positives.** 12-hour times always carry am/pm so they are safe; bare 24-hour times are rewritten only for an unambiguous leading-zero hour (00–09) or 13–23, so a timer/score/ratio like "2:30 left" or "3:1" is left alone. A negative lookahead prevents the 24-hour pass from re-tagging a time the 12-hour pass already produced.
+- **Tests.** `tests/unit/test_tts_humanize_times.py` — 34 cases covering phrasing, ambiguity guards, no double-substitution, language gating and fail-safe behaviour.
+
+Reported by @epajfl00.
 
 ## [9.288.0] — JARVIS texts you, and answers your texts, through Google Voice (`MCU-GCR-002` M16, owner slice)
 
