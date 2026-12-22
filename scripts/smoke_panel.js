@@ -1881,7 +1881,7 @@ setTimeout(async () => {
     const offHtml = el._sipRows({});
     const onHtml = el._sipRows({ sip_enabled: true, sip_call_service: "voip.call",
       sip_from: "+15551230000", sip_server: "sip.example.com", sip_username: "jarvis",
-      sip_password_set: true, sip_transport_ready: true,
+      sip_password_set: true, sip_transport_ready: true, sip_call_send_voice: true,
       sip_contacts: { Mum: "+15559870000" } });
     checks.push(
       ["M16 sip_enabled toggle renders", /data-cfg-key="sip_enabled"/.test(offHtml)],
@@ -1895,6 +1895,10 @@ setTimeout(async () => {
       ["M16 password input carries no value attribute (never echoed back)", !/id="sip-pw"[^>]*\svalue=/.test(onHtml)],
       ["M16 password shows a 'set' indicator when stored", onHtml.includes('(set)')],
       ["M16 calling-readiness probe button renders", offHtml.includes('id="sip-probe-btn"')],
+      ["M16 send-voice toggle renders", /data-cfg-key="sip_call_send_voice"/.test(offHtml)],
+      ["M16 send-voice defaults OFF", /data-cfg-key="sip_call_send_voice"[^>]*>OFF</.test(offHtml)],
+      ["M16 send-voice reflects ON", /data-cfg-key="sip_call_send_voice"[^>]*>ON</.test(onHtml)],
+      ["M16 voice payload field names render", /data-cfg-key="sip_call_tts_entity_field"/.test(offHtml) && /data-cfg-key="sip_call_voice_field"/.test(offHtml) && /data-cfg-key="sip_call_language_field"/.test(offHtml)],
     );
   }
 

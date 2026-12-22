@@ -174,6 +174,17 @@ def _sip_transport_ready(hass) -> bool:
         return False
 
 
+def _sip_send_voice(hass) -> bool:
+    """The EFFECTIVE "speak in JARVIS's voice" state, so the panel switch shows the
+    default (on for Google Voice, off otherwise) until the owner sets it. Never
+    raises."""
+    try:
+        from . import sip_call
+        return sip_call.send_voice(hass)
+    except Exception:
+        return False
+
+
 def _as_bool(v, default: bool = False) -> bool:
     """Coerce a stored config flag to a real boolean for the panel payload. A
     bespoke toggle that saved its state as the STRING ``"false"`` (#542) reads
@@ -1011,6 +1022,10 @@ async def ws_get_panel_data(
                 "sip_call_message_field": str(_runtime_opt(hass, entry, "sip_call_message_field", "") or ""),
                 "sip_call_caller_id_field": str(_runtime_opt(hass, entry, "sip_call_caller_id_field", "") or ""),
                 "sip_call_extra": _get_runtime_json(hass, entry, "sip_call_extra", {}),
+                "sip_call_send_voice": _sip_send_voice(hass),
+                "sip_call_tts_entity_field": str(_runtime_opt(hass, entry, "sip_call_tts_entity_field", "") or ""),
+                "sip_call_voice_field": str(_runtime_opt(hass, entry, "sip_call_voice_field", "") or ""),
+                "sip_call_language_field": str(_runtime_opt(hass, entry, "sip_call_language_field", "") or ""),
                 "sip_password_set": _as_bool(_runtime_opt(hass, entry, "sip_password_set", False)),
                 "sip_transport_ready": _sip_transport_ready(hass),
                 "visual_output": bool(_runtime_opt(hass, entry, "visual_output", False)),
@@ -1934,6 +1949,10 @@ PANEL_WRITABLE_KEYS = {
     "sip_call_message_field",       # str (M16): payload field name for the spoken message (default "message")
     "sip_call_caller_id_field",     # str (M16): payload field name for the caller ID (default "caller_id")
     "sip_call_extra",               # map (M16): fixed extra fields merged into every call payload (trunk, from-extension, …)
+    "sip_call_send_voice",          # bool (M16): speak the call in JARVIS's own voice (tts_entity/voice/language); default off
+    "sip_call_tts_entity_field",    # str (M16): payload field name for the TTS engine (default "tts_entity")
+    "sip_call_voice_field",         # str (M16): payload field name for the engine voice ID (default "voice")
+    "sip_call_language_field",      # str (M16): payload field name for the language (default "language")
     "visual_output",                # bool (M14): let show_on_screen put a camera/agenda/weather/energy/chart on a display (default off; privacy-gated)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)

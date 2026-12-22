@@ -31,6 +31,12 @@ import re
 import time
 from typing import Optional
 
+try:  # pragma: no cover - HA is always present at runtime
+    from homeassistant.exceptions import ServiceValidationError
+except Exception:  # pragma: no cover - unit sandbox without homeassistant
+    class ServiceValidationError(Exception):
+        """Fallback so the voice-retry path imports without homeassistant."""
+
 _LOGGER = logging.getLogger(__name__)
 
 # A call is intrusive — a looping or confused model must not be able to dial in a
@@ -158,6 +164,61 @@ def build_payload(hass, dest: str, message: str | None) -> dict:
     return data
 
 
+def _service_supports_voice(hass) -> bool:
+    """True when the configured call service is one JARVIS KNOWS accepts the voice
+    fields — the Google Voice place-call service (``tts_entity``/``language`` since
+    0.7.0, ``voice`` since 0.8.0; an older build rejects the ``voice`` field and the
+    call is retried without it). Any other service is unknown, so the voice fields
+    are not sent by default — the owner can still turn them on for it explicitly."""
+    return call_service(hass).split(".", 1)[0].strip().lower() == "google_voice"
+
+
+def send_voice(hass) -> bool:
+    """Whether to speak the call in JARVIS's own voice (``tts_entity``/voice/
+    language) rather than the call engine's default.
+
+    ON by default wherever the call service is known to accept the fields (Google
+    Voice); OFF for any other service, which may not have them. An explicit panel
+    value wins either way, so the owner can turn it off for Google Voice or on for
+    another service. A service without the fields is never sent them by default."""
+    v = _opt(hass, "sip_call_send_voice", None)
+    if v in (None, ""):
+        return _service_supports_voice(hass)
+    return _as_bool(v)
+
+
+def _voice_fields(hass) -> dict:
+    """JARVIS's configured speaking voice as payload fields, or ``{}``.
+
+    Added only when ``sip_call_send_voice`` is on. Carries the engine (``tts_entity``)
+    and, when set, the engine's voice ID (e.g. ``en_GB-jarvis-medium``) and a
+    language — exactly what JARVIS speaks replies with, so a call sounds like JARVIS.
+    The voice ID only exists inside its engine, so it is sent together with
+    ``tts_entity`` and never alone; language is sent only when the engine needs it
+    (Piper encodes language in the voice name, so none is sent for Piper). Field
+    NAMES are configurable like the rest of the payload, so a call service that
+    names these differently still works. Never raises; an unresolved engine → ``{}``
+    (the call then uses the engine's own default voice)."""
+    if not send_voice(hass):
+        return {}
+    try:
+        from . import tts_helper
+        configured = str(_opt(hass, "tts_engine", "auto") or "auto")
+        tts_entity = tts_helper.resolve_tts_entity(hass, configured)
+        if not tts_entity:
+            return {}
+        out = {_field_name(hass, "sip_call_tts_entity_field", "tts_entity"): tts_entity}
+        voice = (tts_helper.voice_options(hass, tts_entity) or {}).get("voice")
+        if voice:
+            out[_field_name(hass, "sip_call_voice_field", "voice")] = voice
+        language = tts_helper.voice_language(hass, tts_entity)
+        if language:
+            out[_field_name(hass, "sip_call_language_field", "language")] = language
+        return out
+    except Exception:
+        return {}
+
+
 def transport_ready(hass) -> bool:
     svc = call_service(hass)
     if "." not in svc:
@@ -233,6 +294,54 @@ def is_blocked_number(dest: str) -> bool:
     return False
 
 
+def _spawn(hass, coro):
+    """Run ``coro`` detached so a long call never holds up the voice turn. Prefers
+    HA's background-task API (not awaited on shutdown), then a plain task, then a
+    bare asyncio future for tests. Never raises."""
+    try:
+        maker = getattr(hass, "async_create_background_task", None)
+        if maker is not None:
+            return maker(coro, "jarvis_sip_call")
+        maker = getattr(hass, "async_create_task", None)
+        if maker is not None:
+            return maker(coro)
+    except Exception:
+        pass
+    try:
+        import asyncio
+        return asyncio.ensure_future(coro)
+    except Exception:
+        try:
+            coro.close()
+        except Exception:
+            pass
+        return None
+
+
+async def _dispatch_with_voice_retry(hass, domain: str, name: str, data: dict,
+                                     voice_field: str) -> None:
+    """Place the call with ``blocking=True`` so a rejected voice surfaces as
+    ``ServiceValidationError`` *before* anything is dialed, and on that error retry
+    ONCE without the voice field — a call must not be lost over a voice setting.
+    A ``ServiceValidationError`` means nothing was dialed, so the retry can never
+    ring twice; any other error (or a successful dial) is never retried. Runs in
+    the background and never raises."""
+    try:
+        await hass.services.async_call(domain, name, data, blocking=True)
+    except ServiceValidationError as exc:
+        if voice_field and voice_field in data:
+            retry = {k: v for k, v in data.items() if k != voice_field}
+            try:
+                await hass.services.async_call(domain, name, retry, blocking=True)
+                _log(f"call retried without JARVIS voice ({exc})")
+            except Exception as exc2:
+                _log(f"call failed after dropping voice: {exc2}")
+        else:
+            _log(f"call rejected: {exc}")
+    except Exception as exc:
+        _log(f"call failed: {exc}")
+
+
 async def place_call(hass, *, to: str, message: str | None = None,
                      purpose: str | None = None, confirm: bool = False) -> dict:
     """Place a SIP call. Returns a JSON-safe dict: ``{"success": True, ...}`` on
@@ -272,17 +381,28 @@ async def place_call(hass, *, to: str, message: str | None = None,
             return {"error": "too many calls just now; try again shortly"}
         domain, name = svc.split(".", 1)
         data = build_payload(hass, dest, message)
-        # Fire-and-forget: a call service (e.g. a SIP gateway) can block until the
-        # call ends, up to minutes — that must never hold up a voice reply. We
-        # dispatch non-blocking and return as soon as the call is placed; the
-        # outcome (answered / voicemail / failed) comes from the service's own
-        # event. Synchronous rejections (unknown service, bad field, refused
-        # number) still raise here and surface at once.
-        try:
-            await hass.services.async_call(domain, name, data, blocking=False)
-        except Exception as exc:
-            _log(f"call to {_mask(dest)} failed: {exc}")
-            return {"error": f"the call didn't go through: {exc}"}
+        vfields = _voice_fields(hass)
+        if vfields:
+            # Speak the call in JARVIS's own voice. A rejected voice must not lose
+            # the call, so this path dispatches in the background with blocking=True
+            # (so ServiceValidationError surfaces before any dialing) and retries
+            # once without the voice field. The turn is never held: place_call still
+            # returns "calling" at once.
+            data.update(vfields)
+            voice_field = _field_name(hass, "sip_call_voice_field", "voice")
+            _spawn(hass, _dispatch_with_voice_retry(hass, domain, name, data, voice_field))
+        else:
+            # Fire-and-forget: a call service (e.g. a SIP gateway) can block until
+            # the call ends, up to minutes — that must never hold up a voice reply.
+            # We dispatch non-blocking and return as soon as the call is placed; the
+            # outcome (answered / voicemail / failed) comes from the service's own
+            # event. Synchronous rejections (unknown service, bad field, refused
+            # number) still raise here and surface at once.
+            try:
+                await hass.services.async_call(domain, name, data, blocking=False)
+            except Exception as exc:
+                _log(f"call to {_mask(dest)} failed: {exc}")
+                return {"error": f"the call didn't go through: {exc}"}
         _RECENT[dest] = now
         _CALL_TS.append(now)
         _log(f"call → {_mask(dest)} via {svc}"

@@ -4060,6 +4060,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const from = (cfg && cfg.sip_from) || '';
     const ready = !!(cfg && cfg.sip_transport_ready);
     const pwSet = !!(cfg && cfg.sip_password_set);
+    const voiceOn = !!(cfg && cfg.sip_call_send_voice);
     const contacts = (cfg && cfg.sip_contacts) || {};
     return `
           <div class="toggle-row">
@@ -4089,6 +4090,23 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <span class="toggle-label">Extra call fields</span>
             <span class="toggle-desc">Fixed fields merged into every call (e.g. a trunk or from-extension your service needs).</span>
             ${this._renderKvMap('sip_call_extra', (cfg && cfg.sip_call_extra) || {}, { keyType: 'text', valType: 'text', addLabel: '+ Field', empty: 'None \u2014 just number, message and caller ID.' })}
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Speak calls in JARVIS's voice</span>
+            <span class="toggle-desc">Send JARVIS's own voice with each call so it doesn't sound like the engine's default. On by default for Google Voice (which accepts it); off for other call services. A rejected voice is retried once without it, so a call isn't lost. Turn it off here to use the engine's default voice.</span>
+            <button class="toggle-btn ${voiceOn ? 'on' : 'off'}" data-cfg-key="sip_call_send_voice" data-cfg-val="${voiceOn ? 'false' : 'true'}">${voiceOn ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Voice payload fields</span>
+            <span class="toggle-desc">Field names for the TTS engine, voice ID and language, when the voice is sent. Defaults in the boxes match Google Voice's place_call.</span>
+            <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_tts_entity_field" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_tts_entity_field) || '')}" placeholder="tts_entity"/>
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_voice_field" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_voice_field) || '')}" placeholder="voice"/>
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_language_field" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_language_field) || '')}" placeholder="language"/>
+            </span>
           </div>
           <div class="toggle-row">
             <span class="toggle-label">Caller ID</span>
