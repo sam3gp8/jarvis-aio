@@ -153,6 +153,58 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "show_on_screen",
+            "description": (
+                "Show visual content on a screen — a camera feed, the agenda, "
+                "weather, energy, or a chart. Use for 'show the front door on the "
+                "living room TV', 'put my agenda on the kitchen display', 'show "
+                "the energy dashboard here'. `content` is what to show; for a "
+                "camera, pass its camera.* entity_id as `target`; for an agenda, "
+                "pass whose it is as `person` (omit for the household). `screen` "
+                "is where: a room name, a screen's name, or 'here' for the room "
+                "you're speaking from. JARVIS resolves the display, checks that "
+                "everyone who can see that screen is allowed to see the content "
+                "(a private-room camera or another person's agenda won't show on "
+                "a shared screen), and picks one screen. Off unless the owner "
+                "enabled 'Show on screen'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "enum": ["camera", "agenda", "weather", "energy", "chart"],
+                        "description": "What to display.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": (
+                            "For content=camera, the camera.* entity_id to show "
+                            "(e.g. camera.front_door). Ignored for other content."
+                        ),
+                    },
+                    "screen": {
+                        "type": "string",
+                        "description": (
+                            "Where to show it: a room name (e.g. 'living room'), "
+                            "a screen's name, or 'here' for the requesting room."
+                        ),
+                    },
+                    "person": {
+                        "type": "string",
+                        "description": (
+                            "For content=agenda, whose agenda (a person name). "
+                            "Omit for the shared household agenda."
+                        ),
+                    },
+                },
+                "required": ["content", "screen"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_entity_state",
             "description": (
                 "Get the current state and attributes of one or more HA entities. "
@@ -3483,6 +3535,38 @@ async def _exec_play_music(hass: HomeAssistant, args: dict,
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_show_on_screen(hass: HomeAssistant, args: dict,
+                               user_input: Optional[Any] = None) -> str:
+    """M14 — show a camera / agenda / weather / energy / chart on a screen.
+
+    The model supplies WHAT to show (content, + which camera / whose agenda) and
+    WHERE ("here" or a named screen/room). display.show resolves the surface,
+    runs the M3 privacy gate for everyone who can see that screen, arbitrates to a
+    single surface, and actuates through the universal actuator seam. Takes
+    ``user_input`` to resolve "here" from the requesting room and to know the
+    requester for the privacy check."""
+    try:
+        from . import display, jarvis_config
+        try:
+            config = jarvis_config.get_all()
+        except Exception:
+            config = {}
+        res = await display.show(
+            hass,
+            content=str(args.get("content") or "").strip(),
+            target=str(args.get("target") or "").strip(),
+            screen=str(args.get("screen") or "").strip(),
+            person=str(args.get("person") or "").strip(),
+            requester=current_requester(),
+            requesting_device=(getattr(user_input, "device_id", None)
+                               if user_input else None) or "",
+            config=config,
+        )
+        return json.dumps(res)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_read_email(hass: HomeAssistant, args: dict) -> str:
     """Mail Agent — read-only inbox access (v6.81.0)."""
     try:
@@ -4136,6 +4220,7 @@ _TOOL_MAP = {
     "calendar_lookup":     _exec_calendar_lookup,
     "calendar_create_event": _exec_calendar_create_event,
     "play_music":          _exec_play_music,
+    "show_on_screen":      _exec_show_on_screen,
     "read_email":          _exec_read_email,
     "look_at_camera":      _exec_look_at_camera,
     "listen_to_camera":    _exec_listen_to_camera,
@@ -5038,7 +5123,7 @@ _SLIM_TOOLS = {
     "run_scene_or_script", "get_area_devices", "bulk_control",
     "get_home_summary", "web_research", "calendar_agenda", "calendar_lookup",
     "calendar_create_event", "play_music", "weather_forecast",
-    "send_notification",
+    "send_notification", "show_on_screen",
 }
 
 
