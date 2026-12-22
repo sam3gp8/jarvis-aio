@@ -262,7 +262,10 @@ window, but there is no visitor dialogue and no agent tool for
 either. - `read_email` is read-only by design; `send_notification`
 reaches only the owner; nothing reads a phone-state sensor to announce
 calls. - JARVIS replies in the speaker's language, but has no
-interpreter mode.
+interpreter mode. - An owner-configured SIP/VoIP transport is now
+available on some installs (Home Assistant's VoIP integration or a SIP
+trunk), giving a real two-way voice channel to place and answer calls;
+JARVIS does not require it and must work fully without it.
 
 **Work** - Visitor dialogue: a bounded listen-reply loop over the go2rtc
 backchannel, started by the doorbell path or by the owner ("ask what
@@ -273,8 +276,16 @@ sensors announce "<caller> is calling" in the person's room, respecting
 modes and sleep. - Outside messages: a `send_message` tool over owner-
 configured notify services (SMS bridge, SMTP, Telegram, the Google Voice
 integration). A contacts list with per-contact purpose grants. -
-Interpreter mode for a visitor or call, two languages, explicit start
-and stop.
+SIP/VoIP transport (optional, owner-configured): where a SIP trunk or
+HA's VoIP integration is set up, JARVIS can place and answer real calls
+--- outbound for the M17 escalation ladder and call-backs, inbound so a
+caller reaches JARVIS when nobody answers --- and visitor dialogue and
+interpreter mode can ride it. It is a disposable transport: optional,
+default-off, with a **SIP settings section in the panel** (endpoint,
+credentials, allowed callers and contacts, enable switch); JARVIS keeps
+every other channel and works fully with no SIP configured. Contacts,
+consent and journal stay inside the integration. - Interpreter mode for
+a visitor or call, two languages, explicit start and stop.
 
 **Acceptance tests** - A visitor asking "is anyone home?" learns
 nothing about occupancy. - JARVIS never sends an outside message
@@ -282,11 +293,15 @@ without confirmation or a matching grant. - A grant for one contact and
 purpose cannot be used for another. - Learning cannot create or widen a
 grant. - Call announcements stay silent in sleep or quiet modes unless
 the caller is flagged urgent by the owner. - Interpreter mode ends on
-command and on timeout.
+command and on timeout. - With no SIP transport configured, call and
+outside-message features fall back to the other channels cleanly and
+nothing errors.
 
 **Definition of done** - Visitor dialogue, call announce, outside
-messages and interpreter mode ship behind switches. - Scenarios:
-doorbell dialogue with privacy denial; confirmed outside message.
+messages and interpreter mode ship behind switches, with the SIP/VoIP
+transport and its panel settings section optional and default-off. -
+Scenarios: doorbell dialogue with privacy denial; confirmed outside
+message.
 
 ### M17 --- Care and emergency reach
 
@@ -302,7 +317,9 @@ alone.
 
 **Work** - Escalation ladder in `hazard_situation.py` and
 `intrusion.py`: household → named contacts → repeat, each step
-time-bounded and journaled, delivered through M16's channel. -
+time-bounded and journaled, delivered through M16's channel --- a real
+SIP/VoIP call to the outside contact where the owner configured that
+transport, otherwise notify or SMS. -
 Optional wellness check: owner-defined rules such as "no movement
 anywhere by 10 AM" or "bathroom occupied over 90 minutes", using
 `presence.py` and `person_patterns.py` usual times. - Gentle spoken
@@ -582,6 +599,8 @@ failure semantics, documentation discipline). In addition:
     per-purpose grants, revocable from the panel and journaled.
 -   **Outside transport:** every outbound channel has timeout, retry
     and "couldn't deliver" behaviour that is spoken back to the owner.
+    SIP/VoIP is one such channel; it is optional and owner-configured
+    (panel SIP settings section), and JARVIS never hard-depends on it.
 -   **i18n:** new spoken and panel strings land in all 20 panel
     languages (issue #334 shows the cost of skipping this).
 
