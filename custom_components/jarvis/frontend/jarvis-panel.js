@@ -3123,7 +3123,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
                 title="List the fast provider's models and check the fast model is there. Never downloads anything.">Test fast model</button>
         <span class="fast-chat-test-result" data-fast-test-result></span>
       </div>
-      ${this._reflexRows(cfg)}`;
+      ${this._reflexRows(cfg)}
+      ${this._visualRows(cfg)}`;
+  }
+
+  // Visual output (M14): let JARVIS put a camera feed, agenda, weather, energy or
+  // a chart on a screen via the show_on_screen tool. Off by default — it's a new
+  // disclosure surface; every push is privacy-checked for who can see the screen.
+  _visualRows(cfg) {
+    const on = !!(cfg && cfg.visual_output);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS show a camera, agenda, weather, energy or a chart on a display when you ask ('show the front door on the living room TV'). Every push is checked against who can see that screen — a private-room camera or someone else's agenda won't appear on a shared screen. Default off.">Show on screen (visual output)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="visual_output" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
   }
 
   // Conversational reflex (M13): stream the reply so TTS starts on the first

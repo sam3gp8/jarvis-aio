@@ -539,6 +539,16 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # (no lock, switch, cover or climate) and changes no protected home state,
     # so it is not a kernel actuation path.
     "play_music",
+    # show_on_screen (M14) puts content — a camera feed, agenda, weather, energy
+    # or a chart — on a display. Like play_music it drives a presentation surface:
+    # it commands no safety-relevant device and changes no protected home state.
+    # It is nonetheless held to a higher bar than a bare media call — its
+    # media_player/browser_mod/fully_kiosk back ends route through the universal
+    # actuator seam (execute_actuator), and every push passes the M3 privacy
+    # disclosure gate for the screen's audience + the owner's visual_output switch
+    # — but for THIS coverage matrix (authority/plan/verify of consequential home
+    # actuations) it is a display/disclosure surface, not a home-state actuation.
+    "show_on_screen",
 })
 
 
