@@ -3961,15 +3961,6 @@ async def ws_mode(
         connection.send_error(msg["id"], "mode_failed", str(exc))
 
 
-@websocket_api.websocket_command({
-    vol.Required("type"): "jarvis/intrusion",
-    vol.Required("action"): vol.In(["status", "dismiss", "acknowledge",
-                                    "log", "label", "learning"]),
-    vol.Optional("reason"): str,
-    vol.Optional("event_id"): str,
-    vol.Optional("label"): vol.Any(str, None),
-    vol.Optional("limit"): int,
-})
 async def _disarm_intrusion_escalation(hass: HomeAssistant, reason: str) -> None:
     """Stop any running M17 emergency escalation ladder for the intrusion when it
     is acknowledged or called off from the panel. Never raises."""
@@ -3981,6 +3972,15 @@ async def _disarm_intrusion_escalation(hass: HomeAssistant, reason: str) -> None
         pass
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/intrusion",
+    vol.Required("action"): vol.In(["status", "dismiss", "acknowledge",
+                                    "log", "label", "learning"]),
+    vol.Optional("reason"): str,
+    vol.Optional("event_id"): str,
+    vol.Optional("label"): vol.Any(str, None),
+    vol.Optional("limit"): int,
+})
 @websocket_api.async_response
 async def ws_intrusion(
     hass: HomeAssistant,
