@@ -121,7 +121,7 @@ def test_workspace_tools_reject_traversal_and_symlink_escape(load, tmp_path):
 
     with pytest.raises(ValueError, match="outside"):
         by_name["read_workspace_file"]("../" + outside.name + "/secret.txt")
-    with pytest.raises(ValueError, match="outside"):
+    with pytest.raises(ValueError, match="symlink boundary"):
         by_name["read_workspace_file"]("escape/secret.txt")
 
 
