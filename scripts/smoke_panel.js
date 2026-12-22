@@ -1905,6 +1905,21 @@ setTimeout(async () => {
       ["M16 call payload fields are comboboxes", /data-cfg-key="sip_call_number_field"[^>]*list="jx-dl-sip-number"/.test(offHtml) && /data-cfg-key="sip_call_message_field"[^>]*list="jx-dl-sip-message"/.test(offHtml) && /data-cfg-key="sip_call_caller_id_field"[^>]*list="jx-dl-sip-callerid"/.test(offHtml)],
       ["M16 voice payload fields are comboboxes", /data-cfg-key="sip_call_tts_entity_field"[^>]*list="jx-dl-sip-tts"/.test(offHtml) && /data-cfg-key="sip_call_voice_field"[^>]*list="jx-dl-sip-voice"/.test(offHtml) && /data-cfg-key="sip_call_language_field"[^>]*list="jx-dl-sip-language"/.test(offHtml)],
       ["M16 payload menus suggest common field names", /<datalist id="jx-dl-sip-number">[\s\S]*?value="to"/.test(offHtml) && /<datalist id="jx-dl-sip-tts">[\s\S]*?value="tts_entity"/.test(offHtml)],
+      ["Call voice pickers render engine, language and voice selects", /data-sip-voice="engine"/.test(offHtml) && /data-sip-voice="language"/.test(offHtml) && /data-sip-voice="voice"/.test(offHtml)],
+      ["Call voice engine defaults to Same as JARVIS, with language and voice disabled", /data-sip-voice="engine"[\s\S]*?<option value="" selected>Same as JARVIS</.test(offHtml) && /data-sip-voice="language"[^>]*disabled/.test(offHtml) && /data-sip-voice="voice"[^>]*disabled/.test(offHtml)],
+      ["Call voice pickers are not generic cfg-key fields", !/data-cfg-key="sip_call_tts_(engine|language|voice)"/.test(offHtml)],
+      ["Call voice lists languages and voices from Home Assistant", (() => {
+        el._sipTtsLangs = { "tts.cloud": ["en-GB", "en-US"] };
+        el._sipTtsVoices = { "tts.cloud|en-GB": [{ voice_id: "RyanNeural", name: "Ryan" }] };
+        const h = el._sipRows({ sip_call_tts_engine: "tts.cloud", sip_call_tts_language: "en-GB", sip_call_tts_voice: "RyanNeural" });
+        el._sipTtsLangs = undefined; el._sipTtsVoices = undefined;
+        return /<option value="en-GB" selected>en-GB</.test(h) && /<option value="en-US">en-US</.test(h)
+          && /<option value="RyanNeural" selected>Ryan</.test(h) && !/data-sip-voice="voice"[^>]*disabled/.test(h);
+      })()],
+      ["Call voice keeps a saved voice visible before its list loads", (() => {
+        const h = el._sipRows({ sip_call_tts_engine: "tts.cloud", sip_call_tts_language: "en-GB", sip_call_tts_voice: "RyanNeural" });
+        return /Loading voices/.test(h) && /<option value="RyanNeural" selected>RyanNeural</.test(h);
+      })()],
       ["M16 payload fields still accept a custom value (free-type input, not a locked select)", /<input[^>]*type="text"[^>]*data-cfg-key="sip_call_number_field"[^>]*list="jx-dl-sip-number"/.test(offHtml) && !/<select[^>]*data-cfg-key="sip_call_number_field"/.test(offHtml)],
     );
   }
