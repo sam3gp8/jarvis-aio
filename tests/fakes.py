@@ -62,6 +62,9 @@ class _Services:
         """Test helper: register a service so async_services() lists it."""
         self._registered.setdefault(domain, {})[service] = None
 
+    def has_service(self, domain: str, service: str) -> bool:
+        return service in self._registered.get(domain, {})
+
     def async_services(self) -> dict:
         return self._registered
 

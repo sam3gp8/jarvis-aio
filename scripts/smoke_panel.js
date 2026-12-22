@@ -1874,6 +1874,18 @@ setTimeout(async () => {
     );
   }
 
+  // ── M14: visual-output (show_on_screen) toggle is in the UI, off by default.
+  {
+    const offHtml = el._visualRows({});
+    const onHtml = el._visualRows({ visual_output: true });
+    checks.push(
+      ["M14 visual_output toggle renders", /data-cfg-key="visual_output"/.test(offHtml)],
+      ["M14 visual_output defaults OFF", /data-cfg-key="visual_output"[^>]*>OFF</.test(offHtml)],
+      ["M14 visual_output reflects ON", /data-cfg-key="visual_output"[^>]*>ON</.test(onHtml)],
+      ["M14 visual_output is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="visual_output"')],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {

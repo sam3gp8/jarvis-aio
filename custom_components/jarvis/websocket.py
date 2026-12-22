@@ -989,6 +989,7 @@ async def ws_get_panel_data(
                 "sms_owner_number": str(_runtime_opt(hass, entry, "sms_owner_number", "") or ""),
                 "sms_allowed_numbers": _runtime_opt(hass, entry, "sms_allowed_numbers", "") or "",
                 "sms_transport_ready": _sms_transport_ready(hass),
+                "visual_output": bool(_runtime_opt(hass, entry, "visual_output", False)),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -1899,6 +1900,7 @@ PANEL_WRITABLE_KEYS = {
     "sms_owner_number",             # str (M16): the owner's phone number JARVIS texts (+15551234567)
     "sms_inbound_enabled",          # bool (M16): answer texts from approved numbers, read-only tools (default off)
     "sms_allowed_numbers",          # list/str (M16): extra numbers allowed to text JARVIS (owner number always is)
+    "visual_output",                # bool (M14): let show_on_screen put a camera/agenda/weather/energy/chart on a display (default off; privacy-gated)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)
