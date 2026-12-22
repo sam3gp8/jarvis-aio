@@ -30,6 +30,18 @@ document's out-of-reach bucket (a body, holograms, open-ended invention,
 film-grade perception, agency beyond the home) is unchanged and out of
 scope here.
 
+**Addendum (22 December 2026).** Re-audited after this roadmap was
+drafted, against Home Assistant's 2025.8--2026.12 releases. Three current
+HA platform surfaces from HA's own AI push are added below (rows 19--21):
+letting other automations use JARVIS as an AI (AI Task, HA 2025.8;
+image generation 2025.10), changing the Home Assistant configuration by
+conversation (HA's administrator tool set, 2026.x), and the richer
+button and camera-event inputs HA now exposes (2026.12). These are
+abilities Home Assistant has today that JARVIS does not yet use; none is
+film-fidelity, so the original scope statement above still holds for
+rows 1--18. Rows 19--20 become M21 and M22; row 21 folds into M18. The
+certification gate moves from M21 to M23 so it still verifies everything.
+
   ----------------------------------------------------------------------------
   \#   Gap                                   State today          Milestone
   ---- ------------------------------------- -------------------- ------------
@@ -68,6 +80,12 @@ scope here.
   17   Live translation                      Missing              M16
 
   18   Gesture control                       Missing              M18 (stretch)
+
+  19   AI inside automations (AI Task)       Missing              M21
+
+  20   Home setup changes by chat            Missing              M22
+
+  21   Rich button/camera-event inputs       Partial              M18
   ----------------------------------------------------------------------------
 
 Evidence for each row (file and behaviour) is in §5 under the milestone
@@ -111,7 +129,9 @@ Every MCU-GCR-001 rule still holds. These add to them:
   next            M18         New perception inputs
   next            M19         Machines beyond the house core
   next            M20         Household what-if
-  final           M21         MCU-GCR-002 certification
+  next            M21         AI Task provider (AI inside automations)
+  next            M22         Home administration by conversation
+  final           M23         MCU-GCR-002 certification
 
 ### Dependency graph
 
@@ -121,13 +141,18 @@ M12 ──> M13 ──> M14
   ├──> M15 ─────────────┘
   ├──> M18
   ├──> M19
-  └──> M20
-M13–M20 ──> M21
+  ├──> M20
+  ├──> M21
+  └──> M22
+M13–M22 ──> M23
 ```
 
 M14 and M16 lean on M13's streaming and interruption so spoken output
 on new surfaces stays responsive. M17 needs M16's outside channel and
 M15's upkeep signals (a dead sensor must not hide a wellness check).
+M21 (AI Task) and M22 (administration) depend only on M12, ride the
+existing seams, and sit before the certification gate, which moves from
+M21 to M23 so its true verification still covers them.
 
 ## 5. Milestone specifications
 
@@ -301,14 +326,20 @@ unavailable sensor.
 
 ### M18 --- New perception inputs
 
-**Priority:** P2 · **Dependencies:** M12 · **Closes gaps:** 10, 11,
+**Priority:** P2 · **Dependencies:** M12 · **Closes gaps:** 10, 11, 21,
 18 (stretch)
 
 **Evidence** - Vision runs only on camera entities; there is no image
 input in the panel chat or from the phone. - JARVIS has no network
 view; its own `sentinel.py` is an entity monitor, not network
 security. The owner's separate Sentinel add-on over AdGuard DNS logs
-already produces network findings. - No gesture input exists.
+already produces network findings. - HA now exposes richer button and
+remote triggers (button held, double/triple/quadruple press, a
+*button-is-being-held* condition --- 2026.12) and camera `event.*`
+entities (ONVIF line-crossing, person/vehicle --- 2026.12);
+`automation_creator.py` emits plain `event` triggers but not these
+button subtypes, and the observer never reads camera `event.*` as a
+perception input. - No gesture input exists.
 
 **Work** - Photo input: upload in the panel chat (`websocket.py`,
 `frontend/jarvis-panel.js`) and a companion-app share path, routed to
@@ -316,18 +347,26 @@ the Vision role in `llm_provider.py`; images are private to the
 requester and not retained past the turn unless saved. - Network
 awareness: read Sentinel's findings (new device, unusual destination,
 isolation actions) into awareness, briefing and a `network_status`
-tool; JARVIS reports, Sentinel acts. - Gesture (stretch): research spike
-on a local pose model over one camera stream; ship only if false
-triggers are near zero.
+tool; JARVIS reports, Sentinel acts. - Rich inputs: teach
+`automation_creator.py` the button-press/hold trigger subtypes and
+device-trigger shapes, and let the observer read camera `event.*`
+entities (line-crossing, person/vehicle) as a low-cost perception
+signal alongside vision, de-duplicated against the vision narration. -
+Gesture (stretch): research spike on a local pose model over one camera
+stream; ship only if false triggers are near zero.
 
 **Acceptance tests** - A photo question answers from the image and
 the image is gone after the turn. - Another resident cannot retrieve a
 photo someone else sent. - A new network device appears in the next
-briefing once. - With Sentinel absent, the tool says so cleanly. -
-Gesture, if shipped, needs a confirm for anything consequential.
+briefing once. - With Sentinel absent, the tool says so cleanly. - A
+"double-press the bedside button" request emits the correct press
+trigger, and a camera line-crossing event surfaces once in awareness
+without duplicating the vision narration. - Gesture, if shipped, needs
+a confirm for anything consequential.
 
-**Definition of done** - Photo input and network awareness ship. -
-Gesture has a written go/no-go from the spike.
+**Definition of done** - Photo input, network awareness, and the rich
+button/camera-event inputs ship. - Gesture has a written go/no-go from
+the spike.
 
 ### M19 --- Machines beyond the house core
 
@@ -381,9 +420,98 @@ action.
 **Definition of done** - Thermostat and load-shift what-ifs ship with
 back-tested error bounds.
 
-### M21 --- MCU-GCR-002 certification
+### M21 --- AI Task provider (AI inside automations)
 
-**Priority:** final gate · **Dependencies:** M13--M20
+**Priority:** P2 · **Dependencies:** M12; M11 provenance · **Closes
+gaps:** 19
+
+**Evidence** - HA's AI Task platform (2025.8; `generate_image` 2025.10)
+lets automations, scripts and the dashboard send one job to an AI
+entity: `generate_data` (typed structured output), `ai_task.evaluate`
+(a question about text or an attachment such as a camera snapshot), and
+`generate_image`. - JARVIS registers no AI Task entity --- there is no
+`ai_task` reference anywhere in the integration --- so a household that
+wants AI inside an ordinary automation must add a second conversation
+integration (OpenAI/Gemini/Ollama) beside JARVIS, splitting the house's
+AI. That split is exactly what this project avoids.
+
+**Work** - Register an `ai_task` entity backed by the existing provider
+stack in `llm_provider.py`: `generate_data` and `evaluate` on the local
+model first so they work offline; `generate_image` only when a cloud
+image provider is configured. Local-first --- the data and evaluate
+paths never require cloud. - Structured output: honour HA's `structure`
+selector schema and return `.data`; reuse M11's claim typing so a
+generated inference is labelled, not asserted as fact. - Attachments:
+accept `media_content_id` attachments (camera snapshots via
+`media-source://camera/...`) through the Vision role; an AI Task started
+by an automation has no requester identity, so the M3 privacy guard
+treats its audience as restricted (no private-room snapshot, no
+resident disclosure). - The AI Task entity only generates data and
+images; it holds no conversation and calls no actuator. Device changes
+still go through the authority-gated agent tools --- no new direct
+service calls. - Images follow HA's one-hour expiry and are not retained
+in JARVIS beyond the task unless the owner saves them.
+
+**Acceptance tests** - `generate_data` with a `structure` returns
+schema-matching data with every cloud provider down. - `evaluate`
+answers a yes/no about a camera snapshot; a private-room snapshot is
+refused for a restricted or unknown audience. - `generate_image` works
+only when an image provider is set and fails with a clear reason
+otherwise, never blocking the offline data path. - An AI Task cannot
+control a device even when its instructions ask it to.
+
+**Definition of done** - AI Task entity ships with `generate_data`,
+`evaluate` and cloud-optional `generate_image`, a Governance switch, and
+tests. - Scenario in M23 (AI Task class).
+
+### M22 --- Home administration by conversation
+
+**Priority:** P3 · **Dependencies:** M12; M6 least-privilege root ·
+**Closes gaps:** 20
+
+**Evidence** - HA's administrator LLM tool set (2026.x) lets a
+conversation agent change the Home Assistant configuration itself:
+create and organise areas, floors and labels; rename, move, hide or
+disable entities and devices; add integrations and helpers; change
+energy and unit settings; read automations, scripts, scenes, blueprints
+and traces; and read history via `recorder.get_history`. - JARVIS
+operates the home but reads the area/device/entity registries only to
+resolve targets (`agent.py`); it changes no configuration. This is the
+highest-blast-radius gap here.
+
+**Work** - Read tier, always available: report areas/labels/
+integrations, read a trace, read `recorder.get_history`. Reads disclose
+nothing beyond existing tools, so no new switch, but still
+privacy-guarded per resident. - Write tier behind its own default-off
+Governance switch that only the owner can enable (owner sign-off;
+learning can never enable or widen it): create/rename areas, floors,
+labels; move/rename/hide entities and devices; add a helper. Every
+write goes through the authority-gated actuator seam as a new,
+explicitly least-privilege root capability (M6), is confirmed before it
+runs, and is journalled. - A dry-run summary is spoken or shown before
+confirmation; a change is reversible or flagged irreversible first. -
+Hard exclusions even with the switch on: no deleting entities, devices
+or areas; no changing integration credentials; no disabling
+safety-relevant entities (locks, alarm panels, hazard sensors); no
+self-modifying JARVIS's own config entry or Governance switches.
+
+**Acceptance tests** - With the write switch off, JARVIS reports the
+configuration but refuses every change. - With it on, a rename runs only
+after confirmation and is journalled; the same request without
+confirmation does nothing. - A request to delete, to touch a safety
+entity, or to change a credential is refused regardless of the switch. -
+Learning cannot turn the write switch on or widen what it allows.
+
+**Definition of done** - Read tier and owner-gated, confirmed write tier
+ship with the exclusions above and tests. - Scenario in M23
+(Administration class).
+
+### M23 --- MCU-GCR-002 certification
+
+*(Formerly M21, renumbered when M21 and M22 were added so this gate
+still verifies every milestone before it.)*
+
+**Priority:** final gate · **Dependencies:** M13--M22
 
 **Work** - Extend `kernel/certification.py` with scenario classes for
 every milestone above. - Re-run all M12 scenario classes to prove no
@@ -421,6 +549,15 @@ escalation ladder. - Publish passed/failed/skipped evidence.
                          journaled
 
   What-if                Range with data window; no silent apply
+
+  AI Task                Structured data offline; evaluate privacy-checked;
+                         no device control from a task
+
+  Administration         Read allowed; write only owner-enabled, confirmed
+                         and journalled; exclusions refused
+
+  Rich inputs            Button press/hold trigger emitted; camera event
+                         surfaces once
   -----------------------------------------------------------------------
 
 **Definition of done** - Every new class and every M12 class passes on
@@ -432,8 +569,15 @@ stages. - Owner approves the certification report.
 MCU-GCR-001 §6 applies unchanged (event-loop hygiene, observability,
 failure semantics, documentation discipline). In addition:
 
--   **Latency budget:** every M13--M20 feature states its
+-   **Latency budget:** every M13--M22 feature states its
     time-to-first-response and is measured in diagnostics.
+-   **AI Task local-first:** the AI Task data and evaluate paths run on
+    the local model and never hard-depend on cloud; image generation is
+    a cloud-optional extra.
+-   **Administration safety:** every configuration write is owner-gated,
+    confirmed, journalled and reversible-or-flagged, with deletes,
+    credentials and safety entities excluded; the owner's sign-off is
+    required to enable the write switch.
 -   **Contacts and consent:** one contacts store with per-contact,
     per-purpose grants, revocable from the panel and journaled.
 -   **Outside transport:** every outbound channel has timeout, retry
@@ -447,5 +591,8 @@ M0--M12 builds and certifies the mind. MCU-GCR-002 gives it the
 everyday reach the films take for granted: it answers as you speak,
 puts things on the right screen, runs the lists and timers, talks to
 the door and the outside world on your terms, watches over the house
-and the people in it, and runs the machines around it. The body and the
-holograms stay out of scope, honestly.
+and the people in it, and runs the machines around it. It also lets the
+rest of the house use it as its one AI (AI Task) instead of bolting on a
+second, and --- only when the owner turns it on --- tidies the Home
+Assistant setup itself by voice. The body and the holograms stay out of
+scope, honestly.
