@@ -8108,6 +8108,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <button class="toggle-btn ${(d.config?.departure_require_location !== false) ? 'on' : 'off'}" data-cfg-key="departure_require_location" data-cfg-val="${(d.config?.departure_require_location !== false) ? 'false' : 'true'}">${(d.config?.departure_require_location !== false) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">
+            <label>Routine commute ETA<span class="cfg-hint">when you're out near the time you usually get home, estimate the drive home from where you are now and when to set off. Uses your learned arrival routine and a GPS tracker; open-source routing only (no Google/Waze/HERE). Times are estimates — no live traffic. Opt-in.</span></label>
+            <button class="toggle-btn ${(d.config?.commute_travel_enabled) ? 'on' : 'off'}" data-cfg-key="commute_travel_enabled" data-cfg-val="${(d.config?.commute_travel_enabled) ? 'false' : 'true'}">${(d.config?.commute_travel_enabled) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
             <label>Routine alerts</label>
             <button class="toggle-btn ${(d.config?.routine_alerts_enabled) ? 'on' : 'off'}" data-cfg-key="routine_alerts_enabled" data-cfg-val="${(d.config?.routine_alerts_enabled) ? 'false' : 'true'}">${(d.config?.routine_alerts_enabled) ? 'ON' : 'OFF'}</button>
           </div>
@@ -8200,6 +8204,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <div class="cfg-row">
             <label>OSRM URL <span class="cfg-hint">optional self-hosted routing server (OSRM); blank uses the free public router</span></label>
             <input class="cfg-field cfg-text" type="text" data-cfg-key="departure_osrm_url" value="${this._esc(d.config?.departure_osrm_url || '')}" placeholder="self-host (optional)">
+          </div>
+          <div class="cfg-row">
+            <label>Geocoder URL <span class="cfg-hint">optional self-hosted address lookup (Nominatim base URL, e.g. http://nominatim.lan:8080); blank uses the free public OpenStreetMap geocoder. Not needed for the commute-home ETA, which routes straight to home.</span></label>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="departure_nominatim_url" value="${this._esc(d.config?.departure_nominatim_url || '')}" placeholder="self-host (optional)">
+          </div>
+          <div class="cfg-row">
+            <label>Local-only routing <span class="cfg-hint">never contact the public OSM/OSRM servers — use only your self-hosted URLs above. If a trip needs a server you haven't self-hosted, JARVIS falls back to the fixed departure lead instead of reaching out. Fully offline/no-external-API.</span></label>
+            <button class="toggle-btn ${(d.config?.departure_local_only) ? 'on' : 'off'}" data-cfg-key="departure_local_only" data-cfg-val="${(d.config?.departure_local_only) ? 'false' : 'true'}">${(d.config?.departure_local_only) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">
             <label>Travel sensor <span class="cfg-hint">optional override &mdash; a sensor that already reports drive-time in minutes (Waze, Google/HERE Maps&hellip;); blank computes it from your origin via OSRM</span></label>
