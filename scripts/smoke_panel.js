@@ -2073,6 +2073,14 @@ setTimeout(async () => {
       ["M19 robot guard defaults ON", /data-cfg-key="robot_area_guard_enabled"[^>]*>ON</.test(defHtml)],
       ["M19 robot guard reflects OFF", /data-cfg-key="robot_area_guard_enabled"[^>]*>OFF</.test(offHtml)],
       ["M19 robot guard renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="robot_area_guard_enabled"')],
+      ["M19 robot alerts toggle renders", /data-cfg-key="robot_alerts_enabled"/.test(defHtml)],
+      ["M19 robot alerts defaults OFF", /data-cfg-key="robot_alerts_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M19 robot alerts reflects ON", /data-cfg-key="robot_alerts_enabled"[^>]*>ON</.test(el._robotsRows({ robot_alerts_enabled: true }))],
+      ["M19 robot alerts in Devices feature panel", el._featurePanels({}).includes('data-cfg-key="robot_alerts_enabled"')],
+      ["M19 clean-when-away toggle renders", /data-cfg-key="robot_clean_when_away"/.test(defHtml)],
+      ["M19 clean-when-away defaults OFF", /data-cfg-key="robot_clean_when_away"[^>]*>OFF</.test(defHtml)],
+      ["M19 clean-when-away reflects ON", /data-cfg-key="robot_clean_when_away"[^>]*>ON</.test(el._robotsRows({ robot_clean_when_away: true }))],
+      ["M19 clean-when-away in Devices feature panel", el._featurePanels({}).includes('data-cfg-key="robot_clean_when_away"')],
     );
   }
 

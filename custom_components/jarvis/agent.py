@@ -1360,6 +1360,21 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "workshop_status",
+            "description": (
+                "Report on the 3D printer(s): whether a print is running, paused, "
+                "finished or failed, and how far along it is. Use when the owner "
+                "asks how the print is going, whether it's done, or what the "
+                "printer is doing. Read-only — it reports; it never starts, "
+                "pauses, or changes a print. Says so plainly when no printer is "
+                "connected."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "car_status",
             "description": (
                 "Report the car's status: charge or fuel level, driving range, "
@@ -3858,6 +3873,20 @@ async def _exec_network_status(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_workshop_status(hass: HomeAssistant, args: dict) -> str:
+    """Report 3D-printer status — running/paused/finished/failed + progress (M19,
+    gap 14). Read-only: it reports, never starts/pauses/changes a print. Says so
+    cleanly when no printer is connected. Never raises."""
+    try:
+        from . import workshop
+        rep = workshop.status_report(hass)
+        if not rep.get("printers"):
+            rep["note"] = "No 3D printer is connected."
+        return json.dumps(rep)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_car_status(hass: HomeAssistant, args: dict) -> str:
     """Report the car's status — charge/fuel, range, lock, charging, open doors or
     windows, location (M19, gap 12). Read-only: it reports, never actuates the car.
@@ -4705,6 +4734,7 @@ _TOOL_MAP = {
     "manage_timer":         _exec_manage_timer,
     "upkeep_report":        _exec_upkeep_report,
     "network_status":       _exec_network_status,
+    "workshop_status":      _exec_workshop_status,
     "car_status":           _exec_car_status,
     "talk_to_visitor":      _exec_talk_to_visitor,
     "start_interpreter":    _exec_start_interpreter,

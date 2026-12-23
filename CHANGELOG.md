@@ -1,3 +1,13 @@
+## [9.316.0] — The robots get alerts, and the workshop gets a voice (`MCU-GCR-002` M19, gaps 12 & 14)
+
+Final slice of M19, closing its definition of done — each machine class now has a tool, alerts and a scenario.
+
+- **Robot alerts.** JARVIS speaks up once when a vacuum or mower needs you — an error, a robot stuck, a full bin — reading the reason from the robot's own status. Edge-triggered and de-duplicated, so you hear it once, not on a loop. Off by default.
+- **"Clean when everyone leaves."** With this on, once the house is confidently empty JARVIS *offers* to run the vacuum while no one's underfoot. It only asks — it never starts a robot on its own; say yes and it runs through the normal robot dispatch (occupancy guard and all). One offer per time out, re-armed when someone comes home. Off by default.
+- **Ask how the print is going.** New `workshop_status` read tool — "is the print done?", "how far along is the printer?" — reports each printer's state and progress. Read-only; it never starts, pauses or changes a print.
+- **Portable and off by default.** No vendor or entity id baked in. Two small toggles join the robot guard in Settings → Devices.
+- **Deterministic, offline, kernel-safe.** Every decision here is a plain state read; the alerts and the offer speak through the announce path, and the only thing that ever actuates a robot is the owner saying yes. No new `services.async_call` and no new actuator path — the bypass ledger stays 52; `workshop_status` is classified read-only. The `robot_clean_away` offer is localised in all ten languages.
+- **Tests.** `tests/unit/test_m19_robot_alerts.py`: the problem-reason parser across error/stuck/bin-full attribute shapes; edge-only, de-duplicated alerting; the enable gate; the suggestion-first clean-when-away producer (offers once when everyone's away with an idle vacuum, re-arms on return, silent when disabled or nobody's docked); and the workshop status payload.
 ## [9.315.0] — Settings panel: everything fits again
 
 A pile of feature settings had become unreadable — cards squeezed into narrow columns, switches sitting on top of their labels, fields cut off at the card's right edge.
