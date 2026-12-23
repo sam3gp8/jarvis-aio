@@ -7,6 +7,7 @@ on:
       - main
       - master
       - antigravity-adapter
+      - antigravity-adapter-pre-main-merge
   pull_request:
   schedule:
     - cron: "0 6 * * 1"
