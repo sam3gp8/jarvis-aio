@@ -11118,6 +11118,7 @@ ${this._renderExcludedEntities(d)}
       if (!cam || !isFinite(h) || h == null) return;   // isFinite(null) is true — guard first
       cam.fov = _fhSnap(h); cam.fov_src = src;
       if (extra) Object.assign(cam, extra);
+      this._toast('\u2713 FOV applied: ' + cam.fov + '\u00b0 (' + src + ')', 'ok');
       this._rerenderFloorEditor();
     };
     this.shadowRoot.querySelectorAll('.cam-fh-toggle').forEach(b => b.addEventListener('click', () => {
@@ -15736,7 +15737,16 @@ ${this._renderExcludedEntities(d)}
   .fp-cameras { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
   .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
-  .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px; margin: 4px 0 4px 56px; }
+  .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 6px; margin: 4px 0 4px 40px; font-size: 10px; }
+  .cam-fovhelp .op-hint { font-size: 10px; }
+  .cam-fovhelp .fp-bg-row { margin: 4px 0; }
+  /* Number inputs: hide the spinner arrows (they overflowed the border). */
+  .cam-num, .fp-room-ceiling, .fp-dim-in, .cam-fh-lens, .cam-fh-diag { -moz-appearance: textfield; appearance: textfield; }
+  .cam-num::-webkit-outer-spin-button, .cam-num::-webkit-inner-spin-button,
+  .fp-room-ceiling::-webkit-outer-spin-button, .fp-room-ceiling::-webkit-inner-spin-button,
+  .fp-dim-in::-webkit-outer-spin-button, .fp-dim-in::-webkit-inner-spin-button,
+  .cam-fh-lens::-webkit-outer-spin-button, .cam-fh-lens::-webkit-inner-spin-button,
+  .cam-fh-diag::-webkit-outer-spin-button, .cam-fh-diag::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   .cam-fovhelp .cam-fh-out, .cam-fovhelp .cam-fh-diag-out { font-family: var(--font-mono); font-size: 10px; color: var(--cyan); }
   .cam-tag { flex-shrink: 0; min-width: 52px; text-align: center; padding: 2px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; background: rgba(255,90,90,0.14); color: #ff8a8a; border: 1px solid rgba(255,90,90,0.4); }
   .cam-tag.out { background: rgba(255,170,60,0.14); color: #ffbb5c; border-color: rgba(255,170,60,0.4); }
@@ -16818,7 +16828,7 @@ ${this._renderExcludedEntities(d)}
   .fp-main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .fp-side { flex: 0 0 380px; min-width: 0; max-height: 100%; overflow-y: auto; overflow-x: hidden; position: sticky; top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255,255,255,0.02); }
   /* FOV help buttons: compact, not the full-size .ctrl treatment. */
-  .cam-fh-apply-lens, .cam-fh-apply-diag, .cam-fh-preset, .cam-fh-default { padding: 4px 10px; font-size: 10px; letter-spacing: 0.08em; }
+  .cam-fh-apply-lens, .cam-fh-apply-diag, .cam-fh-preset, .cam-fh-default { padding: 3px 8px; font-size: 9px; letter-spacing: 0.06em; }
   /* Short viewports (browser zoom 125%+): drop the 3D preview so the map
      gets the full height (it fits iff viewport >= ~673px). */
   @media (max-height: 680px) { .fp-3d-preview { display: none; } }
