@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import types
 
 import pytest
@@ -82,6 +83,7 @@ def test_adapter_runs_with_only_custom_workspace_tools(load, tmp_path):
     }
     assert sdk.agent.prompt == "Inspect the project and summarize it."
     assert sdk.agent.closed is True
+    assert sdk.config_kwargs["tools"].closed is True
     assert sdk.config_kwargs["api_key"] == "test-api-key"
     assert sdk.config_kwargs["workspaces"] == [str(tmp_path.resolve())]
     assert sdk.config_kwargs["capabilities"].enabled_tools == []
@@ -148,15 +150,60 @@ def test_workspace_tools_block_dotenv_variants_and_secret_backups(load, tmp_path
     (tmp_path / ".env.local").write_text("TOKEN=hidden")
     (tmp_path / "secrets.yaml.jarvis.bak").write_text("token: hidden")
     (tmp_path / "secret.yaml.backup").write_text("token: hidden")
+    (tmp_path / "secrets.yaml~").write_text("token: hidden")
     (tmp_path / "safe.txt").write_text("safe")
-    for path in (".env.local", "secrets.yaml.jarvis.bak", "secret.yaml.backup"):
+    for path in (".env.local", "secrets.yaml.jarvis.bak", "secret.yaml.backup", "secrets.yaml~"):
         with pytest.raises(ValueError, match="excluded"):
             read(path)
     visible = listing(".")
     assert ".env.local" not in visible
     assert "secrets.yaml.jarvis.bak" not in visible
     assert "secret.yaml.backup" not in visible
+    assert "secrets.yaml~" not in visible
     assert "safe.txt" in visible
+
+
+def test_workspace_tools_exclude_home_assistant_storage(load, tmp_path):
+    storage = tmp_path / ".storage"
+    storage.mkdir()
+    (storage / "core.config_entries").write_text("private Home Assistant state")
+    adapter = _adapter(load, tmp_path, _FakeSDK())
+    tools = adapter._build_sdk_config(adapter._load_sdk()).tools
+    by_name = {tool.__name__: tool for tool in tools}
+
+    assert ".storage" not in by_name["list_workspace"](".")
+    with pytest.raises(ValueError, match="excluded"):
+        by_name["read_workspace_file"](".storage/core.config_entries")
+
+
+def test_workspace_read_rejects_fifo_without_blocking(load, tmp_path):
+    fifo = tmp_path / "named-pipe"
+    os.mkfifo(fifo)
+    adapter = _adapter(load, tmp_path, _FakeSDK())
+    tools = adapter._build_sdk_config(adapter._load_sdk()).tools
+    read = next(tool for tool in tools if tool.__name__ == "read_workspace_file")
+
+    with pytest.raises(ValueError, match="not a regular file"):
+        read("named-pipe")
+
+
+def test_workspace_search_file_limit_is_global(load, tmp_path):
+    for directory, count in (("a", 600), ("b", 600)):
+        folder = tmp_path / directory
+        folder.mkdir()
+        for index in range(count):
+            (folder / f"file-{index:04}.txt").write_text("ordinary text")
+    last = tmp_path / "c"
+    last.mkdir()
+    (last / "after-limit.txt").write_text("needle")
+
+    adapter = _adapter(load, tmp_path, _FakeSDK())
+    tools = adapter._build_sdk_config(adapter._load_sdk()).tools
+    search = next(tool for tool in tools if tool.__name__ == "search_workspace")
+
+    result = search("needle")
+    assert result.count("Search truncated after 1,000 files.") == 1
+    assert "after-limit.txt" not in result
 
 
 def test_workspace_search_does_not_follow_symlink_directories(load, tmp_path):
@@ -212,6 +259,7 @@ def test_adapter_times_out_and_closes_agent_session(load, tmp_path):
     with pytest.raises(module.AntigravityTimeoutError):
         asyncio.run(adapter.run_task("This task never completes."))
     assert sdk.agent.closed is True
+    assert sdk.config_kwargs["tools"].closed is True
 
 
 def test_adapter_sanitizes_sdk_errors(load, tmp_path):
@@ -222,3 +270,4 @@ def test_adapter_sanitizes_sdk_errors(load, tmp_path):
         asyncio.run(adapter.run_task("Cause a controlled failure."))
     assert "secret-token-must-not-escape" not in str(exc.value)
     assert sdk.agent.closed is True
+    assert sdk.config_kwargs["tools"].closed is True

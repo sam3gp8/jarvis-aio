@@ -62,15 +62,34 @@ class AntigravityAdapterConfig:
         object.__setattr__(self, "workspaces", (str(canonical),))
 
 
-def _workspace_tools(root: str) -> list[Any]:
+class _WorkspaceTools(list[Any]):
+    """SDK tool list that owns and closes its pinned workspace descriptor."""
+
+    def __init__(self, tools: list[Any], root_fd: int) -> None:
+        super().__init__(tools)
+        self._root_fd = root_fd
+
+    @property
+    def closed(self) -> bool:
+        return self._root_fd < 0
+
+    def close(self) -> None:
+        if self._root_fd >= 0:
+            os.close(self._root_fd)
+            self._root_fd = -1
+
+
+def _workspace_tools(root: str) -> _WorkspaceTools:
     """Create read-only tools using descriptor-relative, no-follow filesystem access."""
     base = Path(root).resolve(strict=True)
-    excluded_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".aws", ".config"}
+    excluded_dirs = {".git", ".storage", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".aws", ".config"}
     sensitive_names = {".netrc", ".npmrc", ".pypirc", "secrets.yaml", "secret.yaml"}
     sensitive_suffixes = {".pem", ".key", ".p12", ".pfx"}
     max_file_bytes = 256 * 1024
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    # A FIFO can block inside open(O_RDONLY) before fstat gets a chance to
+    # reject it. O_NONBLOCK keeps the open safe until the type check runs.
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     # Pin the configured workspace root for this adapter session. Subsequent
     # path operations start from this descriptor, not a re-resolved pathname.
     workspace_root_fd = os.open(str(base), dir_flags)
@@ -79,7 +98,7 @@ def _workspace_tools(root: str) -> list[Any]:
         lower = name.lower()
         return (lower.startswith(".env") or lower in sensitive_names
                 or lower.startswith(("secrets.yaml.", "secret.yaml."))
-                or lower.endswith((".bak", ".backup", ".old", ".orig", ".swp", ".swo"))
+                or lower.endswith(("~", ".bak", ".backup", ".old", ".orig", ".swp", ".swo"))
                 or Path(lower).suffix in sensitive_suffixes)
 
     def parts_for(path: str) -> list[str]:
@@ -173,10 +192,13 @@ def _workspace_tools(root: str) -> list[Any]:
         root_parts = parts_for(path)
         root_fd = open_directory(root_parts)
         matches, scanned = [], 0
+        stopped = False
 
         def walk(directory_fd: int, relative_parts: list[str]) -> None:
-            nonlocal scanned
+            nonlocal scanned, stopped
             for name in sorted(os.listdir(directory_fd), key=str.lower):
+                if stopped:
+                    return
                 if name in excluded_dirs or is_sensitive(name):
                     continue
                 info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
@@ -192,10 +214,11 @@ def _workspace_tools(root: str) -> list[Any]:
                     continue
                 if not stat.S_ISREG(info.st_mode):
                     continue
-                scanned += 1
-                if scanned > 1000:
+                if scanned >= 1000:
                     matches.append("Search truncated after 1,000 files.")
+                    stopped = True
                     return
+                scanned += 1
                 try:
                     content = read_file(child_parts)
                 except (OSError, ValueError):
@@ -205,6 +228,7 @@ def _workspace_tools(root: str) -> list[Any]:
                         matches.append(f"{'/'.join(child_parts)}:{line_no}: {line[:500]}")
                         if len(matches) >= 100:
                             matches.append("Results truncated at 100 matches.")
+                            stopped = True
                             return
 
         try:
@@ -213,7 +237,7 @@ def _workspace_tools(root: str) -> list[Any]:
             os.close(root_fd)
         return "\n".join(matches) or "No matches found."
 
-    return [list_workspace, read_workspace_file, search_workspace]
+    return _WorkspaceTools([list_workspace, read_workspace_file, search_workspace], workspace_root_fd)
 
 
 class AntigravityAdapter:
@@ -237,27 +261,37 @@ class AntigravityAdapter:
     def _build_sdk_config(self, sdk: Any) -> Any:
         policy = getattr(sdk, "policy", None) or importlib.import_module("google.antigravity.hooks.policy")
         custom_tools = _workspace_tools(self.config.workspaces[0])
-        kwargs: dict[str, Any] = {
-            "model": self.config.model,
-            "system_instructions": self.config.system_instructions,
-            "workspaces": list(self.config.workspaces),
-            "tools": custom_tools,
-            # An empty builtin allowlist is intentional: all filesystem access
-            # is mediated by the three path-checked functions above.
-            "capabilities": sdk.CapabilitiesConfig(enabled_tools=[]),
-            "policies": [policy.deny_all()] + [
-                policy.allow(tool.__name__) for tool in custom_tools
-            ],
-        }
-        if self.config.api_key:
-            kwargs["api_key"] = self.config.api_key
-        return sdk.LocalAgentConfig(**kwargs)
+        try:
+            kwargs: dict[str, Any] = {
+                "model": self.config.model,
+                "system_instructions": self.config.system_instructions,
+                "workspaces": list(self.config.workspaces),
+                "tools": custom_tools,
+                # An empty builtin allowlist is intentional: all filesystem access
+                # is mediated by the three path-checked functions above.
+                "capabilities": sdk.CapabilitiesConfig(enabled_tools=[]),
+                "policies": [policy.deny_all()] + [
+                    policy.allow(tool.__name__) for tool in custom_tools
+                ],
+            }
+            if self.config.api_key:
+                kwargs["api_key"] = self.config.api_key
+            return sdk.LocalAgentConfig(**kwargs)
+        except Exception:
+            custom_tools.close()
+            raise
 
     async def _execute(self, sdk: Any, prompt: str) -> str:
         sdk_config = self._build_sdk_config(sdk)
-        async with sdk.Agent(sdk_config) as agent:
-            response = await agent.chat(prompt)
-            result = await response.text()
+        tools = sdk_config.tools
+        try:
+            async with sdk.Agent(sdk_config) as agent:
+                response = await agent.chat(prompt)
+                result = await response.text()
+        finally:
+            close_tools = getattr(tools, "close", None)
+            if close_tools is not None:
+                close_tools()
         if not isinstance(result, str):
             raise AntigravityAdapterError("Antigravity returned a non-text response.")
         if len(result) > self.config.max_response_chars:
@@ -273,13 +307,14 @@ class AntigravityAdapter:
         event loop and keeps SDK resources on the loop that owns them.
         """
         ready = threading.Event()
+        sdk_done = threading.Event()
         worker: dict[str, Any] = {}
 
         def run_loop() -> None:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             worker["loop"] = loop
-            ready.set()
+            loop.call_soon(ready.set)
             try:
                 loop.run_forever()
             finally:
@@ -298,9 +333,11 @@ class AntigravityAdapter:
             try:
                 return await self._execute(self._load_sdk(), prompt)
             finally:
-                # Stop only after the coroutine's finally blocks and the SDK
-                # Agent context manager have had a chance to release resources.
-                loop.call_soon(loop.stop)
+                # Signal only after the SDK Agent context manager has had a
+                # chance to release resources. The caller stops the loop after
+                # this signal so run_coroutine_threadsafe can deliver the
+                # completed result before the worker exits.
+                sdk_done.set()
 
         sdk_future = asyncio.run_coroutine_threadsafe(run_sdk(), loop)
         try:
@@ -312,6 +349,9 @@ class AntigravityAdapter:
             sdk_future.cancel()
             raise
         finally:
+            if not sdk_done.is_set():
+                await asyncio.to_thread(sdk_done.wait, 10)
+            loop.call_soon_threadsafe(loop.stop)
             await asyncio.to_thread(thread.join, 10)
 
     async def run_task(self, prompt: str) -> dict[str, Any]:
