@@ -628,6 +628,13 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # own grant/confirmation rule (sip_call: a saved contact or the owner's own
     # number, else explicit confirmation) and rate limit live in sip_call.py.
     "place_call",
+    # send_text (M16 texting) sends an SMS to the owner, a listed number, or a
+    # saved contact via google_voice.send_sms — like place_call and
+    # send_notification it is an OUTBOUND COMMUNICATION that leaves the house,
+    # commands no device and changes no home state, so it is not a kernel
+    # actuation path. Its approved-recipient rule and rate limit live in
+    # sms_link.async_send_text.
+    "send_text",
 })
 
 

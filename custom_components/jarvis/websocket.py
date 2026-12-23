@@ -89,6 +89,8 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_soak_export)
         websocket_api.async_register_command(hass, ws_voice_confirm_test)
         websocket_api.async_register_command(hass, ws_announce)
+        websocket_api.async_register_command(hass, ws_place_call)
+        websocket_api.async_register_command(hass, ws_send_text)
         websocket_api.async_register_command(hass, ws_intrusion)
         websocket_api.async_register_command(hass, ws_intrusion_snapshot)
         websocket_api.async_register_command(hass, ws_faces)
@@ -1017,6 +1019,7 @@ async def ws_get_panel_data(
                 "sms_owner_number": str(_runtime_opt(hass, entry, "sms_owner_number", "") or ""),
                 "sms_allowed_numbers": _runtime_opt(hass, entry, "sms_allowed_numbers", "") or "",
                 "sms_transport_ready": _sms_transport_ready(hass),
+                "proactive_comms": _as_bool(_runtime_opt(hass, entry, "proactive_comms", False)),
                 "sip_enabled": _as_bool(_runtime_opt(hass, entry, "sip_enabled", False)),
                 "sip_call_service": str(_runtime_opt(hass, entry, "sip_call_service", "") or ""),
                 "sip_server": str(_runtime_opt(hass, entry, "sip_server", "") or ""),
@@ -2001,6 +2004,7 @@ PANEL_WRITABLE_KEYS = {
     "sms_owner_number",             # str (M16): the owner's phone number JARVIS texts (+15551234567)
     "sms_inbound_enabled",          # bool (M16): answer texts from approved numbers, read-only tools (default off)
     "sms_allowed_numbers",          # list/str (M16): extra numbers allowed to text JARVIS (owner number always is)
+    "proactive_comms",              # bool (M16): let JARVIS place a call / send a text on its own when the situation calls for it (default off; needs sign-off)
     "sip_enabled",                  # bool (M16): let place_call ring a SIP contact / confirmed number (default off)
     "sip_call_service",             # str (M16): the HA service (domain.service) JARVIS calls to place a SIP call
     "sip_server",                   # str (M16): SIP registrar/server host (informational; referenced by the owner's SIP config)
@@ -4584,6 +4588,87 @@ async def ws_announce(
     except Exception as exc:
         _LOGGER.exception("ws_announce failed: %s", exc)
         connection.send_error(msg["id"], "announce_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/place_call",
+    vol.Required("to"): str,              # saved SIP contact name, or a number
+    vol.Optional("message"): str,         # optional line spoken when it connects
+})
+@websocket_api.async_response
+async def ws_place_call(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """M16: place a SIP call from the Chat-tab Call & Text box. The owner pressed
+    Call, so this is their own explicit action — ``confirm`` is set, which lets
+    sip_call ring a typed number as well as a saved contact; its block on
+    emergency/short-code numbers, rate limit and transport check still apply.
+    Admin-only, like every panel action that leaves the house."""
+    if _deny_non_admin(connection, msg):
+        return
+    to = str(msg.get("to", "")).strip()
+    if not to:
+        connection.send_error(msg["id"], "empty_to", "who should I call?")
+        return
+    try:
+        from . import sip_call
+        res = await sip_call.place_call(
+            hass, to=to,
+            message=(str(msg.get("message", "")).strip() or None),
+            confirm=True,
+        )
+        if res.get("success"):
+            # Don't log the typed number — the debug log is readable by non-admins.
+            jarvis_log("AGENT", "panel call placed")
+            connection.send_result(msg["id"], res)
+        else:
+            connection.send_error(msg["id"], "call_failed",
+                                  res.get("error", "the call couldn't be placed"))
+    except Exception as exc:
+        _LOGGER.exception("ws_place_call failed: %s", exc)
+        connection.send_error(msg["id"], "call_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/send_text",
+    vol.Required("to"): str,              # saved contact name, owner, or a number
+    vol.Required("message"): str,
+})
+@websocket_api.async_response
+async def ws_send_text(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """M16: send a text from the Chat-tab Call & Text box. The owner typed the
+    recipient, so an un-listed number is allowed here (``allow_unapproved``) —
+    the agent texting tool never sets that. Transport check, rate limit and dedup
+    live in sms_link. Admin-only."""
+    if _deny_non_admin(connection, msg):
+        return
+    to = str(msg.get("to", "")).strip()
+    text = str(msg.get("message", "")).strip()
+    if not to:
+        connection.send_error(msg["id"], "empty_to", "who should I text?")
+        return
+    if not text:
+        connection.send_error(msg["id"], "empty_message", "message is required")
+        return
+    try:
+        from . import sms_link
+        res = await sms_link.async_send_text(hass, to, text,
+                                             allow_unapproved=True, kind="panel")
+        if res.get("success"):
+            jarvis_log("AGENT", "panel text sent")
+            connection.send_result(msg["id"], res)
+        else:
+            connection.send_error(msg["id"], "text_failed",
+                                  res.get("error", "the text couldn't be sent"))
+    except Exception as exc:
+        _LOGGER.exception("ws_send_text failed: %s", exc)
+        connection.send_error(msg["id"], "text_failed", str(exc))
 
 
 @websocket_api.websocket_command({

@@ -101,6 +101,20 @@ def _normalize(text: str) -> str:
 # whole command to the LLM/press_button instead of mis-handling it locally.
 _EXPLICIT_BUTTON_RE = re.compile(r"\bbutton\.[a-z0-9_]+")
 
+# Placing a phone call or sending a text is a consequential, tool-driven action
+# (place_call / send_text), not a quick reflex turn. A command like these must
+# escalate to the Main Agent — not the small fast-chat model, and never a local
+# template — so score_complexity bumps it well above the fast-lane threshold. We
+# match the imperative shape, not incidental words ("recall", "install", "the
+# ring doorbell"), so a question that merely mentions a phone doesn't escalate.
+_COMM_IMPERATIVE_RE = re.compile(
+    r"\b(?:text|sms)\s+\w"                       # "text Mum", "sms 555…"
+    r"|\bsend\s+(?:\w+\s+){0,2}(?:text|sms|message)\b"  # "send a text", "send her a message"
+    r"|\b(?:call|phone|dial)\s+(?:\+?\d|[a-z])"  # "call 555…", "call Mum", "phone him"
+    r"|\bgive\s+\w+\s+a\s+(?:call|ring)\b"       # "give them a call/ring"
+    r"|\bplace\s+a\s+call\b"                     # "place a call"
+)
+
 
 # ── Intent patterns ─────────────────────────────────────────────────────────
 
@@ -272,6 +286,13 @@ def score_complexity(text: str) -> int:
     """Score 0-100. Higher = needs LLM. <70 handled locally."""
     t = text.lower()
     score = 20
+    # Placing a call / sending a text goes to the Main Agent, never the fast
+    # reflex lane or a local template — its tool, grants and rate-limit need the
+    # full agent. Return a score well above the fast-lane threshold (70) up front,
+    # before the reductions below could pull a mixed command ("call Mum, turn off
+    # the lights") back under it. A comm imperative is decisive on its own.
+    if _COMM_IMPERATIVE_RE.search(t):
+        return 90
     # Strong LLM signals
     for w in ("explain", "why", "how does", "what do you think",
               "write", "compose", "draft", "create a", "help me",
