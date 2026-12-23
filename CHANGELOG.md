@@ -1,3 +1,14 @@
+## [9.308.0] — Teach JARVIS the button, remote and camera-event gestures (`MCU-GCR-002` M18, gap 21)
+
+When you ask JARVIS to build an automation off a button, a remote or a camera event, it now knows the shapes Home Assistant actually needs — so the automation fires every time, not just the first.
+
+- **Multi-press and hold.** "When I double-press the bedroom remote…", "while the button is held…" — JARVIS now drafts these with the gesture vocabulary Home Assistant uses (single / double / triple / quadruple press, hold, long-press, release), reading the exact words from the button's own event entity.
+- **The repeated-gesture footgun, fixed.** An event entity's `attribute: event_type` + `to:` trigger fires only when that value *changes*, so pressing the same gesture twice in a row silently never re-fires — a long-standing Home Assistant gotcha. JARVIS now drafts the robust shape (trigger on the entity's state change, gate the gesture with a condition on `event_type`) and refuses to install the buggy shape for a repeatable gesture, pointing at the correct one instead. One-shot events — a doorbell ring, a camera "person" — are left alone.
+- **"While held."** JARVIS knows the hold→release pattern: set a helper on the hold gesture, clear it on the release gesture, and test the helper wherever "is held" is needed.
+- **Camera / ONVIF events.** Line-crossing, person, vehicle and doorbell detections exposed as `event.*` entities use the same shape, with the detection class as the `event_type`.
+- **Remotes with no event entity.** For Zigbee/Z-Wave/deCONZ remotes that expose only device triggers or raw bus events, JARVIS now knows the `device` trigger (`type`/`subtype`) and raw-event (`zha_event`/`deconz_event`) shapes — and that the integration-specific codes must be confirmed, never invented.
+- **Tests.** `tests/unit/test_m18_button_gestures.py` (12): enriched button/doorbell/camera entity hints; the trigger-schema hint (robust shape, hold→release, device/raw-event fallbacks); the semantic check flags repeatable-gesture `attribute:event_type`+`to:` triggers while leaving one-shot doorbell/camera events and the robust shape clean.
+
 ## [9.306.0] — JARVIS can tell you what your network monitor found (`MCU-GCR-002` M18, gap 11)
 
 M18 continues: JARVIS's own `sentinel.py` watches entities, not the network. Many homes already run a separate monitor — a Sentinel/AdGuard add-on, a router integration, Pi-hole, an IDS — that surfaces findings as Home Assistant entities. JARVIS can now *read* those into your briefing and answer "what's on the network?". JARVIS reports; your monitor acts.
