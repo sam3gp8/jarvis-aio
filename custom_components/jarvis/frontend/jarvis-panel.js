@@ -3199,7 +3199,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._interpreterRows(cfg)}
       ${this._photoChatRows(cfg)}
       ${this._networkRows(cfg)}
-      ${this._cameraEventsRows(cfg)}`;
+      ${this._cameraEventsRows(cfg)}
+      ${this._robotsRows(cfg)}`;
+  }
+
+  // Robot fleet guard (M19 gap 12): vacuums and mowers are one class. With the
+  // guard on (default), JARVIS won't send a robot into a room that looks occupied
+  // or to a room it just sent another robot to; the owner can still say "send it
+  // anyway" for one dispatch. Turning this off removes both guards.
+  _robotsRows(cfg) {
+    const on = !(cfg && cfg.robot_area_guard_enabled === false);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="When on (default), JARVIS won't start a robot vacuum or mower in a room that looks occupied, or send a second robot to a room it just dispatched one to. You can always override a single run by saying 'send it anyway'. Turn off to remove both guards.">Robot fleet safety guard (occupancy + no-overlap)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="robot_area_guard_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
   }
 
   // Camera-event perception (M18 gap 21): read a camera's own detections — a

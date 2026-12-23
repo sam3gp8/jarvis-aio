@@ -132,7 +132,10 @@ JARVIS_TOOLS = [
                 "clean). If the vacuum does not expose segments, the tool "
                 "reports that honestly — then fall back to run_scene_or_script "
                 "for a matching script. Requires the exact vacuum entity_id "
-                "from the home context or search_entities."
+                "from the home context or search_entities. By default it will not "
+                "send the vacuum into a room that looks occupied, or to a room "
+                "another robot was just sent to; set force=true only when the "
+                "owner says to send it anyway."
             ),
             "parameters": {
                 "type": "object",
@@ -144,6 +147,10 @@ JARVIS_TOOLS = [
                     "room": {
                         "type": "string",
                         "description": "Room/segment name as the user said it (e.g. 'Küche', 'kitchen')",
+                    },
+                    "force": {
+                        "type": "boolean",
+                        "description": "Override the occupancy / no-overlap guard — only when the owner explicitly says to send it anyway.",
                     },
                 },
                 "required": ["entity_id", "room"],
@@ -2384,29 +2391,16 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
                      "(run_scene_or_script) or control_device start/stop "
                      f"instead. ({exc})",
             "entity_id": entity_id})
-    raw = resp if isinstance(resp, dict) else {}
-    entries = raw.get("segments") if isinstance(raw, dict) else None
-    if not isinstance(entries, list):
-        entries = raw if isinstance(raw, list) else []
-    pairs = []  # (name, segment_id)
-    for e in entries:
-        if isinstance(e, dict) and "segment_id" in e and "name" in e:
-            pairs.append((str(e["name"]), e["segment_id"]))
-        elif isinstance(e, (list, tuple)) and len(e) >= 2:
-            pairs.append((str(e[0]), e[1]))
-    if not pairs and isinstance(raw, dict):
-        for k, v in raw.items():
-            if k not in ("segments",) and isinstance(v, (int, str)):
-                pairs.append((str(k), v))
+    from . import robots
+    # #774: get_segments with return_response comes back keyed by the entity_id;
+    # robots.parse_segments unwraps that before parsing the segment shapes.
+    pairs = robots.parse_segments(resp, entity_id)
     if not pairs:
         return json.dumps({
             "error": "No segments reported for this vacuum — room cleaning "
                      "is not available for it.",
             "entity_id": entity_id})
-    want = room.strip().lower()
-    hit = next((p for p in pairs if p[0].strip().lower() == want), None) \
-        or next((p for p in pairs if want in p[0].strip().lower()
-                 or p[0].strip().lower() in want), None)
+    hit = robots.match_segment(pairs, room)
     if not hit:
         return json.dumps({
             "error": f"No segment named '{room}' on {entity_id}. "
@@ -2414,6 +2408,24 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
             "entity_id": entity_id,
             "available": [p[0] for p in pairs]})
     seg_name, segment_id = hit
+    # Fleet guards (M19 gap 12): don't loose a robot into an occupied room, and
+    # don't send a second robot to a room JARVIS just dispatched one to. Either
+    # is overridable for this one call with force=true ("send it anyway").
+    force = bool(args.get("force"))
+    if robots.area_guard_enabled(hass) and not force:
+        if robots.area_is_occupied(hass, seg_name):
+            return json.dumps({
+                "error": f"The {seg_name} looks occupied right now. Say 'send it "
+                         "anyway' to clean it regardless.",
+                "entity_id": entity_id, "room": seg_name,
+                "needs_confirmation": True, "reason": "area_occupied"})
+        other = robots.another_robot_recently_sent(seg_name, entity_id)
+        if other:
+            return json.dumps({
+                "error": f"Another robot ({other}) was just sent to the "
+                         f"{seg_name}. Say 'send it anyway' to send this one too.",
+                "entity_id": entity_id, "room": seg_name,
+                "needs_confirmation": True, "reason": "robot_overlap"})
     try:
         capability = "vacuum.send_segment"
         areq = actuation.request(capability, entity_id,
@@ -2441,6 +2453,7 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
         if not ok:
             return json.dumps({"error": detail or "send_segment failed",
                                "entity_id": entity_id, "room": seg_name})
+        robots.record_dispatch(seg_name, entity_id)
         return json.dumps({"success": True, "entity_id": entity_id,
                            "room": seg_name, "segment_id": segment_id,
                            "action": "sent", "area": ctx["area"]})

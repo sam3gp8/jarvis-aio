@@ -1,3 +1,15 @@
+## [9.311.0] — JARVIS won't send a robot into an occupied room (`MCU-GCR-002` M19, gap 12)
+
+First slice of M19 (machines beyond the house core): robot vacuums and mowers become one fleet JARVIS handles with care.
+
+- **Occupancy guard.** "Send the vacuum to the kitchen" no longer runs if the kitchen looks occupied — someone the whereabouts model places there, or a motion/occupancy sensor reading on. JARVIS says so and waits; say "send it anyway" to override that one run.
+- **No-overlap guard.** JARVIS won't send a second robot to a room it just dispatched another robot to. Same override.
+- **Room cleaning actually works now.** Fixed a long-standing bug (#774): a vacuum's room list came back keyed by the vacuum's entity id and was never unwrapped, so "send it to the kitchen" could wrongly report "no rooms". The segment list is now read correctly whatever shape the vacuum reports it in.
+- **One fleet.** Vacuums and mowers are recognised as one class (`robots.py`), the groundwork for the mower control, stuck/bin-full alerts and "clean when everyone leaves" coming in the next M19 slices.
+- **Portable, on by default.** No vendor or entity id baked in; the guard is a single toggle in Settings → Fast chat, on by default. The guards are deterministic and offline.
+- **Tests.** `tests/unit/test_m19_robots.py` (13): the #774 unwrap across every segment shape (entity-keyed, envelope, bare list, name→id); robot discovery and state classification; occupancy by person and by sensor; and the no-overlap guard (a different robot to the same room within the window is flagged, the same robot and other rooms are not, and it expires).
+
+
 ## [9.310.0] — JARVIS notices what your cameras already see (`MCU-GCR-002` M18, gap 21)
 
 Your cameras already detect a person, a vehicle, a line-crossing or a doorbell press on their own and publish each as a Home Assistant event. JARVIS now *notices* those detections — for free, with no model call — so "what happened outside?" and your briefing can mention them even when the vision model never ran.
