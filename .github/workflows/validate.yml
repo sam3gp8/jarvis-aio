@@ -104,14 +104,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          # Match Home Assistant 2026.10.4 and its supported Python runtime.
-          # PHACC currently exposes a stale Bluetooth fixture on Python 3.14.
-          python-version: "3.13"
+          # PHACC 0.13.375 requires Python 3.14.
+          python-version: "3.14"
       - name: Install integration-test dependencies
-        # Pin PHACC because its newest release's mock_bluetooth_adapters fixture
-        # patches habluetooth.util.recover_adapter, removed from the current
-        # habluetooth API. 0.13.375 also pulls HA 2026.10.4, matching the
-        # integration's deployed compatibility target.
+        # Keep PHACC pinned to the HA test fixture version used by this job.
         run: |
           python -m pip install --upgrade pip
           python -m pip install pytest-homeassistant-custom-component==0.13.375 home-assistant-frontend
