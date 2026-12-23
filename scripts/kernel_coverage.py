@@ -523,6 +523,11 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # charging, open doors/windows, location — M19, gap 12). Strictly read-only:
     # it reports; it never locks/unlocks, starts the climate, or changes the car.
     "car_status",
+    # what_if estimates a thermostat change's energy/comfort effect from recorded
+    # outdoor temperature (M20, gap 15). Strictly read-only and offline: it only
+    # estimates and OFFERS the change — it never touches the thermostat. Applying
+    # one is a separate, confirmed set_temperature / control_device call.
+    "what_if",
     # talk_to_visitor speaks to / listens to someone at a camera-doorbell and can
     # take a message (M16, gap 4). A communication action over the camera
     # backchannel, like camera_speak / listen_to_camera — it commands no device

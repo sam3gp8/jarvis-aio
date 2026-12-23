@@ -3223,6 +3223,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           ${this._listsRows(c)}
           ${this._timersRows(c)}
           ${this._upkeepRows(c)}
+          ${this._whatifRows(c)}
         </div>
       </div>
       <div class="panel feature-panel">
@@ -3300,6 +3301,34 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // guard on (default), JARVIS won't send a robot into a room that looks occupied
   // or to a room it just sent another robot to; the owner can still say "send it
   // anyway" for one dispatch. Turning this off removes both guards.
+  // Household what-if (M20 gap 15): estimate the energy/comfort effect of a
+  // thermostat change ("drop the heat 3°C tonight") from the home's own recorded
+  // outdoor temperature — answered as a range with its data window, never applied.
+  // Read-only and offline. On by default; the owner can point it at a specific
+  // thermostat / outdoor sensor, or leave them to auto-detect.
+  _whatifRows(cfg) {
+    const on = !(cfg && cfg.whatif_enabled === false);
+    const minH = (cfg && cfg.whatif_min_hours != null) ? cfg.whatif_min_hours : 48;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Household what-if estimates</span>
+        <span class="toggle-desc">Let JARVIS estimate the energy and comfort effect of a thermostat change — "what if I drop the heat 3 degrees tonight?" — from your home's own recorded outdoor temperature. Answers come with a range and the data window behind them, and say "not enough data" rather than guess. Read-only: it only estimates and offers the change, it never touches the thermostat. On by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="whatif_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Thermostat <span class="mode-bind-sub">leave empty to auto-detect your climate entity</span></label>
+        ${this._renderEntityMulti('whatif_indoor_entity', (cfg && cfg.whatif_indoor_entity), { domain: 'climate', placeholder: 'type to find a thermostat…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Outdoor temperature source <span class="mode-bind-sub">leave empty to auto-detect an outdoor sensor or weather entity</span></label>
+        ${this._renderEntityMulti('whatif_outdoor_entity', (cfg && cfg.whatif_outdoor_entity), { placeholder: 'type to find an outdoor temperature…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Minimum history to answer (hours) <span class="cfg-sub">below this much recorded outdoor history, JARVIS says "not enough data"</span></label>
+        <input class="cfg-field cfg-num" type="number" min="6" max="720" step="6" data-cfg-key="whatif_min_hours" value="${minH}" placeholder="48">
+      </div>`;
+  }
+
   _robotsRows(cfg) {
     const on = !(cfg && cfg.robot_area_guard_enabled === false);
     const alerts = !!(cfg && cfg.robot_alerts_enabled);

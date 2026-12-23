@@ -1360,6 +1360,50 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "what_if",
+            "description": (
+                "Estimate the energy and comfort effect of a thermostat change "
+                "from the home's own recorded outdoor-temperature history — e.g. "
+                "'what if I drop the heat 3 degrees tonight?', 'how much would "
+                "lowering the thermostat 2 degrees overnight save?'. Returns a "
+                "RANGE and the data window behind it; says it needs more data "
+                "rather than guess when history is thin. Read-only and offline — "
+                "it only estimates and OFFERS the change; it never touches the "
+                "thermostat. To actually apply it, the owner confirms and you use "
+                "set_temperature / control_device as usual."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "change": {
+                        "type": "string",
+                        "description": "The change in the owner's words, e.g. "
+                                       "'drop the heat 3 degrees tonight'.",
+                    },
+                    "delta_degrees": {
+                        "type": "number",
+                        "description": "How many degrees to change the setpoint by "
+                                       "(positive number).",
+                    },
+                    "hours": {
+                        "type": "number",
+                        "description": "How long the change lasts, in hours "
+                                       "(defaults to a night, ~8h).",
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["lower", "raise"],
+                        "description": "Lower (a setback, the default) or raise the "
+                                       "thermostat.",
+                    },
+                },
+                "required": ["change"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "workshop_status",
             "description": (
                 "Report on the 3D printer(s): whether a print is running, paused, "
@@ -3873,6 +3917,25 @@ async def _exec_network_status(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_what_if(hass: HomeAssistant, args: dict) -> str:
+    """Estimate a thermostat change's energy/comfort effect from recorded outdoor
+    temperature (M20, gap 15). Read-only and offline: it only estimates and OFFERS
+    the change — it never touches the thermostat. Carries a range + data window +
+    claim typing, and says it needs more data rather than guess. Never raises."""
+    try:
+        from . import whatif
+        res = await whatif.estimate(
+            hass,
+            change=str(args.get("change", "") or ""),
+            delta_degrees=args.get("delta_degrees"),
+            hours=args.get("hours"),
+            direction=str(args.get("direction", "lower") or "lower"),
+        )
+        return json.dumps(res)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_workshop_status(hass: HomeAssistant, args: dict) -> str:
     """Report 3D-printer status — running/paused/finished/failed + progress (M19,
     gap 14). Read-only: it reports, never starts/pauses/changes a print. Says so
@@ -4734,6 +4797,7 @@ _TOOL_MAP = {
     "manage_timer":         _exec_manage_timer,
     "upkeep_report":        _exec_upkeep_report,
     "network_status":       _exec_network_status,
+    "what_if":              _exec_what_if,
     "workshop_status":      _exec_workshop_status,
     "car_status":           _exec_car_status,
     "talk_to_visitor":      _exec_talk_to_visitor,
