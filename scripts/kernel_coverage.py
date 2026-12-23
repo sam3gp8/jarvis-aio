@@ -528,6 +528,11 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # estimates and OFFERS the change — it never touches the thermostat. Applying
     # one is a separate, confirmed set_temperature / control_device call.
     "what_if",
+    # admin_report reads the HA setup itself — areas/floors/labels, installed
+    # integrations, automation/script traces (M22 gap 20, READ tier). Strictly
+    # read-only: it reports the configuration, changes nothing, and never surfaces
+    # a credential. The WRITE tier (a later slice) is a declared actuator path.
+    "admin_report",
     # talk_to_visitor speaks to / listens to someone at a camera-doorbell and can
     # take a message (M16, gap 4). A communication action over the camera
     # backchannel, like camera_speak / listen_to_camera — it commands no device

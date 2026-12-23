@@ -1360,6 +1360,38 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "admin_report",
+            "description": (
+                "Report on the Home Assistant setup itself (read-only): 'areas' "
+                "(areas with their floor, labels and device/entity counts), "
+                "'labels', 'integrations' (installed integrations and their state — "
+                "never any credential), or 'trace' (the last few runs of a named "
+                "automation or script, with target the automation/script entity id). "
+                "Use when the owner asks how the home is organised, what's installed, "
+                "or why an automation did or didn't run. Read-only — it reports the "
+                "configuration; it changes nothing. It never reveals a password, "
+                "token or API key."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["areas", "labels", "integrations", "trace"],
+                        "description": "What to report.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "For 'trace': the automation/script entity id.",
+                    },
+                },
+                "required": ["kind"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "what_if",
             "description": (
                 "Estimate the energy/comfort effect of a change from the home's own "
@@ -2351,6 +2383,17 @@ async def _exec_get_area_devices(hass: HomeAssistant, args: dict) -> str:
         })
     except Exception as exc:
         return json.dumps({"error": str(exc)})
+
+
+async def _exec_admin_report(hass: HomeAssistant, args: dict) -> str:
+    """Read-only home-administration report (M22 read tier): areas / labels /
+    integrations / trace. Reports the configuration; changes nothing; never surfaces
+    a credential."""
+    from . import home_admin
+    kind = args.get("kind", "")
+    target = args.get("target", "")
+    res = await home_admin.report(hass, kind, target or None)
+    return json.dumps(res)
 
 
 async def _exec_run_scene_script(hass: HomeAssistant, args: dict) -> str:
@@ -4799,6 +4842,7 @@ _TOOL_MAP = {
     "get_entity_state":    _exec_get_entity_state,
     "search_entities":     _exec_search_entities,
     "get_area_devices":    _exec_get_area_devices,
+    "admin_report":        _exec_admin_report,
     "run_scene_or_script": _exec_run_scene_script,
     "get_home_summary":    _exec_home_summary,
     "bulk_control":        _exec_bulk_control,
