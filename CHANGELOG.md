@@ -1,3 +1,15 @@
+## [9.317.0] — "What if I drop the heat 3 degrees tonight?" (`MCU-GCR-002` M20, gap 15)
+
+First slice of M20 — household what-if. JARVIS can already tell you what the house is drawing *now*; now it can estimate the effect of a **change** before you make it, from your home's own history.
+
+- **Ask before you change the thermostat.** "What if I drop the heat 3 degrees tonight?", "how much would lowering it 2 degrees overnight save?" — JARVIS reads your recorded outdoor temperature, works out the heating gap it has to close to hold the setpoint, and estimates how much a setback would cut heating energy **for that window**.
+- **Always a range, always the data behind it.** The answer is a low–high range, not a single fabricated number: the high end assumes the house holds the lower target the whole window, the low end allows for reheating afterwards. It carries its data window (how many hours of history, how many readings, the average outdoor temperature) and types every claim the way M11 does — what's **observed**, what's **inferred**, what's **predicted**.
+- **It says "not enough data" rather than guess.** Below a configurable minimum of recorded outdoor history (default 48 hours) it tells you it needs more, instead of inventing a figure. Warmer outside than your setpoint? It says a setback saves almost nothing, and why.
+- **It never touches the thermostat.** `what_if` only estimates and *offers* the change — "want me to lower it to 18°C for tonight? I'll change it only if you tell me to." Applying it is a separate, confirmed thermostat command, exactly as before.
+- **Portable, offline, kernel-safe.** No entity id baked in — the thermostat and the outdoor source auto-detect (or you can point them in Settings → Household, where a toggle and the minimum-history control also live). The estimate is a plain deterministic read over recorded temperatures, so it works with every LLM provider down; no new `services.async_call` and no new actuator path — the bypass ledger stays 52, and `what_if` is classified read-only.
+- **Tests.** `tests/unit/test_m20_whatif.py`: the pure estimator (range ordering, reheat discount, the data-gate that yields "not enough data", the warm-outside and raise-the-heat edges, claim typing), the natural-language setback parser, and the read-only entry point (offers, never applies; auto-detect; thin-history) with an injected recorder seam.
+
+
 ## [9.316.0] — The robots get alerts, and the workshop gets a voice (`MCU-GCR-002` M19, gaps 12 & 14)
 
 Final slice of M19, closing its definition of done — each machine class now has a tool, alerts and a scenario.

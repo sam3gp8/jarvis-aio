@@ -2116,6 +2116,22 @@ setTimeout(async () => {
     );
   }
 
+  // ── M20 gap 15: household what-if — toggle (ON by default) + entity pickers + min-history.
+  {
+    const defHtml = el._whatifRows({});
+    const offHtml = el._whatifRows({ whatif_enabled: false, whatif_min_hours: 72 });
+    checks.push(
+      ["M20 what-if toggle renders", /data-cfg-key="whatif_enabled"/.test(defHtml)],
+      ["M20 what-if defaults ON", /data-cfg-key="whatif_enabled"[^>]*>ON</.test(defHtml)],
+      ["M20 what-if reflects OFF", /data-cfg-key="whatif_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M20 what-if thermostat picker", /data-mkey="whatif_indoor_entity"/.test(defHtml)],
+      ["M20 what-if outdoor picker", /data-mkey="whatif_outdoor_entity"/.test(defHtml)],
+      ["M20 what-if min-history control", /data-cfg-key="whatif_min_hours"/.test(defHtml)],
+      ["M20 what-if min-history reflects config", offHtml.includes('value="72"')],
+      ["M20 what-if renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="whatif_enabled"')],
+    );
+  }
+
   // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
   {
     const defHtml = el._escalationRows({});
