@@ -1050,6 +1050,7 @@ async def ws_get_panel_data(
                 "visitor_dialogue_enabled": _as_bool(_runtime_opt(hass, entry, "visitor_dialogue_enabled", False)),
                 "interpreter_enabled": _as_bool(_runtime_opt(hass, entry, "interpreter_enabled", False)),
                 "interpreter_timeout_s": _runtime_opt(hass, entry, "interpreter_timeout_s", 180),
+                "home_admin_write_enabled": _as_bool(_runtime_opt(hass, entry, "home_admin_write_enabled", False)),
                 "escalation_enabled": _as_bool(_runtime_opt(hass, entry, "escalation_enabled", False)),
                 "escalation_step_seconds": _runtime_opt(hass, entry, "escalation_step_seconds", 120),
                 "escalation_max_rounds": _runtime_opt(hass, entry, "escalation_max_rounds", 3),
@@ -2031,6 +2032,7 @@ PANEL_WRITABLE_KEYS = {
     "visitor_dialogue_enabled",     # bool (M16): talk to a visitor at the door (default off)
     "interpreter_enabled",          # bool (M16): two-language interpreter mode (default off)
     "interpreter_timeout_s",        # int  (M16): interpreter inactivity timeout, seconds (default 180)
+    "home_admin_write_enabled",     # bool (M22 gap 20): admin WRITE tier — owner-gated, default OFF
     "escalation_enabled",           # bool (M17): emergency escalation ladder (default off)
     "escalation_step_seconds",      # int  (M17): grace/repeat interval, seconds (default 120)
     "escalation_max_rounds",        # int  (M17): max contact rounds before giving up (default 3)

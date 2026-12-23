@@ -35,6 +35,22 @@ _SECRET_HINTS = ("password", "token", "api_key", "apikey", "secret", "key",
 
 _READ_KINDS = ("areas", "labels", "integrations", "trace")
 
+# ── WRITE tier (owner-gated, default OFF, confirmed, journalled) ──────────────
+# The write tier changes the HA configuration itself. It ships behind its own
+# default-off switch that only the owner enables; every change is confirmed and
+# journalled, and the hard exclusions below hold EVEN WITH THE SWITCH ON.
+_WRITE_OPS = ("create_area", "rename_area", "create_label", "create_floor",
+              "rename_floor", "hide_entity", "unhide_entity")
+# Reversible-by-design: all current write ops can be undone (rename back, delete
+# the new area in the UI, unhide). None is flagged irreversible.
+_IRREVERSIBLE_OPS: tuple = ()
+_SAFETY_DOMAINS = ("lock", "alarm_control_panel")
+_HAZARD_CLASSES = ("smoke", "carbon_monoxide", "gas", "moisture")
+_SELF_HINTS = ("jarvis",)
+_DELETE_HINTS = ("delete", "remove", "destroy", "purge", "wipe")
+_CRED_HINTS = ("credential", "password", "token", "api_key", "apikey", "secret",
+               "reauth", "reconfigure", "oauth")
+
 
 # ── pure shaping helpers ──────────────────────────────────────────────────────
 
@@ -49,6 +65,115 @@ def redact(data) -> dict:
     if not isinstance(data, dict):
         return {}
     return {k: ("<hidden>" if is_secret_key(k) else v) for k, v in data.items()}
+
+
+def _opt(hass, key: str, default=None):
+    try:
+        from .const import DOMAIN
+    except Exception:
+        DOMAIN = "jarvis"
+    try:
+        data = (hass.data.get(DOMAIN) or {}) if hass is not None else {}
+    except Exception:
+        return default
+    for _eid, bucket in (data.items() if isinstance(data, dict) else []):
+        if isinstance(bucket, dict) and isinstance(bucket.get("runtime_config"), dict):
+            rc = bucket["runtime_config"]
+            if key in rc:
+                return rc[key]
+    return default
+
+
+def _as_bool(v, default: bool = False) -> bool:
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    s = str(v).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def write_enabled(hass) -> bool:
+    """The write tier ships OFF; only the owner enables it (Settings → Governance).
+    Learning never touches this switch."""
+    return _as_bool(_opt(hass, "home_admin_write_enabled", False), False)
+
+
+def is_safety_entity(entity_id: str, device_class: str = "") -> bool:
+    """A lock, alarm panel, or a hazard sensor — never hidden or disabled by an
+    admin write, even with the switch on."""
+    eid = str(entity_id or "")
+    domain = eid.split(".")[0] if "." in eid else ""
+    if domain in _SAFETY_DOMAINS:
+        return True
+    return str(device_class or "").strip().lower() in _HAZARD_CLASSES
+
+
+def is_self_target(target: str) -> bool:
+    """JARVIS's own config entry, entities or governance switches — never
+    self-modified by an admin write."""
+    t = str(target or "").strip().lower()
+    if not t:
+        return False
+    domain = t.split(".")[0] if "." in t else ""
+    if domain in _SELF_HINTS:
+        return True
+    return any(h in t for h in _SELF_HINTS) and (
+        "governance" in t or "enforce" in t or "jarvis" in t)
+
+
+def validate_write(op: str, *, target: str = "", domain: str = "",
+                   device_class: str = "") -> tuple:
+    """The hard exclusions — enforced regardless of the switch. Returns
+    (allowed: bool, reason). A disallowed op is refused with a plain reason."""
+    o = str(op or "").strip().lower()
+    if o not in _WRITE_OPS:
+        if any(h in o for h in _DELETE_HINTS):
+            return (False, "Deleting an entity, device or area isn't allowed — ever.")
+        if any(h in o for h in _CRED_HINTS):
+            return (False, "Changing an integration's credentials isn't allowed.")
+        return (False, "That administrative change isn't one JARVIS will make.")
+    if is_self_target(target):
+        return (False, "JARVIS won't change its own configuration or a governance "
+                       "switch.")
+    if o in ("hide_entity",) and is_safety_entity(target, device_class):
+        return (False, "That looks like a safety device (a lock, alarm panel or "
+                       "hazard sensor); JARVIS won't hide or disable it.")
+    return (True, "")
+
+
+def op_is_reversible(op: str) -> bool:
+    return str(op or "").strip().lower() not in _IRREVERSIBLE_OPS
+
+
+def dry_run_summary(op: str, params: dict) -> str:
+    """A one-line description of the pending change, for the spoken/shown
+    confirmation before it runs."""
+    o = str(op or "").strip().lower()
+    p = params or {}
+    name = p.get("name", "")
+    new_name = p.get("new_name", "")
+    target = p.get("target", "")
+    rev = "reversible" if op_is_reversible(o) else "NOT reversible"
+    if o == "create_area":
+        return "Create a new area called '%s' (%s)." % (name, rev)
+    if o == "rename_area":
+        return "Rename the area '%s' to '%s' (%s)." % (target, new_name or name, rev)
+    if o == "create_label":
+        return "Create a new label '%s' (%s)." % (name, rev)
+    if o == "create_floor":
+        return "Create a new floor '%s' (%s)." % (name, rev)
+    if o == "rename_floor":
+        return "Rename the floor '%s' to '%s' (%s)." % (target, new_name or name, rev)
+    if o == "hide_entity":
+        return "Hide %s from the dashboards (%s)." % (target, rev)
+    if o == "unhide_entity":
+        return "Un-hide %s (%s)." % (target, rev)
+    return "Apply '%s' (%s)." % (o, rev)
 
 
 def area_line(name: str, *, floor: Optional[str] = None, labels=None,
@@ -236,3 +361,95 @@ async def report(hass, kind: str, target: Optional[str] = None) -> dict:
         _LOGGER.debug("home_admin.report(%s) failed: %s", k, err)
         return {"error": "read_failed", "message": str(err)}
     return {"error": "unknown_kind"}
+
+
+def _resolve_area(area_reg, target: str):
+    t = str(target or "").strip().lower()
+    for a in area_reg.async_list_areas():
+        if a.id == target or a.name.lower() == t or t in a.name.lower():
+            return a
+    return None
+
+
+def _reg(hass, kind: str, registries):
+    """Resolve a registry — from the injected ``registries`` seam (tests) or from
+    Home Assistant. ``kind`` is area/label/floor/entity."""
+    if registries and kind in registries:
+        return registries[kind]
+    if kind == "area":
+        from homeassistant.helpers import area_registry as m
+    elif kind == "label":
+        from homeassistant.helpers import label_registry as m
+    elif kind == "floor":
+        from homeassistant.helpers import floor_registry as m
+    else:
+        from homeassistant.helpers import entity_registry as m
+    return m.async_get(hass)
+
+
+async def apply_write(hass, op: str, params: dict, *, registries=None) -> tuple:
+    """Perform the registry mutation for an already-validated, confirmed write.
+    The owner-gate, exclusions, confirmation and authority gate are applied by the
+    caller; this only touches the registry. Returns (ok: bool, detail). Never
+    raises. It creates/renames organisational objects and hides/unhides an entity;
+    it deletes nothing and touches no device, credential or safety entity.
+
+    ``registries`` is an injectable seam for tests: a dict mapping
+    area/label/floor/entity → a registry object (else resolved from HA)."""
+    o = str(op or "").strip().lower()
+    p = params or {}
+    name = str(p.get("name", "") or "").strip()
+    new_name = str(p.get("new_name", "") or name).strip()
+    target = str(p.get("target", "") or "").strip()
+    try:
+        if o in ("create_area", "rename_area"):
+            reg = _reg(hass, "area", registries)
+            if o == "create_area":
+                if not name:
+                    return (False, "A new area needs a name.")
+                area = reg.async_create(name)
+                return (True, "Created area '%s'." % getattr(area, "name", name))
+            area = _resolve_area(reg, target)
+            if not area:
+                return (False, "I couldn't find an area called '%s'." % target)
+            if not new_name:
+                return (False, "Give the new name for the area.")
+            reg.async_update(area.id, name=new_name)
+            return (True, "Renamed the area to '%s'." % new_name)
+        if o == "create_label":
+            if not name:
+                return (False, "A new label needs a name.")
+            lab = _reg(hass, "label", registries).async_create(name=name)
+            return (True, "Created label '%s'." % getattr(lab, "name", name))
+        if o in ("create_floor", "rename_floor"):
+            reg = _reg(hass, "floor", registries)
+            if o == "create_floor":
+                if not name:
+                    return (False, "A new floor needs a name.")
+                fl = reg.async_create(name=name)
+                return (True, "Created floor '%s'." % getattr(fl, "name", name))
+            flo = None
+            for f in reg.async_list_floors():
+                if f.floor_id == target or f.name.lower() == target.lower():
+                    flo = f
+                    break
+            if not flo:
+                return (False, "I couldn't find a floor called '%s'." % target)
+            reg.async_update(flo.floor_id, name=new_name)
+            return (True, "Renamed the floor to '%s'." % new_name)
+        if o in ("hide_entity", "unhide_entity"):
+            from homeassistant.helpers import entity_registry as er
+            reg = er.async_get(hass)
+            if not reg.async_get(target):
+                return (False, "I couldn't find the entity '%s'." % target)
+            if o == "hide_entity":
+                hider = getattr(er, "RegistryEntryHider", None)
+                reg.async_update_entity(
+                    target, hidden_by=(hider.USER if hider else "user"))
+                return (True, "Hid %s from the dashboards." % target)
+            reg.async_update_entity(target, hidden_by=None)
+            return (True, "Un-hid %s." % target)
+    except Exception as err:
+        _LOGGER.debug("home_admin.apply_write(%s) failed: %s", o, err)
+        return (False, "That change couldn't be applied: %s" % err)
+    return (False, "Unknown administrative operation '%s'." % o)

@@ -1,3 +1,14 @@
+## [9.323.0] — Let JARVIS reorganise the home by voice: the admin write tier, shipped off (`MCU-GCR-002` M22, gap 20)
+
+Second slice of M22, and the one with the widest blast radius: JARVIS can now **change the Home Assistant setup itself** — but only when you turn it on. The switch ships **off**, under **Settings → Safety**, and enabling it is deliberately your decision, not something JARVIS can learn to do.
+
+- **What it can do, once you enable it.** Create or rename an area or a floor, create a label, and hide or un-hide an entity from the dashboards — the organisational changes that otherwise mean clicking through the registries. Controlling devices (lights, locks, climate) never needed this; the write tier is only for changing the setup.
+- **Every change is read back and confirmed first.** Ask for a change and JARVIS describes exactly what it will do — "I'll rename the area 'Playroom' to 'Studio' (reversible)" — and does nothing until you confirm. The same request without a confirmation changes nothing.
+- **Hard limits that hold even with the switch on.** JARVIS will never delete an entity, device, area or floor; never change an integration's credentials or reconfigure it; never hide or disable a **safety** device (a lock, an alarm panel, or a smoke / CO / gas / leak sensor); and never modify its own configuration or these governance switches. These refusals are independent of the switch — they are wired into validation, not the toggle.
+- **Through the authority seam, and journalled.** Each confirmed write routes through the kernel's authority gate as a declared `administer_home` capability and is written to the actuation journal — so an administrative change is governed and auditable like any other actuation. Registry edits aren't service calls, so the bypass ledger stays **52**.
+- **Learning can never widen it.** Nothing JARVIS infers or adapts can flip the switch or add an allowed operation; the allowlist and the exclusions are fixed in code.
+- **Tests.** `tests/unit/test_m22_home_admin.py` adds the write tier: the default-off gate, the allowlist, every exclusion (delete, credential/reconfigure, hiding a safety entity, self-modification), the dry-run summary and reversibility, and `apply_write` creating and renaming an area through an injected registry.
+
 ## [9.322.0] — Ask JARVIS how the home is set up: the admin read tier (`MCU-GCR-002` M22, gap 20)
 
 First slice of M22, the highest-blast-radius milestone. It ships the **read tier only** — JARVIS can now report the Home Assistant setup itself, and still changes nothing. The owner-gated, confirmed **write tier** (rename an area, add a helper, …) comes in the next slice, shipped off.

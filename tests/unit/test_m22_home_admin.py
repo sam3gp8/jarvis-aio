@@ -131,3 +131,120 @@ async def test_report_never_raises_without_registries(ha):
     # No HA registry helpers under the harness → degrade to an error dict, not a raise.
     res = await ha.report(_Hass(), "areas")
     assert isinstance(res, dict)
+
+
+# ── WRITE tier: owner-gate, exclusions, confirmation ──────────────────────────
+
+class _CfgHass:
+    def __init__(self, cfg):
+        self.data = {"jarvis": {"e": {"runtime_config": dict(cfg)}}}
+
+
+def test_write_disabled_by_default(ha):
+    assert ha.write_enabled(_CfgHass({})) is False
+    assert ha.write_enabled(_CfgHass({"home_admin_write_enabled": True})) is True
+    assert ha.write_enabled(_CfgHass({"home_admin_write_enabled": "false"})) is False
+
+
+def test_validate_allows_organisational_ops(ha):
+    for op in ("create_area", "rename_area", "create_label", "create_floor"):
+        ok, _ = ha.validate_write(op, target="")
+        assert ok is True
+
+
+def test_validate_refuses_delete_and_credentials(ha):
+    ok, reason = ha.validate_write("delete_area", target="Kitchen")
+    assert ok is False and "delet" in reason.lower()
+    ok, reason = ha.validate_write("change_credential", target="hue")
+    assert ok is False and "credential" in reason.lower()
+    ok, reason = ha.validate_write("reconfigure_integration", target="hue")
+    assert ok is False
+
+
+def test_validate_refuses_hiding_a_safety_entity(ha):
+    ok, reason = ha.validate_write("hide_entity", target="lock.front_door",
+                                   domain="lock")
+    assert ok is False and "safety" in reason.lower()
+    ok, reason = ha.validate_write("hide_entity", target="alarm_control_panel.home",
+                                   domain="alarm_control_panel")
+    assert ok is False
+    # a hazard sensor by device_class
+    ok, reason = ha.validate_write("hide_entity",
+                                   target="binary_sensor.kitchen_smoke",
+                                   device_class="smoke")
+    assert ok is False
+    # a plain light can be hidden
+    ok, _ = ha.validate_write("hide_entity", target="light.lamp", domain="light")
+    assert ok is True
+
+
+def test_validate_refuses_self_modify(ha):
+    ok, reason = ha.validate_write("hide_entity", target="jarvis.assistant")
+    assert ok is False and "own config" in reason.lower()
+    assert ha.is_self_target("jarvis.assistant") is True
+    assert ha.is_self_target("light.lamp") is False
+
+
+def test_is_safety_entity(ha):
+    assert ha.is_safety_entity("lock.front") is True
+    assert ha.is_safety_entity("alarm_control_panel.home") is True
+    assert ha.is_safety_entity("binary_sensor.co", "carbon_monoxide") is True
+    assert ha.is_safety_entity("light.lamp") is False
+
+
+def test_dry_run_summary_and_reversible(ha):
+    s = ha.dry_run_summary("rename_area", {"target": "Playroom", "new_name": "Studio"})
+    assert "Playroom" in s and "Studio" in s and "reversible" in s.lower()
+    assert ha.op_is_reversible("rename_area") is True
+
+
+# ── WRITE tier: apply_write with a fake registry ──────────────────────────────
+
+class _Area:
+    def __init__(self, area_id, name):
+        self.id = area_id
+        self.name = name
+        self.floor_id = None
+        self.labels = []
+
+
+class _AreaReg:
+    def __init__(self):
+        self._areas = {}
+        self.renamed = None
+
+    def async_list_areas(self):
+        return list(self._areas.values())
+
+    def async_create(self, name):
+        a = _Area("area_%d" % (len(self._areas) + 1), name)
+        self._areas[a.id] = a
+        return a
+
+    def async_update(self, area_id, name=None):
+        self.renamed = (area_id, name)
+        if area_id in self._areas and name:
+            self._areas[area_id].name = name
+
+
+async def test_apply_create_area(ha):
+    reg = _AreaReg()
+    ok, detail = await ha.apply_write(
+        _CfgHass({}), "create_area", {"name": "Loft"}, registries={"area": reg})
+    assert ok is True and "Loft" in detail
+    assert any(a.name == "Loft" for a in reg.async_list_areas())
+
+
+async def test_apply_rename_area(ha):
+    reg = _AreaReg()
+    reg.async_create("Playroom")
+    ok, detail = await ha.apply_write(
+        _CfgHass({}), "rename_area", {"target": "Playroom", "new_name": "Studio"},
+        registries={"area": reg})
+    assert ok is True and "Studio" in detail
+    assert reg.renamed[1] == "Studio"
+
+
+async def test_apply_unknown_op_fails_cleanly(ha):
+    ok, detail = await ha.apply_write(_CfgHass({}), "warp_drive", {})
+    assert ok is False and "warp_drive" in detail

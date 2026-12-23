@@ -3494,6 +3494,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // quiet in-home check-in first ("are you all right?") and only escalates via the
   // emergency contacts above if no one answers. Missing/dead sensors are reported
   // honestly, never read as "all fine". Supplementary, non-medical, off by default.
+  // Home administration WRITE tier (M22, gap 20): let JARVIS change the HA setup
+  // itself by voice — create/rename an area or floor, create a label, hide an
+  // entity. Owner-gated, default OFF, confirmed before each change, journalled.
+  // Hard exclusions hold even with it on: no deleting anything, no credential
+  // changes, no hiding/disabling a safety device, no self-modifying JARVIS.
+  _homeAdminRows(cfg) {
+    const on = !!(cfg && cfg.home_admin_write_enabled);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Let JARVIS change the home setup (write tier)</span>
+        <span class="toggle-desc">Off by default. When on, you can ask JARVIS to reorganise Home Assistant itself &mdash; "create an area called Loft", "rename the Playroom to Studio", "add a label Holiday", "hide that sensor". Every change is read back to you and applied only after you confirm, and it's journalled. Even with this on, JARVIS will never delete an entity, device or area, never change an integration's credentials, never hide or disable a safety device (lock, alarm panel, hazard sensor), and never change its own configuration or these governance switches. Controlling devices (lights, locks, climate) does not need this &mdash; it's only for changing the setup. Owner-only: turning this on is your decision, not something JARVIS can learn to do.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="home_admin_write_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
   _wellnessRows(cfg) {
     const on = !!(cfg && cfg.wellness_enabled);
     const morning = !!(cfg && cfg.wellness_morning_check);
@@ -8064,6 +8079,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>
           ${this._escalationRows(d.config || {})}
           ${this._wellnessRows(d.config || {})}
+          ${this._homeAdminRows(d.config || {})}
           <div class="toggle-row">
             <span class="toggle-label">Observer</span>
             <span class="toggle-desc">AI event awareness (uses API)</span>

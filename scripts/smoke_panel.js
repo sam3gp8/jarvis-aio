@@ -2205,6 +2205,18 @@ setTimeout(async () => {
     );
   }
 
+  // ── M22 gap 20: home-administration WRITE tier toggle — OFF by default, in the
+  //    Safety/Governance section, owner-gated.
+  {
+    const defHtml = el._homeAdminRows({});
+    const onHtml = el._homeAdminRows({ home_admin_write_enabled: true });
+    checks.push(
+      ["M22 admin write toggle renders", /data-cfg-key="home_admin_write_enabled"/.test(defHtml)],
+      ["M22 admin write defaults OFF", /data-cfg-key="home_admin_write_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M22 admin write reflects ON", /data-cfg-key="home_admin_write_enabled"[^>]*>ON</.test(onHtml)],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {
