@@ -89,3 +89,29 @@ def test_tolerates_missing_hass_and_entry(jc, const):
     jc._cache = {"honorific": "madam"}
     assert jc.runtime_get(None, None, "honorific", "d") == "madam"   # config.json still consulted
     assert jc.runtime_get(None, None, "missing", "d") == "d"
+
+
+def test_cleared_directive_in_config_json_persists(jc, const):
+    # issue #822: clearing the custom directive in the panel stores "" in
+    # config.json; for a clearable key that explicit "" must win over the stale
+    # value still on entry.options (so the directive preset is used), matching
+    # the options-flow clear. Without this the old value "comes back".
+    jc._cache = {"directive": ""}
+    entry = _Entry(options={"directive": "must be factual and truthful"}, data={})
+    assert jc.runtime_get(_hass(const), entry, "directive", "") == ""
+
+
+def test_cleared_directive_in_runtime_config_persists(jc, const):
+    # same intentional clear via the panel-live runtime_config layer
+    jc._cache = {}
+    h = _hass(const, runtime={"directive": ""})
+    entry = _Entry(options={"directive": "old"}, data={})
+    assert jc.runtime_get(h, entry, "directive", "") == ""
+
+
+def test_absent_clearable_key_still_falls_back_to_entry(jc, const):
+    # a clearable key that is simply NOT in config.json/runtime (never set there)
+    # still falls back to the entry — only an explicit "" counts as a clear
+    jc._cache = {}
+    entry = _Entry(options={"directive": "entry directive"}, data={})
+    assert jc.runtime_get(_hass(const), entry, "directive", "") == "entry directive"
