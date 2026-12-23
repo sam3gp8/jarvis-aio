@@ -3200,7 +3200,32 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._photoChatRows(cfg)}
       ${this._networkRows(cfg)}
       ${this._cameraEventsRows(cfg)}
-      ${this._robotsRows(cfg)}`;
+      ${this._robotsRows(cfg)}
+      ${this._workshopRows(cfg)}`;
+  }
+
+  // Workshop watch (M19 gap 12): a 3D printer runs longest unattended and fails
+  // most expensively. JARVIS reads the printer's state/progress sensors and speaks
+  // up on a finish, a failure (with a look at the print-bed camera) or a pause;
+  // ongoing progress rides your briefing, not an interruption. Off by default.
+  _workshopRows(cfg) {
+    const on = !!(cfg && cfg.workshop_alerts_enabled);
+    const cam = !(cfg && cfg.workshop_camera_check === false);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Workshop / 3D-printer alerts</span>
+        <span class="toggle-desc">Let JARVIS watch your 3D printer and speak up on the moments that matter — a finished print, a failure, a pause — and stay quiet while it runs. Ongoing progress shows up in your briefing instead of interrupting. Works with OctoPrint, Moonraker/Klipper, Bambu, PrusaLink and the like. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="workshop_alerts_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Look at the camera on a failure</span>
+        <span class="toggle-desc">When a print fails, snapshot the print-bed camera and add a one-line description of what's there — a detached print, spaghetti, or a clear bed. Needs a camera pointed at the bed and a vision model; skipped cleanly if either is missing.</span>
+        <button class="toggle-btn ${cam ? 'on' : 'off'}" data-cfg-key="workshop_camera_check" data-cfg-val="${cam ? 'false' : 'true'}">${cam ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Printer entities <span class="mode-bind-sub">leave empty to auto-detect your printer's state and progress sensors</span></label>
+        ${this._renderEntityMulti('workshop_printer_entities', (cfg && cfg.workshop_printer_entities), { domain: 'sensor', placeholder: 'type to find a printer sensor…' })}
+      </div>`;
   }
 
   // Robot fleet guard (M19 gap 12): vacuums and mowers are one class. With the
