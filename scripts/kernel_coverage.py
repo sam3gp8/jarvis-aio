@@ -224,6 +224,35 @@ _PATHS: dict[str, dict] = {
             "outcome": "no single expected end-state — no actuator outcome record",
         },
     },
+    # M22 gap 20 — home administration WRITE tier (create/rename areas/floors,
+    # create a label, hide/un-hide an entity). Owner-gated behind a default-off
+    # Governance switch, confirmed with a dry-run first, with hard exclusions (no
+    # delete, no credentials, no safety entity, no self-modify). It is a REGISTRY/
+    # config write, not a device actuation: it calls no HA service (bypass ledger
+    # unchanged) and drives no device, so there is no world-model snapshot, device
+    # plan, verify-after-act or actuator outcome. What governs it is the authority
+    # engine's verdict (enforced_decision, max-restriction — a held write is
+    # refused, fail-safe to the owner-gated allow on an engine fault) and the
+    # canonical actuation event the kernel bus journals on success (emit_event).
+    "administer_home": {
+        "module": "agent.py",
+        "contracts": {
+            "authority": {"stage": "full", "evidence": "enforced_decision"},
+            "event": {"stage": "full", "evidence": "actuation.emit_event"},
+        },
+        "na": {
+            "world_model": "a registry/config write has no device world-state to "
+                           "snapshot before or read back after",
+            "situation": "an imperative config change is not a situation lifecycle",
+            "plan": "a single registry mutation is not a multi-step device plan; it "
+                    "is authority-gated and journalled directly, not run through "
+                    "the device planner (it calls no HA service)",
+            "verify": "the write's effect is the registry change itself — there is "
+                      "no separate device end-state to read back",
+            "outcome": "no device actuator outcome — the journalled event is the "
+                       "record of the change",
+        },
+    },
     # Sends a vacuum to clean one room/segment (vacuum.send_segment) after
     # resolving the room name via vacuum.get_segments. Same shape as
     # press_button: routed through the universal actuator seam

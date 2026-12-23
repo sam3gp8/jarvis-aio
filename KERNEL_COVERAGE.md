@@ -34,7 +34,6 @@ grid) are kept underneath for continuity.
 ## Current matrix
 
 <!-- BEGIN kernel-coverage-->
-
 | Path | event | world_model | situation | authority | plan | verify | outcome |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `control_device` | ● | ◑ | – | ● | ● | ● | ● |
@@ -42,6 +41,7 @@ grid) are kept underneath for continuity.
 | `execute_plan` | ● | ◑ | – | ● | ● | – | – |
 | `run_scene_or_script` | ● | ◑ | – | ● | ● | – | – |
 | `press_button` | ● | ◑ | – | ● | ● | – | – |
+| `administer_home` | ● | – | – | ● | – | – | – |
 | `send_vacuum` | ● | ◑ | – | ● | ● | – | – |
 | `set_mode` | ◑ | – | – | ● | ● | – | – |
 | `intrusion` | ● | · | ● | – | – | – | – |
@@ -52,9 +52,9 @@ grid) are kept underneath for continuity.
 | `friday` | · | · | – | ◑ | · | · | · |
 | `homer` | – | – | – | – | – | – | – |
 
-**Kernel coverage (applicable): 72.0%** — honest credit (observe-only shadow earns 0; only parity + full count) over the 56 cells that can actually be wired. The 42 N/A-by-design cells (`–`, listed below) are excluded, not scored as gaps. **This is the number to move.**
+**Kernel coverage (applicable): 73.0%** — honest credit (observe-only shadow earns 0; only parity + full count) over the 58 cells that can actually be wired. The 47 N/A-by-design cells (`–`, listed below) are excluded, not scored as gaps. **This is the number to move.**
 
-Across all 98 cells (N/A counted as un-wired): 41.2% weighted / 41.2% honest. Legend: `·` none  `◐` shadow  `◑` parity  `●` full  `–` n/a.
+Across all 105 cells (N/A counted as un-wired): 40.3% weighted / 40.3% honest. Legend: `·` none  `◐` shadow  `◑` parity  `●` full  `–` n/a.
 
 **N/A-by-design cells** — excluded from the applicable denominator because the contract is structurally meaningless for the path. Every exclusion is listed with its reason so a real gap can't hide here:
 
@@ -71,6 +71,11 @@ Across all 98 cells (N/A counted as un-wired): 41.2% weighted / 41.2% honest. Le
 - `press_button` · **situation** — a button press is imperative, not a situation lifecycle
 - `press_button` · **verify** — a button press has no single deterministic end-state to read back
 - `press_button` · **outcome** — no single expected end-state — no actuator outcome record
+- `administer_home` · **world_model** — a registry/config write has no device world-state to snapshot before or read back after
+- `administer_home` · **situation** — an imperative config change is not a situation lifecycle
+- `administer_home` · **plan** — a single registry mutation is not a multi-step device plan; it is authority-gated and journalled directly, not run through the device planner (it calls no HA service)
+- `administer_home` · **verify** — the write's effect is the registry change itself — there is no separate device end-state to read back
+- `administer_home` · **outcome** — no device actuator outcome — the journalled event is the record of the change
 - `send_vacuum` · **situation** — sending a vacuum to a segment is imperative, not a situation lifecycle
 - `send_vacuum` · **verify** — a send_segment has no single deterministic end-state to read back
 - `send_vacuum` · **outcome** — no single expected end-state — no actuator outcome record
@@ -100,7 +105,6 @@ Across all 98 cells (N/A counted as un-wired): 41.2% weighted / 41.2% honest. Le
 - `homer` · **plan** — read-only — produces no actuation plan
 - `homer` · **verify** — nothing is actuated by this path — nothing to verify
 - `homer` · **outcome** — nothing is actuated — no actuator outcome record
-
 <!-- END kernel-coverage -->
 
 **The headline figure above is the one to move** — most paths are still legacy,

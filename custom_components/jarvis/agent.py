@@ -1392,6 +1392,47 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "administer_home",
+            "description": (
+                "Change the Home Assistant SETUP itself (owner-gated, off by "
+                "default): create or rename an area or floor, create a label, or "
+                "hide/un-hide an entity. This is NOT for controlling devices — use "
+                "control_device for that. It only runs when the owner has enabled "
+                "the write tier (Settings → Governance); otherwise it reports that "
+                "it's off. Every change is confirmed first: call once WITHOUT "
+                "confirm to get a dry-run summary, then again WITH confirm:true to "
+                "apply it. It never deletes anything, never changes a credential, "
+                "never hides or disables a safety device (lock, alarm panel, hazard "
+                "sensor), and never changes JARVIS's own configuration."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "op": {
+                        "type": "string",
+                        "enum": ["create_area", "rename_area", "create_label",
+                                 "create_floor", "rename_floor", "hide_entity",
+                                 "unhide_entity"],
+                        "description": "The administrative change to make.",
+                    },
+                    "name": {"type": "string",
+                             "description": "The name for a create op."},
+                    "new_name": {"type": "string",
+                                 "description": "The new name for a rename op."},
+                    "target": {"type": "string",
+                               "description": "The area/floor name or the entity id "
+                                              "to act on."},
+                    "confirm": {"type": "boolean",
+                                "description": "false (default) → dry-run only; "
+                                               "true → apply the change."},
+                },
+                "required": ["op"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "what_if",
             "description": (
                 "Estimate the energy/comfort effect of a change from the home's own "
@@ -2394,6 +2435,81 @@ async def _exec_admin_report(hass: HomeAssistant, args: dict) -> str:
     target = args.get("target", "")
     res = await home_admin.report(hass, kind, target or None)
     return json.dumps(res)
+
+
+async def _exec_administer_home(hass: HomeAssistant, args: dict) -> str:
+    """M22 WRITE tier — change the HA setup itself (owner-gated, default OFF,
+    confirmed, journalled, through the authority gate). Hard exclusions hold even
+    with the switch on: no delete, no credentials, no safety entity, no self-modify.
+
+    Declared actuator path ``administer_home`` (kernel_coverage): the change is
+    gated on the kernel authority engine (``enforced_decision``) and, on success,
+    journalled as a canonical actuation event (``actuation.emit_event``). It is a
+    registry/config write, not a device actuation, so there is no world-model
+    snapshot, device plan, verify or outcome (N/A-by-design)."""
+    from . import actuation, authority_bridge, home_admin
+
+    op = (args.get("op") or "").strip()
+    target = (args.get("target") or "").strip()
+    name = (args.get("name") or "").strip()
+    new_name = (args.get("new_name") or "").strip()
+    confirm = bool(args.get("confirm"))
+
+    # Owner-gate: the write tier ships OFF and only the owner turns it on.
+    if not home_admin.write_enabled(hass):
+        return json.dumps({
+            "disabled": True,
+            "error": "The home-administration write tier is off. The owner can turn "
+                     "it on in Settings → Governance.",
+        })
+
+    # Hard exclusions — enforced regardless of the switch.
+    domain = target.split(".")[0] if "." in target else ""
+    device_class = ""
+    if target and "." in target:
+        st = hass.states.get(target)
+        if st is not None:
+            device_class = (st.attributes or {}).get("device_class", "") or ""
+    ok, reason = home_admin.validate_write(
+        op, target=target, domain=domain, device_class=device_class)
+    if not ok:
+        return json.dumps({"refused": True, "error": reason})
+
+    params = {"name": name, "new_name": new_name, "target": target}
+
+    # Confirmation: a dry-run summary first; nothing changes without confirm:true.
+    if not confirm:
+        return json.dumps({
+            "needs_confirmation": True,
+            "dry_run": home_admin.dry_run_summary(op, params),
+            "reversible": home_admin.op_is_reversible(op),
+        })
+
+    # Authority gate (kernel ENFORCE): the change runs only if the engine allows it
+    # for this requester; fail-safe to the owner-gated allow on an engine fault.
+    try:
+        eff_ok, _authz = authority_bridge.enforced_decision(
+            hass, "jarvis_admin", op, legacy_ok=True,
+            identity=current_requester(), intent="administer",
+            scope=(target or name))
+    except Exception:  # pragma: no cover - fail-safe
+        eff_ok = True
+    if not eff_ok:
+        return json.dumps({
+            "needs_confirmation": True,
+            "error": "held for confirmation by the authority engine",
+        })
+
+    applied, detail = await home_admin.apply_write(hass, op, params)
+    if applied:
+        # Journal the change as a canonical actuation event on the kernel bus.
+        try:
+            actuation.emit_event(
+                hass, capability="administer_home",
+                entity_id=(target or name or op), action=op, area=None)
+        except Exception:  # pragma: no cover - defensive
+            pass
+    return json.dumps({"success": bool(applied), "detail": detail, "op": op})
 
 
 async def _exec_run_scene_script(hass: HomeAssistant, args: dict) -> str:
@@ -4843,6 +4959,7 @@ _TOOL_MAP = {
     "search_entities":     _exec_search_entities,
     "get_area_devices":    _exec_get_area_devices,
     "admin_report":        _exec_admin_report,
+    "administer_home":     _exec_administer_home,
     "run_scene_or_script": _exec_run_scene_script,
     "get_home_summary":    _exec_home_summary,
     "bulk_control":        _exec_bulk_control,
