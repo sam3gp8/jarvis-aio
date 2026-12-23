@@ -516,6 +516,69 @@ def estimate_setback(*, outdoor_series: list, setpoint: float, delta: float,
     }
 
 
+def backtest_setback(*, outdoor_series: list, setpoint: float, delta: float,
+                     window_hours: float, direction: str = "lower",
+                     max_windows: int = 7, min_windows: int = 3,
+                     min_before: int = 3) -> dict:
+    """Replay the setback model on the house's own recent outdoor history and report
+    how far its predictions landed from what the temperatures actually did.
+
+    The model predicts a heating-demand change from the *mean* outdoor temperature.
+    This carves the trailing history into consecutive `window_hours` chunks (newest
+    first, up to `max_windows`). For each chunk the model's prediction uses the mean
+    of every reading strictly BEFORE the chunk — what it would have known at the time
+    — and the realised value uses the chunk's own mean. The spread of
+    (predicted − actual) across the replayed chunks is an empirical error bound on
+    the estimate, in percentage points of the saving.
+
+    Pure and total. Returns {backtested: True, windows, mae_pct, bias_pct, band_pct}
+    (bias_pct > 0 ⇒ the model reads high) or {backtested: False, reason[, windows]}.
+    """
+    sp = _num(setpoint)
+    d = _num(delta)
+    w = _num(window_hours)
+    if sp is None or d is None or d <= 0 or w is None or w <= 0:
+        return {"backtested": False, "reason": "bad_input"}
+    series = [(t, _num(v)) for (t, v) in (outdoor_series or []) if _num(v) is not None]
+    if len(series) < 2:
+        return {"backtested": False, "reason": "no_history"}
+    series.sort(key=lambda tv: tv[0])
+
+    signed = -d if direction == "raise" else d
+    target_new = sp - signed
+
+    def _frac(mean_out):
+        gap_base = max(0.0, sp - mean_out)
+        if gap_base <= 1e-9:
+            return 0.0
+        gap_new = max(0.0, target_new - mean_out)
+        return (gap_base - gap_new) / gap_base
+
+    t_end = series[-1][0]
+    win_s = w * 3600.0
+    residuals = []
+    for k in range(int(max_windows)):
+        hi = t_end - k * win_s
+        lo = hi - win_s
+        inside = [v for (t, v) in series if lo <= t < hi]
+        before = [v for (t, v) in series if t < lo]
+        if len(before) < int(min_before) or not inside:
+            break
+        residuals.append(_frac(_mean(before)) - _frac(_mean(inside)))
+
+    if len(residuals) < int(min_windows):
+        return {"backtested": False, "reason": "insufficient_windows",
+                "windows": len(residuals)}
+    n = len(residuals)
+    mae = sum(abs(r) for r in residuals) / n
+    bias = sum(residuals) / n
+    band = max(abs(r) for r in residuals)
+    return {"backtested": True, "windows": n,
+            "mae_pct": int(round(mae * 100)),
+            "bias_pct": int(round(bias * 100)),
+            "band_pct": int(round(band * 100))}
+
+
 def estimate_load_shift(*, hourly: dict, appliance_watts, from_hour, to_hour,
                         peak_watts, total_span_hours, total_samples,
                         min_history_hours: float = DEFAULT_MIN_HOURS,
@@ -625,6 +688,36 @@ def estimate_load_shift(*, hourly: dict, appliance_watts, from_hour, to_hour,
                            "set it up if you say so." % (appliance_name, _fmt_hour(th)))},
         "message": message,
     }
+
+
+def backtest_load_shift(*, daily: dict, from_hour, to_hour, min_days: int = 3) -> dict:
+    """Leave-one-day-out replay of the appliance-timing model. `daily` maps a day key
+    → {hour: mean_watts}. For each recorded day that saw both the 'from' and 'to'
+    hours, predict that day's background-draw drop from the OTHER days' means and
+    compare it to the day's actual drop. The spread of the residuals is an empirical
+    error bound (watts) on the drop. Pure and total.
+
+    Returns {backtested: True, days, mae_w, band_w, bias_w} or
+    {backtested: False, reason[, days]}.
+    """
+    fh = parse_hour(from_hour) if not isinstance(from_hour, int) else (from_hour % 24)
+    th = parse_hour(to_hour) if not isinstance(to_hour, int) else (to_hour % 24)
+    if fh is None or th is None:
+        return {"backtested": False, "reason": "bad_hours"}
+    rows = [(hh[fh], hh[th]) for _day, hh in sorted((daily or {}).items())
+            if fh in hh and th in hh]
+    if len(rows) < int(min_days):
+        return {"backtested": False, "reason": "insufficient_days", "days": len(rows)}
+    residuals = []
+    for i, (f_i, t_i) in enumerate(rows):
+        others = [r for j, r in enumerate(rows) if j != i]
+        pred_drop = _mean([r[0] for r in others]) - _mean([r[1] for r in others])
+        residuals.append(pred_drop - (f_i - t_i))
+    n = len(residuals)
+    return {"backtested": True, "days": n,
+            "mae_w": int(round(sum(abs(r) for r in residuals) / n)),
+            "band_w": int(round(max(abs(r) for r in residuals))),
+            "bias_w": int(round(sum(residuals) / n))}
 
 
 def _fmt_hour(h) -> str:
@@ -750,7 +843,41 @@ async def estimate(hass, *, delta_degrees=None, hours=None, direction: str = "lo
     res["thermostat_name"] = a.get("friendly_name") or getattr(tstat, "entity_id", None)
     res["setpoint"] = _round(setpoint)
     res["outdoor_entity"] = out_eid
+    _attach_setback_backtest(res, outdoor_series=series, setpoint=setpoint,
+                             delta=delta, window_hours=win, direction=direction)
     return res
+
+
+def _attach_setback_backtest(res: dict, *, outdoor_series, setpoint, delta,
+                             window_hours, direction) -> None:
+    """Run the replay back-test and fold its error bound into an enough-data result:
+    a `backtest` block, a widened `backtested_low/high_pct` band, a typed claim, and
+    a note on the message. Additive — the model band (low_pct/high_pct) is left as is."""
+    if not res.get("enough_data"):
+        return
+    bt = backtest_setback(outdoor_series=outdoor_series, setpoint=setpoint,
+                          delta=delta, window_hours=window_hours, direction=direction)
+    res["backtest"] = bt
+    e = res.get("energy")
+    if not (bt.get("backtested") and isinstance(e, dict) and "low_pct" in e):
+        return
+    band = bt["band_pct"]
+    e["backtested_low_pct"] = max(0, int(e["low_pct"]) - band)
+    e["backtested_high_pct"] = min(100, int(e["high_pct"]) + band)
+    bias = bt["bias_pct"]
+    bias_note = ("" if abs(bias) < 2 else
+                 (", and tends to read about %d%% %s"
+                  % (abs(bias), "high" if bias > 0 else "low")))
+    res.setdefault("claims", []).append(_finding(
+        "Back-tested against your last %d comparable windows, the estimate landed "
+        "within about %d points of what the outdoor temperatures actually "
+        "supported%s; I've widened the range to %d–%d%% to cover that."
+        % (bt["windows"], band, bias_note,
+           e["backtested_low_pct"], e["backtested_high_pct"]),
+        "observation", 0.7, bt["windows"]))
+    res["message"] = res.get("message", "") + (
+        " Back-tested on your last %d windows, expect about %d–%d%%."
+        % (bt["windows"], e["backtested_low_pct"], e["backtested_high_pct"]))
 
 
 # ── load-shift ("run X at 2am instead") ──────────────────────────────────────
@@ -821,6 +948,28 @@ def _bucket_hourly(series: list, tz=None) -> tuple:
     else:
         span_h = 0.0
     return hourly, span_h, len(series or [])
+
+
+def _bucket_by_day_hour(series: list, tz=None) -> dict:
+    """Bucket a (ts, watts) series into {day_key: {hour: mean_watts}} by local day
+    and hour, for the leave-one-day-out back-test."""
+    from datetime import datetime, timezone
+    raw: dict = {}  # day_key -> hour -> [sum, n]
+    for ts, val in series or []:
+        v = _num(val)
+        if v is None:
+            continue
+        try:
+            dt = datetime.fromtimestamp(ts, tz or timezone.utc)
+        except Exception:
+            continue
+        day = (dt.year, dt.month, dt.day)
+        hh = raw.setdefault(day, {})
+        s = hh.setdefault(dt.hour, [0.0, 0])
+        s[0] += v
+        s[1] += 1
+    return {day: {h: (s[0] / s[1]) for h, s in hh.items() if s[1] > 0}
+            for day, hh in raw.items()}
 
 
 async def estimate_shift(hass, *, appliance: str = "", from_time=None, to_time=None,
@@ -897,4 +1046,32 @@ async def estimate_shift(hass, *, appliance: str = "", from_time=None, to_time=N
         total_span_hours=span_h, total_samples=samples,
         min_history_hours=min_hours(hass), appliance_name=disp)
     res["meter_entity"] = meter_eid
+    _attach_shift_backtest(res, series=series, tz=tz, from_hour=fh, to_hour=th)
     return res
+
+
+def _attach_shift_backtest(res: dict, *, series, tz, from_hour, to_hour) -> None:
+    """Fold the leave-one-day-out back-test into an enough-data load-shift result:
+    a `backtest` block, a widened `draw_drop_w.backtested_low/high`, a typed claim,
+    and a note on the message. Additive — the spread-based range is left as is."""
+    if not res.get("enough_data"):
+        return
+    bt = backtest_load_shift(daily=_bucket_by_day_hour(series, tz),
+                             from_hour=from_hour, to_hour=to_hour)
+    res["backtest"] = bt
+    e = res.get("energy")
+    dd = e.get("draw_drop_w") if isinstance(e, dict) else None
+    if not (bt.get("backtested") and isinstance(dd, dict)):
+        return
+    band = bt["band_w"]
+    dd["backtested_low"] = int(round(dd.get("low", 0) - band))
+    dd["backtested_high"] = int(round(dd.get("high", 0) + band))
+    res.setdefault("claims", []).append(_finding(
+        "Back-tested leave-one-day-out across %d recorded days, the drop estimate "
+        "was within about %dW of each day's actual; allowing for that, expect "
+        "roughly %d–%dW." % (bt["days"], band, max(0, dd["backtested_low"]),
+                             max(0, dd["backtested_high"])),
+        "observation", 0.7, bt["days"]))
+    res["message"] = res.get("message", "") + (
+        " Back-tested over %d days, expect about %d–%dW less."
+        % (bt["days"], max(0, dd["backtested_low"]), max(0, dd["backtested_high"])))
