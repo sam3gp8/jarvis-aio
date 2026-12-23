@@ -1362,19 +1362,28 @@ JARVIS_TOOLS = [
         "function": {
             "name": "what_if",
             "description": (
-                "Estimate the energy and comfort effect of a thermostat change "
-                "from the home's own recorded outdoor-temperature history — e.g. "
-                "'what if I drop the heat 3 degrees tonight?', 'how much would "
-                "lowering the thermostat 2 degrees overnight save?'. Returns a "
-                "RANGE and the data window behind it; says it needs more data "
-                "rather than guess when history is thin. Read-only and offline — "
-                "it only estimates and OFFERS the change; it never touches the "
-                "thermostat. To actually apply it, the owner confirms and you use "
-                "set_temperature / control_device as usual."
+                "Estimate the energy/comfort effect of a change from the home's own "
+                "recorded history, before it's made. Two kinds: (1) a THERMOSTAT "
+                "change — 'what if I drop the heat 3 degrees tonight?' — from "
+                "outdoor-temperature history; (2) a LOAD-SHIFT — 'what if I run the "
+                "dishwasher at 2am instead?' — from whole-home power history and "
+                "the peak threshold. Returns a RANGE and the data window behind it; "
+                "says it needs more data rather than guess when history is thin. "
+                "Read-only and offline — it only estimates and OFFERS the change; "
+                "it never touches the thermostat or schedules an appliance. To "
+                "apply it, the owner confirms and you use the normal tool."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["thermostat", "load_shift"],
+                        "description": "Which what-if: a thermostat change or moving "
+                                       "an appliance to a different time. Defaults to "
+                                       "thermostat; use load_shift when an appliance "
+                                       "and a time are named.",
+                    },
                     "change": {
                         "type": "string",
                         "description": "The change in the owner's words, e.g. "
@@ -1382,19 +1391,34 @@ JARVIS_TOOLS = [
                     },
                     "delta_degrees": {
                         "type": "number",
-                        "description": "How many degrees to change the setpoint by "
-                                       "(positive number).",
+                        "description": "Thermostat: how many degrees to change the "
+                                       "setpoint by (positive number).",
                     },
                     "hours": {
                         "type": "number",
-                        "description": "How long the change lasts, in hours "
-                                       "(defaults to a night, ~8h).",
+                        "description": "Thermostat: how long the change lasts, in "
+                                       "hours (defaults to a night, ~8h).",
                     },
                     "direction": {
                         "type": "string",
                         "enum": ["lower", "raise"],
-                        "description": "Lower (a setback, the default) or raise the "
-                                       "thermostat.",
+                        "description": "Thermostat: lower (a setback, the default) or "
+                                       "raise.",
+                    },
+                    "appliance": {
+                        "type": "string",
+                        "description": "Load-shift: the appliance to move, by name or "
+                                       "its power-sensor entity id.",
+                    },
+                    "from_time": {
+                        "type": "string",
+                        "description": "Load-shift: the time it runs now (e.g. '6pm', "
+                                       "'18:00'); defaults to the current hour.",
+                    },
+                    "to_time": {
+                        "type": "string",
+                        "description": "Load-shift: the time to move it to (e.g. "
+                                       "'2am').",
                     },
                 },
                 "required": ["change"],
@@ -3924,13 +3948,22 @@ async def _exec_what_if(hass: HomeAssistant, args: dict) -> str:
     claim typing, and says it needs more data rather than guess. Never raises."""
     try:
         from . import whatif
-        res = await whatif.estimate(
-            hass,
-            change=str(args.get("change", "") or ""),
-            delta_degrees=args.get("delta_degrees"),
-            hours=args.get("hours"),
-            direction=str(args.get("direction", "lower") or "lower"),
-        )
+        kind = str(args.get("kind", "") or "").strip().lower()
+        if kind == "load_shift" or (not kind and args.get("appliance")):
+            res = await whatif.estimate_shift(
+                hass,
+                appliance=str(args.get("appliance", "") or ""),
+                from_time=args.get("from_time"),
+                to_time=args.get("to_time"),
+            )
+        else:
+            res = await whatif.estimate(
+                hass,
+                change=str(args.get("change", "") or ""),
+                delta_degrees=args.get("delta_degrees"),
+                hours=args.get("hours"),
+                direction=str(args.get("direction", "lower") or "lower"),
+            )
         return json.dumps(res)
     except Exception as exc:
         return json.dumps({"error": str(exc)})

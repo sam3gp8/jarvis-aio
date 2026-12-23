@@ -1,3 +1,15 @@
+## [9.319.0] — "What if I run the dishwasher at 2am?" (`MCU-GCR-002` M20, gap 15)
+
+Second M20 slice — the what-if now covers **moving a load to a different time**, not just the thermostat.
+
+- **Shift an appliance, see the effect first.** "What if I run the dishwasher at 2am instead of now?" JARVIS reads your whole-home power meter's history, works out how much the house typically draws at each hour, adds the appliance's own draw, and compares both times against your peak threshold — so it can tell you when a run is likely to push you over peak and when it isn't.
+- **Framed as peak-overlap, with a range.** The answer carries the typical draw at each hour, the background-draw drop at the quieter time as a low–high range (from the spread across days), whether each time risks crossing your peak, and your quietest hours. Every claim is typed the way M11 does — observed / inferred / predicted — and it carries its data window.
+- **"Not enough data" and honest gaps.** Thin power history, no whole-home meter, or an appliance whose draw it can't determine each get a plain answer, never a fabricated number.
+- **It never schedules anything.** `what_if` with an appliance only estimates and *offers* — "want me to help schedule it for 2am? I'll only set it up if you say so." Applying is a separate, confirmed action.
+- **Rides existing config, kernel-safe.** Reuses the whole-home meter and appliance profiles from Settings → Energy and the single what-if toggle in Settings → Household — no new switch. Deterministic and offline; no new `services.async_call` — the bypass ledger stays 52 and `what_if` is still classified read-only.
+- **Tests.** `tests/unit/test_m20_whatif.py` grows to cover the hour parser, the pure load-shift estimator (peak-overlap, the draw-drop range, the data gate, the no-appliance-power gate, claim typing), and the read-only entry point (offers never schedules; needs a target time; disabled) with an injected meter-history seam.
+
+
 ## [9.317.0] — "What if I drop the heat 3 degrees tonight?" (`MCU-GCR-002` M20, gap 15)
 
 First slice of M20 — household what-if. JARVIS can already tell you what the house is drawing *now*; now it can estimate the effect of a **change** before you make it, from your home's own history.

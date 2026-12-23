@@ -178,6 +178,37 @@ def parse_setback(text: str) -> dict:
     return {"delta": delta, "hours": hours, "direction": direction}
 
 
+_HOUR_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", re.I)
+
+
+def parse_hour(text) -> Optional[int]:
+    """Best-effort hour-of-day (0–23) from '2am', '14:00', '6 pm', or a bare hour.
+    Returns None if nothing parses."""
+    if isinstance(text, (int, float)):
+        h = int(text)
+        return h % 24 if 0 <= h <= 23 else None
+    t = str(text or "").strip().lower()
+    if not t:
+        return None
+    if "midnight" in t:
+        return 0
+    if "noon" in t or "midday" in t:
+        return 12
+    m = _HOUR_RE.search(t)
+    if not m:
+        return None
+    try:
+        h = int(m.group(1))
+    except (TypeError, ValueError):
+        return None
+    ap = (m.group(3) or "").lower()
+    if ap == "pm" and h < 12:
+        h += 12
+    elif ap == "am" and h == 12:
+        h = 0
+    return h % 24 if 0 <= h <= 23 else None
+
+
 # ── entity resolution (HA-facing, thin) ──────────────────────────────────────
 
 def _looks_outdoor(eid: str, name: str) -> bool:
@@ -485,6 +516,131 @@ def estimate_setback(*, outdoor_series: list, setpoint: float, delta: float,
     }
 
 
+def estimate_load_shift(*, hourly: dict, appliance_watts, from_hour, to_hour,
+                        peak_watts, total_span_hours, total_samples,
+                        min_history_hours: float = DEFAULT_MIN_HOURS,
+                        min_samples: int = _MIN_SAMPLES,
+                        appliance_name: str = "that appliance") -> dict:
+    """Deterministic estimate of moving an appliance's run from one hour of day to
+    another, from the whole-home meter's history. Pure and total.
+
+    `hourly` maps hour-of-day (0–23) → {"mean", "n", "lo", "hi"} of recorded
+    whole-home watts in that hour. The effect is framed as peak-overlap: does the
+    run push the home over its peak threshold at each time, and how much quieter is
+    the target hour. Returns a range (the background-draw drop, low/high from the
+    spread) with the data window, or enough_data: False when history is thin.
+    """
+    aw = _num(appliance_watts)
+    if aw is None or aw <= 0:
+        return {"enough_data": False, "reason": "no_appliance_power",
+                "message": "I don't know how much power %s draws, so I can't "
+                           "estimate moving it." % appliance_name}
+    fh = parse_hour(from_hour) if not isinstance(from_hour, int) else (from_hour % 24)
+    th = parse_hour(to_hour) if not isinstance(to_hour, int) else (to_hour % 24)
+    if fh is None or th is None:
+        return {"enough_data": False, "reason": "bad_hours",
+                "message": "I need a time to move it from and a time to move it to."}
+
+    if total_samples < int(min_samples) or (total_span_hours or 0) < float(min_history_hours):
+        return {
+            "enough_data": False, "reason": "thin_history",
+            "have_hours": _round(total_span_hours), "need_hours": float(min_history_hours),
+            "samples": total_samples,
+            "message": ("Not enough data yet — I've only got about %s of whole-home "
+                        "power history (I need at least %s)."
+                        % (_fmt_dur(total_span_hours or 0), _fmt_dur(min_history_hours))),
+        }
+
+    bf = hourly.get(fh)
+    bt = hourly.get(th)
+    if not bf or not bt or bf.get("n", 0) < 1 or bt.get("n", 0) < 1:
+        return {"enough_data": False, "reason": "no_hour_history",
+                "message": "I don't have enough recorded power for those hours yet."}
+
+    pk = _num(peak_watts)
+    proj_from = bf["mean"] + aw
+    proj_to = bt["mean"] + aw
+    over_from = pk is not None and pk > 0 and proj_from >= pk
+    over_to = pk is not None and pk > 0 and proj_to >= pk
+
+    # The background-draw drop at the target hour, as a range from the spread.
+    drop_mean = bf["mean"] - bt["mean"]
+    drop_lo = bf.get("lo", bf["mean"]) - bt.get("hi", bt["mean"])
+    drop_hi = bf.get("hi", bf["mean"]) - bt.get("lo", bt["mean"])
+    lo, hi = sorted((drop_lo, drop_hi))
+
+    quiet = sorted(((h, b["mean"]) for h, b in hourly.items() if b.get("n", 0) >= 1),
+                   key=lambda x: x[1])[:3]
+    quiet_hours = [h for h, _m in quiet]
+
+    energy = {
+        "appliance_watts": int(round(aw)),
+        "home_now_w": int(round(bf["mean"])), "home_shifted_w": int(round(bt["mean"])),
+        "draw_drop_w": {"low": int(round(lo)), "high": int(round(hi))},
+        "over_peak_now": bool(over_from), "over_peak_shifted": bool(over_to),
+        "peak_watts": int(round(pk)) if pk else None,
+    }
+    claims = [
+        _finding("The whole-home draw averages about %dW around %s and %dW around "
+                 "%s (from %s of history, %d readings)."
+                 % (round(bf["mean"]), _fmt_hour(fh), round(bt["mean"]), _fmt_hour(th),
+                    _fmt_dur(total_span_hours), total_samples),
+                 "observation", 0.85, total_samples),
+        _finding("Adding %s's ~%dW puts the home near %dW at %s vs %dW at %s%s."
+                 % (appliance_name, round(aw), round(proj_from), _fmt_hour(fh),
+                    round(proj_to), _fmt_hour(th),
+                    (" (peak is %dW)" % round(pk)) if pk else ""),
+                 "inference", 0.7),
+    ]
+    if over_from and not over_to:
+        pred = ("Running it at %s likely keeps you under your peak, where %s risks "
+                "crossing it — a good reason to shift." % (_fmt_hour(th), _fmt_hour(fh)))
+    elif over_from and over_to:
+        pred = ("Both times look likely to cross your peak; the shift alone won't "
+                "fix that.")
+    else:
+        pred = ("Neither time looks likely to cross your peak; %s is the quieter "
+                "window by about %d–%dW." % (_fmt_hour(th), max(0, int(round(lo))),
+                                             max(0, int(round(hi)))))
+    claims.append(_finding(pred, "prediction", 0.6))
+
+    message = ("Around %s the home already draws ~%dW; at %s it's ~%dW. Moving %s "
+               "(~%dW) to %s runs it in the quieter window — about %d–%dW less "
+               "background draw alongside it%s."
+               % (_fmt_hour(fh), round(bf["mean"]), _fmt_hour(th), round(bt["mean"]),
+                  appliance_name, round(aw), _fmt_hour(th), max(0, int(round(lo))),
+                  max(0, int(round(hi))),
+                  (", and it avoids a likely peak" if (over_from and not over_to) else "")))
+
+    return {
+        "enough_data": True, "kind": "load_shift",
+        "from_hour": fh, "to_hour": th, "appliance": appliance_name,
+        "energy": energy,
+        "quietest_hours": quiet_hours,
+        "data_window": {"hours": _round(total_span_hours), "samples": total_samples},
+        "claims": claims,
+        "offer": {"apply": False, "action": "schedule_appliance",
+                  "to_hour": th, "appliance": appliance_name,
+                  "text": ("Want me to help you schedule %s for around %s? I'll only "
+                           "set it up if you say so." % (appliance_name, _fmt_hour(th)))},
+        "message": message,
+    }
+
+
+def _fmt_hour(h) -> str:
+    try:
+        h = int(h) % 24
+    except (TypeError, ValueError):
+        return str(h)
+    if h == 0:
+        return "midnight"
+    if h == 12:
+        return "noon"
+    ap = "am" if h < 12 else "pm"
+    h12 = h % 12 or 12
+    return "%d%s" % (h12, ap)
+
+
 def _offer(direction: str, target_new, unit, window_hours) -> dict:
     verb = "lower" if direction == "lower" else "raise"
     return {
@@ -594,4 +750,151 @@ async def estimate(hass, *, delta_degrees=None, hours=None, direction: str = "lo
     res["thermostat_name"] = a.get("friendly_name") or getattr(tstat, "entity_id", None)
     res["setpoint"] = _round(setpoint)
     res["outdoor_entity"] = out_eid
+    return res
+
+
+# ── load-shift ("run X at 2am instead") ──────────────────────────────────────
+
+def _appliance_watts(hass, appliance: str) -> tuple:
+    """Resolve an appliance to (watts, display_name). Tries an entity id with a
+    numeric power reading, then the energy `appliances` profile by name. Returns
+    (None, name) when the draw can't be determined."""
+    name = str(appliance or "").strip()
+    # An explicit power/switch entity whose state is a wattage.
+    if "." in name and hass is not None:
+        st = hass.states.get(name)
+        if st is not None:
+            w = _num(getattr(st, "state", None))
+            if w is not None:
+                unit = str((st.attributes or {}).get("unit_of_measurement", "")).lower()
+                if unit == "kw":
+                    w *= 1000.0
+                disp = (st.attributes or {}).get("friendly_name") or name
+                return (w, disp)
+    # The owner's appliance profile (name/entity match → configured or live watts).
+    try:
+        from . import energy
+        profile = energy._cfg("appliances", []) or []
+    except Exception:
+        profile = []
+    low = name.lower()
+    for ap in profile if isinstance(profile, list) else []:
+        if not isinstance(ap, dict):
+            continue
+        an = str(ap.get("name", "") or "")
+        ae = str(ap.get("entity", "") or "")
+        if low and (low in an.lower() or low == ae.lower()):
+            w = _num(ap.get("watts"))
+            if w is None and ae and hass is not None:
+                st = hass.states.get(ae)
+                if st is not None:
+                    w = _num(getattr(st, "state", None))
+                    if w is not None and str((st.attributes or {}).get(
+                            "unit_of_measurement", "")).lower() == "kw":
+                        w *= 1000.0
+            return (w, an or ae or name)
+    return (None, name or "that appliance")
+
+
+def _bucket_hourly(series: list, tz=None) -> tuple:
+    """Bucket a (ts, watts) series by local hour-of-day. Returns (hourly, span_h,
+    samples) where hourly maps hour → {mean, n, lo, hi}."""
+    from datetime import datetime, timezone
+    buckets: dict = {}
+    for ts, val in series or []:
+        if val is None:
+            continue
+        try:
+            dt = datetime.fromtimestamp(ts, tz or timezone.utc)
+            h = dt.hour
+        except Exception:
+            continue
+        b = buckets.setdefault(h, {"sum": 0.0, "n": 0, "lo": val, "hi": val})
+        b["sum"] += val
+        b["n"] += 1
+        b["lo"] = min(b["lo"], val)
+        b["hi"] = max(b["hi"], val)
+    hourly = {h: {"mean": b["sum"] / b["n"], "n": b["n"], "lo": b["lo"], "hi": b["hi"]}
+              for h, b in buckets.items() if b["n"] > 0}
+    if series:
+        span_h = (series[-1][0] - series[0][0]) / 3600.0
+    else:
+        span_h = 0.0
+    return hourly, span_h, len(series or [])
+
+
+async def estimate_shift(hass, *, appliance: str = "", from_time=None, to_time=None,
+                         now: Optional[float] = None, read=None, meter=None,
+                         peak=None, appliance_power=None) -> dict:
+    """Estimate moving an appliance's run to a different hour, from the whole-home
+    meter's recorded history (peak-overlap framing). Read-only — only estimates and
+    offers; never schedules. Seams (meter/peak/appliance_power/read) are injectable
+    for tests. Never raises."""
+    if not whatif_enabled(hass):
+        return {"enabled": False,
+                "message": "What-if estimates are turned off (Settings → Household)."}
+    if not appliance:
+        return {"error": "need_appliance",
+                "message": "Which appliance do you want to move?"}
+
+    aw = _num(appliance_power)
+    disp = appliance
+    if aw is None:
+        aw, disp = _appliance_watts(hass, appliance)
+    if aw is None or aw <= 0:
+        return {"error": "need_appliance_power", "appliance": disp,
+                "message": "I don't know how much power %s draws. Point me at its "
+                           "power sensor, or add it in Settings → Energy." % disp}
+
+    # The whole-home meter (explicit seam, else energy's discovery).
+    meter_eid = meter
+    if not meter_eid:
+        try:
+            from . import energy
+            _val, meter_eid = energy._read_whole_home_watts(hass)
+        except Exception:
+            meter_eid = None
+    if not meter_eid:
+        return {"error": "no_meter",
+                "message": "I don't have a whole-home power meter to compare times. "
+                           "Pick one in Settings → Energy."}
+
+    pk = _num(peak)
+    if pk is None:
+        try:
+            from . import energy
+            pk = _num(energy._peak_threshold())
+        except Exception:
+            pk = None
+
+    reader = read or read_series
+    series = await reader(hass, meter_eid, _LOOKBACK_HOURS, attr=None)
+
+    tz = None
+    try:
+        from homeassistant.util import dt as dt_util
+        tz = dt_util.get_time_zone(getattr(hass.config, "time_zone", None) or "UTC")
+    except Exception:
+        tz = None
+    hourly, span_h, samples = _bucket_hourly(series, tz)
+
+    fh = parse_hour(from_time)
+    if fh is None:
+        # default "from" = the current hour
+        from datetime import datetime, timezone
+        try:
+            fh = datetime.fromtimestamp(now if now is not None else time.time(),
+                                        tz or timezone.utc).hour
+        except Exception:
+            fh = 18
+    th = parse_hour(to_time)
+    if th is None:
+        return {"error": "need_to_time",
+                "message": "What time do you want to move %s to?" % disp}
+
+    res = estimate_load_shift(
+        hourly=hourly, appliance_watts=aw, from_hour=fh, to_hour=th, peak_watts=pk,
+        total_span_hours=span_h, total_samples=samples,
+        min_history_hours=min_hours(hass), appliance_name=disp)
+    res["meter_entity"] = meter_eid
     return res

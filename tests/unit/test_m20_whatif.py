@@ -205,3 +205,123 @@ async def test_estimate_thin_history_says_not_enough(whatif):
                                 delta_degrees=3, read=fake_read)
     assert res["enough_data"] is False
     assert "not enough data" in res["message"].lower()
+
+
+# ── load-shift: hour parsing ──────────────────────────────────────────────────
+
+def test_parse_hour(whatif):
+    assert whatif.parse_hour("2am") == 2
+    assert whatif.parse_hour("14:00") == 14
+    assert whatif.parse_hour("6 pm") == 18
+    assert whatif.parse_hour("midnight") == 0
+    assert whatif.parse_hour("noon") == 12
+    assert whatif.parse_hour(18) == 18
+    assert whatif.parse_hour("") is None
+    assert whatif.parse_hour("whenever") is None
+
+
+# ── load-shift: pure estimator ────────────────────────────────────────────────
+
+def _hourly(busy_hour, busy, quiet_hour, quiet, other=1200.0, n=7, spread=400.0):
+    out = {}
+    for h in range(24):
+        if h == busy_hour:
+            m = busy
+        elif h == quiet_hour:
+            m = quiet
+        else:
+            m = other
+        out[h] = {"mean": m, "n": n, "lo": m - spread, "hi": m + spread}
+    return out
+
+
+def test_load_shift_thin_history_not_enough(whatif):
+    res = whatif.estimate_load_shift(
+        hourly=_hourly(18, 3000, 2, 500), appliance_watts=1500, from_hour=18,
+        to_hour=2, peak_watts=4000, total_span_hours=10.0, total_samples=4,
+        min_history_hours=48)
+    assert res["enough_data"] is False
+    assert res["reason"] == "thin_history"
+
+
+def test_load_shift_needs_appliance_power(whatif):
+    res = whatif.estimate_load_shift(
+        hourly=_hourly(18, 3000, 2, 500), appliance_watts=None, from_hour=18,
+        to_hour=2, peak_watts=4000, total_span_hours=168.0, total_samples=168)
+    assert res["enough_data"] is False
+    assert res["reason"] == "no_appliance_power"
+
+
+def test_load_shift_avoids_peak_with_range_and_claims(whatif):
+    res = whatif.estimate_load_shift(
+        hourly=_hourly(18, 3000, 2, 500), appliance_watts=1500, from_hour=18,
+        to_hour=2, peak_watts=4000, total_span_hours=168.0, total_samples=168,
+        min_history_hours=48, appliance_name="the dishwasher")
+    assert res["enough_data"] is True
+    e = res["energy"]
+    # moving into the quiet hour avoids the peak the busy hour would cross
+    assert e["over_peak_now"] is True and e["over_peak_shifted"] is False
+    # a genuine range on the background-draw drop, ordered
+    assert e["draw_drop_w"]["low"] <= e["draw_drop_w"]["high"]
+    assert res["data_window"]["samples"] == 168 and res["data_window"]["hours"] >= 48
+    assert 2 in res["quietest_hours"]
+    types = {c["claim_type"] for c in res["claims"]}
+    assert {"observation", "inference", "prediction"} <= types
+    assert res["offer"]["apply"] is False
+
+
+# ── load-shift: HA entry point ────────────────────────────────────────────────
+
+def _week_meter_series(busy_hour=18, busy=3000.0, quiet_hour=2, quiet=500.0,
+                       other=1200.0, days=7):
+    base = 1_700_000_000  # a fixed epoch; bucketed by UTC hour in the test
+    base -= base % 86400  # align to a UTC midnight
+    out = []
+    for d in range(days):
+        for h in range(24):
+            w = busy if h == busy_hour else quiet if h == quiet_hour else other
+            out.append((base + d * 86400 + h * 3600, w))
+    return out
+
+
+async def test_estimate_shift_happy_path(whatif):
+    hass = _thermostat_hass()      # whatif_enabled on; tz falls back to UTC
+
+    async def fake_read(h, eid, hours, *, attr=None):
+        assert eid == "sensor.home_power"
+        return _week_meter_series()
+
+    res = await whatif.estimate_shift(
+        hass, appliance="the dishwasher", from_time="6pm", to_time="2am",
+        read=fake_read, meter="sensor.home_power", peak=4000, appliance_power=1500)
+    assert res["enough_data"] is True
+    assert res["from_hour"] == 18 and res["to_hour"] == 2
+    assert res["meter_entity"] == "sensor.home_power"
+    assert res["energy"]["over_peak_now"] is True
+    assert res["energy"]["over_peak_shifted"] is False
+    assert res["offer"]["apply"] is False
+
+
+async def test_estimate_shift_needs_to_time(whatif):
+    hass = _thermostat_hass()
+
+    async def fake_read(h, eid, hours, *, attr=None):
+        return _week_meter_series()
+
+    res = await whatif.estimate_shift(
+        hass, appliance="the dishwasher", from_time="6pm", to_time=None,
+        read=fake_read, meter="sensor.home_power", peak=4000, appliance_power=1500)
+    assert res.get("error") == "need_to_time"
+
+
+async def test_estimate_shift_needs_appliance(whatif):
+    hass = _thermostat_hass()
+    res = await whatif.estimate_shift(hass, appliance="", to_time="2am")
+    assert res.get("error") == "need_appliance"
+
+
+async def test_estimate_shift_disabled(whatif):
+    hass = _thermostat_hass({"whatif_enabled": False})
+    res = await whatif.estimate_shift(hass, appliance="dishwasher", to_time="2am",
+                                      appliance_power=1500, meter="sensor.home_power")
+    assert res.get("enabled") is False
