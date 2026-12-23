@@ -1,3 +1,13 @@
+## [9.322.0] — Ask JARVIS how the home is set up: the admin read tier (`MCU-GCR-002` M22, gap 20)
+
+First slice of M22, the highest-blast-radius milestone. It ships the **read tier only** — JARVIS can now report the Home Assistant setup itself, and still changes nothing. The owner-gated, confirmed **write tier** (rename an area, add a helper, …) comes in the next slice, shipped off.
+
+- **"How is the house organised?"** `admin_report` reads the registries and reports your **areas** with their floor, labels and device/entity counts, your **labels**, and your installed **integrations** with each one's state.
+- **"Why didn't that automation run?"** Ask for a **trace** of a named automation or script and JARVIS summarises its last few runs — when each ran, how it finished, and any error — without dumping the whole step tree.
+- **Secrets never surface.** The integrations report is domain / title / state / source only; it never reads a config entry's data, and a credential-looking field is redacted even defensively. 
+- **Strictly read-only.** `admin_report` reports the configuration and commands nothing — it is classified a non-actuator, so the bypass ledger stays **52** and no new authority path is added. (Changing the configuration is the write tier, still to come and off by default.)
+- **Tests.** `tests/unit/test_m22_home_admin.py` covers the secret guard, the area/integration/trace shaping, kind normalisation, and the async report (integrations without leaking `entry.data`, unknown kind, trace-needs-a-target, and never-raises when the registries aren't present).
+
 ## [9.321.0] — JARVIS is now an AI Task provider: one house AI inside automations (`MCU-GCR-002` M21, gap 19)
 
 M21. Home Assistant's AI Task platform lets an automation, script or dashboard hand one job to an AI entity. Until now a household that wanted AI inside an ordinary automation had to add a second conversation integration beside JARVIS — splitting the house's AI in two. **JARVIS now registers its own AI Task entity**, so the same local-first brain that runs your voice is the one your automations use.
