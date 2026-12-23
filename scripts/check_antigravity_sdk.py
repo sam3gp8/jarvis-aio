@@ -48,7 +48,39 @@ async def main() -> None:
         # packaged native runtime without consuming API quota.
         async with antigravity.Agent(config):
             pass
-    print("Antigravity SDK 0.1.24 API and native runtime startup check passed (no model request).")
+
+        # Exercise the adapter's real execution path with the real SDK config
+        # and a deterministic fake Agent response. This catches regressions
+        # where the adapter assumes the removed custom config.tools exists.
+        class FakeResponse:
+            async def text(self) -> str:
+                return "adapter execution path passed"
+
+        class FakeAgent:
+            def __init__(self, sdk_config):
+                self.config = sdk_config
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            async def chat(self, prompt: str):
+                assert prompt == "contract execution probe"
+                return FakeResponse()
+
+        class ExecutionSDK:
+            CapabilitiesConfig = antigravity.CapabilitiesConfig
+            BuiltinTools = antigravity.BuiltinTools
+            AgentBehavior = antigravity.AgentBehavior
+            LocalAgentConfig = antigravity.LocalAgentConfig
+            Agent = FakeAgent
+            policy = policy
+
+        result = await adapter._execute(ExecutionSDK, "contract execution probe")
+        assert result == "adapter execution path passed"
+    print("Antigravity SDK 0.1.24 API, native runtime startup, and adapter execution checks passed (no model request).")
 
 
 if __name__ == "__main__":
