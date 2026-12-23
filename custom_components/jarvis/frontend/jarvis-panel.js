@@ -3312,7 +3312,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return `
       <div class="toggle-row">
         <span class="toggle-label">Household what-if estimates</span>
-        <span class="toggle-desc">Let JARVIS estimate the energy and comfort effect of a thermostat change — "what if I drop the heat 3 degrees tonight?" — from your home's own recorded outdoor temperature. Answers come with a range and the data window behind them, and say "not enough data" rather than guess. Read-only: it only estimates and offers the change, it never touches the thermostat. On by default.</span>
+        <span class="toggle-desc">Let JARVIS estimate the effect of a change before you make it, from your home's own recorded history — a thermostat setback ("what if I drop the heat 3 degrees tonight?") from outdoor temperature, or moving an appliance ("what if I run the dishwasher at 2am?") from whole-home power and your peak threshold. Answers come with a range and the data window behind them, and say "not enough data" rather than guess. Read-only: it only estimates and offers the change, it never touches the thermostat or schedules anything. On by default. (Appliances and the power meter are set in Settings → Energy.)</span>
         <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="whatif_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
       </div>
       <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
