@@ -1,3 +1,16 @@
+## [9.321.0] — JARVIS is now an AI Task provider: one house AI inside automations (`MCU-GCR-002` M21, gap 19)
+
+M21. Home Assistant's AI Task platform lets an automation, script or dashboard hand one job to an AI entity. Until now a household that wanted AI inside an ordinary automation had to add a second conversation integration beside JARVIS — splitting the house's AI in two. **JARVIS now registers its own AI Task entity**, so the same local-first brain that runs your voice is the one your automations use.
+
+- **Structured data, offline-first.** `ai_task.generate_data` with a `structure` returns a JSON object matching exactly the keys you asked for — "give me `{high, low, summary}` for tomorrow" — generated on your local model, so it works with every cloud provider down. The model is told plainly it is producing data, not holding a conversation.
+- **Evaluate a question.** With no structure, it answers a yes/no or free-form question about text — or about a camera snapshot you attach — and returns the answer.
+- **It can never touch a device.** The AI Task entity generates data and images only. It holds no conversation and calls no service — anything that changes the home still goes through JARVIS's authority-gated tools. The bypass ledger stays **52**.
+- **Private by construction.** An AI Task started by an automation has no requester, so the privacy guard treats its audience as restricted: a camera snapshot of a private room (bedroom, bathroom) is refused, and an unknown-area camera fails closed. Non-private snapshots run through the Vision role.
+- **Honest provenance.** A generated value is labelled an *inference* in the M11 claim vocabulary in the task log — never asserted as fact.
+- **Image generation is cloud-optional.** `generate_image` is advertised only when you set a cloud image provider (Settings → Conversation); without one, the data path is unaffected and an image request fails with a clear reason rather than silently.
+- **Off by default, in the UI.** A single switch in Settings → Conversation turns the AI Task entity's behaviour on; it ships off. (`ai_task_enabled`, plus the optional image-provider field.)
+- **Tests.** `tests/unit/test_m21_ai_task.py` covers the governance gate, the restricted-audience attachment rule, the private-room decision (fails closed), structured-output prompt/parse (valid, fenced/`<think>`-wrapped, missing-key, non-JSON, free-form), the M11 provenance label, and the cloud-only image gate.
+
 ## [9.320.0] — The what-if shows its homework: back-tested error bounds (`MCU-GCR-002` M20, gap 15)
 
 Third M20 slice, and the one that closes the milestone's definition of done — **every what-if answer is now back-tested against your own recent history**, so its range reflects how far past estimates actually landed rather than a textbook guess.

@@ -2018,6 +2018,21 @@ setTimeout(async () => {
     );
   }
 
+  // ── M21 gap 19: AI Task provider toggle is in the UI, OFF by default, with a
+  //    cloud image-provider field, and renders in the Conversation feature panel.
+  {
+    const defHtml = el._aiTaskRows({});
+    const onHtml = el._aiTaskRows({ ai_task_enabled: true, ai_task_image_provider: "openai" });
+    checks.push(
+      ["M21 AI Task toggle renders", /data-cfg-key="ai_task_enabled"/.test(defHtml)],
+      ["M21 AI Task defaults OFF", /data-cfg-key="ai_task_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M21 AI Task reflects ON", /data-cfg-key="ai_task_enabled"[^>]*>ON</.test(onHtml)],
+      ["M21 AI Task image-provider control", /data-cfg-key="ai_task_image_provider"/.test(defHtml)],
+      ["M21 AI Task image-provider reflects config", onHtml.includes('value="openai"')],
+      ["M21 AI Task toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="ai_task_enabled"')],
+    );
+  }
+
   // ── M18 gap 10: photo input toggle is in the UI, ON by default.
   {
     const defHtml = el._photoChatRows({});

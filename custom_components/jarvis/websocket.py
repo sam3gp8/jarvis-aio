@@ -1083,6 +1083,8 @@ async def ws_get_panel_data(
                 "whatif_min_hours": _runtime_opt(hass, entry, "whatif_min_hours", 48),
                 "whatif_indoor_entity": _runtime_opt(hass, entry, "whatif_indoor_entity", []),
                 "whatif_outdoor_entity": _runtime_opt(hass, entry, "whatif_outdoor_entity", []),
+                "ai_task_enabled": _as_bool(_runtime_opt(hass, entry, "ai_task_enabled", False)),
+                "ai_task_image_provider": str(_runtime_opt(hass, entry, "ai_task_image_provider", "") or ""),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -2062,6 +2064,8 @@ PANEL_WRITABLE_KEYS = {
     "whatif_min_hours",             # int  (M20 gap 15): min outdoor history before answering (else "not enough data")
     "whatif_indoor_entity",         # list (M20 gap 15): explicit thermostat (else auto-detect a climate entity)
     "whatif_outdoor_entity",        # list (M20 gap 15): explicit outdoor temp source (else auto-detect sensor/weather)
+    "ai_task_enabled",              # bool (M21 gap 19): expose JARVIS as an HA AI Task entity (default OFF)
+    "ai_task_image_provider",       # str  (M21 gap 19): cloud image provider for generate_image (blank = data-only)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)
