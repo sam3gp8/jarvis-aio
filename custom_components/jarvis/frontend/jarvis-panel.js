@@ -3188,21 +3188,59 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <button class="toggle-btn" type="button" data-fast-test
                 title="List the fast provider's models and check the fast model is there. Never downloads anything.">Test fast model</button>
         <span class="fast-chat-test-result" data-fast-test-result></span>
+      </div>`;
+  }
+
+  // These feature areas used to be appended to _fastChatRows, which dropped them
+  // in as direct children of the AI-models .model-row grid (110px / 135px / 1fr).
+  // Every toggle, field and entity picker was crushed into one of those narrow
+  // tracks and then clipped by the card's overflow:hidden — the cramped,
+  // overlapping, cut-off Settings panel. They are their own concerns, so they
+  // render as their own full-width Settings panels (grouped by theme) instead.
+  // Pure relocation: identical markup, data-cfg-keys and delegated wiring, no
+  // behaviour change — only where in the DOM the rows live.
+  _featurePanels(cfg) {
+    const c = cfg || {};
+    return `
+      <div class="panel feature-panel">
+        <div class="head"><span>Conversation</span><span class="side">CHAT</span></div>
+        <div class="toggle-list">
+          ${this._reflexRows(c)}
+          ${this._visualRows(c)}
+          ${this._interpreterRows(c)}
+        </div>
       </div>
-      ${this._reflexRows(cfg)}
-      ${this._visualRows(cfg)}
-      ${this._listsRows(cfg)}
-      ${this._timersRows(cfg)}
-      ${this._upkeepRows(cfg)}
-      ${this._callAnnouncerRows(cfg)}
-      ${this._visitorRows(cfg)}
-      ${this._interpreterRows(cfg)}
-      ${this._photoChatRows(cfg)}
-      ${this._networkRows(cfg)}
-      ${this._cameraEventsRows(cfg)}
-      ${this._robotsRows(cfg)}
-      ${this._workshopRows(cfg)}
-      ${this._carRows(cfg)}`;
+      <div class="panel feature-panel">
+        <div class="head"><span>Calls &amp; Door</span><span class="side">CALLS</span></div>
+        <div class="toggle-list">
+          ${this._callAnnouncerRows(c)}
+          ${this._visitorRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>Household</span><span class="side">HOME</span></div>
+        <div class="toggle-list">
+          ${this._listsRows(c)}
+          ${this._timersRows(c)}
+          ${this._upkeepRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>Awareness</span><span class="side">SENSE</span></div>
+        <div class="toggle-list">
+          ${this._photoChatRows(c)}
+          ${this._cameraEventsRows(c)}
+          ${this._networkRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>Devices</span><span class="side">GEAR</span></div>
+        <div class="toggle-list">
+          ${this._robotsRows(c)}
+          ${this._workshopRows(c)}
+          ${this._carRows(c)}
+        </div>
+      </div>`;
   }
 
   // Car (M19 gap 12): JARVIS reads the car's status (charge/fuel, range, lock,
@@ -8357,6 +8395,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         </div>
       </div>
 
+      ${this._featurePanels(d.config || {})}
+
       <!-- NOTIFICATIONS -->
       <div class="panel">
         <div class="head">
@@ -9419,6 +9459,13 @@ ${this._renderExcludedEntities(d)}
       "Document Embeddings": "home",
       "Goals, Wellbeing & Modes": "general",
       "Camera Audio (Two-Way)": "cameras",
+      // ── #827: feature areas lifted out of the AI-models row into their own
+      // panels (literal '&' because textContent decodes the HTML entity).
+      "Conversation": "voice",
+      "Calls & Door": "voice",
+      "Household": "home",
+      "Awareness": "cameras",
+      "Devices": "home",
     };
     // Inline stroke icons per sub-section (stroke:currentColor so they inherit
     // the button's active/hover colour). floorplan/governance have no grid cards
@@ -18092,6 +18139,22 @@ ${this._renderExcludedEntities(d)}
     justify-content: center; font-size: 9px; letter-spacing: 0.04em;
   }
   .settings-page .haz-feeds .toggle-btn::before { content: none; }
+
+  /* #827 Settings layout fix: the Conversation / Calls & Door / Household /
+     Awareness / Devices panels hold rows that were written for the AI-models
+     grid (label + control, flex space-between). In a normal, narrower settings
+     card the control must be allowed to drop under the label and shrink instead
+     of overflowing and being clipped at the card edge. */
+  .settings-page .feature-panel .model-thinking-row {
+    flex-wrap: wrap; row-gap: 4px;
+  }
+  .settings-page .feature-panel .model-thinking-row > * { min-width: 0; }
+  .settings-page .feature-panel .model-thinking-row > label,
+  .settings-page .feature-panel .model-thinking-row > span:first-child { flex: 1 1 auto; }
+  .settings-page .feature-panel .cfg-field,
+  .settings-page .feature-panel .notify-select,
+  .settings-page .feature-panel .op-field { max-width: 100%; }
+  .settings-page .feature-panel .cfg-num { flex: 0 0 auto; }
 
 </style>
     `;
