@@ -33,6 +33,16 @@ _LOGGER = logging.getLogger(__name__)
 # A HA entity_id / dotted service reference: domain.object_id, all lowercase.
 _DOTTED_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
 
+# Repeatable button/remote gestures (multi-press, hold). An event.* state trigger
+# that pins attribute:event_type to one of these via `to:` won't re-fire when the
+# gesture repeats back-to-back — the robust shape is a state-change trigger gated
+# by a condition on event_type. Names vary by integration, so match on substrings.
+_REPEATABLE_GESTURE_RE = re.compile(
+    r"(double|triple|treble|quadruple|quad|penta|multi|many|"
+    r"\b[2-9]x?\b|_[2-9]_|hold|held|long[_ ]?press|long[_ ]?hold|longpress)",
+    re.IGNORECASE,
+)
+
 
 # Automation execution modes HA accepts.
 _VALID_MODES = {"single", "restart", "queued", "parallel"}
@@ -197,6 +207,28 @@ def _semantic_errors(trigger, condition, action) -> list[str]:
         for t in _as_list(trigger):
             if isinstance(t, dict) and not (t.get("trigger") or t.get("platform")):
                 errors.append("a trigger is missing its 'trigger'/'platform' type")
+            # An event.* entity state trigger carrying attribute:event_type + to: a
+            # REPEATABLE button gesture (double/triple press, hold) fires only when
+            # that value CHANGES, so the same gesture twice in a row never re-fires
+            # (a known HA event-entity gotcha). One-shot event_types (a doorbell
+            # 'ring', a camera 'person') are left alone — repeating them identically
+            # back-to-back isn't the point. Nudge the gesture case to the robust shape.
+            if (isinstance(t, dict)
+                    and (t.get("trigger") or t.get("platform")) == "state"
+                    and t.get("attribute") == "event_type"
+                    and t.get("to") is not None):
+                eids = t.get("entity_id")
+                tos = t["to"] if isinstance(t["to"], list) else [t["to"]]
+                if (any(isinstance(e, str) and e.startswith("event.")
+                        for e in (eids if isinstance(eids, list) else [eids]))
+                        and any(isinstance(v, str) and _REPEATABLE_GESTURE_RE.search(v)
+                                for v in tos)):
+                    errors.append(
+                        "a state trigger on an event.* entity with attribute:"
+                        "event_type + to: a repeatable gesture (double/triple press, "
+                        "hold) will not re-fire when the same gesture repeats; trigger "
+                        "on the entity's state change and gate the gesture with a "
+                        "condition on attribute event_type")
         for d in list(_walk_dicts(trigger)) + list(_walk_dicts(condition)):
             eids = d.get("entity_id")
             if any(isinstance(e, str) and e.startswith("binary_sensor.")
@@ -268,10 +300,15 @@ def _entity_attr_hint(st: Any) -> str:
             return f" [person · state: {state}]" if state else " [person]"
         if dom == "event":
             ets = attrs.get("event_types")
+            dclass = attrs.get("device_class")
+            kind = "button/remote" if dclass in ("button", "doorbell") else "event"
             if isinstance(ets, (list, tuple)) and ets:
-                return (" [event · trigger with attribute: event_type, to: one of "
-                        + ", ".join(str(e) for e in ets[:8]) + "]")
-            return " [event · trigger with attribute: event_type]"
+                return (f" [{kind} · event_type one of: "
+                        + ", ".join(str(e) for e in ets[:10])
+                        + " · trigger on its state change, gate the gesture with a "
+                        "condition on attribute event_type — see the trigger shapes]")
+            return (f" [{kind} · trigger on its state change, gate on attribute "
+                    "event_type — see the trigger shapes]")
         if dom == "media_player":
             members = attrs.get("group_members")
             if (isinstance(members, (list, tuple)) and members) or st.entity_id.endswith("_group"):
@@ -330,6 +367,41 @@ _ACTION_SCHEMA_HINT = (
     '"importance":"high","tag":"..."}}}\n'
     "  Prefer a light.* entity over a switch.* of the same device when the request "
     "is about a lamp or light."
+)
+
+
+# Trigger shapes the LLM gets wrong for buttons, remotes and camera events (spec
+# P3, M18 gap 21). The event.* entity is the modern surface for a button/remote
+# gesture (single/double/triple/quadruple press, hold) and for an ONVIF camera
+# event (line-crossing, person, vehicle, doorbell). The footgun: a state trigger
+# with attribute:event_type + to: fires only when that attribute's VALUE changes,
+# so the SAME gesture repeated (double, then double) never re-fires — a long-
+# standing HA gotcha. Fire on the entity's state change (its state is a timestamp
+# that updates on EVERY event) and gate the gesture with a condition instead.
+_TRIGGER_SCHEMA_HINT = (
+    "Trigger shapes for buttons, remotes and camera events (a wrong shape means the "
+    "automation never fires, or fires only the first time):\n"
+    "  Button / remote gesture, or a camera/ONVIF event entity (an event.* entity) — "
+    "fire on EVERY event, then gate the gesture with a condition on the event_type "
+    "attribute. Do NOT put attribute:event_type + to: on the trigger: it will not "
+    "re-fire when the SAME gesture repeats. Emit:\n"
+    '    "trigger":[{"trigger":"state","entity_id":"event.<button_or_camera>"}]\n'
+    '    "condition":[{"condition":"state","entity_id":"event.<button_or_camera>",'
+    '"attribute":"event_type","state":"<gesture>"}]\n'
+    "  Use the EXACT gesture string from that entity's event_types list — names vary "
+    "by integration ('single'/'double'/'triple', 'short_press'/'long_press', "
+    "'press'/'hold', '1_single'/'2_double', and ONVIF classes like 'person'/'vehicle'/"
+    "'line_crossing'). For a camera event, the event_type is the detection class.\n"
+    "  \"While held\" (act only while a button is held down): a remote fires a hold "
+    "gesture and a separate release gesture. Set an input_boolean.<x> on the hold "
+    "gesture and clear it on the release gesture, then test input_boolean.<x> with a "
+    "state condition wherever you need \"is held\".\n"
+    "  Remote with NO event.* entity (some Zigbee/Z-Wave/deCONZ remotes): use a device "
+    'trigger {"trigger":"device","domain":"<integration>","device_id":"<id>","type":'
+    '"<e.g. remote_button_double_press>","subtype":"<button>"}, or a raw bus event '
+    '{"trigger":"event","event_type":"<zha_event|deconz_event|…>","event_data":{…}}. '
+    "The device_id and the type/subtype or event_data codes are integration-specific — "
+    "search for the device or confirm the codes first; never invent them."
 )
 
 
@@ -947,6 +1019,7 @@ async def _draft_agentic(hass: HomeAssistant, text: str, client) -> dict[str, An
         "modern keys ('trigger', 'action'). If create_automation reports an unknown "
         "name, search for the correct one and try again.\n\n"
         + _ACTION_SCHEMA_HINT
+        + "\n\n" + _TRIGGER_SCHEMA_HINT
         + (("\n\n" + caps) if caps else "")
         + "\n\nSome of the home's entities:\n" + _entity_hint(hass))
     json_hint = (
@@ -1061,6 +1134,7 @@ async def _compose_oneshot(hass: HomeAssistant, text: str, client) -> dict[str, 
         "one):\n" + cand_lines + "\n\n"
         + (caps + "\n\n" if caps else "")
         + _ACTION_SCHEMA_HINT + "\n\n"
+        + _TRIGGER_SCHEMA_HINT + "\n\n"
         "Call create_automation with Home Assistant's modern keys "
         "('trigger', 'condition', 'action'). Item examples:\n"
         '  trigger:   {"trigger":"state","entity_id":"binary_sensor.x","to":"on"}\n'

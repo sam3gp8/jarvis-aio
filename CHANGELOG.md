@@ -1,4 +1,4 @@
-## [9.307.0] — Travel times without external APIs, now fully self-hostable + commute-aware
+## [9.309.0] — Travel times without external APIs, now fully self-hostable + commute-aware
 
 JARVIS already computes drive time from your live GPS to a calendar event's address with keyless open-source services — OpenStreetMap/Nominatim to geocode, OSRM to route — so no Google, Waze or HERE, and no fixed per-route setup. This makes that pipeline fully self-hostable and adds the routine commute case.
 
@@ -9,6 +9,17 @@ JARVIS already computes drive time from your live GPS to a calendar event's addr
 - **Drives to the car screen.** The commute ETA is categorised as a travel alert, so with driving mode on it routes to the car (Android Auto) head unit like the departure heads-up.
 - **Settings.** `departure_nominatim_url`, `departure_local_only`, `commute_travel_enabled` — all in Settings → Anticipation & Memory, panel-writable and echoed in `get_panel_data`.
 - **Tests.** `tests/unit/test_travel.py` (+6: self-hosted geocoder endpoint, local-only blocks the public geocoder and router, fully self-hosted routing, coord destination needs only the router). `tests/unit/test_commute.py` (new, 11: ETA when out near the usual return; silent when home / without GPS / when routing is unavailable / outside the window / already home today / no learned routine / basically home; opt-in default off; once-per-day dedup). `tests/unit/test_driving_mode.py` (+1: commute → travel category). `scripts/smoke_panel.js` + the panel audits stay green.
+
+## [9.308.0] — Teach JARVIS the button, remote and camera-event gestures (`MCU-GCR-002` M18, gap 21)
+
+When you ask JARVIS to build an automation off a button, a remote or a camera event, it now knows the shapes Home Assistant actually needs — so the automation fires every time, not just the first.
+
+- **Multi-press and hold.** "When I double-press the bedroom remote…", "while the button is held…" — JARVIS now drafts these with the gesture vocabulary Home Assistant uses (single / double / triple / quadruple press, hold, long-press, release), reading the exact words from the button's own event entity.
+- **The repeated-gesture footgun, fixed.** An event entity's `attribute: event_type` + `to:` trigger fires only when that value *changes*, so pressing the same gesture twice in a row silently never re-fires — a long-standing Home Assistant gotcha. JARVIS now drafts the robust shape (trigger on the entity's state change, gate the gesture with a condition on `event_type`) and refuses to install the buggy shape for a repeatable gesture, pointing at the correct one instead. One-shot events — a doorbell ring, a camera "person" — are left alone.
+- **"While held."** JARVIS knows the hold→release pattern: set a helper on the hold gesture, clear it on the release gesture, and test the helper wherever "is held" is needed.
+- **Camera / ONVIF events.** Line-crossing, person, vehicle and doorbell detections exposed as `event.*` entities use the same shape, with the detection class as the `event_type`.
+- **Remotes with no event entity.** For Zigbee/Z-Wave/deCONZ remotes that expose only device triggers or raw bus events, JARVIS now knows the `device` trigger (`type`/`subtype`) and raw-event (`zha_event`/`deconz_event`) shapes — and that the integration-specific codes must be confirmed, never invented.
+- **Tests.** `tests/unit/test_m18_button_gestures.py` (12): enriched button/doorbell/camera entity hints; the trigger-schema hint (robust shape, hold→release, device/raw-event fallbacks); the semantic check flags repeatable-gesture `attribute:event_type`+`to:` triggers while leaving one-shot doorbell/camera events and the robust shape clean.
 
 ## [9.306.0] — JARVIS can tell you what your network monitor found (`MCU-GCR-002` M18, gap 11)
 
