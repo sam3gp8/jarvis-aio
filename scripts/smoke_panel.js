@@ -2064,6 +2064,18 @@ setTimeout(async () => {
     );
   }
 
+  // ── M19 gap 12: robot fleet safety guard — toggle, ON by default.
+  {
+    const defHtml = el._robotsRows({});
+    const offHtml = el._robotsRows({ robot_area_guard_enabled: false });
+    checks.push(
+      ["M19 robot guard toggle renders", /data-cfg-key="robot_area_guard_enabled"/.test(defHtml)],
+      ["M19 robot guard defaults ON", /data-cfg-key="robot_area_guard_enabled"[^>]*>ON</.test(defHtml)],
+      ["M19 robot guard reflects OFF", /data-cfg-key="robot_area_guard_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M19 robot guard is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="robot_area_guard_enabled"')],
+    );
+  }
+
   // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
   {
     const defHtml = el._escalationRows({});
