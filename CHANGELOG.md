@@ -1,3 +1,10 @@
+## [9.313.0] — Clearing the custom directive in the panel now sticks (#822)
+
+Blanking the **Custom directive** field in the JARVIS panel (Persona & Core) now persists as empty, so the selected directive preset takes over — the same as clearing it in Settings → Devices & Services → Configure. Before, the old directive text came back as soon as the field lost focus.
+
+- **Root cause.** The panel saved the cleared value (`directive: ""`) correctly, but config resolution treated *every* empty string as "unset" and fell back to the stale value still carried on the config entry's options. So the clear was saved and then ignored on read.
+- **Fix.** Introduced a small `CLEARABLE_KEYS` allowlist (currently just `directive`) in `jarvis_config`: for those keys an explicit `""` is honoured as an intentional clear and wins over the entry, while every other key keeps the existing guard that a blank panel field can't wipe a real value or credential. Applied consistently across `runtime_get`, `effective_config` and `effective_config_with_runtime` so the panel display and the agent's actual directive agree.
+- **Tests.** Regression coverage in `test_runtime_get.py`, `test_effective_config.py` and `test_effective_config_runtime.py`: a cleared directive in config.json or runtime_config wins over a stale entry value, an unset clearable key still falls back, and blank non-clearable fields are still guarded.
 ## [9.312.0] — JARVIS watches your 3D printer (`MCU-GCR-002` M19, gap 12)
 
 Second slice of M19: the workshop. A 3D printer runs longest unattended and fails most expensively — a print can detach or turn to spaghetti hours into a job while no one is watching. JARVIS now keeps an eye on it and speaks up only at the moments you'd act on.
