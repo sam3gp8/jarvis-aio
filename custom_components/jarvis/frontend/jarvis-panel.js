@@ -3208,6 +3208,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           ${this._reflexRows(c)}
           ${this._visualRows(c)}
           ${this._interpreterRows(c)}
+          ${this._aiTaskRows(c)}
         </div>
       </div>
       <div class="panel feature-panel">
@@ -3422,6 +3423,27 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <span title="End interpreting automatically after this many seconds with nothing said.">Interpreter timeout (seconds)</span>
         <input class="cfg-field cfg-num" type="number" min="30" max="3600" step="10"
                data-cfg-key="interpreter_timeout_s" value="${to}" placeholder="180">
+      </div>`;
+  }
+
+  // AI Task provider (M21, gap 19): expose JARVIS as a Home Assistant AI Task
+  // entity so automations/scripts/dashboards can use it for structured data and
+  // yes/no evaluations — your one AI inside automations, instead of a second
+  // integration. Data runs on your local model (works offline); image generation
+  // appears only when a cloud image provider is set. It generates data only — no
+  // conversation, and it can never control a device. Off by default.
+  _aiTaskRows(cfg) {
+    const on = !!(cfg && cfg.ai_task_enabled);
+    const img = (cfg && cfg.ai_task_image_provider != null) ? cfg.ai_task_image_provider : '';
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">AI Task provider (AI inside automations)</span>
+        <span class="toggle-desc">Register JARVIS as a Home Assistant AI Task entity so your automations, scripts and dashboard can hand it a job — structured data ("return {high, low} for tomorrow") or a yes/no about text or a camera snapshot — using your one house AI instead of adding a second integration. The data and evaluate paths run on your local model, so they work with every cloud provider down. It only generates data: it holds no conversation and can never control a device, run a scene or call a service. An automation has no requester, so a camera snapshot of a private room (bedroom/bathroom) is refused. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="ai_task_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Image generation provider <span class="cfg-sub">leave blank for data-only (local). Set a cloud image provider to offer generate_image.</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="ai_task_image_provider" value="${this._esc(img)}" placeholder="(none — data only)">
       </div>`;
   }
 

@@ -14,7 +14,8 @@
     "recorder",
     "logbook",
     "media_source",
-    "ffmpeg"
+    "ffmpeg",
+    "ai_task"
   ],
   "codeowners": [
     "@sam3gp8"
@@ -36,5 +37,5 @@
     "anthropic>=0.39.0",
     "pypdf>=4.0.0"
   ],
-  "version": "9.320.0"
+  "version": "9.321.0"
 }
