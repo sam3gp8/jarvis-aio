@@ -1,3 +1,171 @@
+## [9.327.0] — Certification: every new ability earns a reconstructable acceptance scenario (`MCU-GCR-002` M23)
+
+The final roadmap milestone — certification. Each ability added since M12 now has its own **acceptance scenario**: a test that drives the real feature functions end-to-end and reconstructs the whole episode from the records the feature leaves, the way an M12 systems-certification scenario is journal-reconstructable. This is how a new ability is counted "done" — not by a hand-wave, but by a closed loop proven against its roadmap acceptance condition.
+
+- **Scenarios in this release** cover the newest abilities: **Reflex** (M13 — a streamed answer interrupted mid-sentence and corrected, with no early action), **Photo input** (M18 — an image answered, held only for that call, never retained or carried across residents), **Rich inputs** (M18 — a repeatable button gesture steered onto the trigger shape that actually re-fires; a camera detection surfaced once), **Machines** (M19 — a robot dispatched to the right segment and never overlapping a room, printer/car status read-only), **What-if** (M20 — a range with its data window, never a silent apply), **AI Task** (M21 — offline structured data, privacy-checked attachments, no device control), and **Administration** (M22 — read ungated, write owner-enabled + confirmed + journalled, exclusions refused).
+- **The formal certification suite is unchanged** — the 14 M12 systems classes and their soak dashboard (ten wired observers + four demonstrated under the owner's physical soak) stay exactly as they were. These per-milestone scenarios are supplementary proof of each ability's closed loop, not a change to what the soak signs off.
+- **Remaining acceptance scenarios** (M14 visual output, M15/M16 utilities-offline & outside messaging, M17 upkeep / visitor / emergency reach / wellness) land next; several are owner-soak-demonstrated by nature (restart survival, the escalation ladder's timing) and are exercised during the certification soak itself.
+- **Housekeeping:** removed a stray, unapplied `call-text-v9.324.0.patch` left at the repo root; the Call & Text feature is tracked separately and ships under its own version.
+## [9.326.0] — Fix: the integration (and the panel) failed to load after updating (#835)
+
+Updating to a recent release could leave JARVIS with no panel and the integration failing to set up. Two setup-time bugs, both fixed.
+
+- **Fatal: a wrong import took the whole integration down.** The new AI Task platform (`ai_task.py`, M21) imported `DeviceInfo` from `homeassistant.helpers.device_info` — a module that doesn't exist in Home Assistant — so the platform failed to import, `async_forward_entry_setups` raised, and setup aborted (`ModuleNotFoundError: No module named 'homeassistant.helpers.device_info'`). The entity shells can only be imported with real HA present, so the sandbox test suite never exercised this path. Fixed to import `DeviceInfo` from `homeassistant.helpers.device_registry` (the rest of the integration's convention), and added a static test that scans every module for imports from non-existent HA paths — catching this class of bug without needing HA installed.
+- **Blocking call on the event loop during setup.** Reading `db_storage_path` at setup lazily triggered `jarvis_config.load()`, which does a blocking `open()` of `config.json` on the event loop (HA's loop-blocking guard logged it). The config is now primed in the executor before the first read, so setup never blocks the loop and every later read is a non-blocking cache hit.
+
+No config or behaviour change — this is purely a setup-reliability fix. Update to v9.326.0 to restore the panel.
+
+
+## [9.323.0] — Let JARVIS reorganise the home by voice: the admin write tier, shipped off (`MCU-GCR-002` M22, gap 20)
+
+Second slice of M22, and the one with the widest blast radius: JARVIS can now **change the Home Assistant setup itself** — but only when you turn it on. The switch ships **off**, under **Settings → Safety**, and enabling it is deliberately your decision, not something JARVIS can learn to do.
+
+- **What it can do, once you enable it.** Create or rename an area or a floor, create a label, and hide or un-hide an entity from the dashboards — the organisational changes that otherwise mean clicking through the registries. Controlling devices (lights, locks, climate) never needed this; the write tier is only for changing the setup.
+- **Every change is read back and confirmed first.** Ask for a change and JARVIS describes exactly what it will do — "I'll rename the area 'Playroom' to 'Studio' (reversible)" — and does nothing until you confirm. The same request without a confirmation changes nothing.
+- **Hard limits that hold even with the switch on.** JARVIS will never delete an entity, device, area or floor; never change an integration's credentials or reconfigure it; never hide or disable a **safety** device (a lock, an alarm panel, or a smoke / CO / gas / leak sensor); and never modify its own configuration or these governance switches. These refusals are independent of the switch — they are wired into validation, not the toggle.
+- **Through the authority seam, and journalled.** Each confirmed write routes through the kernel's authority gate as a declared `administer_home` capability and is written to the actuation journal — so an administrative change is governed and auditable like any other actuation. Registry edits aren't service calls, so the bypass ledger stays **52**.
+- **Learning can never widen it.** Nothing JARVIS infers or adapts can flip the switch or add an allowed operation; the allowlist and the exclusions are fixed in code.
+- **Tests.** `tests/unit/test_m22_home_admin.py` adds the write tier: the default-off gate, the allowlist, every exclusion (delete, credential/reconfigure, hiding a safety entity, self-modification), the dry-run summary and reversibility, and `apply_write` creating and renaming an area through an injected registry.
+
+## [9.322.0] — Ask JARVIS how the home is set up: the admin read tier (`MCU-GCR-002` M22, gap 20)
+
+First slice of M22, the highest-blast-radius milestone. It ships the **read tier only** — JARVIS can now report the Home Assistant setup itself, and still changes nothing. The owner-gated, confirmed **write tier** (rename an area, add a helper, …) comes in the next slice, shipped off.
+
+- **"How is the house organised?"** `admin_report` reads the registries and reports your **areas** with their floor, labels and device/entity counts, your **labels**, and your installed **integrations** with each one's state.
+- **"Why didn't that automation run?"** Ask for a **trace** of a named automation or script and JARVIS summarises its last few runs — when each ran, how it finished, and any error — without dumping the whole step tree.
+- **Secrets never surface.** The integrations report is domain / title / state / source only; it never reads a config entry's data, and a credential-looking field is redacted even defensively. 
+- **Strictly read-only.** `admin_report` reports the configuration and commands nothing — it is classified a non-actuator, so the bypass ledger stays **52** and no new authority path is added. (Changing the configuration is the write tier, still to come and off by default.)
+- **Tests.** `tests/unit/test_m22_home_admin.py` covers the secret guard, the area/integration/trace shaping, kind normalisation, and the async report (integrations without leaking `entry.data`, unknown kind, trace-needs-a-target, and never-raises when the registries aren't present).
+
+## [9.321.0] — JARVIS is now an AI Task provider: one house AI inside automations (`MCU-GCR-002` M21, gap 19)
+
+M21. Home Assistant's AI Task platform lets an automation, script or dashboard hand one job to an AI entity. Until now a household that wanted AI inside an ordinary automation had to add a second conversation integration beside JARVIS — splitting the house's AI in two. **JARVIS now registers its own AI Task entity**, so the same local-first brain that runs your voice is the one your automations use.
+
+- **Structured data, offline-first.** `ai_task.generate_data` with a `structure` returns a JSON object matching exactly the keys you asked for — "give me `{high, low, summary}` for tomorrow" — generated on your local model, so it works with every cloud provider down. The model is told plainly it is producing data, not holding a conversation.
+- **Evaluate a question.** With no structure, it answers a yes/no or free-form question about text — or about a camera snapshot you attach — and returns the answer.
+- **It can never touch a device.** The AI Task entity generates data and images only. It holds no conversation and calls no service — anything that changes the home still goes through JARVIS's authority-gated tools. The bypass ledger stays **52**.
+- **Private by construction.** An AI Task started by an automation has no requester, so the privacy guard treats its audience as restricted: a camera snapshot of a private room (bedroom, bathroom) is refused, and an unknown-area camera fails closed. Non-private snapshots run through the Vision role.
+- **Honest provenance.** A generated value is labelled an *inference* in the M11 claim vocabulary in the task log — never asserted as fact.
+- **Image generation is cloud-optional.** `generate_image` is advertised only when you set a cloud image provider (Settings → Conversation); without one, the data path is unaffected and an image request fails with a clear reason rather than silently.
+- **Off by default, in the UI.** A single switch in Settings → Conversation turns the AI Task entity's behaviour on; it ships off. (`ai_task_enabled`, plus the optional image-provider field.)
+- **Tests.** `tests/unit/test_m21_ai_task.py` covers the governance gate, the restricted-audience attachment rule, the private-room decision (fails closed), structured-output prompt/parse (valid, fenced/`<think>`-wrapped, missing-key, non-JSON, free-form), the M11 provenance label, and the cloud-only image gate.
+
+## [9.320.0] — The what-if shows its homework: back-tested error bounds (`MCU-GCR-002` M20, gap 15)
+
+Third M20 slice, and the one that closes the milestone's definition of done — **every what-if answer is now back-tested against your own recent history**, so its range reflects how far past estimates actually landed rather than a textbook guess.
+
+- **The thermostat estimate replays itself.** Before answering "what if I drop the heat 3 degrees tonight?", JARVIS carves your recorded outdoor-temperature history into consecutive windows and, for each, checks what the model *would* have predicted from the history available before it against what the temperatures actually did. The spread of those prediction errors becomes an empirical error bound, and the answer's range is widened to cover it: "back-tested on your last 6 windows, expect about 12–22%."
+- **The load-shift estimate does leave-one-day-out.** For "what if I run the dishwasher at 2am?", JARVIS predicts each recorded day's background-draw drop from the *other* days and compares it to that day's actual, across every day it has. The watt-spread of those residuals widens the draw-drop range, so the figure you see already allows for how much your days vary.
+- **It says when it can't back-test.** Too few comparable windows (thermostat) or too few recorded days (load-shift) and the estimate falls back to its model range with no fabricated precision — same "not enough data" honesty as the rest of the what-if.
+- **Typed and surfaced.** The back-test result is an observed claim in the M11 vocabulary, carries the window/day count it rests on, and rides in the answer alongside the existing range and data window. Settings → Household notes that answers are back-tested.
+- **Kernel-safe, no new knobs.** Pure, deterministic, offline functions (`backtest_setback`, `backtest_load_shift`) over the history JARVIS already reads — no new config key, no new agent tool, no new `services.async_call`. The bypass ledger stays 52 and `what_if` remains classified read-only.
+- **Tests.** `tests/unit/test_m20_whatif.py` adds the replay back-test (zero band on a stable climate, a real band on a varying one, honest refusal on thin history), the leave-one-day-out back-test (zero band on stable days, a watt band on a jittered day, refusal under three days), and both entry points attaching their back-tested band.
+
+## [9.319.0] — "What if I run the dishwasher at 2am?" (`MCU-GCR-002` M20, gap 15)
+
+Second M20 slice — the what-if now covers **moving a load to a different time**, not just the thermostat.
+
+- **Shift an appliance, see the effect first.** "What if I run the dishwasher at 2am instead of now?" JARVIS reads your whole-home power meter's history, works out how much the house typically draws at each hour, adds the appliance's own draw, and compares both times against your peak threshold — so it can tell you when a run is likely to push you over peak and when it isn't.
+- **Framed as peak-overlap, with a range.** The answer carries the typical draw at each hour, the background-draw drop at the quieter time as a low–high range (from the spread across days), whether each time risks crossing your peak, and your quietest hours. Every claim is typed the way M11 does — observed / inferred / predicted — and it carries its data window.
+- **"Not enough data" and honest gaps.** Thin power history, no whole-home meter, or an appliance whose draw it can't determine each get a plain answer, never a fabricated number.
+- **It never schedules anything.** `what_if` with an appliance only estimates and *offers* — "want me to help schedule it for 2am? I'll only set it up if you say so." Applying is a separate, confirmed action.
+- **Rides existing config, kernel-safe.** Reuses the whole-home meter and appliance profiles from Settings → Energy and the single what-if toggle in Settings → Household — no new switch. Deterministic and offline; no new `services.async_call` — the bypass ledger stays 52 and `what_if` is still classified read-only.
+- **Tests.** `tests/unit/test_m20_whatif.py` grows to cover the hour parser, the pure load-shift estimator (peak-overlap, the draw-drop range, the data gate, the no-appliance-power gate, claim typing), and the read-only entry point (offers never schedules; needs a target time; disabled) with an injected meter-history seam.
+
+## [9.318.0] — Streamed replies no longer come back blank
+
+With **streaming replies** turned on, a chat request (and any voice turn whose pipeline doesn't synthesise the streamed tokens itself) could come back completely empty — no text, no speech — even though the model had answered.
+
+- **Root cause.** When a reply streamed into Home Assistant's chat log for early TTS, JARVIS then set the turn's canonical `IntentResponse` speech to an empty string, to avoid the answer playing twice. But that response text is exactly what the Assist text chat, the logbook, and any pipeline that doesn't consume the delta stream for TTS display and speak. Blanking it left those surfaces with nothing — so a typed request looked like it was ignored.
+- **Fix.** A streamed reply now carries its **full text** as the canonical response, matching Home Assistant's own streaming conversation agents: the voice pipeline plays the stream once, and every other surface reads the full answer. Only JARVIS's own Cast-announce path — which speaks the whole reply on a separate speaker itself — still suppresses the pipeline speech, so nothing plays twice.
+- **Scope.** One-line condition change in `conversation.py`; no change to the streaming bridge, barge-in, or the Cast-routing path. Does not affect installs with streaming replies off.
+- **Tests.** `tests/unit/test_conversation_dispatch.py`: a streamed turn now asserts its deltas reach the chat log **and** the result's speech is the whole answer, not an empty string.
+
+## [9.317.0] — "What if I drop the heat 3 degrees tonight?" (`MCU-GCR-002` M20, gap 15)
+
+First slice of M20 — household what-if. JARVIS can already tell you what the house is drawing *now*; now it can estimate the effect of a **change** before you make it, from your home's own history.
+
+- **Ask before you change the thermostat.** "What if I drop the heat 3 degrees tonight?", "how much would lowering it 2 degrees overnight save?" — JARVIS reads your recorded outdoor temperature, works out the heating gap it has to close to hold the setpoint, and estimates how much a setback would cut heating energy **for that window**.
+- **Always a range, always the data behind it.** The answer is a low–high range, not a single fabricated number: the high end assumes the house holds the lower target the whole window, the low end allows for reheating afterwards. It carries its data window (how many hours of history, how many readings, the average outdoor temperature) and types every claim the way M11 does — what's **observed**, what's **inferred**, what's **predicted**.
+- **It says "not enough data" rather than guess.** Below a configurable minimum of recorded outdoor history (default 48 hours) it tells you it needs more, instead of inventing a figure. Warmer outside than your setpoint? It says a setback saves almost nothing, and why.
+- **It never touches the thermostat.** `what_if` only estimates and *offers* the change — "want me to lower it to 18°C for tonight? I'll change it only if you tell me to." Applying it is a separate, confirmed thermostat command, exactly as before.
+- **Portable, offline, kernel-safe.** No entity id baked in — the thermostat and the outdoor source auto-detect (or you can point them in Settings → Household, where a toggle and the minimum-history control also live). The estimate is a plain deterministic read over recorded temperatures, so it works with every LLM provider down; no new `services.async_call` and no new actuator path — the bypass ledger stays 52, and `what_if` is classified read-only.
+- **Tests.** `tests/unit/test_m20_whatif.py`: the pure estimator (range ordering, reheat discount, the data-gate that yields "not enough data", the warm-outside and raise-the-heat edges, claim typing), the natural-language setback parser, and the read-only entry point (offers, never applies; auto-detect; thin-history) with an injected recorder seam.
+
+## [9.316.0] — The robots get alerts, and the workshop gets a voice (`MCU-GCR-002` M19, gaps 12 & 14)
+
+Final slice of M19, closing its definition of done — each machine class now has a tool, alerts and a scenario.
+
+- **Robot alerts.** JARVIS speaks up once when a vacuum or mower needs you — an error, a robot stuck, a full bin — reading the reason from the robot's own status. Edge-triggered and de-duplicated, so you hear it once, not on a loop. Off by default.
+- **"Clean when everyone leaves."** With this on, once the house is confidently empty JARVIS *offers* to run the vacuum while no one's underfoot. It only asks — it never starts a robot on its own; say yes and it runs through the normal robot dispatch (occupancy guard and all). One offer per time out, re-armed when someone comes home. Off by default.
+- **Ask how the print is going.** New `workshop_status` read tool — "is the print done?", "how far along is the printer?" — reports each printer's state and progress. Read-only; it never starts, pauses or changes a print.
+- **Portable and off by default.** No vendor or entity id baked in. Two small toggles join the robot guard in Settings → Devices.
+- **Deterministic, offline, kernel-safe.** Every decision here is a plain state read; the alerts and the offer speak through the announce path, and the only thing that ever actuates a robot is the owner saying yes. No new `services.async_call` and no new actuator path — the bypass ledger stays 52; `workshop_status` is classified read-only. The `robot_clean_away` offer is localised in all ten languages.
+- **Tests.** `tests/unit/test_m19_robot_alerts.py`: the problem-reason parser across error/stuck/bin-full attribute shapes; edge-only, de-duplicated alerting; the enable gate; the suggestion-first clean-when-away producer (offers once when everyone's away with an idle vacuum, re-arms on return, silent when disabled or nobody's docked); and the workshop status payload.
+## [9.315.0] — Settings panel: everything fits again
+
+A pile of feature settings had become unreadable — cards squeezed into narrow columns, switches sitting on top of their labels, fields cut off at the card's right edge.
+
+- **Root cause.** Over several milestones, whole feature areas (Conversation, Calls & Door, Household, Awareness, Devices) were appended to `_fastChatRows` and rendered as **direct children of the AI-models `.model-row` grid** (`110px / 135px / 1fr`). Every toggle, field and entity picker was forced into one of those narrow fixed tracks and then clipped by the card's `overflow: hidden` — hence the cramped, overlapping, cut-off panel.
+- **Fix.** Those areas now render as their **own full-width Settings panels**, grouped by theme: **Conversation** (streaming replies, barge-in, show-on-screen, interpreter), **Calls & Door** (call announcer, visitor dialogue), **Household** (to-do lists, timers, upkeep watch), **Awareness** (photo input, camera-event awareness, network awareness) and **Devices** (robot-fleet guard, 3D-printer/workshop alerts, car). Each row gets its full card width, so labels, toggles, inputs and entity pickers line up and read cleanly from desktop down to phone width.
+- **No behaviour change.** Pure relocation of existing markup: identical `data-cfg-key`s and the same delegated save wiring — every option keeps its value and its control, only in a card where it fits. The genuinely fast-chat controls (enable, complexity threshold, status, test-model) stay in the AI-models row where they belong. Each new panel is mapped into the Settings sub-navigation (Conversation/Calls → Voice, Household/Devices → Home, Awareness → Cameras).
+- **Verification.** `scripts/smoke_panel.js` (522 checks) and the panel section/parity/audit unit tests pass; the panels were rendered in a real browser at 1440 / 960 / 430 px with zero horizontal overflow.
+
+
+## [9.314.0] — JARVIS keeps an eye on the car (`MCU-GCR-002` M19, gap 12)
+
+Third slice of M19: the car. JARVIS reads your vehicle's status on request, and — only ever as an offer — can pre-condition the cabin before you head out.
+
+- **Ask about the car.** "Is the car locked?", "how's the charge?", "where's the car?" — JARVIS reports charge or fuel level, driving range, lock state, whether it's plugged in and charging, a door or window left open, and where it is. Read-only: it reports, it never locks, unlocks, starts, or changes the car.
+- **Pre-conditioning, suggestion-first.** Before a calendar event you'll drive to, JARVIS can offer to warm or cool the cabin so it's comfortable when you leave. It only asks — it never starts the climate on its own. Say yes and it will, through the normal climate control. Off by default.
+- **Uses your real departure time.** The offer lands a configurable number of minutes before leave-time, worked out from the event and the same local-first travel estimate JARVIS already uses for "time to head out" — no fixed guess.
+- **Portable and off-free for status.** No vehicle id or brand baked in: Tesla, BMW, Kia/Hyundai, VW, Volvo, FordPass and the like, found by their sensors, tracker, lock and climate (or your explicit list). New in Settings → Fast chat: a car-status toggle (on), a pre-conditioning toggle (off) with a lead-time, and a car-entity picker.
+- **Deterministic and offline.** The status read works with every LLM provider down. Read-only on JARVIS's side — the only thing that ever actuates the car is the owner saying yes to the climate offer — so the safety kernel is untouched and no new actuation path is added.
+- **Tests.** `tests/unit/test_m19_car.py`: entity recognition and field classification across vendor vocabularies; multi-entity grouping into one car; the status read and spoken summary; `climate_is_off`; and the suggestion-first pre-conditioning producer (fires once in the pre-departure window with an offer, stays silent when disabled, with no car, or when the cabin climate is already running).
+
+
+## [9.313.0] — Clearing the custom directive in the panel now sticks (#822)
+
+Blanking the **Custom directive** field in the JARVIS panel (Persona & Core) now persists as empty, so the selected directive preset takes over — the same as clearing it in Settings → Devices & Services → Configure. Before, the old directive text came back as soon as the field lost focus.
+
+- **Root cause.** The panel saved the cleared value (`directive: ""`) correctly, but config resolution treated *every* empty string as "unset" and fell back to the stale value still carried on the config entry's options. So the clear was saved and then ignored on read.
+- **Fix.** Introduced a small `CLEARABLE_KEYS` allowlist (currently just `directive`) in `jarvis_config`: for those keys an explicit `""` is honoured as an intentional clear and wins over the entry, while every other key keeps the existing guard that a blank panel field can't wipe a real value or credential. Applied consistently across `runtime_get`, `effective_config` and `effective_config_with_runtime` so the panel display and the agent's actual directive agree.
+- **Tests.** Regression coverage in `test_runtime_get.py`, `test_effective_config.py` and `test_effective_config_runtime.py`: a cleared directive in config.json or runtime_config wins over a stale entry value, an unset clearable key still falls back, and blank non-clearable fields are still guarded.
+## [9.312.0] — JARVIS watches your 3D printer (`MCU-GCR-002` M19, gap 12)
+
+Second slice of M19: the workshop. A 3D printer runs longest unattended and fails most expensively — a print can detach or turn to spaghetti hours into a job while no one is watching. JARVIS now keeps an eye on it and speaks up only at the moments you'd act on.
+
+- **Finish, failure, pause — nothing else.** JARVIS announces a finished print, a failure, or a pause, and stays quiet while the print runs. A running print is not news, so it never interrupts you with "25% done".
+- **A look at the bed when it fails.** On a failure, JARVIS snapshots the print-bed camera and adds a one-line description — a detached print, a tangle of filament, or a clear bed — so you know whether to drop what you're doing. Needs a camera on the bed and a vision model; skipped cleanly if either is missing.
+- **Progress rides your briefing.** Ask for your briefing and JARVIS tells you what's printing and how far along — a pull, once, rather than a stream of interruptions.
+- **Portable and off by default.** No vendor or entity id baked in: works with OctoPrint, Moonraker/Klipper (Mainsail/Fluidd), Bambu, PrusaLink and the like, found by their state and progress sensors. New in Settings → Fast chat: a toggle, a camera-check toggle (on), and a printer-entity picker (leave empty to auto-detect).
+- **Deterministic and offline.** The finish/failure/pause decision is a plain state read and works with every LLM provider down; the only model call is the optional look at the bed after a failure. Read-only — JARVIS never touches the printer, and the safety kernel is untouched.
+- **Tests.** `tests/unit/test_m19_workshop.py`: state classification across vendor vocabularies; the finish/failure/pause edges and their once-per-job dedupe; progress normalisation (percent, 0–1 fraction, `%` unit) and finish-at-100 for stacks that return to "operational"; the failure camera-check seam and graceful skip; printer/camera auto-discovery; and the briefing progress line.
+
+
+## [9.311.0] — JARVIS won't send a robot into an occupied room (`MCU-GCR-002` M19, gap 12)
+
+First slice of M19 (machines beyond the house core): robot vacuums and mowers become one fleet JARVIS handles with care.
+
+- **Occupancy guard.** "Send the vacuum to the kitchen" no longer runs if the kitchen looks occupied — someone the whereabouts model places there, or a motion/occupancy sensor reading on. JARVIS says so and waits; say "send it anyway" to override that one run.
+- **No-overlap guard.** JARVIS won't send a second robot to a room it just dispatched another robot to. Same override.
+- **Room cleaning actually works now.** Fixed a long-standing bug (#774): a vacuum's room list came back keyed by the vacuum's entity id and was never unwrapped, so "send it to the kitchen" could wrongly report "no rooms". The segment list is now read correctly whatever shape the vacuum reports it in.
+- **One fleet.** Vacuums and mowers are recognised as one class (`robots.py`), the groundwork for the mower control, stuck/bin-full alerts and "clean when everyone leaves" coming in the next M19 slices.
+- **Portable, on by default.** No vendor or entity id baked in; the guard is a single toggle in Settings → Fast chat, on by default. The guards are deterministic and offline.
+- **Tests.** `tests/unit/test_m19_robots.py` (13): the #774 unwrap across every segment shape (entity-keyed, envelope, bare list, name→id); robot discovery and state classification; occupancy by person and by sensor; and the no-overlap guard (a different robot to the same room within the window is flagged, the same robot and other rooms are not, and it expires).
+
+
+## [9.310.0] — JARVIS notices what your cameras already see (`MCU-GCR-002` M18, gap 21)
+
+Your cameras already detect a person, a vehicle, a line-crossing or a doorbell press on their own and publish each as a Home Assistant event. JARVIS now *notices* those detections — for free, with no model call — so "what happened outside?" and your briefing can mention them even when the vision model never ran.
+
+- **Camera detections become awareness.** Point JARVIS at your cameras' event entities (or let it auto-detect the motion / doorbell / person / vehicle ones) and each detection is recorded into JARVIS's recent-activity memory, the same place its camera reviews land.
+- **No model call, no action.** This reads the camera's own detection — it never runs vision and never changes anything. A detection costs nothing.
+- **De-duplicated against the vision narration.** If the vision tier already narrated the same camera or area within the window, the richer narration wins and the cheap detection is dropped — JARVIS won't say "person at the door" twice. Repeats of the same detection within the window are collapsed too.
+- **Portable and off by default.** No vendor or entity id is baked in; detections are found by their event device-class or detection class. New in Settings → Fast chat: a toggle, an event-entity picker, and the de-duplicate window (default 120s).
+- **Tests.** `tests/unit/test_m18_camera_events.py` (17): detection-class mapping (person/vehicle/animal/line-crossing/doorbell/motion/sound, idle values ignored, an unmapped class kept as itself, no false "loitering"→doorbell); camera-event discovery (device-class + detection-class + explicit opt-in, exclusions); and the observe step — records a detection, debounces a repeat then fires after the window, defers to a recent vision narration, passes area/token to the dedup seam, and never raises.
+
+The button/remote/camera-event *authoring* half shipped in 9.308.0; this is the perception half.
 ## [9.309.0] — Travel times without external APIs, now fully self-hostable + commute-aware
 
 JARVIS already computes drive time from your live GPS to a calendar event's address with keyless open-source services — OpenStreetMap/Nominatim to geocode, OSRM to route — so no Google, Waze or HERE, and no fixed per-route setup. This makes that pipeline fully self-hostable and adds the routine commute case.

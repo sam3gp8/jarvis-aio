@@ -380,6 +380,24 @@ def record_camera_event(
         pass
 
 
+def recent_camera_narrations(within_s: float = 120) -> list:
+    """The recent camera entries (vision reviews) in the awareness buffer, newest
+    last, each a shallow copy with ts/camera/area/summary. Read-only; used to
+    de-duplicate a cheap camera-event detection against a richer vision narration
+    that already covered the same camera. Never raises."""
+    out: list[dict] = []
+    try:
+        cutoff = time.time() - float(within_s)
+        for ev in list(_STATE.recent_events):
+            if ev.get("kind") != "camera" or ev.get("ts", 0) < cutoff:
+                continue
+            out.append({"ts": ev.get("ts", 0), "camera": ev.get("camera"),
+                        "area": ev.get("area"), "summary": ev.get("summary")})
+    except Exception:
+        pass
+    return out
+
+
 # ─── Main pipeline ──────────────────────────────────────────────────────────
 
 def _cognition_enabled() -> bool:

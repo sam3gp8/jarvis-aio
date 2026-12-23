@@ -132,7 +132,10 @@ JARVIS_TOOLS = [
                 "clean). If the vacuum does not expose segments, the tool "
                 "reports that honestly — then fall back to run_scene_or_script "
                 "for a matching script. Requires the exact vacuum entity_id "
-                "from the home context or search_entities."
+                "from the home context or search_entities. By default it will not "
+                "send the vacuum into a room that looks occupied, or to a room "
+                "another robot was just sent to; set force=true only when the "
+                "owner says to send it anyway."
             ),
             "parameters": {
                 "type": "object",
@@ -144,6 +147,10 @@ JARVIS_TOOLS = [
                     "room": {
                         "type": "string",
                         "description": "Room/segment name as the user said it (e.g. 'Küche', 'kitchen')",
+                    },
+                    "force": {
+                        "type": "boolean",
+                        "description": "Override the occupancy / no-overlap guard — only when the owner explicitly says to send it anyway.",
                     },
                 },
                 "required": ["entity_id", "room"],
@@ -1358,6 +1365,187 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "admin_report",
+            "description": (
+                "Report on the Home Assistant setup itself (read-only): 'areas' "
+                "(areas with their floor, labels and device/entity counts), "
+                "'labels', 'integrations' (installed integrations and their state — "
+                "never any credential), or 'trace' (the last few runs of a named "
+                "automation or script, with target the automation/script entity id). "
+                "Use when the owner asks how the home is organised, what's installed, "
+                "or why an automation did or didn't run. Read-only — it reports the "
+                "configuration; it changes nothing. It never reveals a password, "
+                "token or API key."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["areas", "labels", "integrations", "trace"],
+                        "description": "What to report.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "For 'trace': the automation/script entity id.",
+                    },
+                },
+                "required": ["kind"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "administer_home",
+            "description": (
+                "Change the Home Assistant SETUP itself (owner-gated, off by "
+                "default): create or rename an area or floor, create a label, or "
+                "hide/un-hide an entity. This is NOT for controlling devices — use "
+                "control_device for that. It only runs when the owner has enabled "
+                "the write tier (Settings → Governance); otherwise it reports that "
+                "it's off. Every change is confirmed first: call once WITHOUT "
+                "confirm to get a dry-run summary, then again WITH confirm:true to "
+                "apply it. It never deletes anything, never changes a credential, "
+                "never hides or disables a safety device (lock, alarm panel, hazard "
+                "sensor), and never changes JARVIS's own configuration."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "op": {
+                        "type": "string",
+                        "enum": ["create_area", "rename_area", "create_label",
+                                 "create_floor", "rename_floor", "hide_entity",
+                                 "unhide_entity"],
+                        "description": "The administrative change to make.",
+                    },
+                    "name": {"type": "string",
+                             "description": "The name for a create op."},
+                    "new_name": {"type": "string",
+                                 "description": "The new name for a rename op."},
+                    "target": {"type": "string",
+                               "description": "The area/floor name or the entity id "
+                                              "to act on."},
+                    "confirm": {"type": "boolean",
+                                "description": "false (default) → dry-run only; "
+                                               "true → apply the change."},
+                },
+                "required": ["op"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "what_if",
+            "description": (
+                "Estimate the energy/comfort effect of a change from the home's own "
+                "recorded history, before it's made. Two kinds: (1) a THERMOSTAT "
+                "change — 'what if I drop the heat 3 degrees tonight?' — from "
+                "outdoor-temperature history; (2) a LOAD-SHIFT — 'what if I run the "
+                "dishwasher at 2am instead?' — from whole-home power history and "
+                "the peak threshold. Returns a RANGE and the data window behind it; "
+                "says it needs more data rather than guess when history is thin. "
+                "Read-only and offline — it only estimates and OFFERS the change; "
+                "it never touches the thermostat or schedules an appliance. To "
+                "apply it, the owner confirms and you use the normal tool."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["thermostat", "load_shift"],
+                        "description": "Which what-if: a thermostat change or moving "
+                                       "an appliance to a different time. Defaults to "
+                                       "thermostat; use load_shift when an appliance "
+                                       "and a time are named.",
+                    },
+                    "change": {
+                        "type": "string",
+                        "description": "The change in the owner's words, e.g. "
+                                       "'drop the heat 3 degrees tonight'.",
+                    },
+                    "delta_degrees": {
+                        "type": "number",
+                        "description": "Thermostat: how many degrees to change the "
+                                       "setpoint by (positive number).",
+                    },
+                    "hours": {
+                        "type": "number",
+                        "description": "Thermostat: how long the change lasts, in "
+                                       "hours (defaults to a night, ~8h).",
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["lower", "raise"],
+                        "description": "Thermostat: lower (a setback, the default) or "
+                                       "raise.",
+                    },
+                    "appliance": {
+                        "type": "string",
+                        "description": "Load-shift: the appliance to move, by name or "
+                                       "its power-sensor entity id.",
+                    },
+                    "from_time": {
+                        "type": "string",
+                        "description": "Load-shift: the time it runs now (e.g. '6pm', "
+                                       "'18:00'); defaults to the current hour.",
+                    },
+                    "to_time": {
+                        "type": "string",
+                        "description": "Load-shift: the time to move it to (e.g. "
+                                       "'2am').",
+                    },
+                },
+                "required": ["change"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "workshop_status",
+            "description": (
+                "Report on the 3D printer(s): whether a print is running, paused, "
+                "finished or failed, and how far along it is. Use when the owner "
+                "asks how the print is going, whether it's done, or what the "
+                "printer is doing. Read-only — it reports; it never starts, "
+                "pauses, or changes a print. Says so plainly when no printer is "
+                "connected."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "car_status",
+            "description": (
+                "Report the car's status: charge or fuel level, driving range, "
+                "lock state, whether it's plugged in / charging, any door or "
+                "window left open, and where it is. Use when the owner asks about "
+                "the car, its battery or fuel, its range, whether it's locked, or "
+                "where it is. Read-only — it reports; it never locks, unlocks, "
+                "starts the climate, or changes the car. Optional 'name' picks one "
+                "car when more than one is set up. Says so plainly when no car is "
+                "connected."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Optional: which car, when more than one is set up.",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "talk_to_visitor",
             "description": (
                 "Talk to someone at a camera/doorbell: either a bounded "
@@ -2243,6 +2431,92 @@ async def _exec_get_area_devices(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_admin_report(hass: HomeAssistant, args: dict) -> str:
+    """Read-only home-administration report (M22 read tier): areas / labels /
+    integrations / trace. Reports the configuration; changes nothing; never surfaces
+    a credential."""
+    from . import home_admin
+    kind = args.get("kind", "")
+    target = args.get("target", "")
+    res = await home_admin.report(hass, kind, target or None)
+    return json.dumps(res)
+
+
+async def _exec_administer_home(hass: HomeAssistant, args: dict) -> str:
+    """M22 WRITE tier — change the HA setup itself (owner-gated, default OFF,
+    confirmed, journalled, through the authority gate). Hard exclusions hold even
+    with the switch on: no delete, no credentials, no safety entity, no self-modify.
+
+    Declared actuator path ``administer_home`` (kernel_coverage): the change is
+    gated on the kernel authority engine (``enforced_decision``) and, on success,
+    journalled as a canonical actuation event (``actuation.emit_event``). It is a
+    registry/config write, not a device actuation, so there is no world-model
+    snapshot, device plan, verify or outcome (N/A-by-design)."""
+    from . import actuation, authority_bridge, home_admin
+
+    op = (args.get("op") or "").strip()
+    target = (args.get("target") or "").strip()
+    name = (args.get("name") or "").strip()
+    new_name = (args.get("new_name") or "").strip()
+    confirm = bool(args.get("confirm"))
+
+    # Owner-gate: the write tier ships OFF and only the owner turns it on.
+    if not home_admin.write_enabled(hass):
+        return json.dumps({
+            "disabled": True,
+            "error": "The home-administration write tier is off. The owner can turn "
+                     "it on in Settings → Governance.",
+        })
+
+    # Hard exclusions — enforced regardless of the switch.
+    domain = target.split(".")[0] if "." in target else ""
+    device_class = ""
+    if target and "." in target:
+        st = hass.states.get(target)
+        if st is not None:
+            device_class = (st.attributes or {}).get("device_class", "") or ""
+    ok, reason = home_admin.validate_write(
+        op, target=target, domain=domain, device_class=device_class)
+    if not ok:
+        return json.dumps({"refused": True, "error": reason})
+
+    params = {"name": name, "new_name": new_name, "target": target}
+
+    # Confirmation: a dry-run summary first; nothing changes without confirm:true.
+    if not confirm:
+        return json.dumps({
+            "needs_confirmation": True,
+            "dry_run": home_admin.dry_run_summary(op, params),
+            "reversible": home_admin.op_is_reversible(op),
+        })
+
+    # Authority gate (kernel ENFORCE): the change runs only if the engine allows it
+    # for this requester; fail-safe to the owner-gated allow on an engine fault.
+    try:
+        eff_ok, _authz = authority_bridge.enforced_decision(
+            hass, "jarvis_admin", op, legacy_ok=True,
+            identity=current_requester(), intent="administer",
+            scope=(target or name))
+    except Exception:  # pragma: no cover - fail-safe
+        eff_ok = True
+    if not eff_ok:
+        return json.dumps({
+            "needs_confirmation": True,
+            "error": "held for confirmation by the authority engine",
+        })
+
+    applied, detail = await home_admin.apply_write(hass, op, params)
+    if applied:
+        # Journal the change as a canonical actuation event on the kernel bus.
+        try:
+            actuation.emit_event(
+                hass, capability="administer_home",
+                entity_id=(target or name or op), action=op, area=None)
+        except Exception:  # pragma: no cover - defensive
+            pass
+    return json.dumps({"success": bool(applied), "detail": detail, "op": op})
+
+
 async def _exec_run_scene_script(hass: HomeAssistant, args: dict) -> str:
     """Activate a scene or script."""
     entity_id = args.get("entity_id", "")
@@ -2389,29 +2663,16 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
                      "(run_scene_or_script) or control_device start/stop "
                      f"instead. ({exc})",
             "entity_id": entity_id})
-    raw = resp if isinstance(resp, dict) else {}
-    entries = raw.get("segments") if isinstance(raw, dict) else None
-    if not isinstance(entries, list):
-        entries = raw if isinstance(raw, list) else []
-    pairs = []  # (name, segment_id)
-    for e in entries:
-        if isinstance(e, dict) and "segment_id" in e and "name" in e:
-            pairs.append((str(e["name"]), e["segment_id"]))
-        elif isinstance(e, (list, tuple)) and len(e) >= 2:
-            pairs.append((str(e[0]), e[1]))
-    if not pairs and isinstance(raw, dict):
-        for k, v in raw.items():
-            if k not in ("segments",) and isinstance(v, (int, str)):
-                pairs.append((str(k), v))
+    from . import robots
+    # #774: get_segments with return_response comes back keyed by the entity_id;
+    # robots.parse_segments unwraps that before parsing the segment shapes.
+    pairs = robots.parse_segments(resp, entity_id)
     if not pairs:
         return json.dumps({
             "error": "No segments reported for this vacuum — room cleaning "
                      "is not available for it.",
             "entity_id": entity_id})
-    want = room.strip().lower()
-    hit = next((p for p in pairs if p[0].strip().lower() == want), None) \
-        or next((p for p in pairs if want in p[0].strip().lower()
-                 or p[0].strip().lower() in want), None)
+    hit = robots.match_segment(pairs, room)
     if not hit:
         return json.dumps({
             "error": f"No segment named '{room}' on {entity_id}. "
@@ -2419,6 +2680,24 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
             "entity_id": entity_id,
             "available": [p[0] for p in pairs]})
     seg_name, segment_id = hit
+    # Fleet guards (M19 gap 12): don't loose a robot into an occupied room, and
+    # don't send a second robot to a room JARVIS just dispatched one to. Either
+    # is overridable for this one call with force=true ("send it anyway").
+    force = bool(args.get("force"))
+    if robots.area_guard_enabled(hass) and not force:
+        if robots.area_is_occupied(hass, seg_name):
+            return json.dumps({
+                "error": f"The {seg_name} looks occupied right now. Say 'send it "
+                         "anyway' to clean it regardless.",
+                "entity_id": entity_id, "room": seg_name,
+                "needs_confirmation": True, "reason": "area_occupied"})
+        other = robots.another_robot_recently_sent(seg_name, entity_id)
+        if other:
+            return json.dumps({
+                "error": f"Another robot ({other}) was just sent to the "
+                         f"{seg_name}. Say 'send it anyway' to send this one too.",
+                "entity_id": entity_id, "room": seg_name,
+                "needs_confirmation": True, "reason": "robot_overlap"})
     try:
         capability = "vacuum.send_segment"
         areq = actuation.request(capability, entity_id,
@@ -2446,6 +2725,7 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
         if not ok:
             return json.dumps({"error": detail or "send_segment failed",
                                "entity_id": entity_id, "room": seg_name})
+        robots.record_dispatch(seg_name, entity_id)
         return json.dumps({"success": True, "entity_id": entity_id,
                            "room": seg_name, "segment_id": segment_id,
                            "action": "sent", "area": ctx["area"]})
@@ -3825,6 +4105,65 @@ async def _exec_network_status(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_what_if(hass: HomeAssistant, args: dict) -> str:
+    """Estimate a thermostat change's energy/comfort effect from recorded outdoor
+    temperature (M20, gap 15). Read-only and offline: it only estimates and OFFERS
+    the change — it never touches the thermostat. Carries a range + data window +
+    claim typing, and says it needs more data rather than guess. Never raises."""
+    try:
+        from . import whatif
+        kind = str(args.get("kind", "") or "").strip().lower()
+        if kind == "load_shift" or (not kind and args.get("appliance")):
+            res = await whatif.estimate_shift(
+                hass,
+                appliance=str(args.get("appliance", "") or ""),
+                from_time=args.get("from_time"),
+                to_time=args.get("to_time"),
+            )
+        else:
+            res = await whatif.estimate(
+                hass,
+                change=str(args.get("change", "") or ""),
+                delta_degrees=args.get("delta_degrees"),
+                hours=args.get("hours"),
+                direction=str(args.get("direction", "lower") or "lower"),
+            )
+        return json.dumps(res)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+async def _exec_workshop_status(hass: HomeAssistant, args: dict) -> str:
+    """Report 3D-printer status — running/paused/finished/failed + progress (M19,
+    gap 14). Read-only: it reports, never starts/pauses/changes a print. Says so
+    cleanly when no printer is connected. Never raises."""
+    try:
+        from . import workshop
+        rep = workshop.status_report(hass)
+        if not rep.get("printers"):
+            rep["note"] = "No 3D printer is connected."
+        return json.dumps(rep)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+async def _exec_car_status(hass: HomeAssistant, args: dict) -> str:
+    """Report the car's status — charge/fuel, range, lock, charging, open doors or
+    windows, location (M19, gap 12). Read-only: it reports, never actuates the car.
+    Says so cleanly when no car is connected. Never raises."""
+    try:
+        from . import car
+        if not car.car_status_enabled(hass):
+            return json.dumps({"enabled": False})
+        name = str(args.get("name", "") or "").strip() or None
+        rep = car.status_report(hass, name)
+        if not rep.get("cars"):
+            rep["note"] = "No car is connected."
+        return json.dumps(rep)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_talk_to_visitor(hass: HomeAssistant, args: dict) -> str:
     """Talk to a visitor at a camera/doorbell (M16, gap 4). A visitor is the
     restricted audience — no occupancy, names or schedule is disclosed; JARVIS
@@ -4624,6 +4963,8 @@ _TOOL_MAP = {
     "get_entity_state":    _exec_get_entity_state,
     "search_entities":     _exec_search_entities,
     "get_area_devices":    _exec_get_area_devices,
+    "admin_report":        _exec_admin_report,
+    "administer_home":     _exec_administer_home,
     "run_scene_or_script": _exec_run_scene_script,
     "get_home_summary":    _exec_home_summary,
     "bulk_control":        _exec_bulk_control,
@@ -4655,6 +4996,9 @@ _TOOL_MAP = {
     "manage_timer":         _exec_manage_timer,
     "upkeep_report":        _exec_upkeep_report,
     "network_status":       _exec_network_status,
+    "what_if":              _exec_what_if,
+    "workshop_status":      _exec_workshop_status,
+    "car_status":           _exec_car_status,
     "talk_to_visitor":      _exec_talk_to_visitor,
     "start_interpreter":    _exec_start_interpreter,
     "stop_interpreter":     _exec_stop_interpreter,

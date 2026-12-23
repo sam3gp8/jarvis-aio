@@ -1057,6 +1057,7 @@ async def ws_get_panel_data(
                 "visitor_dialogue_enabled": _as_bool(_runtime_opt(hass, entry, "visitor_dialogue_enabled", False)),
                 "interpreter_enabled": _as_bool(_runtime_opt(hass, entry, "interpreter_enabled", False)),
                 "interpreter_timeout_s": _runtime_opt(hass, entry, "interpreter_timeout_s", 180),
+                "home_admin_write_enabled": _as_bool(_runtime_opt(hass, entry, "home_admin_write_enabled", False)),
                 "escalation_enabled": _as_bool(_runtime_opt(hass, entry, "escalation_enabled", False)),
                 "escalation_step_seconds": _runtime_opt(hass, entry, "escalation_step_seconds", 120),
                 "escalation_max_rounds": _runtime_opt(hass, entry, "escalation_max_rounds", 3),
@@ -1073,6 +1074,25 @@ async def ws_get_panel_data(
                 "network_awareness_enabled": _as_bool(_runtime_opt(hass, entry, "network_awareness_enabled", False)),
                 "network_finding_entities": _runtime_opt(hass, entry, "network_finding_entities", []),
                 "network_finding_prefix": str(_runtime_opt(hass, entry, "network_finding_prefix", "sentinel") or "sentinel"),
+                "camera_events_enabled": _as_bool(_runtime_opt(hass, entry, "camera_events_enabled", False)),
+                "camera_event_entities": _runtime_opt(hass, entry, "camera_event_entities", []),
+                "camera_event_dedup_seconds": _runtime_opt(hass, entry, "camera_event_dedup_seconds", 120),
+                "robot_area_guard_enabled": _as_bool(_runtime_opt(hass, entry, "robot_area_guard_enabled", True)),
+                "robot_alerts_enabled": _as_bool(_runtime_opt(hass, entry, "robot_alerts_enabled", False)),
+                "robot_clean_when_away": _as_bool(_runtime_opt(hass, entry, "robot_clean_when_away", False)),
+                "workshop_alerts_enabled": _as_bool(_runtime_opt(hass, entry, "workshop_alerts_enabled", False)),
+                "workshop_camera_check": _as_bool(_runtime_opt(hass, entry, "workshop_camera_check", True)),
+                "workshop_printer_entities": _runtime_opt(hass, entry, "workshop_printer_entities", []),
+                "car_status_enabled": _as_bool(_runtime_opt(hass, entry, "car_status_enabled", True)),
+                "car_preconditioning_enabled": _as_bool(_runtime_opt(hass, entry, "car_preconditioning_enabled", False)),
+                "car_precondition_lead_minutes": _runtime_opt(hass, entry, "car_precondition_lead_minutes", 10),
+                "car_entities": _runtime_opt(hass, entry, "car_entities", []),
+                "whatif_enabled": _as_bool(_runtime_opt(hass, entry, "whatif_enabled", True)),
+                "whatif_min_hours": _runtime_opt(hass, entry, "whatif_min_hours", 48),
+                "whatif_indoor_entity": _runtime_opt(hass, entry, "whatif_indoor_entity", []),
+                "whatif_outdoor_entity": _runtime_opt(hass, entry, "whatif_outdoor_entity", []),
+                "ai_task_enabled": _as_bool(_runtime_opt(hass, entry, "ai_task_enabled", False)),
+                "ai_task_image_provider": str(_runtime_opt(hass, entry, "ai_task_image_provider", "") or ""),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -2023,6 +2043,7 @@ PANEL_WRITABLE_KEYS = {
     "visitor_dialogue_enabled",     # bool (M16): talk to a visitor at the door (default off)
     "interpreter_enabled",          # bool (M16): two-language interpreter mode (default off)
     "interpreter_timeout_s",        # int  (M16): interpreter inactivity timeout, seconds (default 180)
+    "home_admin_write_enabled",     # bool (M22 gap 20): admin WRITE tier — owner-gated, default OFF
     "escalation_enabled",           # bool (M17): emergency escalation ladder (default off)
     "escalation_step_seconds",      # int  (M17): grace/repeat interval, seconds (default 120)
     "escalation_max_rounds",        # int  (M17): max contact rounds before giving up (default 3)
@@ -2039,6 +2060,25 @@ PANEL_WRITABLE_KEYS = {
     "network_awareness_enabled",    # bool (M18 gap 11): read network-monitor findings (default off)
     "network_finding_entities",     # list (M18 gap 11): explicit finding entities to read
     "network_finding_prefix",       # str  (M18 gap 11): name prefix to auto-discover finding entities
+    "camera_events_enabled",        # bool (M18 gap 21): read camera detections into awareness (default off)
+    "camera_event_entities",        # list (M18 gap 21): explicit camera event.* entities to read
+    "camera_event_dedup_seconds",   # int  (M18 gap 21): vision-dedup window / per-detection debounce
+    "robot_area_guard_enabled",     # bool (M19 gap 12): occupancy + no-overlap guard on robot dispatch (default on)
+    "robot_alerts_enabled",         # bool (M19 gap 12): speak up on robot error/stuck/bin-full (default off)
+    "robot_clean_when_away",        # bool (M19 gap 12): offer to run the vacuum when everyone leaves (default off)
+    "workshop_alerts_enabled",      # bool (M19 gap 12): 3D-printer finish/failure/pause alerts (default off)
+    "workshop_camera_check",        # bool (M19 gap 12): look at the print-bed camera on a failure (default on)
+    "workshop_printer_entities",    # list (M19 gap 12): explicit printer state/progress entities (else auto-detect)
+    "car_status_enabled",           # bool (M19 gap 12): the read-only car_status tool (default on)
+    "car_preconditioning_enabled",  # bool (M19 gap 12): suggest pre-conditioning before a departure (default off)
+    "car_precondition_lead_minutes",# int (M19 gap 12): minutes before leave-time to suggest pre-conditioning
+    "car_entities",                 # list (M19 gap 12): explicit car entities (else auto-detect by brand)
+    "whatif_enabled",               # bool (M20 gap 15): the read-only what_if estimator (default on)
+    "whatif_min_hours",             # int  (M20 gap 15): min outdoor history before answering (else "not enough data")
+    "whatif_indoor_entity",         # list (M20 gap 15): explicit thermostat (else auto-detect a climate entity)
+    "whatif_outdoor_entity",        # list (M20 gap 15): explicit outdoor temp source (else auto-detect sensor/weather)
+    "ai_task_enabled",              # bool (M21 gap 19): expose JARVIS as an HA AI Task entity (default OFF)
+    "ai_task_image_provider",       # str  (M21 gap 19): cloud image provider for generate_image (blank = data-only)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)

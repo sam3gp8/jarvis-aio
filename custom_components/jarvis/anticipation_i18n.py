@@ -166,6 +166,33 @@ MESSAGES: dict[str, dict[str, str]] = {
         "uk": "{name}: приблизно {minutes} хв до дому — щоб бути вдома до звичного часу близько {usual}, варто виїхати близько {leave_by}.",
         "pl": "{name}: około {minutes} min do domu — aby wrócić jak zwykle około {usual}, najlepiej wyruszyć około {leave_by}.",
     },
+    # Suggestion-first pre-conditioning before a calendar departure (the car's
+    # cabin). An offer, never an action — JARVIS asks before starting the climate.
+    "precondition": {
+        "en": "You leave for {event} in about {minutes} minutes — shall I start the {car}'s climate so it's ready?",
+        "fr": "Vous partez pour {event} dans environ {minutes} minutes — dois-je démarrer la climatisation de {car} pour qu'elle soit prête ?",
+        "de": "Sie fahren in etwa {minutes} Minuten zu {event} los – soll ich die Klimatisierung von {car} starten, damit es angenehm ist?",
+        "es": "Sale para {event} en unos {minutes} minutos; ¿arranco la climatización de {car} para que esté a punto?",
+        "it": "Parte per {event} tra circa {minutes} minuti; avvio la climatizzazione di {car} così è pronta?",
+        "nl": "U vertrekt over ongeveer {minutes} minuten naar {event} — zal ik de klimaatregeling van {car} starten zodat die comfortabel is?",
+        "pt": "Sai para {event} dentro de cerca de {minutes} minutos — quer que eu ligue a climatização de {car} para ficar pronta?",
+        "ru": "Вы выезжаете на {event} примерно через {minutes} мин — запустить климат-контроль {car}, чтобы было комфортно?",
+        "uk": "Ви виїжджаєте на {event} приблизно через {minutes} хв — запустити клімат-контроль {car}, щоб було комфортно?",
+        "pl": "Wyjazd na {event} za około {minutes} minut — uruchomić klimatyzację {car}, aby było komfortowo?",
+    },
+    # Suggestion-first "clean while the house is empty". An offer, never an action.
+    "robot_clean_away": {
+        "en": "Everyone's out — shall I run {robot} while the house is empty?",
+        "fr": "Tout le monde est parti — dois-je lancer {robot} pendant que la maison est vide ?",
+        "de": "Alle sind aus dem Haus – soll ich {robot} laufen lassen, solange niemand da ist?",
+        "es": "No hay nadie en casa; ¿pongo a funcionar {robot} mientras está vacía?",
+        "it": "Non c'è nessuno in casa; faccio partire {robot} mentre è vuota?",
+        "nl": "Iedereen is weg — zal ik {robot} laten lopen nu het huis leeg is?",
+        "pt": "Não há ninguém em casa — quer que eu ponha {robot} a funcionar enquanto está vazia?",
+        "ru": "Дома никого нет — запустить {robot}, пока в доме пусто?",
+        "uk": "Удома нікого немає — запустити {robot}, поки в домі порожньо?",
+        "pl": "Nikogo nie ma w domu — uruchomić {robot}, póki jest pusto?",
+    },
     # A person is on the way home.
     "arriving": {
         "en": "{name} is heading home — about {distance} km out.",

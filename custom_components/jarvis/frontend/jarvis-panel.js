@@ -3188,17 +3188,188 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <button class="toggle-btn" type="button" data-fast-test
                 title="List the fast provider's models and check the fast model is there. Never downloads anything.">Test fast model</button>
         <span class="fast-chat-test-result" data-fast-test-result></span>
+      </div>`;
+  }
+
+  // These feature areas used to be appended to _fastChatRows, which dropped them
+  // in as direct children of the AI-models .model-row grid (110px / 135px / 1fr).
+  // Every toggle, field and entity picker was crushed into one of those narrow
+  // tracks and then clipped by the card's overflow:hidden — the cramped,
+  // overlapping, cut-off Settings panel. They are their own concerns, so they
+  // render as their own full-width Settings panels (grouped by theme) instead.
+  // Pure relocation: identical markup, data-cfg-keys and delegated wiring, no
+  // behaviour change — only where in the DOM the rows live.
+  _featurePanels(cfg) {
+    const c = cfg || {};
+    return `
+      <div class="panel feature-panel">
+        <div class="head"><span>Conversation</span><span class="side">CHAT</span></div>
+        <div class="toggle-list">
+          ${this._reflexRows(c)}
+          ${this._visualRows(c)}
+          ${this._interpreterRows(c)}
+          ${this._aiTaskRows(c)}
+        </div>
       </div>
-      ${this._reflexRows(cfg)}
-      ${this._visualRows(cfg)}
-      ${this._listsRows(cfg)}
-      ${this._timersRows(cfg)}
-      ${this._upkeepRows(cfg)}
-      ${this._callAnnouncerRows(cfg)}
-      ${this._visitorRows(cfg)}
-      ${this._interpreterRows(cfg)}
-      ${this._photoChatRows(cfg)}
-      ${this._networkRows(cfg)}`;
+      <div class="panel feature-panel">
+        <div class="head"><span>Calls &amp; Door</span><span class="side">CALLS</span></div>
+        <div class="toggle-list">
+          ${this._callAnnouncerRows(c)}
+          ${this._visitorRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>Household</span><span class="side">HOME</span></div>
+        <div class="toggle-list">
+          ${this._listsRows(c)}
+          ${this._timersRows(c)}
+          ${this._upkeepRows(c)}
+          ${this._whatifRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>Awareness</span><span class="side">SENSE</span></div>
+        <div class="toggle-list">
+          ${this._photoChatRows(c)}
+          ${this._cameraEventsRows(c)}
+          ${this._networkRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>Devices</span><span class="side">GEAR</span></div>
+        <div class="toggle-list">
+          ${this._robotsRows(c)}
+          ${this._workshopRows(c)}
+          ${this._carRows(c)}
+        </div>
+      </div>`;
+  }
+
+  // Car (M19 gap 12): JARVIS reads the car's status (charge/fuel, range, lock,
+  // charging, open doors/windows, location) on request, and — suggestion-first,
+  // never actuating on its own — can offer to pre-condition the cabin before a
+  // calendar departure. Status read on by default; the proactive offer off.
+  _carRows(cfg) {
+    const statusOn = !(cfg && cfg.car_status_enabled === false);
+    const preOn = !!(cfg && cfg.car_preconditioning_enabled);
+    const lead = (cfg && cfg.car_precondition_lead_minutes != null) ? cfg.car_precondition_lead_minutes : 10;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Car status</span>
+        <span class="toggle-desc">Let JARVIS answer about the car — its charge or fuel level, range, whether it's locked, plugged in or charging, a door or window left open, and where it is. Read-only: JARVIS reports; it never locks, starts, or changes the car. Works with Tesla, BMW, Kia/Hyundai, VW, Volvo, FordPass and the like. On by default.</span>
+        <button class="toggle-btn ${statusOn ? 'on' : 'off'}" data-cfg-key="car_status_enabled" data-cfg-val="${statusOn ? 'false' : 'true'}">${statusOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${statusOn ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Suggest pre-conditioning before a trip</span>
+        <span class="toggle-desc">Before a calendar event you'll drive to, JARVIS offers to warm or cool the car's cabin so it's comfortable when you leave. It only asks — it never starts the climate on its own; say yes and it will. Off by default.</span>
+        <button class="toggle-btn ${preOn ? 'on' : 'off'}" data-cfg-key="car_preconditioning_enabled" data-cfg-val="${preOn ? 'false' : 'true'}">${preOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${preOn ? '' : 'style="opacity:.5"'}>
+        <label>Pre-condition this many minutes before leaving <span class="cfg-sub">how long the cabin needs to get comfortable</span></label>
+        <input class="cfg-field cfg-num" type="number" min="1" max="120" step="1" data-cfg-key="car_precondition_lead_minutes" value="${lead}" placeholder="10">
+      </div>
+      <div class="cfg-row" ${statusOn ? '' : 'style="opacity:.5"'}>
+        <label>Car entities <span class="mode-bind-sub">leave empty to auto-detect your vehicle's sensors, tracker, lock and climate</span></label>
+        ${this._renderEntityMulti('car_entities', (cfg && cfg.car_entities), { placeholder: 'type to find a car entity…' })}
+      </div>`;
+  }
+
+  // Workshop watch (M19 gap 12): a 3D printer runs longest unattended and fails
+  // most expensively. JARVIS reads the printer's state/progress sensors and speaks
+  // up on a finish, a failure (with a look at the print-bed camera) or a pause;
+  // ongoing progress rides your briefing, not an interruption. Off by default.
+  _workshopRows(cfg) {
+    const on = !!(cfg && cfg.workshop_alerts_enabled);
+    const cam = !(cfg && cfg.workshop_camera_check === false);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Workshop / 3D-printer alerts</span>
+        <span class="toggle-desc">Let JARVIS watch your 3D printer and speak up on the moments that matter — a finished print, a failure, a pause — and stay quiet while it runs. Ongoing progress shows up in your briefing instead of interrupting. Works with OctoPrint, Moonraker/Klipper, Bambu, PrusaLink and the like. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="workshop_alerts_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Look at the camera on a failure</span>
+        <span class="toggle-desc">When a print fails, snapshot the print-bed camera and add a one-line description of what's there — a detached print, spaghetti, or a clear bed. Needs a camera pointed at the bed and a vision model; skipped cleanly if either is missing.</span>
+        <button class="toggle-btn ${cam ? 'on' : 'off'}" data-cfg-key="workshop_camera_check" data-cfg-val="${cam ? 'false' : 'true'}">${cam ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Printer entities <span class="mode-bind-sub">leave empty to auto-detect your printer's state and progress sensors</span></label>
+        ${this._renderEntityMulti('workshop_printer_entities', (cfg && cfg.workshop_printer_entities), { domain: 'sensor', placeholder: 'type to find a printer sensor…' })}
+      </div>`;
+  }
+
+  // Robot fleet guard (M19 gap 12): vacuums and mowers are one class. With the
+  // guard on (default), JARVIS won't send a robot into a room that looks occupied
+  // or to a room it just sent another robot to; the owner can still say "send it
+  // anyway" for one dispatch. Turning this off removes both guards.
+  // Household what-if (M20 gap 15): estimate the energy/comfort effect of a
+  // thermostat change ("drop the heat 3°C tonight") from the home's own recorded
+  // outdoor temperature — answered as a range with its data window, never applied.
+  // Read-only and offline. On by default; the owner can point it at a specific
+  // thermostat / outdoor sensor, or leave them to auto-detect.
+  _whatifRows(cfg) {
+    const on = !(cfg && cfg.whatif_enabled === false);
+    const minH = (cfg && cfg.whatif_min_hours != null) ? cfg.whatif_min_hours : 48;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Household what-if estimates</span>
+        <span class="toggle-desc">Let JARVIS estimate the effect of a change before you make it, from your home's own recorded history — a thermostat setback ("what if I drop the heat 3 degrees tonight?") from outdoor temperature, or moving an appliance ("what if I run the dishwasher at 2am?") from whole-home power and your peak threshold. Answers come with a range and the data window behind them, back-tested against your own recent history so the range covers how far past estimates actually landed, and say "not enough data" rather than guess. Read-only: it only estimates and offers the change, it never touches the thermostat or schedules anything. On by default. (Appliances and the power meter are set in Settings → Energy.)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="whatif_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Thermostat <span class="mode-bind-sub">leave empty to auto-detect your climate entity</span></label>
+        ${this._renderEntityMulti('whatif_indoor_entity', (cfg && cfg.whatif_indoor_entity), { domain: 'climate', placeholder: 'type to find a thermostat…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Outdoor temperature source <span class="mode-bind-sub">leave empty to auto-detect an outdoor sensor or weather entity</span></label>
+        ${this._renderEntityMulti('whatif_outdoor_entity', (cfg && cfg.whatif_outdoor_entity), { placeholder: 'type to find an outdoor temperature…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Minimum history to answer (hours) <span class="cfg-sub">below this much recorded outdoor history, JARVIS says "not enough data"</span></label>
+        <input class="cfg-field cfg-num" type="number" min="6" max="720" step="6" data-cfg-key="whatif_min_hours" value="${minH}" placeholder="48">
+      </div>`;
+  }
+
+  _robotsRows(cfg) {
+    const on = !(cfg && cfg.robot_area_guard_enabled === false);
+    const alerts = !!(cfg && cfg.robot_alerts_enabled);
+    const away = !!(cfg && cfg.robot_clean_when_away);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="When on (default), JARVIS won't start a robot vacuum or mower in a room that looks occupied, or send a second robot to a room it just dispatched one to. You can always override a single run by saying 'send it anyway'. Turn off to remove both guards.">Robot fleet safety guard (occupancy + no-overlap)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="robot_area_guard_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row">
+        <span title="When on, JARVIS speaks up once when a vacuum or mower needs you — an error, stuck, or a full bin. Off by default.">Robot alerts (stuck / bin-full / error)</span>
+        <button class="toggle-btn ${alerts ? 'on' : 'off'}" data-cfg-key="robot_alerts_enabled" data-cfg-val="${alerts ? 'false' : 'true'}">${alerts ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row">
+        <span title="When on, JARVIS offers to run the vacuum once everyone has left the house. It only asks — it never starts a robot on its own. Off by default.">Offer to clean when everyone leaves</span>
+        <button class="toggle-btn ${away ? 'on' : 'off'}" data-cfg-key="robot_clean_when_away" data-cfg-val="${away ? 'false' : 'true'}">${away ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Camera-event perception (M18 gap 21): read a camera's own detections — a
+  // person, vehicle, line-crossing or doorbell press exposed as event.* entities
+  // — into JARVIS's awareness at zero model cost, de-duplicated against the vision
+  // narration. Off by default; the owner points it at their camera event entities.
+  _cameraEventsRows(cfg) {
+    const on = !!(cfg && cfg.camera_events_enabled);
+    const dedup = (cfg && cfg.camera_event_dedup_seconds != null) ? cfg.camera_event_dedup_seconds : 120;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Camera-event awareness</span>
+        <span class="toggle-desc">Let JARVIS notice your cameras' own detections — a person, a vehicle, a line-crossing, a doorbell press that your camera exposes as an event entity — as a free perception signal, so "what happened outside?" and your briefing can mention it even when the vision model never ran. De-duplicated against the camera narration. Read-only. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="camera_events_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Camera event entities <span class="mode-bind-sub">leave empty to auto-detect motion/doorbell/person/vehicle event entities</span></label>
+        ${this._renderEntityMulti('camera_event_entities', (cfg && cfg.camera_event_entities), { domain: 'event', placeholder: 'type to find a camera event entity…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>De-duplicate window (seconds) <span class="cfg-sub">suppress a detection the camera narration already covered, and repeats within this window</span></label>
+        <input class="cfg-field cfg-num" type="number" min="5" max="3600" step="5" data-cfg-key="camera_event_dedup_seconds" value="${dedup}" placeholder="120">
+      </div>`;
   }
 
   // Network awareness (M18 gap 11): read the owner's network monitor's findings
@@ -3255,6 +3426,27 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       </div>`;
   }
 
+  // AI Task provider (M21, gap 19): expose JARVIS as a Home Assistant AI Task
+  // entity so automations/scripts/dashboards can use it for structured data and
+  // yes/no evaluations — your one AI inside automations, instead of a second
+  // integration. Data runs on your local model (works offline); image generation
+  // appears only when a cloud image provider is set. It generates data only — no
+  // conversation, and it can never control a device. Off by default.
+  _aiTaskRows(cfg) {
+    const on = !!(cfg && cfg.ai_task_enabled);
+    const img = (cfg && cfg.ai_task_image_provider != null) ? cfg.ai_task_image_provider : '';
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">AI Task provider (AI inside automations)</span>
+        <span class="toggle-desc">Register JARVIS as a Home Assistant AI Task entity so your automations, scripts and dashboard can hand it a job — structured data ("return {high, low} for tomorrow") or a yes/no about text or a camera snapshot — using your one house AI instead of adding a second integration. The data and evaluate paths run on your local model, so they work with every cloud provider down. It only generates data: it holds no conversation and can never control a device, run a scene or call a service. An automation has no requester, so a camera snapshot of a private room (bedroom/bathroom) is refused. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="ai_task_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Image generation provider <span class="cfg-sub">leave blank for data-only (local). Set a cloud image provider to offer generate_image.</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="ai_task_image_provider" value="${this._esc(img)}" placeholder="(none — data only)">
+      </div>`;
+  }
+
   // Visitor dialogue (M16): a bounded listen-and-reply with someone at the door,
   // over the camera backchannel. A visitor is the restricted audience — JARVIS
   // never reveals who's home, whether anyone's home, names or schedules; it can
@@ -3302,6 +3494,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // quiet in-home check-in first ("are you all right?") and only escalates via the
   // emergency contacts above if no one answers. Missing/dead sensors are reported
   // honestly, never read as "all fine". Supplementary, non-medical, off by default.
+  // Home administration WRITE tier (M22, gap 20): let JARVIS change the HA setup
+  // itself by voice — create/rename an area or floor, create a label, hide an
+  // entity. Owner-gated, default OFF, confirmed before each change, journalled.
+  // Hard exclusions hold even with it on: no deleting anything, no credential
+  // changes, no hiding/disabling a safety device, no self-modifying JARVIS.
+  _homeAdminRows(cfg) {
+    const on = !!(cfg && cfg.home_admin_write_enabled);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Let JARVIS change the home setup (write tier)</span>
+        <span class="toggle-desc">Off by default. When on, you can ask JARVIS to reorganise Home Assistant itself &mdash; "create an area called Loft", "rename the Playroom to Studio", "add a label Holiday", "hide that sensor". Every change is read back to you and applied only after you confirm, and it's journalled. Even with this on, JARVIS will never delete an entity, device or area, never change an integration's credentials, never hide or disable a safety device (lock, alarm panel, hazard sensor), and never change its own configuration or these governance switches. Controlling devices (lights, locks, climate) does not need this &mdash; it's only for changing the setup. Owner-only: turning this on is your decision, not something JARVIS can learn to do.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="home_admin_write_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
   _wellnessRows(cfg) {
     const on = !!(cfg && cfg.wellness_enabled);
     const morning = !!(cfg && cfg.wellness_morning_check);
@@ -7904,6 +8111,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>
           ${this._escalationRows(d.config || {})}
           ${this._wellnessRows(d.config || {})}
+          ${this._homeAdminRows(d.config || {})}
           <div class="toggle-row">
             <span class="toggle-label">Observer</span>
             <span class="toggle-desc">AI event awareness (uses API)</span>
@@ -8305,6 +8513,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             title="How long Ollama keeps the model in VRAM between turns: a duration (30m, 1h), seconds, 0 to unload immediately, or -1 to keep it loaded indefinitely. Default 30m."/>
         </div>
       </div>
+
+      ${this._featurePanels(d.config || {})}
 
       <!-- NOTIFICATIONS -->
       <div class="panel">
@@ -9368,6 +9578,13 @@ ${this._renderExcludedEntities(d)}
       "Document Embeddings": "home",
       "Goals, Wellbeing & Modes": "general",
       "Camera Audio (Two-Way)": "cameras",
+      // ── #827: feature areas lifted out of the AI-models row into their own
+      // panels (literal '&' because textContent decodes the HTML entity).
+      "Conversation": "voice",
+      "Calls & Door": "voice",
+      "Household": "home",
+      "Awareness": "cameras",
+      "Devices": "home",
     };
     // Inline stroke icons per sub-section (stroke:currentColor so they inherit
     // the button's active/hover colour). floorplan/governance have no grid cards
@@ -18042,6 +18259,22 @@ ${this._renderExcludedEntities(d)}
     justify-content: center; font-size: 9px; letter-spacing: 0.04em;
   }
   .settings-page .haz-feeds .toggle-btn::before { content: none; }
+
+  /* #827 Settings layout fix: the Conversation / Calls & Door / Household /
+     Awareness / Devices panels hold rows that were written for the AI-models
+     grid (label + control, flex space-between). In a normal, narrower settings
+     card the control must be allowed to drop under the label and shrink instead
+     of overflowing and being clipped at the card edge. */
+  .settings-page .feature-panel .model-thinking-row {
+    flex-wrap: wrap; row-gap: 4px;
+  }
+  .settings-page .feature-panel .model-thinking-row > * { min-width: 0; }
+  .settings-page .feature-panel .model-thinking-row > label,
+  .settings-page .feature-panel .model-thinking-row > span:first-child { flex: 1 1 auto; }
+  .settings-page .feature-panel .cfg-field,
+  .settings-page .feature-panel .notify-select,
+  .settings-page .feature-panel .op-field { max-width: 100%; }
+  .settings-page .feature-panel .cfg-num { flex: 0 0 auto; }
 
 </style>
     `;

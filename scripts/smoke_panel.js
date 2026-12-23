@@ -1852,7 +1852,7 @@ setTimeout(async () => {
       ["M13 barge_in toggle renders", /data-cfg-key="barge_in"/.test(offHtml)],
       ["M13 reflex toggles default OFF", /data-cfg-key="streaming_reply"[^>]*>OFF</.test(offHtml) && /data-cfg-key="barge_in"[^>]*>OFF</.test(offHtml)],
       ["M13 reflex toggles reflect ON state", /data-cfg-key="streaming_reply"[^>]*>ON</.test(onHtml) && /data-cfg-key="barge_in"[^>]*>ON</.test(onHtml)],
-      ["M13 reflex toggles are inside Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="streaming_reply"')],
+      ["M13 reflex toggles render in their feature panel", el._featurePanels({}).includes('data-cfg-key="streaming_reply"')],
     );
   }
 
@@ -1932,7 +1932,7 @@ setTimeout(async () => {
       ["M14 visual_output toggle renders", /data-cfg-key="visual_output"/.test(offHtml)],
       ["M14 visual_output defaults OFF", /data-cfg-key="visual_output"[^>]*>OFF</.test(offHtml)],
       ["M14 visual_output reflects ON", /data-cfg-key="visual_output"[^>]*>ON</.test(onHtml)],
-      ["M14 visual_output is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="visual_output"')],
+      ["M14 visual_output renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="visual_output"')],
     );
   }
 
@@ -1944,7 +1944,7 @@ setTimeout(async () => {
       ["M15 lists toggle renders", /data-cfg-key="lists_enabled"/.test(defHtml)],
       ["M15 lists defaults ON", /data-cfg-key="lists_enabled"[^>]*>ON</.test(defHtml)],
       ["M15 lists reflects OFF", /data-cfg-key="lists_enabled"[^>]*>OFF</.test(offHtml)],
-      ["M15 lists toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="lists_enabled"')],
+      ["M15 lists toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="lists_enabled"')],
     );
   }
 
@@ -1956,7 +1956,7 @@ setTimeout(async () => {
       ["M15 timers toggle renders", /data-cfg-key="timers_enabled"/.test(defHtml)],
       ["M15 timers defaults ON", /data-cfg-key="timers_enabled"[^>]*>ON</.test(defHtml)],
       ["M15 timers reflects OFF", /data-cfg-key="timers_enabled"[^>]*>OFF</.test(offHtml)],
-      ["M15 timers toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="timers_enabled"')],
+      ["M15 timers toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="timers_enabled"')],
     );
   }
 
@@ -1973,7 +1973,7 @@ setTimeout(async () => {
       ["M15 upkeep unavailable-hours control", /data-cfg-key="upkeep_unavailable_hours"/.test(defHtml)],
       ["M15 upkeep backup-days control", /data-cfg-key="upkeep_backup_max_days"/.test(defHtml)],
       ["M15 upkeep thresholds reflect config", setHtml.includes('value="15"') && setHtml.includes('value="48"') && setHtml.includes('value="3"')],
-      ["M15 upkeep toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="upkeep_watch"')],
+      ["M15 upkeep toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="upkeep_watch"')],
     );
   }
 
@@ -1988,7 +1988,7 @@ setTimeout(async () => {
       ["M16 call announcer has urgent-callers field", /data-cfg-key="call_announce_urgent"/.test(defHtml)],
       ["M16 call announcer has sensors picker", defHtml.includes("call_announce_sensors")],
       ["M16 call announcer has caller-attr field", /data-cfg-key="call_announce_caller_attribute"/.test(defHtml)],
-      ["M16 call announcer toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="call_announcer_enabled"')],
+      ["M16 call announcer toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="call_announcer_enabled"')],
     );
   }
 
@@ -2000,7 +2000,7 @@ setTimeout(async () => {
       ["M16 visitor dialogue toggle renders", /data-cfg-key="visitor_dialogue_enabled"/.test(defHtml)],
       ["M16 visitor dialogue defaults OFF", /data-cfg-key="visitor_dialogue_enabled"[^>]*>OFF</.test(defHtml)],
       ["M16 visitor dialogue reflects ON", /data-cfg-key="visitor_dialogue_enabled"[^>]*>ON</.test(onHtml)],
-      ["M16 visitor dialogue toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="visitor_dialogue_enabled"')],
+      ["M16 visitor dialogue toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="visitor_dialogue_enabled"')],
     );
   }
 
@@ -2014,7 +2014,22 @@ setTimeout(async () => {
       ["M16 interpreter reflects ON", /data-cfg-key="interpreter_enabled"[^>]*>ON</.test(onHtml)],
       ["M16 interpreter timeout control", /data-cfg-key="interpreter_timeout_s"/.test(defHtml)],
       ["M16 interpreter timeout reflects config", onHtml.includes('value="240"')],
-      ["M16 interpreter toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="interpreter_enabled"')],
+      ["M16 interpreter toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="interpreter_enabled"')],
+    );
+  }
+
+  // ── M21 gap 19: AI Task provider toggle is in the UI, OFF by default, with a
+  //    cloud image-provider field, and renders in the Conversation feature panel.
+  {
+    const defHtml = el._aiTaskRows({});
+    const onHtml = el._aiTaskRows({ ai_task_enabled: true, ai_task_image_provider: "openai" });
+    checks.push(
+      ["M21 AI Task toggle renders", /data-cfg-key="ai_task_enabled"/.test(defHtml)],
+      ["M21 AI Task defaults OFF", /data-cfg-key="ai_task_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M21 AI Task reflects ON", /data-cfg-key="ai_task_enabled"[^>]*>ON</.test(onHtml)],
+      ["M21 AI Task image-provider control", /data-cfg-key="ai_task_image_provider"/.test(defHtml)],
+      ["M21 AI Task image-provider reflects config", onHtml.includes('value="openai"')],
+      ["M21 AI Task toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="ai_task_enabled"')],
     );
   }
 
@@ -2026,7 +2041,7 @@ setTimeout(async () => {
       ["M18 photo-input toggle renders", /data-cfg-key="photo_chat_enabled"/.test(defHtml)],
       ["M18 photo-input defaults ON", /data-cfg-key="photo_chat_enabled"[^>]*>ON</.test(defHtml)],
       ["M18 photo-input reflects OFF", /data-cfg-key="photo_chat_enabled"[^>]*>OFF</.test(offHtml)],
-      ["M18 photo-input toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="photo_chat_enabled"')],
+      ["M18 photo-input toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="photo_chat_enabled"')],
     );
   }
 
@@ -2043,7 +2058,92 @@ setTimeout(async () => {
       ["M18 network finding-entities picker", /data-mkey="network_finding_entities"/.test(defHtml)],
       ["M18 network prefix control", /data-cfg-key="network_finding_prefix"/.test(defHtml)],
       ["M18 network prefix reflects config", onHtml.includes('value="pihole"')],
-      ["M18 network toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="network_awareness_enabled"')],
+      ["M18 network toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="network_awareness_enabled"')],
+    );
+  }
+
+  // ── M18 gap 21: camera-event perception toggle + sources + dedup, OFF by default.
+  {
+    const defHtml = el._cameraEventsRows({});
+    const onHtml = el._cameraEventsRows({ camera_events_enabled: true,
+      camera_event_entities: ["event.front_door_person"],
+      camera_event_dedup_seconds: 90 });
+    checks.push(
+      ["M18 camera-events toggle renders", /data-cfg-key="camera_events_enabled"/.test(defHtml)],
+      ["M18 camera-events defaults OFF", /data-cfg-key="camera_events_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M18 camera-events reflects ON", /data-cfg-key="camera_events_enabled"[^>]*>ON</.test(onHtml)],
+      ["M18 camera-events entities picker", /data-mkey="camera_event_entities"/.test(defHtml)],
+      ["M18 camera-events dedup control", /data-cfg-key="camera_event_dedup_seconds"/.test(defHtml)],
+      ["M18 camera-events dedup reflects config", onHtml.includes('value="90"')],
+      ["M18 camera-events toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="camera_events_enabled"')],
+    );
+  }
+
+  // ── M19 gap 12: robot fleet safety guard — toggle, ON by default.
+  {
+    const defHtml = el._robotsRows({});
+    const offHtml = el._robotsRows({ robot_area_guard_enabled: false });
+    checks.push(
+      ["M19 robot guard toggle renders", /data-cfg-key="robot_area_guard_enabled"/.test(defHtml)],
+      ["M19 robot guard defaults ON", /data-cfg-key="robot_area_guard_enabled"[^>]*>ON</.test(defHtml)],
+      ["M19 robot guard reflects OFF", /data-cfg-key="robot_area_guard_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M19 robot guard renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="robot_area_guard_enabled"')],
+      ["M19 robot alerts toggle renders", /data-cfg-key="robot_alerts_enabled"/.test(defHtml)],
+      ["M19 robot alerts defaults OFF", /data-cfg-key="robot_alerts_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M19 robot alerts reflects ON", /data-cfg-key="robot_alerts_enabled"[^>]*>ON</.test(el._robotsRows({ robot_alerts_enabled: true }))],
+      ["M19 robot alerts in Devices feature panel", el._featurePanels({}).includes('data-cfg-key="robot_alerts_enabled"')],
+      ["M19 clean-when-away toggle renders", /data-cfg-key="robot_clean_when_away"/.test(defHtml)],
+      ["M19 clean-when-away defaults OFF", /data-cfg-key="robot_clean_when_away"[^>]*>OFF</.test(defHtml)],
+      ["M19 clean-when-away reflects ON", /data-cfg-key="robot_clean_when_away"[^>]*>ON</.test(el._robotsRows({ robot_clean_when_away: true }))],
+      ["M19 clean-when-away in Devices feature panel", el._featurePanels({}).includes('data-cfg-key="robot_clean_when_away"')],
+    );
+  }
+
+  // ── M19 gap 12: workshop / 3D-printer alerts — toggle + camera-check + entities, OFF by default.
+  {
+    const defHtml = el._workshopRows({});
+    const onHtml = el._workshopRows({ workshop_alerts_enabled: true, workshop_camera_check: false });
+    checks.push(
+      ["M19 workshop toggle renders", /data-cfg-key="workshop_alerts_enabled"/.test(defHtml)],
+      ["M19 workshop defaults OFF", /data-cfg-key="workshop_alerts_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M19 workshop reflects ON", /data-cfg-key="workshop_alerts_enabled"[^>]*>ON</.test(onHtml)],
+      ["M19 workshop camera-check defaults ON", /data-cfg-key="workshop_camera_check"[^>]*>ON</.test(defHtml)],
+      ["M19 workshop camera-check reflects OFF", /data-cfg-key="workshop_camera_check"[^>]*>OFF</.test(onHtml)],
+      ["M19 workshop printer-entities picker", /data-mkey="workshop_printer_entities"/.test(defHtml)],
+      ["M19 workshop toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="workshop_alerts_enabled"')],
+    );
+  }
+
+  // ── M19 gap 12: car status (default ON) + pre-conditioning suggestion (default OFF) + lead + entities.
+  {
+    const defHtml = el._carRows({});
+    const onHtml = el._carRows({ car_status_enabled: false, car_preconditioning_enabled: true, car_precondition_lead_minutes: 20 });
+    checks.push(
+      ["M19 car status toggle renders", /data-cfg-key="car_status_enabled"/.test(defHtml)],
+      ["M19 car status defaults ON", /data-cfg-key="car_status_enabled"[^>]*>ON</.test(defHtml)],
+      ["M19 car status reflects OFF", /data-cfg-key="car_status_enabled"[^>]*>OFF</.test(onHtml)],
+      ["M19 car preconditioning defaults OFF", /data-cfg-key="car_preconditioning_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M19 car preconditioning reflects ON", /data-cfg-key="car_preconditioning_enabled"[^>]*>ON</.test(onHtml)],
+      ["M19 car precondition lead control", /data-cfg-key="car_precondition_lead_minutes"/.test(defHtml)],
+      ["M19 car precondition lead reflects config", onHtml.includes('value="20"')],
+      ["M19 car entities picker", /data-mkey="car_entities"/.test(defHtml)],
+      ["M19 car toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="car_status_enabled"')],
+    );
+  }
+
+  // ── M20 gap 15: household what-if — toggle (ON by default) + entity pickers + min-history.
+  {
+    const defHtml = el._whatifRows({});
+    const offHtml = el._whatifRows({ whatif_enabled: false, whatif_min_hours: 72 });
+    checks.push(
+      ["M20 what-if toggle renders", /data-cfg-key="whatif_enabled"/.test(defHtml)],
+      ["M20 what-if defaults ON", /data-cfg-key="whatif_enabled"[^>]*>ON</.test(defHtml)],
+      ["M20 what-if reflects OFF", /data-cfg-key="whatif_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M20 what-if thermostat picker", /data-mkey="whatif_indoor_entity"/.test(defHtml)],
+      ["M20 what-if outdoor picker", /data-mkey="whatif_outdoor_entity"/.test(defHtml)],
+      ["M20 what-if min-history control", /data-cfg-key="whatif_min_hours"/.test(defHtml)],
+      ["M20 what-if min-history reflects config", offHtml.includes('value="72"')],
+      ["M20 what-if renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="whatif_enabled"')],
     );
   }
 
@@ -2102,6 +2202,18 @@ setTimeout(async () => {
       ["M17 wellness suppress-guests toggle", /data-cfg-key="wellness_suppress_with_guests"/.test(defHtml)],
       ["M17 wellness morning rule defaults OFF", /data-cfg-key="wellness_morning_check"[^>]*>OFF</.test(defHtml)],
       ["M17 wellness suppress-away defaults ON", /data-cfg-key="wellness_suppress_when_away"[^>]*>ON</.test(defHtml)],
+    );
+  }
+
+  // ── M22 gap 20: home-administration WRITE tier toggle — OFF by default, in the
+  //    Safety/Governance section, owner-gated.
+  {
+    const defHtml = el._homeAdminRows({});
+    const onHtml = el._homeAdminRows({ home_admin_write_enabled: true });
+    checks.push(
+      ["M22 admin write toggle renders", /data-cfg-key="home_admin_write_enabled"/.test(defHtml)],
+      ["M22 admin write defaults OFF", /data-cfg-key="home_admin_write_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M22 admin write reflects ON", /data-cfg-key="home_admin_write_enabled"[^>]*>ON</.test(onHtml)],
     );
   }
 

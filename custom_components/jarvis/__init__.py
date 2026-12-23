@@ -113,7 +113,7 @@ def _prewarm_persisted_state() -> None:
     except Exception:
         pass
 
-PLATFORMS = ["conversation", "stt"]
+PLATFORMS = ["conversation", "stt", "ai_task"]
 # Config-entry only (v6.45.0): warns users who still have `jarvis:` in YAML.
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -141,6 +141,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # available. Seed their module-level defaults once HA tells us its config dir.
     from . import jarvis_config as _path_jc
     _path_jc.set_config_path(paths.config_path("jarvis", "config.json", hass=hass))
+    # Read config.json off the event loop so the first access doesn't block it.
+    # jarvis_config.get() lazily calls the blocking load() (open()) on first use;
+    # priming the cache in the executor here keeps HA's loop-blocking guard happy
+    # and makes every later get() a non-blocking cache hit (#835).
+    await hass.async_add_executor_job(_path_jc.load)
 
     # Antigravity's default workspace is provisioned during integration setup so
     # a fresh install/update is immediately ready for configuration. If an owner
@@ -1273,6 +1278,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         speakers_getter=lambda: _get_speakers(hass, entry),
     )
 
+    # Camera-event perception (M18, gap 21) — reads a camera's own detections
+    # (person/vehicle/line-crossing/doorbell exposed as event.* entities) into the
+    # observer's awareness buffer at zero model cost, de-duplicated against the
+    # vision narration. Off by default; dormant until the owner enables it.
+    from .camera_events import CameraEventsWatcher
+    camera_events_watcher = CameraEventsWatcher(hass)
+
+    # Workshop watch (M19, gap 12) — a 3D printer runs longest unattended and fails
+    # most expensively. Reads the printer's state/progress sensors and pushes a
+    # finish / failure / pause alert on the matching edge; on a failure it looks at
+    # the print-bed camera for a confirming still. Progress rides the briefing, not
+    # an interruption. Off by default; dormant until the owner enables it.
+    from .workshop import WorkshopWatcher
+    workshop_watcher = WorkshopWatcher(
+        hass,
+        honorific_getter=lambda: entry.options.get(
+            CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)),
+        tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+        speakers_getter=lambda: _get_speakers(hass, entry),
+    )
+
+    # Robot alerts (M19, gap 12) — speak up once when a vacuum or mower needs a
+    # human (error, stuck, bin-full). Read-only watcher; off by default, dormant
+    # until the owner turns it on.
+    from .robots import RobotAlertWatcher
+    robot_alert_watcher = RobotAlertWatcher(
+        hass,
+        honorific_getter=lambda: entry.options.get(
+            CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)),
+        tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+        speakers_getter=lambda: _get_speakers(hass, entry),
+    )
+
     # Hand every disposable to the resource registry so unload tears them all
     # down in one fail-safe call. The scheduler is a closeable (its shutdown()
     # cancels every timer); the listener unsubs are collected too.
@@ -1316,6 +1354,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "escalation_watcher": escalation_watcher,
         "hazard_watcher":     hazard_watcher,
         "wellness_watcher":   wellness_watcher,
+        "camera_events_watcher": camera_events_watcher,
+        "workshop_watcher":   workshop_watcher,
+        "robot_alert_watcher": robot_alert_watcher,
         "llm_provider_name":  llm_provider_name,
         "schema_version":     CURRENT_SCHEMA_VERSION,
         "event_bus":          event_bus,
@@ -1395,6 +1436,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await escalation_watcher.async_start()
     await hazard_watcher.async_start()
     await wellness_watcher.async_start()
+    await camera_events_watcher.async_start()
+    await workshop_watcher.async_start()
+    await robot_alert_watcher.async_start()
 
     # ── v5.2 Observer Mode ──────────────────────────────────────────────────
     # Observer subscribes to state_changed events and proactively announces
@@ -1556,6 +1600,18 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     wellness_watcher = data.get("wellness_watcher")
     if wellness_watcher:
         await wellness_watcher.async_stop()
+
+    camera_events_watcher = data.get("camera_events_watcher")
+    if camera_events_watcher:
+        await camera_events_watcher.async_stop()
+
+    workshop_watcher = data.get("workshop_watcher")
+    if workshop_watcher:
+        await workshop_watcher.async_stop()
+
+    robot_alert_watcher = data.get("robot_alert_watcher")
+    if robot_alert_watcher:
+        await robot_alert_watcher.async_stop()
 
     # Stop observer if it's running
     if data.get("observer_running"):
