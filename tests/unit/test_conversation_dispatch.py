@@ -1004,6 +1004,64 @@ def test_handle_message_escalates_with_merged_runtime_config(monkeypatch):
     }
 
 
+def test_streamed_reply_still_carries_full_text_as_speech(monkeypatch):
+    """Regression: a reply that streams into HA's chat log must STILL set the
+    whole answer as the IntentResponse speech. HA's own streaming agents do this
+    — the voice pipeline plays the stream once, while the Assist text chat, the
+    logbook, and any pipeline that doesn't consume the delta stream for TTS read
+    the result's speech. Blanking it when streamed made every text-chat turn come
+    back empty (the "blank reply" the owner saw for a chat request)."""
+    import asyncio
+    import sys
+
+    mod = _load_conversation_module(monkeypatch)
+    agent = _make_dispatch_agent(mod)
+    # Owner has turned streaming_reply on (merged from live panel runtime_config).
+    agent.hass.data = {"jarvis": {"entry-1": {
+        "runtime_config": {"streaming_reply": True}}}}
+
+    local_engine = sys.modules[f"{mod.__package__}.local_engine"]
+    async def unhandled_local(*args, **kwargs):
+        return types.SimpleNamespace(handled=False, text="")
+    local_engine.try_local = unhandled_local
+
+    # A chat log that exposes HA's 2025.7+ delta-stream API and drains it, so the
+    # bridge reports it actually streamed (spoke=True → streamed_to_chat_log).
+    streamed_chunks = []
+
+    class _ChatLog:
+        async def async_add_delta_content_stream(self, agent_id, stream):
+            async for d in stream:
+                if "content" in d:
+                    streamed_chunks.append(d["content"])
+
+    # run_agent streams its answer through on_text_delta (as the real agent does
+    # when the provider streams), then returns the whole answer.
+    full = "I can place calls, sir. Shall I ring that number now?"
+    agent_mod = sys.modules[f"{mod.__package__}.agent"]
+    async def streaming_agent(hass, **kwargs):
+        on_delta = kwargs.get("on_text_delta")
+        assert on_delta is not None, "streaming turn must pass on_text_delta"
+        for part in ("I can place calls, sir. ", "Shall I ring that number now?"):
+            on_delta(part)
+        return full
+    agent_mod.run_agent = streaming_agent
+
+    user_input = types.SimpleNamespace(
+        text="are you able to place calls, and how?", device_id=None,
+        conversation_id="chat", language="en", context={})
+
+    result = asyncio.run(agent._handle_message_impl(user_input, _ChatLog()))
+
+    # It really streamed into the chat log …
+    assert streamed_chunks == ["I can place calls, sir. ",
+                               "Shall I ring that number now?"]
+    # … and the canonical reply is the full answer, NOT an empty string.
+    assert result.response.speech == full
+    assert result.response.speech != ""
+    assert result.conversation_id == "chat"
+
+
 def test_handle_message_salvages_when_agent_raises(monkeypatch):
     import asyncio
     import sys

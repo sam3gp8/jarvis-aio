@@ -1839,16 +1839,23 @@ class JarvisAgent(conversation.ConversationEntity):
                 history.pop()
 
         ir = intent.IntentResponse(language=user_input.language)
-        # When Cast routing succeeded, suppress the pipeline's TTS to the
-        # satellite speaker — only the Cast device should talk. If Cast
-        # routing failed or wasn't attempted, let the pipeline play through
-        # the satellite as fallback.
-        if cast_routed or streamed_to_chat_log:
-            # Cast is speaking, or HA already streamed the reply through its chat
-            # log — either way, don't hand the pipeline the whole answer again.
+        # When JARVIS routed the whole reply to a Cast speaker itself, suppress
+        # the pipeline's TTS to the satellite — only the Cast device should talk,
+        # or the answer plays twice. If Cast routing failed or wasn't attempted,
+        # the response carries the full text so the satellite / chat shows it.
+        #
+        # A streamed reply (streamed_to_chat_log) MUST still carry its full text
+        # here. HA's own streaming conversation agents set the whole answer as the
+        # canonical IntentResponse speech even while streaming it into the chat log
+        # for early TTS — the voice pipeline plays the stream once, and this text
+        # is what the Assist text chat, the logbook, and any pipeline that does not
+        # consume the delta stream for TTS actually show/speak. Blanking it here
+        # (the earlier behaviour) left every text-chat turn, and voice turns whose
+        # pipeline does not stream TTS, with an empty reply (#blank-reply).
+        if cast_routed:
             ir.async_set_speech("")
         else:
-            ir.async_set_speech(response_text)  # fallback: satellite speaks
+            ir.async_set_speech(response_text)
         result = conversation.ConversationResult(response=ir, conversation_id=cid)
         # v6.88.0: keep listening for a follow-up when JARVIS invited one, so
         # natural turn-taking works without a new wake word. Set defensively —

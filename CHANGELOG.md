@@ -1,3 +1,12 @@
+## [9.318.0] — Streamed replies no longer come back blank
+
+With **streaming replies** turned on, a chat request (and any voice turn whose pipeline doesn't synthesise the streamed tokens itself) could come back completely empty — no text, no speech — even though the model had answered.
+
+- **Root cause.** When a reply streamed into Home Assistant's chat log for early TTS, JARVIS then set the turn's canonical `IntentResponse` speech to an empty string, to avoid the answer playing twice. But that response text is exactly what the Assist text chat, the logbook, and any pipeline that doesn't consume the delta stream for TTS display and speak. Blanking it left those surfaces with nothing — so a typed request looked like it was ignored.
+- **Fix.** A streamed reply now carries its **full text** as the canonical response, matching Home Assistant's own streaming conversation agents: the voice pipeline plays the stream once, and every other surface reads the full answer. Only JARVIS's own Cast-announce path — which speaks the whole reply on a separate speaker itself — still suppresses the pipeline speech, so nothing plays twice.
+- **Scope.** One-line condition change in `conversation.py`; no change to the streaming bridge, barge-in, or the Cast-routing path. Does not affect installs with streaming replies off.
+- **Tests.** `tests/unit/test_conversation_dispatch.py`: a streamed turn now asserts its deltas reach the chat log **and** the result's speech is the whole answer, not an empty string.
+
 ## [9.316.0] — The robots get alerts, and the workshop gets a voice (`MCU-GCR-002` M19, gaps 12 & 14)
 
 Final slice of M19, closing its definition of done — each machine class now has a tool, alerts and a scenario.
