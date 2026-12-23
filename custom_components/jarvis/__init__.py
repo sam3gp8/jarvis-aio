@@ -141,6 +141,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # available. Seed their module-level defaults once HA tells us its config dir.
     from . import jarvis_config as _path_jc
     _path_jc.set_config_path(paths.config_path("jarvis", "config.json", hass=hass))
+    # Read config.json off the event loop so the first access doesn't block it.
+    # jarvis_config.get() lazily calls the blocking load() (open()) on first use;
+    # priming the cache in the executor here keeps HA's loop-blocking guard happy
+    # and makes every later get() a non-blocking cache hit (#835).
+    await hass.async_add_executor_job(_path_jc.load)
 
     # External DB location (issue #491c): relocate the .db files to a configured
     # volume / network share. The setting lives in config.json (loaded just above,
