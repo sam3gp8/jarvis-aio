@@ -1,3 +1,14 @@
+## [9.306.0] — JARVIS can tell you what your network monitor found (`MCU-GCR-002` M18, gap 11)
+
+M18 continues: JARVIS's own `sentinel.py` watches entities, not the network. Many homes already run a separate monitor — a Sentinel/AdGuard add-on, a router integration, Pi-hole, an IDS — that surfaces findings as Home Assistant entities. JARVIS can now *read* those into your briefing and answer "what's on the network?". JARVIS reports; your monitor acts.
+
+- **Reads your monitor's findings.** A new device on the network, an unusual destination, a blocked or isolated host — whatever your monitor exposes as a sensor. Point JARVIS at those entities (and/or let it auto-detect any sensor whose name contains your monitor's name, default "sentinel").
+- **In the briefing, once.** A fresh finding appears in your next briefing a single time — no nagging.
+- **A `network_status` tool.** Ask "anything new on the network?" and JARVIS reports what the monitor found. With no monitor connected it says so plainly — silence is never read as "all clear".
+- **Read-only and portable.** JARVIS never blocks, isolates or changes anything on the network — that's your monitor's job. No vendor or entity id is baked in; nothing is sent to a cloud model. Off by default.
+- **Acceptance tests.** `tests/unit/test_m18_network_watch.py` (27): finding discovery (explicit list + name-prefix, de-duplicated, honouring exclusions); state classification (active / inactive / unavailable / numeric / unrecognised-text); active-only filtering and summaries; the report when off, connected-but-quiet, with findings, and with nothing connected; and the briefing line surfacing each finding exactly once.
+
+The rich button / camera-event inputs are the next M18 slice.
 ## [9.305.0] — Pick the call voice from Home Assistant's own lists
 
 The calling settings asked for the *field names* of the voice payload (`tts_entity`, `voice`, `language`) as free text. Now they ask for the voice itself, from what Home Assistant actually has.

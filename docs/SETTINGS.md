@@ -146,6 +146,19 @@ picture ever leave the box (your vision model may be a cloud one). There is an 8
 size cap and only standard image types (JPEG, PNG, WebP, GIF) are accepted; if your
 vision model can't take images, JARVIS tells you plainly.
 
+### …JARVIS to tell me what my network monitor found?
+Off by default. If you run a network monitor that surfaces findings as Home Assistant
+entities — a Sentinel/AdGuard add-on, a router integration, Pi-hole, an IDS — turn on
+**Network awareness** (**`network_awareness_enabled`**) and point JARVIS at those
+sensors (**`network_finding_entities`**), and/or let it auto-detect any sensor whose
+name contains your monitor's name (**`network_finding_prefix`**, default `sentinel`).
+A new device, an unusual destination or a blocked host then appears in your next
+briefing once, and you can ask "anything new on the network?" (the `network_status`
+tool). JARVIS only **reports** what the monitor found — it never blocks, isolates or
+changes anything on the network; that stays your monitor's job. With no monitor
+connected, it says so plainly rather than implying all is clear. Nothing is sent to a
+cloud model, and no vendor or entity is baked in.
+
 ### …JARVIS to talk to someone at the door?
 Off by default. Turn on **Talk to visitors at the door**
 (**`visitor_dialogue_enabled`**) — it also needs camera audio on (Settings →
