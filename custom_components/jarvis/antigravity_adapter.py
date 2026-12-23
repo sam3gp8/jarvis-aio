@@ -97,7 +97,10 @@ class AntigravityAdapter:
 
     async def _execute(self, sdk: Any, prompt: str) -> str:
         sdk_config = self._build_sdk_config(sdk)
-        tools = sdk_config.tools
+        # Full-capability mode uses SDK built-ins, not the former custom
+        # workspace-tool collection. Keep cleanup optional for SDK versions
+        # or future configurations that expose custom tools.
+        tools = getattr(sdk_config, "tools", None)
         try:
             async with sdk.Agent(sdk_config) as agent:
                 response = await agent.chat(prompt)
