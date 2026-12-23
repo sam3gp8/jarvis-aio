@@ -3198,7 +3198,31 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._visitorRows(cfg)}
       ${this._interpreterRows(cfg)}
       ${this._photoChatRows(cfg)}
-      ${this._networkRows(cfg)}`;
+      ${this._networkRows(cfg)}
+      ${this._cameraEventsRows(cfg)}`;
+  }
+
+  // Camera-event perception (M18 gap 21): read a camera's own detections — a
+  // person, vehicle, line-crossing or doorbell press exposed as event.* entities
+  // — into JARVIS's awareness at zero model cost, de-duplicated against the vision
+  // narration. Off by default; the owner points it at their camera event entities.
+  _cameraEventsRows(cfg) {
+    const on = !!(cfg && cfg.camera_events_enabled);
+    const dedup = (cfg && cfg.camera_event_dedup_seconds != null) ? cfg.camera_event_dedup_seconds : 120;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Camera-event awareness</span>
+        <span class="toggle-desc">Let JARVIS notice your cameras' own detections — a person, a vehicle, a line-crossing, a doorbell press that your camera exposes as an event entity — as a free perception signal, so "what happened outside?" and your briefing can mention it even when the vision model never ran. De-duplicated against the camera narration. Read-only. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="camera_events_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Camera event entities <span class="mode-bind-sub">leave empty to auto-detect motion/doorbell/person/vehicle event entities</span></label>
+        ${this._renderEntityMulti('camera_event_entities', (cfg && cfg.camera_event_entities), { domain: 'event', placeholder: 'type to find a camera event entity…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>De-duplicate window (seconds) <span class="cfg-sub">suppress a detection the camera narration already covered, and repeats within this window</span></label>
+        <input class="cfg-field cfg-num" type="number" min="5" max="3600" step="5" data-cfg-key="camera_event_dedup_seconds" value="${dedup}" placeholder="120">
+      </div>`;
   }
 
   // Network awareness (M18 gap 11): read the owner's network monitor's findings

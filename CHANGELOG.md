@@ -1,3 +1,15 @@
+## [9.310.0] — JARVIS notices what your cameras already see (`MCU-GCR-002` M18, gap 21)
+
+Your cameras already detect a person, a vehicle, a line-crossing or a doorbell press on their own and publish each as a Home Assistant event. JARVIS now *notices* those detections — for free, with no model call — so "what happened outside?" and your briefing can mention them even when the vision model never ran.
+
+- **Camera detections become awareness.** Point JARVIS at your cameras' event entities (or let it auto-detect the motion / doorbell / person / vehicle ones) and each detection is recorded into JARVIS's recent-activity memory, the same place its camera reviews land.
+- **No model call, no action.** This reads the camera's own detection — it never runs vision and never changes anything. A detection costs nothing.
+- **De-duplicated against the vision narration.** If the vision tier already narrated the same camera or area within the window, the richer narration wins and the cheap detection is dropped — JARVIS won't say "person at the door" twice. Repeats of the same detection within the window are collapsed too.
+- **Portable and off by default.** No vendor or entity id is baked in; detections are found by their event device-class or detection class. New in Settings → Fast chat: a toggle, an event-entity picker, and the de-duplicate window (default 120s).
+- **Tests.** `tests/unit/test_m18_camera_events.py` (17): detection-class mapping (person/vehicle/animal/line-crossing/doorbell/motion/sound, idle values ignored, an unmapped class kept as itself, no false "loitering"→doorbell); camera-event discovery (device-class + detection-class + explicit opt-in, exclusions); and the observe step — records a detection, debounces a repeat then fires after the window, defers to a recent vision narration, passes area/token to the dedup seam, and never raises.
+
+The button/remote/camera-event *authoring* half shipped in 9.308.0; this is the perception half.
+
 ## [9.308.0] — Teach JARVIS the button, remote and camera-event gestures (`MCU-GCR-002` M18, gap 21)
 
 When you ask JARVIS to build an automation off a button, a remote or a camera event, it now knows the shapes Home Assistant actually needs — so the automation fires every time, not just the first.
