@@ -2,7 +2,7 @@
 
 **Working branch:** `antigravity-adapter`  
 **Repository:** `crashoveride720/jarvis-aio`  
-**Status:** Delegated backend wiring, panel controls, and the pinned SDK manifest requirement are implemented on the working branch. Read-only workspace isolation and offline SDK contract validation are in place. Native runtime execution in Home Assistant OS and Home Assistant Python 3.14 compatibility remain unverified; do not merge or enable in production until those gates pass.
+**Status:** Delegated backend wiring, panel controls, and the pinned SDK manifest requirement are implemented on the working branch. Read-only workspace isolation and a CI native-runtime startup smoke test are in place. Native runtime execution in Home Assistant OS and Home Assistant Python 3.14 compatibility remain unverified; do not merge or enable in production until those gates pass.
 
 ## 1. Objective
 
@@ -239,14 +239,14 @@ The integration boundary is implemented inside the existing JARVIS integration; 
 
 The SDK is **not yet added** to `manifest.json`. The pinned SDK v0.1.24 declares classifiers only through Python 3.13, while current Home Assistant Core releases use Python 3.14. Its native `localharness` binary has also not been launched inside the supported Home Assistant Core images, including aarch64 and Alpine/musl variants. Adding the SDK to the manifest before those checks would make an alpha dependency mandatory for every JARVIS user.
 
-Consequently, the configuration and delegation wiring are present, but the backend reports that the optional SDK is unavailable until a supported installation path is provided. The new SDK contract CI validates public Python API construction only; it does not claim that the native runtime starts or that a live Gemini request succeeds.
+The SDK is now installed through the JARVIS manifest requirement. If Home Assistant cannot install the platform wheel, integration setup will fail visibly rather than silently leaving a nonfunctional Antigravity adapter. CI now enters the real SDK Agent context and verifies that the bundled `localharness` process starts and completes its local handshake; it does not send a Gemini request. HAOS/musl behavior and a live authenticated task still require sandbox validation.
 
 ### Remaining validation
 
 1. Verify the exact public SDK API and tool-policy behavior against the pinned package version.
 2. Exercise startup, authentication, cancellation, timeout, and shutdown in HA Core on amd64 and aarch64.
-3. Confirm Python 3.14 and Alpine/musl native runtime compatibility.
-4. Only then add a pinned SDK requirement and expand CI to install and smoke-test the real package.
+3. Confirm Python 3.14 and Alpine/musl native runtime compatibility in the HAOS sandbox.
+4. Complete a live authenticated harmless task, then verify cancellation, timeout, and shutdown.
 5. Add integration tests for config persistence, credential redaction, backend selection, and disabled/unavailable fallback.
 
 No Home Assistant action, shell, file-write, web, MCP, scheduling, or subagent capability is granted to Antigravity in this tranche.
