@@ -32,13 +32,12 @@ async def main() -> None:
             model="gemini-4-hydrogen",
         ))
         config = adapter._build_sdk_config(antigravity)
-        assert config.capabilities.enabled_tools == []
-        assert [tool.__name__ for tool in config.tools] == [
-            "list_workspace", "read_workspace_file", "search_workspace"
-        ]
-        assert {policy.tool for policy in config.policies} == {
-            "*", "list_workspace", "read_workspace_file", "search_workspace"
-        }
+        assert set(config.capabilities.enabled_tools) == set(
+            antigravity.BuiltinTools.all_tools()
+        )
+        assert config.capabilities.agent_behavior == antigravity.AgentBehavior.INTERACTIVE
+        assert config.policies == [antigravity.policy.allow_all()]
+        assert not getattr(config, "tools", None)
         assert config.workspaces == [str(Path(root).resolve())]
         # Entering the real Agent context starts localharness and completes its
         # local startup handshake. No chat turn is sent, so this validates the
