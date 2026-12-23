@@ -56,6 +56,7 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_get_activity_log)
         websocket_api.async_register_command(hass, ws_update_config)
         websocket_api.async_register_command(hass, ws_set_antigravity_key)
+        websocket_api.async_register_command(hass, ws_test_antigravity)
         websocket_api.async_register_command(hass, ws_set_lockdown)
         websocket_api.async_register_command(hass, ws_get_knowledge)
         websocket_api.async_register_command(hass, ws_add_knowledge)
@@ -2751,6 +2752,81 @@ async def ws_set_antigravity_key(
     except Exception:
         _LOGGER.exception("Could not save Antigravity credential")
         connection.send_error(msg["id"], "credential_save_failed", "Could not securely save the API key.")
+
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/test_antigravity",
+})
+@websocket_api.async_response
+async def ws_test_antigravity(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Exercise the Antigravity adapter through JARVIS's real delegation dispatcher."""
+    entry = _get_entry(hass)
+    if entry is None:
+        connection.send_result(msg["id"], {"ok": False, "stage": "configuration", "error": "JARVIS config entry is unavailable."})
+        return
+    config = {
+        key: _runtime_opt(hass, entry, key, default)
+        for key, default in (
+            ("antigravity_enabled", False),
+            ("antigravity_model", "gemini-4-hydrogen"),
+            ("antigravity_workspace", ""),
+        )
+    }
+    if not config["antigravity_enabled"]:
+        connection.send_result(msg["id"], {"ok": False, "stage": "configuration", "error": "Enable Antigravity before running the test."})
+        return
+    objective = (
+        "Connection diagnostic: respond with exactly the text "
+        "'JARVIS_ANTIGRAVITY_PIPELINE_OK'. Do not inspect, read, or modify workspace files."
+    )
+    try:
+        from . import agent
+        raw = await asyncio.wait_for(
+            agent._run_delegated(
+                hass,
+                {"objective": objective, "backend": "antigravity"},
+                persona="diagnostic",
+                provider_name="diagnostic",
+                api_key="",
+                model="",
+                base_url=None,
+                config=config,
+                depth=0,
+                requester=None,
+            ),
+            timeout=195.0,
+        )
+        import json
+        try:
+            result = json.loads(raw) if isinstance(raw, str) else {"result": str(raw)}
+        except (TypeError, ValueError):
+            result = {"result": str(raw)}
+        if result.get("error"):
+            connection.send_result(msg["id"], {
+                "ok": False, "stage": "delegation", "error": str(result["error"])[:500],
+                "backend": result.get("backend", "antigravity"),
+            })
+            return
+        response = str(result.get("text", "")).strip()
+        passed = "JARVIS_ANTIGRAVITY_PIPELINE_OK" in response
+        connection.send_result(msg["id"], {
+            "ok": passed,
+            "stage": "complete" if passed else "provider_response",
+            "backend": result.get("backend", "antigravity"),
+            "model": result.get("model", config["antigravity_model"]),
+            "response": response[:1000],
+            "error": None if passed else "The provider responded, but the diagnostic marker was not returned.",
+        })
+    except asyncio.TimeoutError:
+        connection.send_result(msg["id"], {"ok": False, "stage": "timeout", "error": "Antigravity diagnostic exceeded 195 seconds."})
+    except Exception:
+        _LOGGER.exception("Antigravity connection diagnostic failed")
+        connection.send_result(msg["id"], {"ok": False, "stage": "diagnostic", "error": "Antigravity diagnostic failed; see Home Assistant logs for details."})
 
 
 @websocket_api.websocket_command({
