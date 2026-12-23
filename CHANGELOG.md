@@ -5,6 +5,16 @@ Blanking the **Custom directive** field in the JARVIS panel (Persona & Core) now
 - **Root cause.** The panel saved the cleared value (`directive: ""`) correctly, but config resolution treated *every* empty string as "unset" and fell back to the stale value still carried on the config entry's options. So the clear was saved and then ignored on read.
 - **Fix.** Introduced a small `CLEARABLE_KEYS` allowlist (currently just `directive`) in `jarvis_config`: for those keys an explicit `""` is honoured as an intentional clear and wins over the entry, while every other key keeps the existing guard that a blank panel field can't wipe a real value or credential. Applied consistently across `runtime_get`, `effective_config` and `effective_config_with_runtime` so the panel display and the agent's actual directive agree.
 - **Tests.** Regression coverage in `test_runtime_get.py`, `test_effective_config.py` and `test_effective_config_runtime.py`: a cleared directive in config.json or runtime_config wins over a stale entry value, an unset clearable key still falls back, and blank non-clearable fields are still guarded.
+## [9.312.0] — JARVIS watches your 3D printer (`MCU-GCR-002` M19, gap 12)
+
+Second slice of M19: the workshop. A 3D printer runs longest unattended and fails most expensively — a print can detach or turn to spaghetti hours into a job while no one is watching. JARVIS now keeps an eye on it and speaks up only at the moments you'd act on.
+
+- **Finish, failure, pause — nothing else.** JARVIS announces a finished print, a failure, or a pause, and stays quiet while the print runs. A running print is not news, so it never interrupts you with "25% done".
+- **A look at the bed when it fails.** On a failure, JARVIS snapshots the print-bed camera and adds a one-line description — a detached print, a tangle of filament, or a clear bed — so you know whether to drop what you're doing. Needs a camera on the bed and a vision model; skipped cleanly if either is missing.
+- **Progress rides your briefing.** Ask for your briefing and JARVIS tells you what's printing and how far along — a pull, once, rather than a stream of interruptions.
+- **Portable and off by default.** No vendor or entity id baked in: works with OctoPrint, Moonraker/Klipper (Mainsail/Fluidd), Bambu, PrusaLink and the like, found by their state and progress sensors. New in Settings → Fast chat: a toggle, a camera-check toggle (on), and a printer-entity picker (leave empty to auto-detect).
+- **Deterministic and offline.** The finish/failure/pause decision is a plain state read and works with every LLM provider down; the only model call is the optional look at the bed after a failure. Read-only — JARVIS never touches the printer, and the safety kernel is untouched.
+- **Tests.** `tests/unit/test_m19_workshop.py`: state classification across vendor vocabularies; the finish/failure/pause edges and their once-per-job dedupe; progress normalisation (percent, 0–1 fraction, `%` unit) and finish-at-100 for stacks that return to "operational"; the failure camera-check seam and graceful skip; printer/camera auto-discovery; and the briefing progress line.
 
 
 ## [9.311.0] — JARVIS won't send a robot into an occupied room (`MCU-GCR-002` M19, gap 12)

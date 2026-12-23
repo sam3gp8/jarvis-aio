@@ -2076,6 +2076,21 @@ setTimeout(async () => {
     );
   }
 
+  // ── M19 gap 12: workshop / 3D-printer alerts — toggle + camera-check + entities, OFF by default.
+  {
+    const defHtml = el._workshopRows({});
+    const onHtml = el._workshopRows({ workshop_alerts_enabled: true, workshop_camera_check: false });
+    checks.push(
+      ["M19 workshop toggle renders", /data-cfg-key="workshop_alerts_enabled"/.test(defHtml)],
+      ["M19 workshop defaults OFF", /data-cfg-key="workshop_alerts_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M19 workshop reflects ON", /data-cfg-key="workshop_alerts_enabled"[^>]*>ON</.test(onHtml)],
+      ["M19 workshop camera-check defaults ON", /data-cfg-key="workshop_camera_check"[^>]*>ON</.test(defHtml)],
+      ["M19 workshop camera-check reflects OFF", /data-cfg-key="workshop_camera_check"[^>]*>OFF</.test(onHtml)],
+      ["M19 workshop printer-entities picker", /data-mkey="workshop_printer_entities"/.test(defHtml)],
+      ["M19 workshop toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="workshop_alerts_enabled"')],
+    );
+  }
+
   // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
   {
     const defHtml = el._escalationRows({});
