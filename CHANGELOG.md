@@ -1,3 +1,14 @@
+## [9.320.0] — The what-if shows its homework: back-tested error bounds (`MCU-GCR-002` M20, gap 15)
+
+Third M20 slice, and the one that closes the milestone's definition of done — **every what-if answer is now back-tested against your own recent history**, so its range reflects how far past estimates actually landed rather than a textbook guess.
+
+- **The thermostat estimate replays itself.** Before answering "what if I drop the heat 3 degrees tonight?", JARVIS carves your recorded outdoor-temperature history into consecutive windows and, for each, checks what the model *would* have predicted from the history available before it against what the temperatures actually did. The spread of those prediction errors becomes an empirical error bound, and the answer's range is widened to cover it: "back-tested on your last 6 windows, expect about 12–22%."
+- **The load-shift estimate does leave-one-day-out.** For "what if I run the dishwasher at 2am?", JARVIS predicts each recorded day's background-draw drop from the *other* days and compares it to that day's actual, across every day it has. The watt-spread of those residuals widens the draw-drop range, so the figure you see already allows for how much your days vary.
+- **It says when it can't back-test.** Too few comparable windows (thermostat) or too few recorded days (load-shift) and the estimate falls back to its model range with no fabricated precision — same "not enough data" honesty as the rest of the what-if.
+- **Typed and surfaced.** The back-test result is an observed claim in the M11 vocabulary, carries the window/day count it rests on, and rides in the answer alongside the existing range and data window. Settings → Household notes that answers are back-tested.
+- **Kernel-safe, no new knobs.** Pure, deterministic, offline functions (`backtest_setback`, `backtest_load_shift`) over the history JARVIS already reads — no new config key, no new agent tool, no new `services.async_call`. The bypass ledger stays 52 and `what_if` remains classified read-only.
+- **Tests.** `tests/unit/test_m20_whatif.py` adds the replay back-test (zero band on a stable climate, a real band on a varying one, honest refusal on thin history), the leave-one-day-out back-test (zero band on stable days, a watt band on a jittered day, refusal under three days), and both entry points attaching their back-tested band.
+
 ## [9.319.0] — "What if I run the dishwasher at 2am?" (`MCU-GCR-002` M20, gap 15)
 
 Second M20 slice — the what-if now covers **moving a load to a different time**, not just the thermostat.

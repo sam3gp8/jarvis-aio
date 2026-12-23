@@ -325,3 +325,97 @@ async def test_estimate_shift_disabled(whatif):
     res = await whatif.estimate_shift(hass, appliance="dishwasher", to_time="2am",
                                       appliance_power=1500, meter="sensor.home_power")
     assert res.get("enabled") is False
+
+
+# ── Slice 3: back-tested error bounds (the M20 DoD) ───────────────────────────
+
+def _ramp_series(n, hours_span, lo_val, hi_val):
+    """n evenly spaced (ts, value) samples whose value ramps lo_val → hi_val."""
+    start = time.time() - hours_span * 3600.0
+    step = (hours_span * 3600.0) / (n - 1)
+    vstep = (hi_val - lo_val) / (n - 1)
+    return [(start + i * step, lo_val + i * vstep) for i in range(n)]
+
+
+def test_backtest_setback_stable_climate_has_zero_band(whatif):
+    # A constant outdoor history: every replayed window matches its own baseline,
+    # so the model's error is nil.
+    bt = whatif.backtest_setback(outdoor_series=_series(80, 79.0, 5.0), setpoint=21.0,
+                                 delta=3.0, window_hours=8.0, direction="lower")
+    assert bt["backtested"] is True
+    assert bt["windows"] >= 3
+    assert bt["band_pct"] == 0 and bt["mae_pct"] == 0
+
+
+def test_backtest_setback_variable_climate_widens_band(whatif):
+    # A ramping outdoor history: the mean before each window differs from the
+    # window's own mean, so the replay turns up a real, non-zero error bound.
+    bt = whatif.backtest_setback(outdoor_series=_ramp_series(80, 79.0, -5.0, 15.0),
+                                 setpoint=21.0, delta=3.0, window_hours=8.0,
+                                 direction="lower")
+    assert bt["backtested"] is True
+    assert bt["windows"] >= 3
+    assert bt["band_pct"] > 0
+    assert bt["mae_pct"] <= bt["band_pct"]
+    assert -bt["band_pct"] <= bt["bias_pct"] <= bt["band_pct"]
+
+
+def test_backtest_setback_insufficient_history(whatif):
+    bt = whatif.backtest_setback(outdoor_series=_series(5, 4.0, 5.0), setpoint=21.0,
+                                 delta=3.0, window_hours=8.0, direction="lower")
+    assert bt["backtested"] is False
+    assert bt["reason"] in ("insufficient_windows", "no_history")
+
+
+def test_backtest_load_shift_leave_one_out(whatif):
+    # Stable days → zero error; a jittered day → a measurable watt band.
+    stable = {(2026, 12, d): {18: 3000.0, 2: 500.0} for d in range(1, 6)}
+    bt = whatif.backtest_load_shift(daily=stable, from_hour=18, to_hour=2)
+    assert bt["backtested"] is True and bt["days"] == 5
+    assert bt["band_w"] == 0
+
+    jittered = dict(stable)
+    jittered[(2026, 12, 3)] = {18: 2000.0, 2: 900.0}   # a quieter-evening day
+    bt2 = whatif.backtest_load_shift(daily=jittered, from_hour=18, to_hour=2)
+    assert bt2["backtested"] is True and bt2["band_w"] > 0
+
+
+def test_backtest_load_shift_insufficient_days(whatif):
+    bt = whatif.backtest_load_shift(
+        daily={(2026, 12, 1): {18: 3000.0, 2: 500.0}}, from_hour=18, to_hour=2)
+    assert bt["backtested"] is False and bt["reason"] == "insufficient_days"
+
+
+async def test_estimate_attaches_backtest_band(whatif):
+    hass = _thermostat_hass()
+
+    async def fake_read(h, eid, hours, *, attr=None):
+        return _ramp_series(80, 79.0, -5.0, 15.0)
+
+    res = await whatif.estimate(hass, change="drop the heat 3 degrees tonight",
+                                read=fake_read)
+    assert res["enough_data"] is True
+    bt = res["backtest"]
+    assert bt["backtested"] is True and bt["windows"] >= 3
+    e = res["energy"]
+    # the back-tested band brackets the model band and stays in [0, 100]
+    assert e["backtested_low_pct"] <= e["low_pct"]
+    assert e["backtested_high_pct"] >= e["high_pct"]
+    assert 0 <= e["backtested_low_pct"] <= e["backtested_high_pct"] <= 100
+    assert "back-tested" in res["message"].lower()
+
+
+async def test_estimate_shift_attaches_backtest_band(whatif):
+    hass = _thermostat_hass()
+
+    async def fake_read(h, eid, hours, *, attr=None):
+        return _week_meter_series()
+
+    res = await whatif.estimate_shift(
+        hass, appliance="the dishwasher", from_time="6pm", to_time="2am",
+        read=fake_read, meter="sensor.home_power", peak=4000, appliance_power=1500)
+    assert res["enough_data"] is True
+    bt = res["backtest"]
+    assert bt["backtested"] is True and bt["days"] >= 3
+    dd = res["energy"]["draw_drop_w"]
+    assert dd["backtested_low"] <= dd["low"] and dd["backtested_high"] >= dd["high"]
