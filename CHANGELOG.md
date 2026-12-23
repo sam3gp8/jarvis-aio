@@ -1,4 +1,4 @@
-## [9.324.0] — Certification: every new ability earns a reconstructable acceptance scenario (`MCU-GCR-002` M23)
+## [9.327.0] — Certification: every new ability earns a reconstructable acceptance scenario (`MCU-GCR-002` M23)
 
 The final roadmap milestone — certification. Each ability added since M12 now has its own **acceptance scenario**: a test that drives the real feature functions end-to-end and reconstructs the whole episode from the records the feature leaves, the way an M12 systems-certification scenario is journal-reconstructable. This is how a new ability is counted "done" — not by a hand-wave, but by a closed loop proven against its roadmap acceptance condition.
 
@@ -6,6 +6,15 @@ The final roadmap milestone — certification. Each ability added since M12 now 
 - **The formal certification suite is unchanged** — the 14 M12 systems classes and their soak dashboard (ten wired observers + four demonstrated under the owner's physical soak) stay exactly as they were. These per-milestone scenarios are supplementary proof of each ability's closed loop, not a change to what the soak signs off.
 - **Remaining acceptance scenarios** (M14 visual output, M15/M16 utilities-offline & outside messaging, M17 upkeep / visitor / emergency reach / wellness) land next; several are owner-soak-demonstrated by nature (restart survival, the escalation ladder's timing) and are exercised during the certification soak itself.
 - **Housekeeping:** removed a stray, unapplied `call-text-v9.324.0.patch` left at the repo root; the Call & Text feature is tracked separately and ships under its own version.
+## [9.326.0] — Fix: the integration (and the panel) failed to load after updating (#835)
+
+Updating to a recent release could leave JARVIS with no panel and the integration failing to set up. Two setup-time bugs, both fixed.
+
+- **Fatal: a wrong import took the whole integration down.** The new AI Task platform (`ai_task.py`, M21) imported `DeviceInfo` from `homeassistant.helpers.device_info` — a module that doesn't exist in Home Assistant — so the platform failed to import, `async_forward_entry_setups` raised, and setup aborted (`ModuleNotFoundError: No module named 'homeassistant.helpers.device_info'`). The entity shells can only be imported with real HA present, so the sandbox test suite never exercised this path. Fixed to import `DeviceInfo` from `homeassistant.helpers.device_registry` (the rest of the integration's convention), and added a static test that scans every module for imports from non-existent HA paths — catching this class of bug without needing HA installed.
+- **Blocking call on the event loop during setup.** Reading `db_storage_path` at setup lazily triggered `jarvis_config.load()`, which does a blocking `open()` of `config.json` on the event loop (HA's loop-blocking guard logged it). The config is now primed in the executor before the first read, so setup never blocks the loop and every later read is a non-blocking cache hit.
+
+No config or behaviour change — this is purely a setup-reliability fix. Update to v9.326.0 to restore the panel.
+
 
 ## [9.323.0] — Let JARVIS reorganise the home by voice: the admin write tier, shipped off (`MCU-GCR-002` M22, gap 20)
 
