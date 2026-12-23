@@ -1079,6 +1079,10 @@ async def ws_get_panel_data(
                 "car_preconditioning_enabled": _as_bool(_runtime_opt(hass, entry, "car_preconditioning_enabled", False)),
                 "car_precondition_lead_minutes": _runtime_opt(hass, entry, "car_precondition_lead_minutes", 10),
                 "car_entities": _runtime_opt(hass, entry, "car_entities", []),
+                "whatif_enabled": _as_bool(_runtime_opt(hass, entry, "whatif_enabled", True)),
+                "whatif_min_hours": _runtime_opt(hass, entry, "whatif_min_hours", 48),
+                "whatif_indoor_entity": _runtime_opt(hass, entry, "whatif_indoor_entity", []),
+                "whatif_outdoor_entity": _runtime_opt(hass, entry, "whatif_outdoor_entity", []),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -2054,6 +2058,10 @@ PANEL_WRITABLE_KEYS = {
     "car_preconditioning_enabled",  # bool (M19 gap 12): suggest pre-conditioning before a departure (default off)
     "car_precondition_lead_minutes",# int (M19 gap 12): minutes before leave-time to suggest pre-conditioning
     "car_entities",                 # list (M19 gap 12): explicit car entities (else auto-detect by brand)
+    "whatif_enabled",               # bool (M20 gap 15): the read-only what_if estimator (default on)
+    "whatif_min_hours",             # int  (M20 gap 15): min outdoor history before answering (else "not enough data")
+    "whatif_indoor_entity",         # list (M20 gap 15): explicit thermostat (else auto-detect a climate entity)
+    "whatif_outdoor_entity",        # list (M20 gap 15): explicit outdoor temp source (else auto-detect sensor/weather)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)

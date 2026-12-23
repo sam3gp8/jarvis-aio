@@ -1,0 +1,597 @@
+"""
+JARVIS household what-if (MCU-GCR-002, M20 — household what-if; gap 15).
+
+Estimate the energy and comfort effect of a thermostat setback — "drop the heat
+3 degrees tonight" — from the house's *own* recorder history and outdoor
+temperature. The answer is a **range** with the **data window** behind it, every
+claim **typed** with M11's claim typing (observation / inference / prediction),
+and the change is **never applied**: JARVIS only offers to make it through its
+normal, confirmed authority.
+
+Design rules this module holds to:
+
+* **Read-only and offline.** The estimate is a deterministic derivation over
+  recorded temperatures; it works with every LLM provider down and changes
+  nothing. There is no ``services.async_call`` here — the actuation kernel's
+  bypass ledger is untouched; ``what_if`` is a read-only agent tool.
+* **Honest about uncertainty.** Every answer carries a low/high range and its
+  data window. Too little history yields ``enough_data: False`` ("not enough
+  data"), never a fabricated number.
+* **Grounded in the house, not a model of someone else's house.** The heating
+  demand is read as degree-hours of gap between the thermostat's setpoint and the
+  home's recorded outdoor temperature. A setback shrinks that gap; the saving is
+  bounded between an optimistic hold and a reheat-discounted recovery.
+* **Portable.** No entity id is baked in — the thermostat and the outdoor
+  temperature source are auto-detected (or set by the owner), exclusions honoured.
+* **Suggestion-first.** A what-if never actuates; it returns an offer the owner
+  confirms through the normal thermostat control.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from typing import Optional
+
+_LOGGER = logging.getLogger(__name__)
+
+# Reheating the thermal mass at the end of a setback reclaims some of the saved
+# energy, so the realised saving is below the naive "held the lower target the
+# whole window" figure. The retained fraction grows with the window length
+# (a longer setback dilutes a fixed reheat cost): retained = w / (w + REHEAT_H).
+REHEAT_HOURS = 1.5
+
+DEFAULT_MIN_HOURS = 48          # need at least this much outdoor history to answer
+_MIN_SAMPLES = 6                # and at least this many readings
+_LOOKBACK_HOURS = 168.0         # how much outdoor history to characterise (7 days)
+_MAX_SERIES_ROWS = 5000
+
+_DEAD = {"unknown", "unavailable", "none", "", None}
+
+# Words that, in an entity id or name, mark an *outdoor* temperature source.
+_OUTDOOR_WORDS = ("outdoor", "outside", "exterior", "ambient", "external", "garden",
+                  "yard", "patio", "balcony", "roof")
+
+
+# ── config ───────────────────────────────────────────────────────────────────
+
+def _opt(hass, key: str, default=None):
+    try:
+        from .const import DOMAIN
+        for data in (hass.data.get(DOMAIN, {}) or {}).values() if hass else ():
+            rc = data.get("runtime_config") if isinstance(data, dict) else None
+            if isinstance(rc, dict) and rc.get(key) not in (None, ""):
+                return rc[key]
+    except Exception:
+        pass
+    try:
+        from . import jarvis_config
+        v = jarvis_config.get(key, None)
+        return default if v in (None, "") else v
+    except Exception:
+        return default
+
+
+def _as_bool(v, default: bool = False) -> bool:
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _first_entity(v) -> Optional[str]:
+    """The owner's entity picker saves a list; a what-if reasons about one
+    thermostat / one outdoor source, so take the first entry."""
+    if isinstance(v, (list, tuple)):
+        for x in v:
+            if str(x or "").strip():
+                return str(x).strip()
+        return None
+    s = str(v or "").strip()
+    return s or None
+
+
+def _as_int(v, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(float(v))
+    except (TypeError, ValueError):
+        return default
+    return lo if n < lo else hi if n > hi else n
+
+
+def whatif_enabled(hass) -> bool:
+    """On by default — a what-if is a benign, owner-initiated read-only estimate."""
+    return _as_bool(_opt(hass, "whatif_enabled", True), True)
+
+
+def min_hours(hass) -> int:
+    return _as_int(_opt(hass, "whatif_min_hours", DEFAULT_MIN_HOURS),
+                   DEFAULT_MIN_HOURS, 6, 720)
+
+
+# ── numeric helpers ─────────────────────────────────────────────────────────
+
+def _num(v) -> Optional[float]:
+    if v is None or (isinstance(v, str) and v.strip().lower() in _DEAD):
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _mean(xs) -> Optional[float]:
+    xs = [x for x in xs if x is not None]
+    return (sum(xs) / len(xs)) if xs else None
+
+
+def _round(x, nd=1):
+    try:
+        return round(float(x), nd)
+    except (TypeError, ValueError):
+        return x
+
+
+# ── natural-language setback parse (deterministic, best-effort) ──────────────
+
+_DELTA_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:°|degrees?|deg\b|℃|℉)", re.I)
+# "…by 2…" when no explicit degree word is present (e.g. "lower it by 2").
+_BY_RE = re.compile(r"\bby\s+(\d+(?:\.\d+)?)\b", re.I)
+_HOURS_RE = re.compile(r"(?:for\s+)?(\d+(?:\.\d+)?)\s*(?:h\b|hr|hrs|hour|hours)", re.I)
+_RAISE_RE = re.compile(r"\b(raise|bump|turn up|increase|warmer|boost)\b", re.I)
+_LOWER_RE = re.compile(r"\b(drop|lower|reduce|turn down|setback|cooler|cut)\b", re.I)
+# A few spoken windows → hours.
+_WINDOW_WORDS = (
+    (re.compile(r"\bovernight\b", re.I), 8.0),
+    (re.compile(r"\btonight\b", re.I), 8.0),
+    (re.compile(r"\ball day\b", re.I), 10.0),
+    (re.compile(r"\bwhile (?:we(?:'re| are)?|i(?:'m| am)?) (?:out|away|at work)\b", re.I), 8.0),
+)
+
+
+def parse_setback(text: str) -> dict:
+    """Best-effort extraction of {delta, hours, direction} from a phrase like
+    'drop the heat 3 degrees tonight' or 'lower the thermostat by 2 for 8 hours'.
+    Missing fields come back as None; direction defaults to 'lower'."""
+    t = str(text or "")
+    delta = None
+    m = _DELTA_RE.search(t)
+    if m:
+        delta = _num(m.group(1))
+    if delta is None:
+        m = _BY_RE.search(t)
+        if m:
+            delta = _num(m.group(1))
+    hours = None
+    m = _HOURS_RE.search(t)
+    if m:
+        hours = _num(m.group(1))
+    if hours is None:
+        for rx, h in _WINDOW_WORDS:
+            if rx.search(t):
+                hours = h
+                break
+    direction = "raise" if (_RAISE_RE.search(t) and not _LOWER_RE.search(t)) else "lower"
+    return {"delta": delta, "hours": hours, "direction": direction}
+
+
+# ── entity resolution (HA-facing, thin) ──────────────────────────────────────
+
+def _looks_outdoor(eid: str, name: str) -> bool:
+    blob = (str(eid) + " " + str(name)).lower()
+    return any(w in blob for w in _OUTDOOR_WORDS)
+
+
+def thermostat(hass, prefer: Optional[str] = None):
+    """The climate entity to reason about: the owner's explicit pick, else the
+    first climate.* that is actively heating/has a setpoint. Returns the State or
+    None."""
+    try:
+        if prefer:
+            st = hass.states.get(prefer)
+            if st is not None:
+                return st
+        climates = [s for s in hass.states.async_all("climate")]
+    except Exception:
+        return None
+    # Prefer one that exposes a numeric target temperature and current temp.
+    best = None
+    for s in climates:
+        a = s.attributes or {}
+        if _num(a.get("temperature")) is not None:
+            if _num(a.get("current_temperature")) is not None:
+                return s
+            best = best or s
+    return best or (climates[0] if climates else None)
+
+
+def outdoor_source(hass, prefer: Optional[str] = None):
+    """Resolve an outdoor temperature source. Returns (entity_id, attr) where
+    attr is None for a sensor whose state is the temperature, or 'temperature'
+    for a weather.* entity that carries it as an attribute. None if nothing fits."""
+    try:
+        from . import outdoor as _outdoor
+    except Exception:
+        _outdoor = None
+    try:
+        from . import entity_filter as _ef
+    except Exception:
+        _ef = None
+
+    def excluded(eid: str) -> bool:
+        try:
+            return bool(_ef and _ef.is_excluded(hass, eid))
+        except Exception:
+            return False
+
+    if prefer:
+        st = hass.states.get(prefer) if hass else None
+        if st is not None:
+            attr = None if prefer.split(".")[0] == "sensor" else "temperature"
+            return (prefer, attr)
+
+    try:
+        states = list(hass.states.async_all())
+    except Exception:
+        return None
+
+    # 1) a temperature sensor that looks outdoor, or that outdoor.py marks outdoor.
+    sensor_hit = None
+    for s in states:
+        if s.entity_id.split(".")[0] != "sensor" or excluded(s.entity_id):
+            continue
+        a = s.attributes or {}
+        if str(a.get("device_class", "")).lower() != "temperature":
+            continue
+        if _num(s.state) is None:
+            continue
+        name = a.get("friendly_name", "")
+        is_out = _looks_outdoor(s.entity_id, name)
+        if not is_out and _outdoor is not None:
+            try:
+                is_out = bool(_outdoor.is_outdoor(hass, s.entity_id))
+            except Exception:
+                is_out = False
+        if is_out:
+            return (s.entity_id, None)
+        sensor_hit = sensor_hit or None  # keep looking for an explicit outdoor one
+    # 2) a weather entity's temperature attribute.
+    for s in states:
+        if s.entity_id.split(".")[0] != "weather" or excluded(s.entity_id):
+            continue
+        if _num((s.attributes or {}).get("temperature")) is not None:
+            return (s.entity_id, "temperature")
+    return None
+
+
+async def read_series(hass, entity_id: str, hours: float, *, attr: Optional[str] = None,
+                      fetch=None) -> list:
+    """Numeric recorder series for `entity_id` over the last `hours`, as a list of
+    (ts_epoch, value) sorted ascending. `attr` reads that attribute instead of the
+    state. `fetch` is an injectable seam (tests): a callable(start, end, ids,
+    need_attrs) -> {eid: [state-like,...]}. Never raises → [] on failure."""
+    if not entity_id:
+        return []
+    try:
+        hours = max(0.1, min(float(hours), 24 * 40))
+    except Exception:
+        hours = _LOOKBACK_HOURS
+
+    if fetch is None:
+        try:
+            from homeassistant.components.recorder import get_instance, history
+            from homeassistant.util import dt as dt_util
+        except Exception:
+            return []
+        end = dt_util.utcnow()
+        start = end - _timedelta(hours)
+
+        def _default_fetch(start_, end_, ids_, need_attrs):
+            return history.get_significant_states(
+                hass, start_, end_, ids_,
+                minimal_response=not need_attrs, no_attributes=not need_attrs)
+
+        try:
+            raw = await get_instance(hass).async_add_executor_job(
+                _default_fetch, start, end, [entity_id], attr is not None)
+        except Exception as exc:
+            _LOGGER.debug("whatif: history fetch failed: %s", exc)
+            return []
+    else:
+        now = time.time()
+        try:
+            raw = fetch(now - hours * 3600.0, now, [entity_id], attr is not None)
+        except Exception:
+            return []
+
+    rows = (raw or {}).get(entity_id) if isinstance(raw, dict) else None
+    if not rows:
+        return []
+    out: list = []
+    for s in rows:
+        try:
+            if attr is None:
+                val = _num(getattr(s, "state", None) if not isinstance(s, dict) else s.get("state"))
+            else:
+                a = getattr(s, "attributes", None)
+                if a is None and isinstance(s, dict):
+                    a = s.get("attributes")
+                val = _num((a or {}).get(attr))
+            if val is None:
+                continue
+            when = (getattr(s, "last_changed", None) or getattr(s, "last_updated", None)
+                    if not isinstance(s, dict)
+                    else s.get("last_changed") or s.get("last_updated"))
+            ts = _to_epoch(when)
+            if ts is None:
+                continue
+            out.append((ts, val))
+        except Exception:
+            continue
+    out.sort(key=lambda r: r[0])
+    return out[-_MAX_SERIES_ROWS:]
+
+
+def _timedelta(hours):
+    from datetime import timedelta
+    return timedelta(hours=hours)
+
+
+def _to_epoch(when) -> Optional[float]:
+    if when is None:
+        return None
+    if isinstance(when, (int, float)):
+        return float(when)
+    try:
+        return when.timestamp()
+    except Exception:
+        pass
+    try:
+        from homeassistant.util import dt as dt_util
+        return dt_util.parse_datetime(str(when)).timestamp()
+    except Exception:
+        return None
+
+
+# ── the estimator core (PURE — no hass, no clock, no I/O) ─────────────────────
+
+def estimate_setback(*, outdoor_series: list, setpoint: float, delta: float,
+                     window_hours: float, direction: str = "lower",
+                     min_history_hours: float = DEFAULT_MIN_HOURS,
+                     min_samples: int = _MIN_SAMPLES, unit: str = "°") -> dict:
+    """Deterministic estimate of a thermostat change's effect, from an outdoor
+    temperature history. Pure and total: pass the numeric series and the numbers,
+    get a result dict. The energy figure is the % change in *heating demand during
+    the change's window*, bounded [reheat-discounted, optimistic].
+
+    Returns on success:
+      {enough_data: True, direction, delta, unit, window_hours,
+       energy: {low_pct, high_pct, more_or_less},
+       comfort: {settles_at, back_to},
+       data_window: {hours, samples, mean_outdoor, min_outdoor, max_outdoor},
+       claims: [Finding dicts], offer: {...}, message}
+    or {enough_data: False, reason, message} when history is too thin.
+    """
+    sp = _num(setpoint)
+    d = _num(delta)
+    w = _num(window_hours)
+    if sp is None or d is None or d <= 0 or w is None or w <= 0:
+        return {"enough_data": False, "reason": "bad_input",
+                "message": "I need a thermostat setpoint, a change in degrees, "
+                           "and a window to estimate that."}
+
+    series = [(t, v) for (t, v) in (outdoor_series or []) if v is not None]
+    samples = len(series)
+    if samples < 2:
+        return {"enough_data": False, "reason": "no_history",
+                "message": "I don't have any recorded outdoor temperature to go on yet."}
+    span_h = (series[-1][0] - series[0][0]) / 3600.0
+    if span_h < float(min_history_hours) or samples < int(min_samples):
+        return {
+            "enough_data": False, "reason": "thin_history",
+            "have_hours": _round(span_h), "need_hours": float(min_history_hours),
+            "samples": samples,
+            "message": ("Not enough data yet — I've only got about %s of outdoor "
+                        "temperature history (I need at least %s). Give it a few "
+                        "more days of recording." % (_fmt_dur(span_h),
+                                                      _fmt_dur(min_history_hours))),
+        }
+
+    vals = [v for (_t, v) in series]
+    mean_out = _mean(vals)
+    lo_out, hi_out = min(vals), max(vals)
+
+    # Heating "gap" — how far the house must be lifted above outdoor to hold a
+    # target. Demand over the window ∝ gap. A setback lowers the target by `delta`
+    # (a raise lifts it), changing the gap.
+    signed = -d if direction == "raise" else d
+    target_base = sp
+    target_new = sp - signed            # lower → below setpoint; raise → above
+    gap_base = max(0.0, target_base - mean_out)
+    gap_new = max(0.0, target_new - mean_out)
+
+    if gap_base <= 1e-9:
+        # Outdoor is at/above the setpoint — essentially no heating to save.
+        return {
+            "enough_data": True, "direction": direction, "delta": d, "unit": unit,
+            "window_hours": w,
+            "energy": {"low_pct": 0, "high_pct": 0, "more_or_less": "less"},
+            "comfort": {"settles_at": _round(target_new), "back_to": _round(sp)},
+            "data_window": {"hours": _round(span_h), "samples": samples,
+                            "mean_outdoor": _round(mean_out), "min_outdoor": _round(lo_out),
+                            "max_outdoor": _round(hi_out)},
+            "claims": [
+                _finding("Over the last %s the outdoor temperature averaged %s%s."
+                         % (_fmt_dur(span_h), _round(mean_out), unit),
+                         "observation", 0.9, samples),
+                _finding("That's already at or above your %s%s setpoint, so there's "
+                         "little heating to cut." % (_round(sp), unit), "inference", 0.8),
+            ],
+            "offer": _offer(direction, target_new, unit, w),
+            "message": ("It's about %s%s out — at or above your %s%s setpoint — so a "
+                        "setback would save almost nothing right now."
+                        % (_round(mean_out), unit, _round(sp), unit)),
+        }
+
+    # Fractional change in demand over the window. Optimistic = the house holds the
+    # new target the whole window. Realised ≥ discounted by reheat recovery.
+    frac_opt = (gap_base - gap_new) / gap_base          # +ve saving for a setback
+    retained = w / (w + REHEAT_HOURS)
+    frac_real = frac_opt * retained
+
+    more_or_less = "less" if frac_opt >= 0 else "more"
+    lo = min(abs(frac_real), abs(frac_opt))
+    hi = max(abs(frac_real), abs(frac_opt))
+    low_pct = int(round(max(0.0, min(1.0, lo)) * 100))
+    high_pct = int(round(max(0.0, min(1.0, hi)) * 100))
+
+    verb = "lower" if direction == "lower" else "raise"
+    claims = [
+        _finding("Over the last %s the outdoor temperature averaged %s%s "
+                 "(range %s–%s%s, %d readings)."
+                 % (_fmt_dur(span_h), _round(mean_out), unit, _round(lo_out),
+                    _round(hi_out), unit, samples),
+                 "observation", 0.9, samples),
+        _finding("At your %s%s setpoint that's about %s%s of heating gap above "
+                 "outdoor; %sing the target by %s%s moves it to %s%s."
+                 % (_round(sp), unit, _round(gap_base), unit, verb, _round(d), unit,
+                    _round(gap_new), unit),
+                 "inference", 0.75),
+        _finding("Over a %s window that should change heating energy by roughly "
+                 "%d–%d%% %s for that window (the lower end allows for reheating "
+                 "afterwards)." % (_fmt_dur(w), low_pct, high_pct, more_or_less),
+                 "prediction", 0.6),
+    ]
+    return {
+        "enough_data": True, "direction": direction, "delta": d, "unit": unit,
+        "window_hours": w,
+        "energy": {"low_pct": low_pct, "high_pct": high_pct, "more_or_less": more_or_less},
+        "comfort": {"settles_at": _round(target_new), "back_to": _round(sp)},
+        "data_window": {"hours": _round(span_h), "samples": samples,
+                        "mean_outdoor": _round(mean_out), "min_outdoor": _round(lo_out),
+                        "max_outdoor": _round(hi_out)},
+        "claims": claims,
+        "offer": _offer(direction, target_new, unit, w),
+        "message": ("Based on the last %s of outdoor temperature, %sing the "
+                    "thermostat %s%s for %s should use about %d–%d%% %s heating "
+                    "for that window. The house would settle around %s%s, back to "
+                    "%s%s after."
+                    % (_fmt_dur(span_h), verb, _round(d), unit, _fmt_dur(w),
+                       low_pct, high_pct, more_or_less, _round(target_new), unit,
+                       _round(sp), unit)),
+    }
+
+
+def _offer(direction: str, target_new, unit, window_hours) -> dict:
+    verb = "lower" if direction == "lower" else "raise"
+    return {
+        "apply": False,
+        "action": "set_thermostat",
+        "to": _round(target_new),
+        "unit": unit,
+        "text": ("Want me to %s the thermostat to %s%s for about %s? I'll change "
+                 "it only if you tell me to."
+                 % (verb, _round(target_new), unit, _fmt_dur(window_hours))),
+    }
+
+
+# M11 claim typing — the kernel's inquiry primitive defines this exact vocabulary
+# (fact / observation / inference / prediction / hypothesis / recommendation).
+# A what-if only needs the vocabulary, not the engine, so the labels are used
+# directly rather than wiring inquiry in as a live consumer.
+_CLAIM_TYPES = ("fact", "observation", "inference", "prediction", "hypothesis",
+                "recommendation")
+
+
+def _finding(claim: str, claim_type: str, confidence: float, samples: Optional[int] = None) -> dict:
+    """A claim-typed finding (M11 provenance) as a plain dict: the claim, its
+    epistemic type, the source, a confidence, and its evidence."""
+    ct = str(claim_type or "").strip().lower()
+    if ct not in _CLAIM_TYPES:
+        ct = "hypothesis"      # fail toward the weakest grounding, like inquiry
+    try:
+        conf = float(confidence)
+    except (TypeError, ValueError):
+        conf = 0.5
+    conf = 0.0 if conf < 0.0 else 1.0 if conf > 1.0 else conf
+    return {"claim": str(claim).strip(), "claim_type": ct, "source": "whatif",
+            "confidence": conf,
+            "evidence": (["%d readings" % samples] if samples else [])}
+
+
+def _fmt_dur(hours) -> str:
+    try:
+        h = float(hours)
+    except (TypeError, ValueError):
+        return str(hours)
+    if h >= 48:
+        return "%d days" % round(h / 24.0)
+    if h >= 1:
+        return "%d hours" % round(h) if h != 1 else "1 hour"
+    return "%d minutes" % round(h * 60)
+
+
+# ── HA entry point ────────────────────────────────────────────────────────────
+
+async def estimate(hass, *, delta_degrees=None, hours=None, direction: str = "lower",
+                   change: str = "", now: Optional[float] = None, read=None) -> dict:
+    """Resolve the thermostat + outdoor source, read the recorder, and estimate the
+    effect of the change. Read-only — never actuates. Never raises."""
+    if not whatif_enabled(hass):
+        return {"enabled": False,
+                "message": "What-if estimates are turned off (Settings → Household)."}
+
+    # Fill any gaps in the structured args from the free-text phrasing.
+    parsed = parse_setback(change)
+    delta = _num(delta_degrees)
+    if delta is None:
+        delta = parsed.get("delta")
+    win = _num(hours)
+    if win is None:
+        win = parsed.get("hours")
+    if not direction or direction not in ("lower", "raise"):
+        direction = parsed.get("direction", "lower")
+    if delta is None:
+        return {"error": "need_delta",
+                "message": "How many degrees do you want to change it by?"}
+    if win is None:
+        win = 8.0  # a sensible default window (a night)
+
+    tstat = thermostat(hass, _first_entity(_opt(hass, "whatif_indoor_entity", None)))
+    if tstat is None:
+        return {"error": "no_thermostat",
+                "message": "I can't find a thermostat to reason about."}
+    a = tstat.attributes or {}
+    setpoint = _num(a.get("temperature"))
+    if setpoint is None:
+        setpoint = _num(a.get("target_temp_high")) or _num(a.get("current_temperature"))
+    if setpoint is None:
+        return {"error": "no_setpoint",
+                "message": "That thermostat isn't reporting a target temperature."}
+    unit = a.get("temperature_unit")
+    if not unit:
+        try:
+            unit = getattr(getattr(hass.config, "units", None), "temperature_unit", "°")
+        except Exception:
+            unit = "°"
+
+    src = outdoor_source(hass, _first_entity(_opt(hass, "whatif_outdoor_entity", None)))
+    if not src:
+        return {"error": "no_outdoor",
+                "message": "I don't have an outdoor temperature source to compare "
+                           "against. Point me at one in Settings → Household."}
+    out_eid, out_attr = src
+    reader = read or read_series
+    series = await reader(hass, out_eid, _LOOKBACK_HOURS, attr=out_attr)
+
+    res = estimate_setback(
+        outdoor_series=series, setpoint=setpoint, delta=delta, window_hours=win,
+        direction=direction, min_history_hours=min_hours(hass), unit=unit or "°")
+    res["thermostat"] = getattr(tstat, "entity_id", None)
+    res["thermostat_name"] = a.get("friendly_name") or getattr(tstat, "entity_id", None)
+    res["setpoint"] = _round(setpoint)
+    res["outdoor_entity"] = out_eid
+    return res
