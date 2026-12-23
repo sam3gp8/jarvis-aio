@@ -549,6 +549,9 @@ const JARVIS3D = (function () {
   // ---------- data-driven build: geometry from the editor's rooms (feet) (v7.94.0) ----------
   var DEFAULT_CENTER = [(XG0 + XHE) / 2, RY, WALL * 0.5];
   function _planZ(fk) { var A = { bsmt: 'b', basement: 'b' }; return FLOOR_Z[fk] || FLOOR_Z[A[fk]] || FLOOR_Z['1f']; }
+  // Per-room ceiling top (absolute Z in feet): explicit z1_ft wins, then a
+  // relative height_ft above this floor, then the storey's default ceiling.
+  function _roomTop(r, z) { return r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? z[0] + r.height_ft : z[1]); }
   function _planFloorKey(plan, floor) { if (plan[floor]) return floor; var A = { b: 'bsmt', bsmt: 'b' }; return plan[A[floor]] ? A[floor] : floor; }
   function extWalls(L, x0, y0, x1, y1, z0, z1) {
     F(L, [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]], C.wallF,  C.wallS,   0.7); // front  (y=y0)
@@ -1362,9 +1365,9 @@ const JARVIS3D = (function () {
       (plan[fk] || []).forEach(function (r) {
         if (r.type === 'void') voidPrism(L, LBL, _roomCorners(r), z[0], z[1], r.label || r.name);
         else if (_underRoof(plan, fk, r, z)) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
-        else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(L, GL, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1], opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
+        else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], _roomTop(r, z), r.label || r.name, stOf(r.name));
+        else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], _roomTop(r, z), r.label || r.name, stOf(r.name));
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(L, GL, _roomCorners(r), z[0], _roomTop(r, z), opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
       });
     };
     if (floor !== 'all') {
@@ -1485,9 +1488,9 @@ const JARVIS3D = (function () {
       (plan[fk] || []).forEach(function (r) {
         if (r.type === 'void') voidPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], r.label || r.name);
         else if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
-        else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(ext.faces, ext.glow, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1], opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
+        else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], _roomTop(r, z), r.label || r.name, stOf(r.name));
+        else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], _roomTop(r, z), r.label || r.name, stOf(r.name));
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(ext.faces, ext.glow, _roomCorners(r), z[0], _roomTop(r, z), opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
       });
     });
     return ext;
@@ -5013,6 +5016,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         chimneys: Array.isArray(r.chimneys) ? r.chimneys.map(c => [c[0] * FT, c[1] * FT]) : undefined,
         door_span: Array.isArray(r.door_span) ? r.door_span.map(v => v * FT) : undefined,
         z1_ft: r.z1_ft != null ? Number(r.z1_ft) : undefined,
+        height_ft: r.height_ft != null ? Number(r.height_ft) : undefined,
         points: (Array.isArray(r.points) && r.points.length >= 3) ? r.points.map(p => [p[0] * FT, p[1] * FT]) : undefined,
       }));
     });
@@ -6210,6 +6214,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
         + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
         + ' <label class="cam-lbl">range <input class="cam-field cam-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
+        + ' <label class="cam-lbl">height <input class="cam-field cam-num" data-cam="height" data-ci="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(c.height != null ? c.height : 43) + '" title="mounting height above this floor (3D cone)"> ' + uL + '</label>'
+        + ' <label class="cam-lbl">tilt <input class="cam-field cam-num" data-cam="tilt" data-ci="' + i + '" type="number" min="-60" max="30" step="1" value="' + (c.tilt != null ? c.tilt : 0) + '" title="down-tilt in degrees (negative = looking down)">°</label>'
         + ' <button class="cam-io ' + (c.indoor === false ? 'out' : 'in') + '" data-ci="' + i + '" title="indoor = bounded by walls, outdoor = by range">' + (c.indoor === false ? 'OUTDOOR' : 'INDOOR') + '</button>'
         + ' <button class="op-del cam-del" data-ci="' + i + '" title="Remove">\u00d7</button>'
         + '</div>';
@@ -11063,7 +11069,7 @@ ${this._renderExcludedEntities(d)}
       const rms2 = ((this._getEditingPlan()[fl] || {}).rooms) || [];
       let ccx = 100, ccy = 80;
       if (rms2.length) { let mnx=1e9,mny=1e9,mxx=-1e9,mxy=-1e9; rms2.forEach(r=>{mnx=Math.min(mnx,r.x);mny=Math.min(mny,r.y);mxx=Math.max(mxx,r.x+r.w);mxy=Math.max(mxy,r.y+r.h);}); ccx=Math.round((mnx+mxx)/2); ccy=Math.round((mny+mxy)/2); }
-      this._camsFor(fl).push({ id: 'c' + Date.now().toString(36), x: ccx, y: ccy, angle: 270, fov: 90, range: 55, entity: '', indoor: true });
+      this._camsFor(fl).push({ id: 'c' + Date.now().toString(36), x: ccx, y: ccy, angle: 270, fov: 90, range: 55, height: 43, tilt: 0, entity: '', indoor: true });
       this._rerenderFloorEditor();
     });
     const _setCamField = (f) => {
@@ -11071,6 +11077,8 @@ ${this._renderExcludedEntities(d)}
       if (!cam) return null;
       const k = f.getAttribute('data-cam');
       if (k === 'range') cam.range = this._fpFromReal(parseFloat(f.value) || 10);
+      else if (k === 'height') cam.height = this._fpFromReal(parseFloat(f.value) || 8.5);
+      else if (k === 'tilt') cam.tilt = Math.max(-60, Math.min(30, parseFloat(f.value) || 0));
       else if (k === 'angle' || k === 'fov') { cam[k] = parseFloat(f.value); if (k === 'fov') cam.fov_src = 'manual'; }
       else cam[k] = f.value;
       return cam;
@@ -11377,6 +11385,19 @@ ${this._renderExcludedEntities(d)}
             self._refreshEditorPreview();
           });
         }
+        // Optional per-room ceiling height (power users with a measured home):
+        // relative to this floor; empty = storey default.
+        if (rm.type !== 'outdoor' && rm.type !== 'stairs' && rm.type !== 'door') {
+          infoEl.insertAdjacentHTML('beforeend', ' \u00b7 ceiling <input class="fp-room-ceiling" type="number" step="0.1" min="1" placeholder="storey default" title="Optional ceiling height above this floor \u2014 empty = storey default" style="' + ist + '"> ' + uL);
+          const ceilInp = infoEl.querySelector('.fp-room-ceiling');
+          if (ceilInp) ceilInp.addEventListener('change', (ev) => {
+            const r = rooms[_infoIdx]; if (!r) return;
+            const v = parseFloat(ev.target.value);
+            if (!(v > 0)) { delete r.height_ft; self._refreshEditorPreview(); return; }
+            r.height_ft = self._fpUnits() === 'metric' ? Math.round(v / 0.3048 * 10) / 10 : Math.round(v * 10) / 10;
+            self._refreshEditorPreview();
+          });
+        }
         infoEl.querySelectorAll('.fp-dim-in').forEach(inp => {
           inp.addEventListener('change', () => {
             const r = rooms[_infoIdx]; if (!r) return;
@@ -11401,6 +11422,8 @@ ${this._renderExcludedEntities(d)}
       const act = self.shadowRoot.activeElement;
       if (wIn && act !== wIn) wIn.value = self._fpToReal(rm.w);
       if (hIn && act !== hIn) hIn.value = self._fpToReal(rm.h);
+      const ceilIn = infoEl.querySelector('.fp-room-ceiling');
+      if (ceilIn && act !== ceilIn) ceilIn.value = (rm.height_ft != null) ? (self._fpUnits() === 'metric' ? Math.round(rm.height_ft * 0.3048 * 10) / 10 : Math.round(rm.height_ft * 10) / 10) : '';
     }
 
     function redraw() {
