@@ -2,7 +2,7 @@
 
 **Working branch:** `antigravity-adapter`  
 **Repository:** `crashoveride720/jarvis-aio`  
-**Status:** Delegated backend wiring and panel controls are implemented on the working branch. Read-only workspace isolation and offline SDK contract validation are in place. Native runtime and Home Assistant Python 3.14 compatibility remain unverified; do not merge or enable in production until those gates pass.
+**Status:** Delegated backend wiring, panel controls, and the pinned SDK manifest requirement are implemented on the working branch. Read-only workspace isolation and offline SDK contract validation are in place. Native runtime execution in Home Assistant OS and Home Assistant Python 3.14 compatibility remain unverified; do not merge or enable in production until those gates pass.
 
 ## 1. Objective
 
@@ -103,7 +103,7 @@ Work in small, reviewable stages. Do not modify `main`; all work belongs on `ant
 - The SDK supports Gemini Developer API key authentication, Gemini Enterprise Agent Platform (Vertex) Express Mode or ADC, and local model backends.
 - No supported personal Antigravity subscription authentication path is documented for the SDK.
 - JARVIS's current LLM provider contract is synchronous. The SDK is asynchronous and manages its own agent/tool loop. A delegated-agent boundary is the better initial fit.
-- JARVIS's integration manifest installs dependencies through its `requirements` list. We have deliberately NOT added the alpha SDK to that list yet; its bundled native runtime and Home Assistant deployment compatibility need validation first.
+- JARVIS's integration manifest installs dependencies through its `requirements` list. The pinned `google-antigravity==0.1.24` package is now listed there because the adapter imports and executes that SDK; without this requirement, a clean Home Assistant install cannot run delegated tasks. This means the SDK package is installed for every JARVIS installation even when the Antigravity feature remains disabled. The SDK's bundled native runtime and Home Assistant OS deployment compatibility still require a real sandbox launch test.
 
 **Exit condition:** A documented integration contract and a justified decision: ordinary provider adapter, delegated-agent adapter, or stop if no supported interface meets requirements.
 
@@ -119,7 +119,7 @@ Work in small, reviewable stages. Do not modify `main`; all work belongs on `ant
 **Prototype added:**
 
 - `custom_components/jarvis/antigravity_adapter.py`
-  - Optional, lazy SDK import; JARVIS can import the module without the SDK installed.
+  - Lazy SDK import; the package is a pinned JARVIS manifest requirement, while the Antigravity feature itself remains disabled until explicitly configured.
   - Explicit, existing workspace roots are required and canonicalized.
   - A fresh agent session is created per task to prevent cross-task conversation leakage.
   - Read-only file inspection tools are exposed under an explicit deny-all policy.
