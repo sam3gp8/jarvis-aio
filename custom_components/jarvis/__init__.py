@@ -1251,6 +1251,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         speakers_getter=lambda: _get_speakers(hass, entry),
     )
 
+    # Camera-event perception (M18, gap 21) — reads a camera's own detections
+    # (person/vehicle/line-crossing/doorbell exposed as event.* entities) into the
+    # observer's awareness buffer at zero model cost, de-duplicated against the
+    # vision narration. Off by default; dormant until the owner enables it.
+    from .camera_events import CameraEventsWatcher
+    camera_events_watcher = CameraEventsWatcher(hass)
+
     # Hand every disposable to the resource registry so unload tears them all
     # down in one fail-safe call. The scheduler is a closeable (its shutdown()
     # cancels every timer); the listener unsubs are collected too.
@@ -1294,6 +1301,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "escalation_watcher": escalation_watcher,
         "hazard_watcher":     hazard_watcher,
         "wellness_watcher":   wellness_watcher,
+        "camera_events_watcher": camera_events_watcher,
         "llm_provider_name":  llm_provider_name,
         "schema_version":     CURRENT_SCHEMA_VERSION,
         "event_bus":          event_bus,
@@ -1373,6 +1381,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await escalation_watcher.async_start()
     await hazard_watcher.async_start()
     await wellness_watcher.async_start()
+    await camera_events_watcher.async_start()
 
     # ── v5.2 Observer Mode ──────────────────────────────────────────────────
     # Observer subscribes to state_changed events and proactively announces
@@ -1534,6 +1543,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     wellness_watcher = data.get("wellness_watcher")
     if wellness_watcher:
         await wellness_watcher.async_stop()
+
+    camera_events_watcher = data.get("camera_events_watcher")
+    if camera_events_watcher:
+        await camera_events_watcher.async_stop()
 
     # Stop observer if it's running
     if data.get("observer_running"):

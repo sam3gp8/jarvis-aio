@@ -2047,6 +2047,23 @@ setTimeout(async () => {
     );
   }
 
+  // ── M18 gap 21: camera-event perception toggle + sources + dedup, OFF by default.
+  {
+    const defHtml = el._cameraEventsRows({});
+    const onHtml = el._cameraEventsRows({ camera_events_enabled: true,
+      camera_event_entities: ["event.front_door_person"],
+      camera_event_dedup_seconds: 90 });
+    checks.push(
+      ["M18 camera-events toggle renders", /data-cfg-key="camera_events_enabled"/.test(defHtml)],
+      ["M18 camera-events defaults OFF", /data-cfg-key="camera_events_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M18 camera-events reflects ON", /data-cfg-key="camera_events_enabled"[^>]*>ON</.test(onHtml)],
+      ["M18 camera-events entities picker", /data-mkey="camera_event_entities"/.test(defHtml)],
+      ["M18 camera-events dedup control", /data-cfg-key="camera_event_dedup_seconds"/.test(defHtml)],
+      ["M18 camera-events dedup reflects config", onHtml.includes('value="90"')],
+      ["M18 camera-events toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="camera_events_enabled"')],
+    );
+  }
+
   // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
   {
     const defHtml = el._escalationRows({});
