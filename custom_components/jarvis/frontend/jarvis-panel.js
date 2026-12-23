@@ -10525,6 +10525,11 @@ ${this._renderExcludedEntities(d)}
   _rerenderFloorEditor() {
     const edWrap = this.shadowRoot.querySelector("#fp-editor-wrap");
     if (!edWrap) return;
+    // Preserve the sidebar scroll position across the rebuild — the innerHTML
+    // swap destroys .fp-side, so without this every FOV/aim tweak snapped the
+    // camera list back to the top and the user had to scroll again.
+    const side = edWrap.querySelector('.fp-side');
+    const sideScroll = side ? side.scrollTop : 0;
     edWrap.innerHTML = this._renderFloorPlanEditor(this._data());
     this._wireFloorPlanControls();
     // Grundriss r6: the rebuild also recreates the 3D preview + its nav/lock
@@ -10532,6 +10537,8 @@ ${this._renderExcludedEntities(d)}
     // full page reload (same class of bug as the 2D #fp-lock in r5).
     this._wireEditorPreviewDrag();
     this._wireViewButtons();
+    const newSide = edWrap.querySelector('.fp-side');
+    if (newSide && sideScroll) newSide.scrollTop = sideScroll;
   }
   // Zoom/lock buttons (.zoom-btn, .nav-lock) — extracted from _wire() so the
   // editor preview's lock survives _rerenderFloorEditor. Guarded per element.
@@ -16810,6 +16817,8 @@ ${this._renderExcludedEntities(d)}
   .fp-workbench { display: flex; gap: 12px; align-items: stretch; height: calc(100vh - 56px); height: calc(100dvh - 56px); min-height: 480px; }
   .fp-main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .fp-side { flex: 0 0 380px; min-width: 0; max-height: 100%; overflow-y: auto; overflow-x: hidden; position: sticky; top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255,255,255,0.02); }
+  /* FOV help buttons: compact, not the full-size .ctrl treatment. */
+  .cam-fh-apply-lens, .cam-fh-apply-diag, .cam-fh-preset, .cam-fh-default { padding: 4px 10px; font-size: 10px; letter-spacing: 0.08em; }
   /* Short viewports (browser zoom 125%+): drop the 3D preview so the map
      gets the full height (it fits iff viewport >= ~673px). */
   @media (max-height: 680px) { .fp-3d-preview { display: none; } }
