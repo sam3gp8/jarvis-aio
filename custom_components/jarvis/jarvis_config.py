@@ -156,6 +156,31 @@ def get_entry_credential_fallback(provider: str) -> str:
     return _entry_credential_fallback.get(provider, "")
 
 
+# Keys where an explicit empty string is a meaningful, intentional clear (the
+# user blanked an optional field in the panel) rather than "unset". For these a
+# stored "" wins over a stale value carried on the config entry, so clearing the
+# field in the panel persists the same way as clearing it in the HA options flow.
+# Every other key keeps the guard that a blank panel field must not clobber a
+# real value/credential on the entry. See issue #822. Extend deliberately — only
+# add a key here if blanking it in the panel is genuinely meant to reset it.
+CLEARABLE_KEYS = frozenset({"directive"})
+
+
+def _is_meaningful(key: str, value) -> bool:
+    """Whether ``value`` should be used as ``key``'s value during config merges.
+
+    ``None`` is always treated as unset. An empty string counts as a real value
+    only for :data:`CLEARABLE_KEYS` (an intentional clear); for every other key a
+    blank is skipped so it can't wipe a value carried on the entry. Non-string
+    falsey values (``False``, ``0``) are always meaningful.
+    """
+    if value is None:
+        return False
+    if value == "" and key not in CLEARABLE_KEYS:
+        return False
+    return True
+
+
 def effective_config(entry=None) -> dict:
     """The single source of truth for runtime config (v6.82.0).
 
@@ -176,8 +201,9 @@ def effective_config(entry=None) -> dict:
         merged.update(dict(getattr(entry, "data", None) or {}))
         merged.update(dict(getattr(entry, "options", None) or {}))
     for k, v in cfg.items():
-        if v is None or v == "":
-            continue      # a blank panel value must not clobber the entry
+        if not _is_meaningful(k, v):
+            continue      # a blank panel value must not clobber the entry,
+                          # unless the key is explicitly clearable (issue #822)
         merged[k] = v
     # Credentials live in secrets.yaml and win over config/entry (v6.83.0).
     from . import ha_secrets
@@ -197,7 +223,7 @@ def effective_config_with_runtime(entry=None, runtime_config: dict | None = None
     cfg = effective_config(entry)
     if runtime_config:
         for k, v in runtime_config.items():
-            if v is not None and v != "":
+            if _is_meaningful(k, v):
                 cfg[k] = v
     return cfg
 
@@ -219,7 +245,7 @@ def runtime_get(hass, entry, key: str, default=None):
         if hass is not None and entry is not None:
             data = hass.data.get(DOMAIN, {}).get(getattr(entry, "entry_id", None), {})
             rc = data.get("runtime_config", {}) if isinstance(data, dict) else {}
-            if key in rc and rc[key] not in (None, ""):
+            if key in rc and _is_meaningful(key, rc[key]):
                 return rc[key]
     except Exception:
         pass
@@ -227,7 +253,7 @@ def runtime_get(hass, entry, key: str, default=None):
     # effective_config); cached in-memory after boot.
     try:
         v = get(key, None)
-        if v not in (None, ""):
+        if _is_meaningful(key, v):
             return v
     except Exception:
         pass
