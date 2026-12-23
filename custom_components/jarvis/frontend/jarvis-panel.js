@@ -3201,7 +3201,37 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       ${this._networkRows(cfg)}
       ${this._cameraEventsRows(cfg)}
       ${this._robotsRows(cfg)}
-      ${this._workshopRows(cfg)}`;
+      ${this._workshopRows(cfg)}
+      ${this._carRows(cfg)}`;
+  }
+
+  // Car (M19 gap 12): JARVIS reads the car's status (charge/fuel, range, lock,
+  // charging, open doors/windows, location) on request, and — suggestion-first,
+  // never actuating on its own — can offer to pre-condition the cabin before a
+  // calendar departure. Status read on by default; the proactive offer off.
+  _carRows(cfg) {
+    const statusOn = !(cfg && cfg.car_status_enabled === false);
+    const preOn = !!(cfg && cfg.car_preconditioning_enabled);
+    const lead = (cfg && cfg.car_precondition_lead_minutes != null) ? cfg.car_precondition_lead_minutes : 10;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Car status</span>
+        <span class="toggle-desc">Let JARVIS answer about the car — its charge or fuel level, range, whether it's locked, plugged in or charging, a door or window left open, and where it is. Read-only: JARVIS reports; it never locks, starts, or changes the car. Works with Tesla, BMW, Kia/Hyundai, VW, Volvo, FordPass and the like. On by default.</span>
+        <button class="toggle-btn ${statusOn ? 'on' : 'off'}" data-cfg-key="car_status_enabled" data-cfg-val="${statusOn ? 'false' : 'true'}">${statusOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${statusOn ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Suggest pre-conditioning before a trip</span>
+        <span class="toggle-desc">Before a calendar event you'll drive to, JARVIS offers to warm or cool the car's cabin so it's comfortable when you leave. It only asks — it never starts the climate on its own; say yes and it will. Off by default.</span>
+        <button class="toggle-btn ${preOn ? 'on' : 'off'}" data-cfg-key="car_preconditioning_enabled" data-cfg-val="${preOn ? 'false' : 'true'}">${preOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${preOn ? '' : 'style="opacity:.5"'}>
+        <label>Pre-condition this many minutes before leaving <span class="cfg-sub">how long the cabin needs to get comfortable</span></label>
+        <input class="cfg-field cfg-num" type="number" min="1" max="120" step="1" data-cfg-key="car_precondition_lead_minutes" value="${lead}" placeholder="10">
+      </div>
+      <div class="cfg-row" ${statusOn ? '' : 'style="opacity:.5"'}>
+        <label>Car entities <span class="mode-bind-sub">leave empty to auto-detect your vehicle's sensors, tracker, lock and climate</span></label>
+        ${this._renderEntityMulti('car_entities', (cfg && cfg.car_entities), { placeholder: 'type to find a car entity…' })}
+      </div>`;
   }
 
   // Workshop watch (M19 gap 12): a 3D printer runs longest unattended and fails

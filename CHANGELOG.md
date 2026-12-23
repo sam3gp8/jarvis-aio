@@ -1,3 +1,15 @@
+## [9.314.0] — JARVIS keeps an eye on the car (`MCU-GCR-002` M19, gap 12)
+
+Third slice of M19: the car. JARVIS reads your vehicle's status on request, and — only ever as an offer — can pre-condition the cabin before you head out.
+
+- **Ask about the car.** "Is the car locked?", "how's the charge?", "where's the car?" — JARVIS reports charge or fuel level, driving range, lock state, whether it's plugged in and charging, a door or window left open, and where it is. Read-only: it reports, it never locks, unlocks, starts, or changes the car.
+- **Pre-conditioning, suggestion-first.** Before a calendar event you'll drive to, JARVIS can offer to warm or cool the cabin so it's comfortable when you leave. It only asks — it never starts the climate on its own. Say yes and it will, through the normal climate control. Off by default.
+- **Uses your real departure time.** The offer lands a configurable number of minutes before leave-time, worked out from the event and the same local-first travel estimate JARVIS already uses for "time to head out" — no fixed guess.
+- **Portable and off-free for status.** No vehicle id or brand baked in: Tesla, BMW, Kia/Hyundai, VW, Volvo, FordPass and the like, found by their sensors, tracker, lock and climate (or your explicit list). New in Settings → Fast chat: a car-status toggle (on), a pre-conditioning toggle (off) with a lead-time, and a car-entity picker.
+- **Deterministic and offline.** The status read works with every LLM provider down. Read-only on JARVIS's side — the only thing that ever actuates the car is the owner saying yes to the climate offer — so the safety kernel is untouched and no new actuation path is added.
+- **Tests.** `tests/unit/test_m19_car.py`: entity recognition and field classification across vendor vocabularies; multi-entity grouping into one car; the status read and spoken summary; `climate_is_off`; and the suggestion-first pre-conditioning producer (fires once in the pre-departure window with an offer, stays silent when disabled, with no car, or when the cabin climate is already running).
+
+
 ## [9.313.0] — Clearing the custom directive in the panel now sticks (#822)
 
 Blanking the **Custom directive** field in the JARVIS panel (Persona & Core) now persists as empty, so the selected directive preset takes over — the same as clearing it in Settings → Devices & Services → Configure. Before, the old directive text came back as soon as the field lost focus.

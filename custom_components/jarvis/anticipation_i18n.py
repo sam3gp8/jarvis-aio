@@ -166,6 +166,20 @@ MESSAGES: dict[str, dict[str, str]] = {
         "uk": "{name}: приблизно {minutes} хв до дому — щоб бути вдома до звичного часу близько {usual}, варто виїхати близько {leave_by}.",
         "pl": "{name}: około {minutes} min do domu — aby wrócić jak zwykle około {usual}, najlepiej wyruszyć około {leave_by}.",
     },
+    # Suggestion-first pre-conditioning before a calendar departure (the car's
+    # cabin). An offer, never an action — JARVIS asks before starting the climate.
+    "precondition": {
+        "en": "You leave for {event} in about {minutes} minutes — shall I start the {car}'s climate so it's ready?",
+        "fr": "Vous partez pour {event} dans environ {minutes} minutes — dois-je démarrer la climatisation de {car} pour qu'elle soit prête ?",
+        "de": "Sie fahren in etwa {minutes} Minuten zu {event} los – soll ich die Klimatisierung von {car} starten, damit es angenehm ist?",
+        "es": "Sale para {event} en unos {minutes} minutos; ¿arranco la climatización de {car} para que esté a punto?",
+        "it": "Parte per {event} tra circa {minutes} minuti; avvio la climatizzazione di {car} così è pronta?",
+        "nl": "U vertrekt over ongeveer {minutes} minuten naar {event} — zal ik de klimaatregeling van {car} starten zodat die comfortabel is?",
+        "pt": "Sai para {event} dentro de cerca de {minutes} minutos — quer que eu ligue a climatização de {car} para ficar pronta?",
+        "ru": "Вы выезжаете на {event} примерно через {minutes} мин — запустить климат-контроль {car}, чтобы было комфортно?",
+        "uk": "Ви виїжджаєте на {event} приблизно через {minutes} хв — запустити клімат-контроль {car}, щоб було комфортно?",
+        "pl": "Wyjazd na {event} za około {minutes} minut — uruchomić klimatyzację {car}, aby było komfortowo?",
+    },
     # A person is on the way home.
     "arriving": {
         "en": "{name} is heading home — about {distance} km out.",

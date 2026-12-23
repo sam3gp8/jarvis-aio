@@ -58,6 +58,7 @@ _EXACT: dict[str, str] = {
     # Leave-time / travel anticipation
     "anticipation_departure": CAT_TRAVEL,
     "anticipation_commute": CAT_TRAVEL,
+    "anticipation_precondition": CAT_TRAVEL,
     # Proactive briefings (proactive_briefing reasons + scheduled digests)
     "briefing": CAT_BRIEFING,
     "scheduled": CAT_BRIEFING,

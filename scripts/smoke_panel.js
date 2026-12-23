@@ -2091,6 +2091,23 @@ setTimeout(async () => {
     );
   }
 
+  // ── M19 gap 12: car status (default ON) + pre-conditioning suggestion (default OFF) + lead + entities.
+  {
+    const defHtml = el._carRows({});
+    const onHtml = el._carRows({ car_status_enabled: false, car_preconditioning_enabled: true, car_precondition_lead_minutes: 20 });
+    checks.push(
+      ["M19 car status toggle renders", /data-cfg-key="car_status_enabled"/.test(defHtml)],
+      ["M19 car status defaults ON", /data-cfg-key="car_status_enabled"[^>]*>ON</.test(defHtml)],
+      ["M19 car status reflects OFF", /data-cfg-key="car_status_enabled"[^>]*>OFF</.test(onHtml)],
+      ["M19 car preconditioning defaults OFF", /data-cfg-key="car_preconditioning_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M19 car preconditioning reflects ON", /data-cfg-key="car_preconditioning_enabled"[^>]*>ON</.test(onHtml)],
+      ["M19 car precondition lead control", /data-cfg-key="car_precondition_lead_minutes"/.test(defHtml)],
+      ["M19 car precondition lead reflects config", onHtml.includes('value="20"')],
+      ["M19 car entities picker", /data-mkey="car_entities"/.test(defHtml)],
+      ["M19 car toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="car_status_enabled"')],
+    );
+  }
+
   // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
   {
     const defHtml = el._escalationRows({});
