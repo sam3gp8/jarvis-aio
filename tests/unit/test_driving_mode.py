@@ -36,6 +36,7 @@ def _hass_with_car(state="on", eid="binary_sensor.pixel_9_pro_android_auto"):
 # ── category mapping ─────────────────────────────────────────────────────────
 def test_category_for_maps_known_kinds(dm):
     assert dm.category_for("anticipation_departure") == dm.CAT_TRAVEL
+    assert dm.category_for("anticipation_commute") == dm.CAT_TRAVEL
     assert dm.category_for("intrusion_confirmed") == dm.CAT_SECURITY
     assert dm.category_for("freeze_critical") == dm.CAT_SECURITY
     assert dm.category_for("scheduled") == dm.CAT_BRIEFING
