@@ -339,6 +339,23 @@ location) and a travel‑time source (**`departure_travel_sensor`** or an OSRM U
 in **`departure_osrm_url`**), and a lead time (**`departure_lead_minutes`**).
 **`departure_require_location`** skips online‑only meetings.
 
+Travel time is computed from your live GPS to the event's address with
+**keyless open‑source services only** — OpenStreetMap/Nominatim to geocode the
+address, OSRM to route — so no Google/Waze/HERE and no fixed per‑route setup.
+The defaults use the public OSM/OSRM demo servers; point them at your own with
+**`departure_osrm_url`** (router) and **`departure_nominatim_url`** (geocoder),
+and set **`departure_local_only`** to never contact a public server (it falls
+back to the fixed lead when a self‑hosted leg is missing). Without live‑traffic
+data these are estimates.
+
+### …a travel estimate for my usual commute home?
+Turn on **`commute_travel_enabled`**. When a resident is out near the time they
+usually get home (a learned arrival routine) and has a GPS tracker, JARVIS
+estimates the drive home from where they are now and when to set off — the
+"leaving work, going home" case. Home is the destination, so no geocoder is
+needed; it honours the same OSRM URL and `departure_local_only` switch. Opt‑in;
+one heads‑up per person per day; stays quiet if routing isn't available.
+
 ### …alerts to my car screen (Android Auto)?
 Turn on **`driving_mode_enabled`** and pick the head‑unit sensor
 (**`driving_car_sensor`**, blank = auto‑detect). Choose what routes to the car
@@ -481,7 +498,10 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `departure_alerts_enabled` | "Leave now" / travel‑time heads‑ups for calendar events. |
 | `departure_require_location` | Only alert for events with a physical location. |
 | `departure_lead_minutes` | How far ahead to warn. |
-| `departure_origin_entity`, `departure_travel_sensor`, `departure_osrm_url` | Home location + travel‑time source. |
+| `departure_origin_entity`, `departure_travel_sensor`, `departure_osrm_url` | Origin location + travel‑time source (OSRM router). |
+| `departure_nominatim_url` | Self‑hosted Nominatim geocoder base URL; blank uses the public OpenStreetMap geocoder. |
+| `departure_local_only` | Never contact the public OSM/OSRM servers — self‑hosted URLs only, else fall back to the fixed lead. |
+| `commute_travel_enabled` | Routine commute ETA: estimate the drive home from your current location near your usual return time (opt‑in). |
 | `arrival_greeting_enabled`, `arrival_min_away_minutes`, `arrival_greeting_start/end` | Welcome‑home greeting on arrival + its window. |
 | `greeting_follow_presence` | Greet the arriver on the speakers in the room they walked into (via `person_whereabouts`), not house‑wide; falls back to broadcast when their room is unknown. On by default. |
 | `arrival_push_enabled` | Also push the "heading home" anticipation alert to phones. |

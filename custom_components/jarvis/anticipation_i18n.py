@@ -152,6 +152,20 @@ MESSAGES: dict[str, dict[str, str]] = {
         "uk": "Нагадування: «{event}» ({location}) починається приблизно через {minutes} хв; час виходити.",
         "pl": "Przypomnienie: {event} ({location}) zaczyna się za około {minutes} min; pora wychodzić.",
     },
+    # Routine commute heads-up: a resident out near their usual return time, with
+    # the estimated drive home from where they are now and when to set off.
+    "commute_home": {
+        "en": "{name} is about {minutes} minutes from home — to be back by the usual {usual}, time to head off by {leave_by}.",
+        "fr": "{name} est à environ {minutes} minutes de la maison — pour rentrer vers {usual} comme d'habitude, il faudrait partir vers {leave_by}.",
+        "de": "{name} ist etwa {minutes} Minuten von zu Hause entfernt – um wie gewohnt gegen {usual} da zu sein, sollten Sie gegen {leave_by} losfahren.",
+        "es": "{name} está a unos {minutes} minutos de casa; para llegar hacia las {usual} como de costumbre, conviene salir sobre las {leave_by}.",
+        "it": "{name} è a circa {minutes} minuti da casa; per rientrare verso le {usual} come al solito, conviene partire verso le {leave_by}.",
+        "nl": "{name} is ongeveer {minutes} minuten van huis — om zoals gewoonlijk rond {usual} thuis te zijn, kunt u het beste rond {leave_by} vertrekken.",
+        "pt": "{name} está a cerca de {minutes} minutos de casa — para chegar por volta das {usual} como de costume, convém sair por volta das {leave_by}.",
+        "ru": "{name}: примерно {minutes} мин до дома — чтобы быть дома к обычному времени около {usual}, стоит выехать около {leave_by}.",
+        "uk": "{name}: приблизно {minutes} хв до дому — щоб бути вдома до звичного часу близько {usual}, варто виїхати близько {leave_by}.",
+        "pl": "{name}: około {minutes} min do domu — aby wrócić jak zwykle około {usual}, najlepiej wyruszyć około {leave_by}.",
+    },
     # A person is on the way home.
     "arriving": {
         "en": "{name} is heading home — about {distance} km out.",

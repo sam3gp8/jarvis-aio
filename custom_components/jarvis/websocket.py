@@ -996,6 +996,9 @@ async def ws_get_panel_data(
                 "departure_lead_minutes": _runtime_opt(hass, entry, "departure_lead_minutes", 30),
                 "departure_origin_entity": str(_runtime_opt(hass, entry, "departure_origin_entity", "") or ""),
                 "departure_osrm_url": str(_runtime_opt(hass, entry, "departure_osrm_url", "") or ""),
+                "departure_nominatim_url": str(_runtime_opt(hass, entry, "departure_nominatim_url", "") or ""),
+                "departure_local_only": bool(_runtime_opt(hass, entry, "departure_local_only", False)),
+                "commute_travel_enabled": bool(_runtime_opt(hass, entry, "commute_travel_enabled", False)),
                 "departure_travel_sensor": str(_runtime_opt(hass, entry, "departure_travel_sensor", "") or ""),
                 "driving_mode_enabled": bool(_runtime_opt(hass, entry, "driving_mode_enabled", False)),
                 "driving_notify_briefings": bool(_runtime_opt(hass, entry, "driving_notify_briefings", True)),
@@ -1782,6 +1785,9 @@ PANEL_WRITABLE_KEYS = {
     "departure_lead_minutes",
     "departure_origin_entity",
     "departure_osrm_url",
+    "departure_nominatim_url",   # str: self-hosted Nominatim base URL (blank = public OSM geocoder)
+    "departure_local_only",      # bool: never contact public OSM/OSRM — self-hosted only, else fall back to a fixed lead
+    "commute_travel_enabled",    # bool: routine commute ETA (drive home from your current location near the usual return time)
     "departure_travel_sensor",
     "driving_mode_enabled",          # bool: route proactive alerts to the car (Android Auto) screen
     "driving_car_sensor",            # str: head-unit-connected binary_sensor (blank = auto-detect *_android_auto)
