@@ -1,3 +1,15 @@
+## [9.307.0] — Travel times without external APIs, now fully self-hostable + commute-aware
+
+JARVIS already computes drive time from your live GPS to a calendar event's address with keyless open-source services — OpenStreetMap/Nominatim to geocode, OSRM to route — so no Google, Waze or HERE, and no fixed per-route setup. This makes that pipeline fully self-hostable and adds the routine commute case.
+
+- **Self-hostable geocoder.** The OSRM router was already configurable; now the geocoder is too, via **`departure_nominatim_url`** (a self-hosted Nominatim base URL; blank uses the public OpenStreetMap one). Point both at servers on your own network and no address ever leaves the house.
+- **Local-only switch.** **`departure_local_only`** makes JARVIS never contact the public OSM/OSRM demo servers — self-hosted URLs only. If a trip needs a leg you haven't self-hosted, it falls back to the fixed departure lead instead of reaching out. A `lat,lon` destination (like home) needs no geocoder and stays local regardless.
+- **Routine commute ETA.** New **`commute_travel_enabled`** (opt-in). When a resident is out near the time they usually get home — a learned arrival routine — and has a GPS tracker, JARVIS estimates the drive home from where they are now and when to set off ("leaving work, going home"). Home is the destination, so no geocoder is needed; it honours the same OSRM URL and local-only switch. One heads-up per person per day, and it stays quiet if routing isn't available rather than inventing a time.
+- **Estimates, stated as such.** Without live-traffic data these are free-flow estimates ("about 25 minutes"), and the alert says so.
+- **Drives to the car screen.** The commute ETA is categorised as a travel alert, so with driving mode on it routes to the car (Android Auto) head unit like the departure heads-up.
+- **Settings.** `departure_nominatim_url`, `departure_local_only`, `commute_travel_enabled` — all in Settings → Anticipation & Memory, panel-writable and echoed in `get_panel_data`.
+- **Tests.** `tests/unit/test_travel.py` (+6: self-hosted geocoder endpoint, local-only blocks the public geocoder and router, fully self-hosted routing, coord destination needs only the router). `tests/unit/test_commute.py` (new, 11: ETA when out near the usual return; silent when home / without GPS / when routing is unavailable / outside the window / already home today / no learned routine / basically home; opt-in default off; once-per-day dedup). `tests/unit/test_driving_mode.py` (+1: commute → travel category). `scripts/smoke_panel.js` + the panel audits stay green.
+
 ## [9.306.0] — JARVIS can tell you what your network monitor found (`MCU-GCR-002` M18, gap 11)
 
 M18 continues: JARVIS's own `sentinel.py` watches entities, not the network. Many homes already run a separate monitor — a Sentinel/AdGuard add-on, a router integration, Pi-hole, an IDS — that surfaces findings as Home Assistant entities. JARVIS can now *read* those into your briefing and answer "what's on the network?". JARVIS reports; your monitor acts.
