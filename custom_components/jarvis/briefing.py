@@ -494,6 +494,19 @@ async def async_briefing(
         except Exception:
             pass
 
+    # Workshop (M19, gap 12): a running 3D print surfaces here as progress — a
+    # pull, once per briefing — while finishes, failures and pauses are pushed as
+    # alerts by the workshop watcher. Read-only; silent when nothing is printing.
+    if call.data.get("include_workshop", True):
+        try:
+            from . import workshop
+            if workshop.workshop_alerts_enabled(hass):
+                ws = workshop.briefing_line(hass)
+                if ws:
+                    context_lines.append(ws)
+        except Exception:
+            pass
+
     # Active natural hazards near home (v6.78.0) — earthquakes, severe weather
     # warnings, wildfires. Read-only scan; silent when nothing is active.
     if call.data.get("include_hazards", True):
