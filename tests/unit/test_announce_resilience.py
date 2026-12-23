@@ -219,3 +219,70 @@ def test_drop_display_targets_keeps_plain_speakers(routing, load):
     kept = routing.drop_display_targets(
         hass, ["media_player.kitchen", "media_player.den"], "unit-test")
     assert kept == ["media_player.kitchen", "media_player.den"]
+
+
+# ── JARVIS voice stays consistent on fallback (9.256.0) ──────────────────────
+
+def test_jarvis_voice_alternates_lists_other_qualities(tts):
+    alts = tts._jarvis_voice_alternates("en_GB-jarvis-medium")
+    assert alts == ["en_GB-jarvis-high", "en_GB-jarvis-low", "en_GB-jarvis-x_low"]
+    # Different language stem, excludes the current quality.
+    assert tts._jarvis_voice_alternates("en_US-jarvis-high") == [
+        "en_US-jarvis-medium", "en_US-jarvis-low", "en_US-jarvis-x_low"]
+
+
+def test_jarvis_voice_alternates_ignores_non_jarvis(tts):
+    assert tts._jarvis_voice_alternates("en_US-ryan-high") == []
+    assert tts._jarvis_voice_alternates("") == []
+    assert tts._jarvis_voice_alternates(None) == []
+
+
+class _VoiceHass:
+    """Records the voice option of each tts.speak and fails those in ``fail_voices``
+    (and the whole batch), so a test can watch the per-speaker fallback walk the
+    JARVIS voice qualities before the engine default."""
+    def __init__(self, fail_voices=None):
+        self._fail_voices = set(fail_voices or [])
+        self.calls = []            # (targets, voice) per call, voice=None = engine default
+        self.services = self
+        self.data = {}
+    class _S:
+        def get(self, eid): return None
+        def async_all(self, domain=None): return []
+    @property
+    def states(self):
+        return _VoiceHass._S()
+    async def async_call(self, domain, service, data, target=None, blocking=False):
+        targets = data.get("media_player_entity_id") or []
+        voice = (data.get("options") or {}).get("voice")
+        self.calls.append((list(targets), voice))
+        if len(targets) > 1:
+            raise RuntimeError("batch rejected")       # force per-speaker path
+        if voice in self._fail_voices:
+            raise RuntimeError(f"voice {voice} not found")
+
+
+async def test_fallback_keeps_jarvis_voice_when_quality_missing(tts):
+    # The configured quality (medium) is gone, but another JARVIS quality is
+    # installed — the reply must come out in a JARVIS voice, not Piper's default.
+    hass = _VoiceHass(fail_voices={"en_GB-jarvis-medium"})
+    await tts.async_announce(hass, "hello", "tts.piper",
+                             ["media_player.a", "media_player.b"])
+    ok = [v for (tg, v) in hass.calls if len(tg) == 1 and v is not None]
+    # Every delivered single-speaker call used a JARVIS voice (an alternate quality).
+    assert ok and all(v and v.startswith("en_GB-jarvis-") for v in ok)
+    assert "en_GB-jarvis-high" in ok                 # first alternate tried
+    # And the engine default (voice=None) was never needed.
+    assert not any(v is None for (tg, v) in hass.calls if len(tg) == 1)
+
+
+async def test_fallback_uses_engine_default_only_when_no_jarvis_voice_works(tts):
+    # No JARVIS quality is installed at all → last resort is the engine default.
+    hass = _VoiceHass(fail_voices={
+        "en_GB-jarvis-medium", "en_GB-jarvis-high",
+        "en_GB-jarvis-low", "en_GB-jarvis-x_low"})
+    await tts.async_announce(hass, "hello", "tts.piper", ["media_player.a", "media_player.b"])
+    # Each speaker still got audio via the engine default voice (None).
+    per_speaker = [(tg[0], v) for (tg, v) in hass.calls if len(tg) == 1]
+    for spk in ("media_player.a", "media_player.b"):
+        assert (spk, None) in per_speaker

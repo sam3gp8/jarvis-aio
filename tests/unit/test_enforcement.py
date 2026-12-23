@@ -246,3 +246,102 @@ def test_enable_ready_shadows_skips_already_on(enf):
     assert "presence_follow" in out["already_on"]
     assert "presence_follow" not in out["enabled"]
     assert "space_time" in out["enabled"]
+
+
+# ── Every shipped-OFF enforce rung is reachable from the panel ─────────────────
+# Four owner-opt-in rungs (working memory, identity fabric, environment, cognitive
+# cycle) were built with their own enforce flag + config key but never joined the
+# registry, so the Governance tab couldn't show them and their shadows had no way
+# to be promoted. These tests pin them in and stop it happening again.
+import re
+from pathlib import Path
+
+_PKG = Path(__file__).resolve().parents[2] / "custom_components" / "jarvis"
+_FLAG_RE = re.compile(r"^([A-Z][A-Z0-9_]*_ENFORCE)\s*(?::\s*bool\s*)?=\s*(True|False)\s*$",
+                      re.MULTILINE)
+
+_NEWLY_SURFACED = {
+    # key: (module, attr, config_alias)
+    "working_memory": ("output_gate", "WORKING_MEMORY_ENFORCE", "working_memory_enforce"),
+    "identity_fabric": ("identity", "IDENTITY_FABRIC_ENFORCE", "identity_fabric_enforce"),
+    "environment": ("energy", "ENVIRONMENT_ENFORCE", "environment_enforce"),
+    # The cycle's config key lives in the core's entry config, not jarvis_config,
+    # so the switch drives the module flag alone (which the consumer honours).
+    "cognitive_cycle": ("cognitive_core", "COGNITIVE_CYCLE_ENFORCE", None),
+}
+
+
+def _module_enforce_flags():
+    """Every module-level ``*_ENFORCE = True|False`` flag in the package source."""
+    flags = {}
+    for path in _PKG.rglob("*.py"):
+        rel = path.relative_to(_PKG).with_suffix("")
+        module = ".".join(rel.parts)
+        for m in _FLAG_RE.finditer(path.read_text(encoding="utf-8")):
+            flags[(module, m.group(1))] = m.group(2) == "True"
+    return flags
+
+
+def test_previously_hidden_shadows_are_registered(enf):
+    by_key = {s.key: s for s in enf.mod.all_switches()}
+    for key, (module, attr, alias) in _NEWLY_SURFACED.items():
+        assert key in by_key, f"{key} missing from the Governance registry"
+        sw = by_key[key]
+        assert (sw.module, sw.attr, sw.config_alias) == (module, attr, alias)
+        assert sw.default is False
+        assert sw.category == enf.mod.CATEGORY_CAPABILITY
+        # A per-switch decision: the one-click control never flips these.
+        assert sw.bulk_safe is False
+
+
+def test_previously_hidden_shadows_reach_the_panel(enf):
+    entries = {e["key"]: e for e in enf.mod.current()}
+    for key in _NEWLY_SURFACED:
+        e = entries[key]
+        assert e["category"] == "capability"   # the panel renders this category
+        assert e["enabled"] is False and e["overridden"] is False
+
+
+def test_previously_hidden_shadows_can_be_switched_on(enf):
+    for key, (module, attr, alias) in _NEWLY_SURFACED.items():
+        entry = enf.mod.set_switch(key, True)
+        assert entry["enabled"] is True
+        assert getattr(enf.fakes[module], attr) is True
+        if alias:
+            assert enf.store[alias] is True
+
+
+def test_enable_ready_shadows_leaves_newly_surfaced_switches_alone(enf):
+    out = enf.mod.enable_ready_shadows()
+    for key, (module, attr, _alias) in _NEWLY_SURFACED.items():
+        assert key not in out["enabled"]
+        assert key in out["excluded"]
+        assert getattr(enf.fakes[module], attr) is False
+
+
+def test_alias_matches_the_key_the_consumer_reads(enf):
+    for key, (module, _attr, alias) in _NEWLY_SURFACED.items():
+        if alias:
+            src = (_PKG / f"{module}.py").read_text(encoding="utf-8")
+            assert f'"{alias}"' in src, f"{module}.py never reads {alias!r}"
+
+
+def test_every_registered_attr_exists_in_its_module(enf):
+    flags = _module_enforce_flags()
+    for sw in enf.mod.all_switches():
+        if not sw.attr.endswith("_ENFORCE"):
+            src = (_PKG / f"{sw.module}.py").read_text(encoding="utf-8")
+            assert re.search(rf"^{sw.attr}\s*(?::\s*bool\s*)?=", src, re.MULTILINE), sw.attr
+            continue
+        assert (sw.module, sw.attr) in flags, f"{sw.module}.{sw.attr} not found"
+        assert flags[(sw.module, sw.attr)] is sw.default, (
+            f"{sw.key}: registry default {sw.default} != code default")
+
+
+def test_every_shipped_off_enforce_flag_is_in_the_registry(enf):
+    """A rung that ships OFF is a shadow waiting for the owner's opt-in. If it isn't
+    in the registry the Governance tab can't show it, and it can never be promoted."""
+    registered = {(s.module, s.attr) for s in enf.mod.all_switches()}
+    hidden = sorted(f"{m}.{a}" for (m, a), on in _module_enforce_flags().items()
+                    if not on and (m, a) not in registered)
+    assert hidden == [], f"shipped-OFF enforce flags missing from the panel: {hidden}"

@@ -55,8 +55,8 @@ def test_whereabouts_clause_reuses_precomputed_loc(p, monkeypatch):
 
 # ── Observer composition helper ──────────────────────────────────────────────
 
-def _patch_presence(load, monkeypatch, *, enabled=True, loc=None, room_for=None,
-                    clause="Who's where: Sam in the Office."):
+def _patch_presence(load, monkeypatch, *, enabled=True, narrate=True, loc=None,
+                    room_for=None, clause="Who's where: Sam in the Office."):
     """Patch the REAL jc.presence in place so the Observer's lazy ``from . import
     presence`` resolves to the same patched module. (Swapping sys.modules alone
     leaks across tests — the jc package's `presence` attribute shadows it once
@@ -67,6 +67,9 @@ def _patch_presence(load, monkeypatch, *, enabled=True, loc=None, room_for=None,
     monkeypatch.setitem(sys.modules, "jc.presence", pres)
     monkeypatch.setattr(jc, "presence", pres, raising=False)
     monkeypatch.setattr(pres, "_whereabouts_enabled", lambda: enabled)
+    # Narration gate (9.256.0): separate from the model master above. Default True
+    # here so the existing "folds in whereabouts" tests exercise the on-behavior.
+    monkeypatch.setattr(pres, "narrate_whereabouts_enabled", lambda: narrate)
     monkeypatch.setattr(pres, "per_person_locations",
                         lambda hass: (loc if loc is not None else {"people": [], "unidentified_rooms": []}))
     monkeypatch.setattr(pres, "_area_room_name", lambda hass, aid: (room_for or {}).get(aid))
@@ -92,6 +95,21 @@ def test_observer_whereabouts_kill_switch_off(load, monkeypatch):
     loc = {"people": [{"name": "Sam", "room": "Office"}], "unidentified_rooms": []}
     _patch_presence(load, monkeypatch, enabled=False, loc=loc, room_for={"a_office": "Office"})
     assert obs._presence_whereabouts_context(None, "a_office") == ""   # fully gated
+
+
+def test_observer_whereabouts_narration_gated_off(load, monkeypatch):
+    """Model ON, narration OFF (the 9.256.0 default): the Observer gets NO
+    whereabouts/movement context, so the reasoning tier is never handed a
+    ready-made location announcement to speak — while follow-you/routing, which
+    read the model directly, are unaffected."""
+    obs = load("observer")
+    loc = {"people": [{"name": "Sam", "room": "Office"}], "unidentified_rooms": []}
+    pres = _patch_presence(load, monkeypatch, enabled=True, narrate=False, loc=loc,
+                           room_for={"a_office": "Office"})
+    # Even with real room transitions pending, nothing is surfaced.
+    monkeypatch.setattr(pres, "room_transitions", lambda loc=None: [
+        {"person": "Sam", "from": "Kitchen", "to": "Office"}])
+    assert obs._presence_whereabouts_context(None, "a_office") == ""
 
 
 def test_observer_whereabouts_event_room_unknown(load, monkeypatch):

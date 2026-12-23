@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Conversatiemodel",
         "data": {
-          "model": "Conversation model"
+          "model": "Conversatiemodel"
         }
       }
     },
@@ -90,7 +90,7 @@
           "observer": "Waarnemer — proactief bewustzijn (gebruikt geconfigureerde LLM-providers)",
           "identity": "Identiteit — herkenning per persoon",
           "email": "E-mail — alleen-lezen inbox (wachtwoord via secrets.yaml)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Agents — gespecialiseerde sub-agenten (FRIDAY/HOMER), autonomie schakelaars",
           "follow": "Volg jou — welke lampen en speakers het huis gebruikt"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "Spreek mij aan met",
           "directive_preset": "Richtlijn-voorinstelling",
           "directive": "Aangepaste richtlijn (optioneel, overschrijft voorinstelling)",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "Conversatiemodel aanbieder",
           "use_hass_api": "Huisbediening inschakelen (verlichting, klimaat, sloten, enz.)",
           "extra_llm_apis": "Extra Home Assistant LLM-API's (bijv. MCP Client, HACS-toolintegraties)",
           "web_research_llm_fallback": "Laat webonderzoek escaleren naar de eigen websearch van de LLM wanneer de standaardbackend niets vindt"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Conversatiemodel",
         "data": {
-          "model": "Conversation model"
+          "model": "Conversatiemodel"
         }
       },
       "routing": {
@@ -181,55 +181,55 @@
         "title": "JARVIS — Waarnemermodus",
         "description": "proactief bewustzijn. JARVIS houdt je huis in de gaten en laat van zich horen als er iets vermeldenswaardig is.",
         "menu_options": {
-          "classifier": "Classifier (Tier 1 — cheap)",
-          "reasoning": "Reasoning (Tier 2 — main)",
+          "classifier": "Classificator (Tier 1 — goedkoop)",
+          "reasoning": "Redenering (Tier 2 — hoofd)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Observer instellingen",
           "back": "Terug naar configuratiemenu"
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — Classificator Aanbieder",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "Classificatiemodel aanbieder"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — Classificatiemodel",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "Classificatiemodel"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — Redeneer Aanbieder",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "Redeneermodell-provider"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — Redeneermodel",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "Redeneermodel"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — Beoordelingsprovider",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "Beoordelingsmodel-provider"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — Beoordelingsmodel",
         "data": {
-          "review_model": "Review model"
+          "review_model": "Beoordelingsmodel"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Observer Instellingen",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Observermodus inschakelen",
+          "observer_quiet_start": "Stilteuren beginnen (HH:MM)",
+          "observer_quiet_end": "Stilteuren eindigen (HH:MM)"
         }
       },
       "identity": {
@@ -263,24 +263,24 @@
       },
       "agents": {
         "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "description": "Gespecialiseerde sub-agenten en autonomie.\n\n⚠️ FRIDAY (achtergrondautomator) kan APPARATEN BESTUREN, scènes uitvoeren en scripts zelf uitvoeren — in tegenstelling tot elke andere sub-agent, die alleen-lezen is. Laat deze UIT staan, tenzij u begrijpt dat deze uw huis autonoom kan bedienen. Om deze in te schakelen, moet u ook het bevestigingsvakje aanvinken.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "FRIDAY automator inschakelen (kan apparaten besturen) — geavanceerd",
+          "friday_confirm": "Ik begrijp dat FRIDAY mijn huis kan bedienen; schakel dit in",
+          "proximity_volume": "Demp TTS volume wanneer u dicht bij de luidspreker bent (vereist mmWave afstandssensoren)",
+          "host_telemetry": "Host hardware monitoren (CPU-temp, geheugenbelasting, NVMe I/O)"
         }
       },
       "follow": {
         "title": "JARVIS — Volg jou",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Kies welke lichten en speakers \"the house follows you\" mogen gebruiken. Laat een veld leeg om alle lichten/speakers in elke kamer te gebruiken (standaard). Dit regelt het inschakelen van de lichten van een kamer bij binnenkomst, het meenemen van uw media, het uitschakelen van de lichten van een kamer bij vertrek, en het uitschakelen van de lichten wanneer iedereen het huis verlaat.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Verlichting volgt u, u kunt besturen",
+          "follow_speakers": "Speakers volgen-u kunt gebruiken"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Leeg = elke lamp in de kamer. Anders alleen deze worden aan/uit gezet.",
+          "follow_speakers": "Leeg = elke spreker in de kamer. Anders verplaatst uw media alleen naar deze."
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "Kon de LLM-verbinding niet valideren. Controleer de instellingen en probeer opnieuw.",
       "no_models": "Er zijn geen modellen beschikbaar voor deze provider. Controleer het endpoint van de provider en probeer het opnieuw.",
       "no_providers": "Er zijn geen LLM-providers geconfigureerd. Voeg eerst een providersleutel of endpoint toe in de LLM-sectie.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "U heeft FRIDAY ingeschakeld, maar het bevestigingsvakje niet aangevinkt. FRIDAY kan uw huis bedienen, dus blijft het uitgeschakeld totdat u bevestigt."
     }
   },
   "issues": {

@@ -1078,6 +1078,8 @@ async def test_knowledge_and_cognitive_commands_return_results(fake_hass, monkey
     connection = _Conn()
     knowledge = _install_jc_module(monkeypatch, "knowledge", types.SimpleNamespace(
         DEFAULT_SUBJECT="home",
+        PEOPLE_SUBJECT="people",
+        people_subject_for=lambda recorder=None: "people",
         all_facts=lambda subject=None: [{"subject": subject}],
         stats=lambda: {"total": 1},
         remember=lambda *args, **kwargs: True,
@@ -2586,6 +2588,60 @@ async def test_face_reference_missing_returns_none(fake_hass, monkeypatch):
     assert conn.result == (2, {"image": None})
 
 
+# ── #751: private face & intrusion snapshots served over authenticated WS ──────
+
+async def test_face_snapshot_returns_inline_data_url(fake_hass, monkeypatch, tmp_path):
+    """jarvis/face_snapshot returns a private recognition-time face snapshot as
+    a base64 data URL over the authenticated websocket (never /local)."""
+    import base64
+    websocket = _load_websocket_module()
+    snap = tmp_path / "sam.jpg"
+    snap.write_bytes(b"\xff\xd8\xffFACESNAP")
+    recog = types.SimpleNamespace(
+        face_snapshot_path=lambda key: str(snap) if key == "sam" else None)
+    _install_jc_module(monkeypatch, "recognition", recog)
+
+    conn = _Conn()
+    await websocket.ws_face_snapshot(fake_hass, conn, {"id": 10, "key": "sam"})
+    assert conn.error is None
+    msg_id, payload = conn.result
+    assert msg_id == 10
+    assert payload["image"].startswith("data:image/jpeg;base64,")
+    assert base64.b64decode(payload["image"].split(",", 1)[1]) == b"\xff\xd8\xffFACESNAP"
+
+    conn2 = _Conn()
+    await websocket.ws_face_snapshot(fake_hass, conn2, {"id": 11, "key": "missing"})
+    assert conn2.error is None
+    assert conn2.result == (11, {"image": None})
+
+
+async def test_intrusion_snapshot_returns_inline_data_url(fake_hass, monkeypatch, tmp_path):
+    """jarvis/intrusion_snapshot returns a private intrusion snapshot as a
+    base64 data URL over the authenticated websocket (never /local)."""
+    import base64
+    websocket = _load_websocket_module()
+    snap = tmp_path / "intrusion_hall_1.jpg"
+    snap.write_bytes(b"\xff\xd8\xffINTRSNAP")
+    intr = types.SimpleNamespace(
+        snapshot_path=lambda fn: str(snap) if fn == "intrusion_hall_1.jpg" else None)
+    _install_jc_module(monkeypatch, "intrusion", intr)
+
+    conn = _Conn()
+    await websocket.ws_intrusion_snapshot(
+        fake_hass, conn, {"id": 20, "filename": "intrusion_hall_1.jpg"})
+    assert conn.error is None
+    msg_id, payload = conn.result
+    assert msg_id == 20
+    assert payload["image"].startswith("data:image/jpeg;base64,")
+    assert base64.b64decode(payload["image"].split(",", 1)[1]) == b"\xff\xd8\xffINTRSNAP"
+
+    conn2 = _Conn()
+    await websocket.ws_intrusion_snapshot(
+        fake_hass, conn2, {"id": 21, "filename": "../secret.jpg"})
+    assert conn2.error is None
+    assert conn2.result == (21, {"image": None})
+
+
 # ── #397: Voices (vocal biometrics) websocket command ─────────────────────────
 
 def _install_voice_stubs(monkeypatch, *, enrolled, enroll_ok=True, backend=False):
@@ -2819,6 +2875,8 @@ async def test_ws_faces_training_telemetry_and_corrections(fake_hass, monkeypatc
         record_llm_calibration=lambda name, outcome, **k: corrections.append(
             (name, outcome, k.get("source"))),
         remove_face_reference=lambda name: True,
+        # #717: per-person stored-photo counts for the panel badge.
+        reference_counts=lambda names: {str(n): 2 for n in (names or [])},
     ))
     _install_jc_module(monkeypatch, "face_roster", types.SimpleNamespace(
         residents=lambda: ["Sam"],
@@ -2835,6 +2893,8 @@ async def test_ws_faces_training_telemetry_and_corrections(fake_hass, monkeypatc
     assert payload["calibration"]["sam"]["graduated"] is True
     assert payload["aliases"] == {"sam_g": "Sam"}
     assert payload["unflagged_persons"] == ["Max"]
+    # #717: per-person stored-photo counts are surfaced for the panel badge.
+    assert payload["reference_counts"].get("Sam") == 2
 
     conn2 = _Conn()
     await websocket.ws_faces(fake_hass, conn2,

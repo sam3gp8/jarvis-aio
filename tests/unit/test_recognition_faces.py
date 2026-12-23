@@ -239,24 +239,30 @@ def test_should_capture_face_gate_and_throttle(recog):
     assert mod._should_capture_face("Sam") is True
 
 
-def test_recent_faces_includes_pinned_snapshot_url(recog, fake_hass):
+def test_recent_faces_includes_pinned_snapshot_key_and_no_local_url(recog, fake_hass, tmp_path):
     mod, fr = recog
     fr.add_resident("Sam")
+    snap_file = tmp_path / "sam.jpg"
+    snap_file.write_bytes(b"\xff\xd8\xffJPEG")
     mod._FACE_SNAPSHOTS[mod._face_norm("Sam")] = {
-        "url": "/local/jarvis/faces/sam.jpg", "ts": _now().timestamp()}
+        "key": "sam", "path": str(snap_file), "ts": _now().timestamp()}
     _cache(mod, "camera.front_door", "Sam", 92.0, age_seconds=10)
     _cache(mod, "camera.driveway", "Unknown", 0.0, age_seconds=30)
 
     rows = {r["name"]: r for r in mod.recent_faces(fake_hass)}
-    assert rows["Sam"]["snapshot_url"] == "/local/jarvis/faces/sam.jpg"
-    # Unknown faces never carry a pinned snapshot.
+    assert rows["Sam"]["snapshot_key"] == "sam"
+    assert rows["Sam"]["snapshot_url"] is None
+    # Unknown faces without an unknown-cache pin carry no snapshot key.
+    assert rows["Unknown"]["snapshot_key"] is None
     assert rows["Unknown"]["snapshot_url"] is None
 
 
 def test_recent_faces_snapshot_url_none_without_pin(recog, fake_hass):
     mod, _ = recog
     _cache(mod, "camera.front_door", "Quentin", 88.0, age_seconds=5)
-    assert mod.recent_faces(fake_hass)[0]["snapshot_url"] is None
+    row = mod.recent_faces(fake_hass)[0]
+    assert row["snapshot_key"] is None
+    assert row["snapshot_url"] is None
 
 
 def _install_fake_camera(monkeypatch, content=b"\xff\xd8\xff\xe0JPEGDATA"):
@@ -273,20 +279,69 @@ def _install_fake_camera(monkeypatch, content=b"\xff\xd8\xff\xe0JPEGDATA"):
     monkeypatch.setitem(sys.modules, "homeassistant.components.camera", stub)
 
 
-async def test_capture_face_snapshot_pins_and_caches(load, recog, fake_hass, tmp_path, monkeypatch):
+async def test_capture_face_snapshot_pins_privately_outside_www(load, recog, fake_hass, tmp_path, monkeypatch):
     import os
     mod, _ = recog
-    # Point the servable dir at a tmp path and feed a fake camera frame.
+    seen_parts = []
     paths = load("paths")
-    monkeypatch.setattr(paths, "config_path_str", lambda *a, **k: str(tmp_path))
+
+    def _fake_config_path_str(*parts, **kwargs):
+        seen_parts.append(parts)
+        return str(tmp_path.joinpath(*parts))
+
+    monkeypatch.setattr(paths, "config_path_str", _fake_config_path_str)
+    monkeypatch.setattr(mod, "FACE_SNAP_DIR", str(tmp_path / "jarvis" / "faces_snap"))
     _install_fake_camera(monkeypatch)
 
     rec = await mod.capture_face_snapshot(fake_hass, "front_door", "Sam")
     assert rec is not None
-    assert rec["url"] == "/local/jarvis/faces/sam.jpg"
-    assert mod.face_snapshot_url("sam") == "/local/jarvis/faces/sam.jpg"
-    # The file was actually written to the servable dir.
-    assert os.path.exists(os.path.join(str(tmp_path), "sam.jpg"))
+    assert rec["key"] == "sam"
+    assert rec.get("url") is None
+    assert "www" not in rec["path"].split(os.sep)
+    assert ("jarvis", "faces_snap") in seen_parts
+    assert os.path.exists(rec["path"])
+    assert mod.face_snapshot_path("Sam") == rec["path"]
+    assert mod.face_snapshot_path("sam") == rec["path"]
+    assert mod.face_snapshot_path("../../etc/passwd") is None
+
+
+async def test_capture_unknown_snapshot_pins_privately_outside_www(load, recog, fake_hass, tmp_path, monkeypatch):
+    import base64, os
+    mod, _ = recog
+    paths = load("paths")
+    monkeypatch.setattr(paths, "config_path_str", lambda *parts, **k: str(tmp_path.joinpath(*parts)))
+    monkeypatch.setattr(mod, "FACE_SNAP_DIR", str(tmp_path / "jarvis" / "faces_snap"))
+
+    img_b64 = base64.b64encode(b"\xff\xd8\xff\xe0UNKNOWNJPEG").decode("ascii")
+    key = await mod.capture_unknown_snapshot(fake_hass, "camera.front_door", img_b64)
+    assert key == "unknown_front_door"
+    path = mod.face_snapshot_path(key)
+    assert path is not None and os.path.exists(path)
+    assert "www" not in path.split(os.sep)
+
+    rows = mod.recent_faces(fake_hass)
+    unk = [r for r in rows if r["is_unknown"]]
+    assert len(unk) == 1
+    assert unk[0]["snapshot_key"] == "unknown_front_door"
+    assert unk[0]["snapshot_url"] is None
+
+
+def test_migrate_legacy_www_face_snapshots(load, recog, tmp_path, monkeypatch):
+    mod, _ = recog
+    paths = load("paths")
+    monkeypatch.setattr(paths, "config_path_str", lambda *parts, **k: str(tmp_path.joinpath(*parts)))
+    legacy_dir = tmp_path / "www" / "jarvis" / "faces"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    (legacy_dir / "sam.jpg").write_bytes(b"\xff\xd8\xffSAM")
+    (legacy_dir / "unknown_hall.jpg").write_bytes(b"\xff\xd8\xffUNK")
+
+    moved = mod.migrate_legacy_www_snapshots()
+    assert moved == 2
+    private_dir = tmp_path / "jarvis" / "faces_snap"
+    assert (private_dir / "sam.jpg").read_bytes() == b"\xff\xd8\xffSAM"
+    assert (private_dir / "unknown_hall.jpg").read_bytes() == b"\xff\xd8\xffUNK"
+    assert not legacy_dir.exists()
+    assert not (tmp_path / "www" / "jarvis").exists()
 
 
 async def test_capture_face_snapshot_skips_unknown(recog, fake_hass):
@@ -452,12 +507,13 @@ def test_face_reference_name_is_traversal_safe(recog):
 
 def test_remember_unknown_surfaces_labelable_row(recog, fake_hass):
     mod, _ = recog
-    mod.remember_unknown_face("camera.hall", url="/local/jarvis/faces/unknown_hall.jpg")
+    mod.remember_unknown_face("camera.hall", snapshot_key="unknown_hall")
     rows = mod.recent_faces(fake_hass)
     unk = [r for r in rows if r["is_unknown"]]
     assert len(unk) == 1
     assert unk[0]["camera_entity"] == "camera.hall"
-    assert unk[0]["snapshot_url"] == "/local/jarvis/faces/unknown_hall.jpg"
+    assert unk[0]["snapshot_key"] == "unknown_hall"
+    assert unk[0]["snapshot_url"] is None
     assert unk[0]["is_resident"] is False
 
 

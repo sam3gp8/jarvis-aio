@@ -17,6 +17,8 @@ When the premium engine isn't set at all, everything uses regular.
 from __future__ import annotations
 
 import logging
+import re
+import time as _time
 from typing import Optional, Sequence
 
 from homeassistant.core import HomeAssistant
@@ -39,6 +41,91 @@ KNOWN_CONTEXTS = {
     "reply",       # direct conversation reply (v5.7.00)
     "announcement",# "Say Something" relay + notify-queue house broadcast (#595)
 }
+
+# Contexts that are safety- or emergency-grade. A grave announcement must not be
+# cut off by casual speech — only an explicit stop command may interrupt it
+# (M13 barge-in; roadmap rule "Safety and grave announcements cannot be cut off
+# by casual speech"). Everything else is interruptible when barge-in is on.
+GRAVE_CONTEXTS = {
+    "hazard", "intrusion", "emergency", "safety", "alarm", "sentinel",
+    "evacuate", "smoke", "co", "gas", "leak", "grave",
+}
+
+
+# ─── Announcement registry (M13 barge-in) ─────────────────────────────────────
+# Tracks which speakers JARVIS is (probably) still speaking through, so a new
+# utterance can stop the announcement it is talking over. Delivery is fire-and-
+# forget (tts.speak, blocking=False), so there is no completion callback — each
+# record carries an estimated end time from the text length, and a lookup past
+# that time reports nothing active. In-memory, process-local, reset on reload.
+_ACTIVE_ANNOUNCEMENTS: dict[str, dict] = {}
+
+
+def _estimate_speech_seconds(text: str) -> float:
+    """Rough spoken duration of ``text`` — ~2.6 words/sec, floored and capped so
+    a one-word reply still registers briefly and a long briefing can't pin the
+    registry open forever."""
+    words = len((text or "").split())
+    return max(1.5, min(90.0, words / 2.6 + 0.6))
+
+
+def register_announcement(speakers: Sequence[str], context: str,
+                          text: str) -> dict:
+    """Mark ``speakers`` as speaking ``text`` now. Returns the record."""
+    now = _time.monotonic()
+    rec = {
+        "context": (context or "").lower(),
+        "text": text or "",
+        "start": now,
+        "end": now + _estimate_speech_seconds(text),
+        "grave": (context or "").lower() in GRAVE_CONTEXTS,
+        "speakers": [s for s in speakers if s],
+    }
+    for sp in rec["speakers"]:
+        _ACTIVE_ANNOUNCEMENTS[sp] = rec
+    return rec
+
+
+def active_announcement(speakers: Sequence[str]) -> Optional[dict]:
+    """The announcement currently playing on any of ``speakers``, or None once
+    its estimated end time has passed."""
+    now = _time.monotonic()
+    for sp in speakers or ():
+        rec = _ACTIVE_ANNOUNCEMENTS.get(sp)
+        if rec and now < rec["end"]:
+            return rec
+    return None
+
+
+def clear_announcement(speakers: Sequence[str]) -> None:
+    for sp in speakers or ():
+        _ACTIVE_ANNOUNCEMENTS.pop(sp, None)
+
+
+async def stop_announcement(hass: HomeAssistant, speakers: Sequence[str], *,
+                            force: bool = False) -> Optional[dict]:
+    """Stop an in-flight announcement on ``speakers`` and return the interrupted
+    record, or None if nothing was stopped.
+
+    A grave/safety announcement is stopped only when ``force`` is True (an
+    explicit stop command). Casual speech (force False) leaves it playing and
+    returns None, so an evacuation or intrusion alert is never cut off by someone
+    talking over it."""
+    rec = active_announcement(speakers)
+    if rec is None:
+        return None
+    if rec.get("grave") and not force:
+        return None
+    targets = [sp for sp in rec.get("speakers", []) if sp]
+    if targets:
+        try:
+            await hass.services.async_call(
+                "media_player", "media_stop",
+                {"entity_id": targets}, blocking=False)
+        except Exception as exc:
+            _LOGGER.debug("barge-in media_stop failed: %s", exc)
+    clear_announcement(targets or speakers)
+    return rec
 
 
 # ─── TTS entity discovery ────────────────────────────────────────────────────
@@ -222,6 +309,91 @@ def _base_lang(code) -> str:
     return code.strip().replace("_", "-").split("-")[0].lower()
 
 
+# ── Human-friendly clock times for speech (#789) ──────────────────────────────
+# Piper/espeak read "8:00 PM" as "eight zero zero P M" and "00:00" as
+# "zero zero zero zero", which sounds robotic and is momentarily confusing.
+# Rewrite clock times in the final spoken text the way a person says them
+# ("8 pm", "midnight", "noon") right before it is handed to TTS.
+#
+# English only: :func:`humanize_spoken_text` applies this solely when the spoken
+# language is English, so a German or Russian voice never gets English words
+# injected (#334 — JARVIS now speaks 22 languages). This touches spoken/display
+# text only; entity states, schedules and stored timestamps are unaffected.
+
+# 12-hour clock with an explicit am/pm — unambiguously a wall-clock time, so it
+# is always safe to rewrite. Consumes the am/pm so the 24h pass can't re-tag it.
+_SPEAK_TIME_12H_RE = re.compile(r"\b(\d{1,2}):([0-5]\d)\s*([AaPp])\.?[Mm]\.?\b")
+
+# 24-hour clock WITHOUT am/pm. Only the unambiguous forms — a leading-zero hour
+# (00–09) or an hour of 13–23 — are rewritten, so a bare "2:30" / "8:30" / "12:00"
+# (a timer, score or ratio, not a wall clock) is left alone. JARVIS's own time
+# strings use "%I:%M %p" (am/pm → 12h pass) or "%H:%M" (zero-padded → here), so
+# both of its formats are covered without touching ambiguous free text. The
+# negative lookahead stops a re-match of a time the 12h pass already tagged.
+_SPEAK_TIME_24H_RE = re.compile(r"\b(0\d|1[3-9]|2[0-3]):([0-5]\d)\b(?!\s*[AaPp]\.?[Mm])")
+
+
+def _humanize_times_en(text: str) -> str:
+    """Rewrite English clock times in ``text`` the way a person says them, for
+    TTS. Pure and total: returns ``text`` unchanged when there is nothing to do,
+    and never raises on normal string input."""
+    if not text or ":" not in text:
+        return text
+
+    def _repl_12h(m: "re.Match") -> str:
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if not (1 <= hour <= 12):
+            return m.group(0)  # e.g. "13:00 PM" — malformed, leave as-is
+        ampm = "am" if m.group(3).lower() == "a" else "pm"
+        if minute == 0:
+            if hour == 12:
+                return "midnight" if ampm == "am" else "noon"
+            return f"{hour} {ampm}"
+        return f"{hour}:{minute:02d} {ampm}"
+
+    def _repl_24h(m: "re.Match") -> str:
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if hour == 0 and minute == 0:
+            return "midnight"
+        if hour == 12 and minute == 0:
+            return "noon"
+        ampm = "am" if hour < 12 else "pm"
+        h12 = hour % 12 or 12
+        if minute == 0:
+            return f"{h12} {ampm}"
+        return f"{h12}:{minute:02d} {ampm}"
+
+    text = _SPEAK_TIME_12H_RE.sub(_repl_12h, text)
+    text = _SPEAK_TIME_24H_RE.sub(_repl_24h, text)
+    return text
+
+
+def humanize_spoken_text(hass, text, tts_entity, language=None, runtime_configs=None) -> str:
+    """Make ``text`` sound natural when spoken, for the shared TTS egress paths
+    (#789). Currently: human-friendly clock times, English only.
+
+    The spoken base language is taken from ``language`` when given, else from the
+    resolved voice name (a Piper ``en_GB-jarvis-*`` / ``de_DE-*`` voice encodes
+    it), else assumed English — the default install. Non-English speech is
+    returned unchanged so no English words leak into another language (#334).
+    Fail-safe: any error returns the original ``text``."""
+    try:
+        if not text:
+            return text
+        base = _base_lang(language)
+        if not base:
+            try:
+                voice, lang, _is_piper = _resolve_voice_language(hass, tts_entity, runtime_configs)
+                base = _base_lang(lang) or _base_lang(voice)
+            except Exception:
+                base = ""
+        if base and base != "en":
+            return text
+        return _humanize_times_en(text)
+    except Exception:
+        return text
+
+
 def pipeline_voice_for_language(hass: HomeAssistant, language, agent_id=None):
     """``(tts_engine, tts_voice, tts_language)`` of the Assist pipeline that
     speaks ``language``, or ``(None, None, None)``.
@@ -280,6 +452,32 @@ def reply_tts_for_language(hass: HomeAssistant, configured, language, agent_id=N
 
 
 # ─── The announce primitive ──────────────────────────────────────────────────
+
+# Piper ships the JARVIS voice at several qualities. If the configured one is
+# missing (a Piper update dropped/renamed it), fall back to ANOTHER jarvis quality
+# before Piper's own default voice, so a single missing quality doesn't make
+# announcements come out in the wrong voice intermittently.
+_JARVIS_VOICE_QUALITIES = ("high", "medium", "low", "x_low")
+_JARVIS_VOICE_RE = re.compile(r"^(.*-jarvis)-([a-z_]+)$", re.IGNORECASE)
+
+
+def _jarvis_voice_alternates(voice) -> list[str]:
+    """Other-quality variants of an ``<lang>-jarvis-<quality>`` Piper voice, in a
+    sensible order, excluding the one given. ``[]`` when ``voice`` is not a
+    jarvis-quality voice. Pure; never raises. Used to keep JARVIS's own voice on a
+    speech path when the requested quality isn't installed, instead of dropping
+    straight to the engine's default voice."""
+    try:
+        if not isinstance(voice, str):
+            return []
+        m = _JARVIS_VOICE_RE.match(voice)
+        if not m:
+            return []
+        stem, cur = m.group(1), m.group(2).lower()
+        return [f"{stem}-{q}" for q in _JARVIS_VOICE_QUALITIES if q != cur]
+    except Exception:
+        return []
+
 
 def _pick_jarvis_voice(runtime_configs, is_piper: bool) -> Optional[str]:
     """The Piper voice option to request for JARVIS speech, or None to let the
@@ -434,6 +632,10 @@ async def async_announce(
     except Exception:
         pass
 
+    # Speak clock times the way a person says them — "8 pm", not "eight zero zero
+    # P M" (#789). English only; non-English speech is left untouched.
+    text = humanize_spoken_text(hass, text, tts_entity, language=language)
+
     # Final safety net: never speak through a TV/movie player, whatever routing
     # produced this list. Logs (with context) if it has to drop one.
     try:
@@ -445,6 +647,13 @@ async def async_announce(
         return False
 
     _LOGGER.debug("JARVIS announce [%s]: %s → %s", context, tts_entity, speakers)
+
+    # Record what's now playing on these speakers so a later utterance can barge
+    # in and stop it (M13). Best-effort — never let bookkeeping block speech.
+    try:
+        register_announcement(speakers, context, text)
+    except Exception:
+        pass
 
     is_piper = "piper" in tts_entity.lower()
 
@@ -518,7 +727,18 @@ async def async_announce(
         _LOGGER.warning("JARVIS TTS batch failed (%s): %s — retrying per speaker",
                         context, exc)
         base_opts = service_data.get("options")
-        opt_variants = [base_opts, None] if base_opts is not None else [None]
+        if base_opts is not None:
+            # Try the requested voice, then other installed JARVIS voice qualities,
+            # and only then the engine's own default voice (None) as a last resort —
+            # so a single missing quality keeps JARVIS's voice instead of flipping
+            # to Piper's default voice intermittently.
+            opt_variants = [base_opts]
+            if isinstance(base_opts, dict) and base_opts.get("voice"):
+                opt_variants += [{**base_opts, "voice": alt}
+                                 for alt in _jarvis_voice_alternates(base_opts["voice"])]
+            opt_variants.append(None)
+        else:
+            opt_variants = [None]
         delivered, failed = 0, []
         for spk in list(speakers):
             spk_ok = False

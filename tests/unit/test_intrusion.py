@@ -89,10 +89,85 @@ async def test_capture_snapshot_writes_file(intr, tmp_path):
 
     assert info is not None
     assert info["camera"] == "camera.dining_room"
-    assert info["url"].startswith("/local/jarvis/intrusion/")
+    assert info["url"].startswith("/api/jarvis/intrusion_snapshot/")
+    assert info["filename"].endswith(".jpg")
     import os
+    assert "www" not in info["path"].split(os.sep)
     assert os.path.exists(info["path"])
+    assert intr.snapshot_path(info["filename"]) == os.path.realpath(info["path"])
     assert intr.last_snapshot()["camera"] == "camera.dining_room"
+
+
+def test_snapshot_path_rejects_traversal_and_non_jpg(intr, tmp_path):
+    from pathlib import Path
+    snap_dir = Path(intr.SNAPSHOT_DIR)
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    (snap_dir / "good_cam_123.jpg").write_bytes(b"\xff\xd8\xffOK")
+    (snap_dir / "notes.txt").write_text("nope")
+    assert intr.snapshot_path("good_cam_123.jpg") is not None
+    assert intr.snapshot_path("../good_cam_123.jpg") is None
+    assert intr.snapshot_path("sub/good_cam_123.jpg") is None
+    assert intr.snapshot_path("notes.txt") is None
+    assert intr.snapshot_path("") is None
+
+
+def test_migrate_legacy_www_intrusion_snapshots(load, intr, tmp_path, monkeypatch):
+    paths = load("paths")
+    monkeypatch.setattr(paths, "config_path_str", lambda *parts, **k: str(tmp_path.joinpath(*parts)))
+    legacy_dir = tmp_path / "www" / "jarvis" / "intrusion"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    (legacy_dir / "intrusion_hall_100.jpg").write_bytes(b"\xff\xd8\xffINTR")
+
+    moved = intr.migrate_legacy_www_snapshots()
+    assert moved == 1
+    private_dir = tmp_path / "jarvis" / "intrusion_snaps"
+    assert (private_dir / "intrusion_hall_100.jpg").read_bytes() == b"\xff\xd8\xffINTR"
+    assert not legacy_dir.exists()
+    assert not (tmp_path / "www" / "jarvis").exists()
+
+
+async def test_intrusion_snapshot_view_requires_auth_and_serves_jpeg(intr, tmp_path, monkeypatch):
+    import sys, types
+    from pathlib import Path
+
+    class _FakeResponse:
+        def __init__(self, *, status=200, body=None, content_type=None, headers=None):
+            self.status = status
+            self.body = body
+            self.content_type = content_type
+            self.headers = headers or {}
+
+    web_mod = types.ModuleType("aiohttp.web")
+    web_mod.Response = _FakeResponse
+    aiohttp_mod = types.ModuleType("aiohttp")
+    aiohttp_mod.web = web_mod
+    monkeypatch.setitem(sys.modules, "aiohttp", aiohttp_mod)
+    monkeypatch.setitem(sys.modules, "aiohttp.web", web_mod)
+
+    view_cls = intr.build_snapshot_view_class()
+    assert view_cls.requires_auth is True
+    assert view_cls.url == "/api/jarvis/intrusion_snapshot/{filename}"
+
+    snap_dir = Path(intr.SNAPSHOT_DIR)
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    snap = snap_dir / "intrusion_front_1.jpg"
+    snap.write_bytes(b"\xff\xd8\xffJPEGDATA")
+
+    class _Hass:
+        async def async_add_executor_job(self, fn, *a):
+            return fn(*a)
+
+    class _Req:
+        app = {"hass": _Hass()}
+
+    view = view_cls()
+    resp = await view.get(_Req(), "intrusion_front_1.jpg")
+    assert resp.status == 200
+    assert resp.content_type == "image/jpeg"
+    assert resp.body == b"\xff\xd8\xffJPEGDATA"
+
+    resp_404 = await view.get(_Req(), "../secret.jpg")
+    assert resp_404.status == 404
 
 
 async def test_capture_snapshot_no_entity_returns_none(intr):

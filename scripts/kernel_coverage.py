@@ -224,6 +224,31 @@ _PATHS: dict[str, dict] = {
             "outcome": "no single expected end-state — no actuator outcome record",
         },
     },
+    # Sends a vacuum to clean one room/segment (vacuum.send_segment) after
+    # resolving the room name via vacuum.get_segments. Same shape as
+    # press_button: routed through the universal actuator seam
+    # (execute_actuator) → WorldModel context + actuation event, authority-
+    # gated (enforced_decision, max-restriction, fail-safe to allow on an
+    # engine fault), no verify/outcome — a send has no single deterministic
+    # end-state to read back, and the tool never falls back to a full start.
+    "send_vacuum": {
+        "module": "agent.py",
+        "contracts": {
+            "world_model": {"stage": "parity", "evidence": "actuation.context"},
+            "authority": {"stage": "full", "evidence": "enforced_decision"},
+            # event FULL (H): consumed by the cross-path thrash reactor.
+            "event": {"stage": "full", "evidence": "actuation.emit_event"},
+            "plan": {"stage": "full", "evidence": "execute_actuator"},
+        },
+        "na": {
+            "situation": "sending a vacuum to a segment is imperative, not a "
+                         "situation lifecycle",
+            "verify": "a send_segment has no single deterministic end-state "
+                      "to read back",
+            "outcome": "no single expected end-state — no actuator outcome "
+                       "record",
+        },
+    },
     # Mode directive whose entry applies a mode scene (mode_scene). No
     # single-entity context (so no world_model) and no deterministic end-state
     # (so no verify/outcome); the target is the mode. Plan FULL: the directive's
@@ -474,6 +499,32 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # (#554) — a data write to a calendar backend that commands no device and
     # changes no home state, the same class as create_automation below.
     "calendar_create_event",
+    # manage_list reads/edits a Home Assistant to-do list via the todo.* services
+    # (M15, gap 3) — a data read/write to a list backend, the same class as
+    # calendar_create_event; it commands no device and changes no home state.
+    "manage_list",
+    # manage_timer sets/queries/cancels a countdown timer in JARVIS's own
+    # persistent store (M15, gap 3) — a utility data op, not home actuation; it
+    # commands no device and changes no home state (firing just announces via TTS).
+    "manage_timer",
+    # upkeep_report reads home health (low batteries, offline devices, pending
+    # updates, stale backup — M15, gap 6). Strictly read-only: it reports and
+    # commands no device, changes no home state, installs nothing.
+    "upkeep_report",
+    # network_status reads the owner's network monitor's findings (new device,
+    # unusual destination, blocked/isolated host — M18, gap 11). Strictly
+    # read-only: JARVIS reports what the monitor found; it commands no device,
+    # changes no home or network state, and blocks/isolates nothing.
+    "network_status",
+    # talk_to_visitor speaks to / listens to someone at a camera-doorbell and can
+    # take a message (M16, gap 4). A communication action over the camera
+    # backchannel, like camera_speak / listen_to_camera — it commands no device
+    # and changes no home state (it cannot open a door).
+    "talk_to_visitor",
+    # start_interpreter / stop_interpreter toggle two-language interpreting mode
+    # (M16, gap 17) — a conversation/communication mode; they translate speech and
+    # command no device, change no home state.
+    "start_interpreter", "stop_interpreter",
     "read_email", "look_at_camera", "who_do_you_see", "where_last_seen",
     # listen_to_camera captures a bounded window of a camera's audio and
     # transcribes it (#552 listen half) — a read, like look_at_camera: it
@@ -514,6 +565,23 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # (no lock, switch, cover or climate) and changes no protected home state,
     # so it is not a kernel actuation path.
     "play_music",
+    # show_on_screen (M14) puts content — a camera feed, agenda, weather, energy
+    # or a chart — on a display. Like play_music it drives a presentation surface:
+    # it commands no safety-relevant device and changes no protected home state.
+    # It is nonetheless held to a higher bar than a bare media call — its
+    # media_player/browser_mod/fully_kiosk back ends route through the universal
+    # actuator seam (execute_actuator), and every push passes the M3 privacy
+    # disclosure gate for the screen's audience + the owner's visual_output switch
+    # — but for THIS coverage matrix (authority/plan/verify of consequential home
+    # actuations) it is a display/disclosure surface, not a home-state actuation.
+    "show_on_screen",
+    # place_call (M16 calling slice) rings a contact or a confirmed number over
+    # the owner's configured SIP call service. Like send_notification and the SMS
+    # path it is an OUTBOUND COMMUNICATION that leaves the house — it commands no
+    # device and changes no home state, so it is not a kernel actuation path. Its
+    # own grant/confirmation rule (sip_call: a saved contact or the owner's own
+    # number, else explicit confirmation) and rate limit live in sip_call.py.
+    "place_call",
 })
 
 

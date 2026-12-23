@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Model Konwersacyjny",
         "data": {
-          "model": "Conversation model"
+          "model": "Model konwersacyjny"
         }
       }
     },
@@ -90,7 +90,7 @@
           "observer": "Obserwator — proaktywna świadomość (używa skonfigurowanych dostawców LLM)",
           "identity": "Tożsamość — rozpoznawanie poszczególnych osób",
           "email": "E-mail — skrzynka tylko do odczytu (hasło przez secrets.yaml)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Agenci — wyspecjalizowane podagenty (FRIDAY/HOMER), przełączniki autonomii",
           "follow": "Podążanie za tobą — które światła i głośniki dom używa"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "Zwracaj się do mnie",
           "directive_preset": "Ustawienie wstępne dyrektywy",
           "directive": "Własna dyrektywa (opcjonalnie, zastępuje ustawienie wstępne)",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "Dostawca modelu konwersacyjnego",
           "use_hass_api": "Włącz sterowanie domem (światła, klimat, zamki itp.)",
           "extra_llm_apis": "Dodatkowe interfejsy LLM API Home Assistant (np. MCP Client, integracje narzędzi HACS)",
           "web_research_llm_fallback": "Pozwól, aby wyszukiwanie w sieci eskalowało do własnej wyszukiwarki internetowej LLM, gdy domyślny backend niczego nie znajdzie"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Model Konwersacyjny",
         "data": {
-          "model": "Conversation model"
+          "model": "Model konwersacyjny"
         }
       },
       "routing": {
@@ -181,55 +181,55 @@
         "title": "JARVIS — Tryb obserwatora",
         "description": "proaktywna świadomość. JARVIS obserwuje Twój dom i odzywa się, gdy coś jest warte uwagi.",
         "menu_options": {
-          "classifier": "Classifier (Tier 1 — cheap)",
-          "reasoning": "Reasoning (Tier 2 — main)",
+          "classifier": "Klasyfikator (Poziom 1 — tani)",
+          "reasoning": "Rozumowanie (Poziom 2 — główny)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Ustawienia Obserwatora",
           "back": "Wróć do menu konfiguracji"
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — Dostawca Klasyfikatora",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "Dostawca modelu klasyfikatora"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — Model Klasyfikatora",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "Model klasyfikatora"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — Dostawca Rozumowania",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "Dostawca modelu rozumowania"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — Model rozumowania",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "Model rozumowania"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — Dostawca recenzji",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "Dostawca modelu recenzji"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — Model recenzji",
         "data": {
-          "review_model": "Review model"
+          "review_model": "Model recenzji"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Ustawienia obserwatora",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Włącz tryb obserwatora",
+          "observer_quiet_start": "Początek ciszy (HH:MM)",
+          "observer_quiet_end": "Koniec ciszy (HH:MM)"
         }
       },
       "identity": {
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — Agenci",
+        "description": "Specjalistyczne podagenty i autonomia.\n\n⚠️ FRIDAY (automatyzator w tle) może STEROWAĆ URZĄDZENIAMI, uruchamiać sceny i skrypty samodzielnie — w przeciwieństwie do każdego innego podagenta, który jest tylko do odczytu. Pozostawcie go WYŁĄCZONYM, chyba że rozumiecie, że może autonomicznie sterować Państwa domem. Aby go włączyć, musicie również zaznaczyć pole potwierdzenia.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "Włącz automatyzator FRIDAY (może sterować urządzeniami) — zaawansowane",
+          "friday_confirm": "Rozumiem, że FRIDAY może sterować moim domem; włącz to",
+          "proximity_volume": "Zmniejsz głośność TTS, gdy jestem blisko głośnika (wymaga czujników odległości mmWave)",
+          "host_telemetry": "Monitoruj sprzęt hosta (temp CPU, obciążenie pamięci, I/O NVMe)"
         }
       },
       "follow": {
         "title": "JARVIS — Podążanie za tobą",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Wybierz, które światła i głośniki „dom podąża za Tobą” mogą używać. Pozostaw pole puste, aby użyć każdego światła/głośnika w każdym pomieszczeniu (domyślnie). To reguluje włączanie świateł w pomieszczeniu po wejściu, przenoszenie mediów z Tobą, wyłączanie świateł w pomieszczeniu po opuszczeniu go oraz wyłączanie świateł, gdy wszyscy opuszczą dom.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Światła podążające za Tobą mogą sterować",
+          "follow_speakers": "Głośniki podążające za Tobą mogą używać"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Puste = każde światło w pomieszczeniu. W przeciwnym razie włączane/wyłączane są tylko te.",
+          "follow_speakers": "Puste = każdy głośnik w pomieszczeniu. W przeciwnym razie media przenoszone są tylko do tych."
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "Nie udało się zweryfikować połączenia z LLM. Sprawdź ustawienia i spróbuj ponownie.",
       "no_models": "Dla tego dostawcy nie ma dostępnych modeli. Sprawdź endpoint dostawcy i spróbuj ponownie.",
       "no_providers": "Nie skonfigurowano żadnych dostawców LLM. Najpierw dodaj klucz dostawcy lub endpoint w sekcji LLM.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "Włączył Państwo FRIDAY, ale nie zaznaczyli Państwo pola potwierdzenia. FRIDAY może sterować Państwa domem, więc pozostaje wyłączony do czasu potwierdzenia."
     }
   },
   "issues": {

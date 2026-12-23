@@ -356,9 +356,68 @@ def _supports_kw(func, name: str) -> bool:
     return any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
+async def _astream_chat(hass, client, kw):
+    """Consume a provider's blocking ``chat_stream`` generator across executor
+    hops, yielding its event dicts on the event loop — one hop per chunk, so it
+    stays off the loop without a thread bridge, and it closes the generator on an
+    early exit so a provider holding a resource (Ollama's gate slot) releases it."""
+    gen = client.chat_stream(**kw)
+    try:
+        while True:
+            def _next(g=gen):
+                try:
+                    return (True, next(g))
+                except StopIteration:
+                    return (False, None)
+            ok, ev = await hass.async_add_executor_job(_next)
+            if not ok:
+                break
+            yield ev
+    finally:
+        try:
+            await hass.async_add_executor_job(gen.close)
+        except Exception:
+            pass
+
+
+async def _collect_stream(hass, client, kw, on_text_delta) -> dict:
+    """Stream one model turn: emit each visible-text delta to ``on_text_delta``
+    (awaited when it returns an awaitable — e.g. feeding HA's chat log, so TTS can
+    start on the first sentence) and return the same ``{text, tool_calls,
+    finish_reason}`` a blocking ``chat()`` turn yields.
+
+    Tool-call deltas are accumulated by the provider and surfaced only in the
+    final event, never emitted as text — so a tool call split across deltas is
+    executed once, after it is whole and authority-cleared, and is never spoken. A
+    function-calling model turn streams tool-call deltas with no content, so a
+    step that calls a tool speaks nothing before the tool runs."""
+    text_parts: list[str] = []
+    tool_calls: list = []
+    finish_reason = None
+    async for ev in _astream_chat(hass, client, kw):
+        t = ev.get("type") if isinstance(ev, dict) else None
+        if t == "text":
+            d = ev.get("delta") or ""
+            if d:
+                text_parts.append(d)
+                if on_text_delta is not None:
+                    maybe = on_text_delta(d)
+                    if inspect.isawaitable(maybe):
+                        await maybe
+        elif t == "final":
+            r = ev.get("result") or {}
+            tool_calls = r.get("tool_calls") or []
+            finish_reason = r.get("finish_reason")
+            if not text_parts and r.get("text"):
+                text_parts.append(r["text"])
+    return {"text": "".join(text_parts).strip(), "tool_calls": tool_calls,
+            "finish_reason": finish_reason}
+
+
 async def _run_native(hass, client, *, tools, handlers, max_steps, temperature,
                       allow_fallback, max_tokens: int = 1024,
-                      system=None, user=None, messages=None) -> dict:
+                      system=None, user=None, messages=None,
+                      on_text_delta=None) -> dict:
     """Native function-calling loop. Returns the standard result dict, or — when
     ``allow_fallback`` and the model never emits a tool call — a marker dict
     ``{"_fallback": True, "prose": …}`` so the caller can retry in JSON mode.
@@ -376,6 +435,13 @@ async def _run_native(hass, client, *, tools, handlers, max_steps, temperature,
     saw_call = False
     run_state: dict[str, Any] = {}
     for step in range(max_steps):
+        # Stream the turn when the caller wants deltas and the client can stream,
+        # so TTS speaks the first sentence as it generates. The final answer (a
+        # no-tool-call turn) streams live; a tool-calling turn streams its tool
+        # deltas with no content, runs the tool, then the terminal answer streams.
+        streaming = (on_text_delta is not None
+                     and bool(getattr(client, "supports_streaming", lambda: False)()))
+
         def _call():
             kw = dict(messages=working, tools=tools,
                       max_tokens=max_tokens, temperature=temperature)
@@ -383,7 +449,14 @@ async def _run_native(hass, client, *, tools, handlers, max_steps, temperature,
                 kw["run_state"] = run_state
             return client.chat(**kw)
         try:
-            res = await hass.async_add_executor_job(_call)
+            if streaming:
+                skw = dict(messages=working, tools=tools,
+                           max_tokens=max_tokens, temperature=temperature)
+                if _supports_kw(client.chat_stream, "run_state"):
+                    skw["run_state"] = run_state
+                res = await _collect_stream(hass, client, skw, on_text_delta)
+            else:
+                res = await hass.async_add_executor_job(_call)
         except Exception as exc:
             return {"done": None, "text": "", "used": "native",
                     "steps": step + 1, "error": str(exc)}
@@ -543,7 +616,7 @@ async def run_tool_loop(hass, client, *, system=None, user=None, messages=None,
                         tools, handlers, json_system=None, json_hint="",
                         default_tool=None, closing_prompt=None,
                         max_steps=MAX_DRIVER_STEPS, max_tokens=1024,
-                        temperature=0.4, native=None) -> dict:
+                        temperature=0.4, native=None, on_text_delta=None) -> dict:
     """Drive an agentic tool loop, native or JSON, picking the mode by capability.
 
     Args:
@@ -566,6 +639,11 @@ async def run_tool_loop(hass, client, *, system=None, user=None, messages=None,
       default_tool: the handler an unlabelled JSON object is routed to, for a
                     model that emits a bare payload without a ``tool`` key.
       native:       force the mode (True/False). Omit to decide by capability.
+      on_text_delta: optional callback(text_chunk) invoked for each visible-text
+                    delta as the answer streams (native mode, streaming-capable
+                    client), so a caller can feed HA's chat log and start TTS on
+                    the first sentence. May be sync or async. Tool calls are never
+                    streamed as text. Omit (default) for the whole-answer path.
 
     Returns a dict: ``{"done": <Done value or None>, "text": <final prose>,
     "used": "native"|"json", "steps": n, …}``. ``done`` is set iff a handler
@@ -584,7 +662,8 @@ async def run_tool_loop(hass, client, *, system=None, user=None, messages=None,
     res = await _run_native(
         hass, client, system=system, user=user, messages=messages, tools=tools,
         handlers=handlers, max_steps=max_steps, temperature=temperature,
-        max_tokens=max_tokens, allow_fallback=(cap is None))
+        max_tokens=max_tokens, allow_fallback=(cap is None),
+        on_text_delta=on_text_delta)
     if res.get("_fallback"):
         return await _run_json(
             hass, client, system=(json_system or system), user=user,

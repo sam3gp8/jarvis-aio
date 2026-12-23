@@ -128,6 +128,12 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up JARVIS from a config entry."""
     hass.data.setdefault(DOMAIN, {})
+    # Soak-window anchor (MCU M23 certification soak): when this continuous run
+    # began, so the soak-evidence export can report elapsed duration honestly.
+    # Survives a config-entry reload, resets on a Home Assistant restart.
+    if "_boot_ts" not in hass.data[DOMAIN]:
+        import time as _time
+        hass.data[DOMAIN]["_boot_ts"] = _time.time()
     from . import paths
     paths.set_config_dir_from_hass(hass)
 
@@ -194,10 +200,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from . import ha_secrets as _path_hs
     from . import reminders as _path_reminders
     from . import routines as _path_routines
+    from . import timers as _path_timers
     from . import websocket as _path_ws
     _path_db.DB_PATH = paths.config_path("jarvis", "conversations.db", hass=hass)
     _path_hs.SECRETS_PATH = paths.config_path("secrets.yaml", hass=hass)
     _path_reminders.DB_PATH = paths.config_path("jarvis", "reminders.db", hass=hass)
+    _path_timers.DB_PATH = paths.config_path("jarvis", "timers.db", hass=hass)
     _path_routines.ROUTINE_FILE = paths.config_path_str("jarvis_routines.yaml", hass=hass)
     _path_ws._LOG_FILE = paths.config_path("jarvis", "jarvis.log", hass=hass)
 
@@ -695,10 +703,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # vision. A mailbox opening announces mail directly (no vision call).
     _pkg_event_cd: dict[str, float] = {}
     _pkg_mailbox_ids: set[str] = set()
+    _pkg_last_sweep_ts = float("-inf")
+    _pkg_followup_unsub = None
     PKG_EVENT_DEBOUNCE = 120.0
+    PKG_SWEEP_DEBOUNCE = 45.0   # shared across sibling Frigate sensors so one passing car can't launch 4 sweeps
     PKG_FOLLOWUP_DELAY = 60.0   # carriers drop the package a few seconds after the motion
 
     async def _pkg_on_motion(event) -> None:
+        nonlocal _pkg_last_sweep_ts, _pkg_followup_unsub
         if not _auto_flag("package_detection", True):
             return
         try:
@@ -706,12 +718,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             old = event.data.get("old_state")
             if not new or str(new.state) != "on":
                 return
-            if old is not None and str(old.state) == "on":
-                return                      # only the off→on (or unknown→on) edge
+            if old is None or str(old.state) in ("on", "unknown", "unavailable"):
+                return                      # genuine off→on edge only (ignore startup/reconnect churn)
             eid = event.data.get("entity_id")
             import time as _t
             now = _t.monotonic()
-            if now - _pkg_event_cd.get(eid, 0.0) < PKG_EVENT_DEBOUNCE:
+            if now - _pkg_event_cd.get(eid, float("-inf")) < PKG_EVENT_DEBOUNCE:
                 return
             _pkg_event_cd[eid] = now
             from . import package_monitor
@@ -731,26 +743,55 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if confirmed or confirmed is None:
                     await package_monitor.announce_mail(hass, honorific, tts, spk, eid)
                 return
+            # Multiple sibling Frigate sensors (motion + all_occupancy +
+            # car_occupancy across front_yard/driveway) trip within milliseconds
+            # of one passing car. Share a sweep-level debounce and coalesce the
+            # +60s follow-up so a burst never collapses _STABLE_CYCLES into one
+            # instant or fans out duplicate vision calls.
+            if now - _pkg_last_sweep_ts < PKG_SWEEP_DEBOUNCE:
+                return
+            _pkg_last_sweep_ts = now
             await package_monitor.periodic_check(
-                hass, _current_client(), honorific, tts, spk, configured_camera=None)
+                hass, _current_client(), honorific, tts, spk,
+                configured_camera=None, source="motion")
 
             # Motion usually fires as the carrier ARRIVES; the package lands a few
             # seconds later and the leaving motion is inside the debounce. Look
-            # once more after they've likely gone. The per-camera state machine
-            # de-dupes, so this can never announce the same delivery twice.
+            # once more after they've likely gone. Coalesce so at most one
+            # follow-up timer is pending at a time.
+            if _pkg_followup_unsub is not None:
+                try:
+                    _pkg_followup_unsub()
+                except Exception:
+                    pass
+                _pkg_followup_unsub = None
+
             async def _followup(_now) -> None:
+                nonlocal _pkg_followup_unsub
+                _pkg_followup_unsub = None
                 try:
                     if not _auto_flag("package_detection", True):
                         return
                     await package_monitor.periodic_check(
                         hass, _current_client(), honorific, tts, spk,
-                        configured_camera=None)
+                        configured_camera=None, source="motion-followup")
                 except Exception as exc:
                     _LOGGER.debug("JARVIS package follow-up check error: %s", exc)
 
-            async_call_later(hass, PKG_FOLLOWUP_DELAY, _followup)
+            _pkg_followup_unsub = async_call_later(hass, PKG_FOLLOWUP_DELAY, _followup)
         except Exception as exc:
             _LOGGER.debug("JARVIS package motion trigger error: %s", exc)
+
+    def _cancel_pkg_followup() -> None:
+        nonlocal _pkg_followup_unsub
+        if _pkg_followup_unsub is not None:
+            try:
+                _pkg_followup_unsub()
+            except Exception:
+                pass
+            _pkg_followup_unsub = None
+
+    camera_unsubs.append(_cancel_pkg_followup)
 
     try:
         from . import package_monitor as _pm
@@ -1059,6 +1100,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         logger.prune_old, pattern_days) or 0
             if days > 0:
                 total += await hass.async_add_executor_job(purge_old_records, days) or 0
+            try:
+                from . import recognition, intrusion
+                default_snap_days = min(days, 30) if days > 0 else 0
+                snap_days = _cfg_int("snapshot_retention_days", default_snap_days)
+                if snap_days > 0:
+                    total += await hass.async_add_executor_job(
+                        recognition.purge_old_snapshots, snap_days, hass) or 0
+                    total += await hass.async_add_executor_job(
+                        intrusion.purge_old_snapshots, snap_days, hass) or 0
+            except Exception as exc:
+                _LOGGER.debug("JARVIS snapshot retention sweep note: %s", exc)
             if total:
                 _LOGGER.info("JARVIS: DB retention sweep removed %d old row(s) "
                              "(logs %d day(s), learning source %d day(s))",
@@ -1183,12 +1235,73 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         speakers_getter=lambda: _get_speakers(hass, entry),
     )
 
+    # Timer watcher (M15) — fires due countdown timers on the speakers. Timers
+    # persist in SQLite, so one set before a restart still rings afterwards (once).
+    from .timers import TimerWatcher
+    timer_watcher = TimerWatcher(
+        hass,
+        honorific_getter=lambda: entry.options.get(
+            CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)
+        ),
+        tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+        speakers_getter=lambda: _get_speakers(hass, entry),
+    )
+
+    # Emergency escalation watcher (M17) — advances any active escalation ladder
+    # (unacknowledged critical hazard / confirmed intrusion → outside contacts,
+    # repeat-until-answered). Ladders persist in SQLite, so one running before a
+    # restart keeps running afterwards. Dormant unless escalation_enabled.
+    from .escalation import EscalationWatcher
+    escalation_watcher = EscalationWatcher(hass)
+
+    # Hazard watch (M17) — feeds smoke/CO/gas/water sensors through the hazard
+    # lifecycle and arms the escalation ladder on a confirmed, unacknowledged
+    # hazard. Reuses the Emergency-escalation switch; dormant while it's off.
+    from .hazard_watch import HazardWatcher
+    hazard_watcher = HazardWatcher(hass)
+
+    # Wellness check (M17, gap 8) — evaluates the owner's gentle-care rules ("no
+    # movement by 10 AM", "a room occupied too long") on a slow tick, speaks a
+    # quiet in-home check-in first, and escalates via the ladder only if no one
+    # answers. Off by default; dormant until the owner enables it and adds a rule.
+    from .wellness import WellnessWatcher
+    wellness_watcher = WellnessWatcher(
+        hass,
+        honorific_getter=lambda: entry.options.get(
+            CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)),
+        tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+        speakers_getter=lambda: _get_speakers(hass, entry),
+    )
+
     # Hand every disposable to the resource registry so unload tears them all
     # down in one fail-safe call. The scheduler is a closeable (its shutdown()
     # cancels every timer); the listener unsubs are collected too.
     resources.add_unsubs(camera_unsubs)
     resources.add_unsubs(recognition_unsubs)
     resources.add_closeable(sched)
+
+    # Texts from the owner's approved numbers through the Google Voice
+    # integration (sms_link). The handler does nothing until the owner turns on sms_inbound_enabled.
+    try:
+        from . import sms_link
+        resources.add_unsubs([sms_link.async_setup(hass, entry)])
+    except Exception as exc:
+        _LOGGER.debug("JARVIS: Google Voice text listener not started: %s", exc)
+
+    # Call announcer (M16) — announces "<caller> is calling" on a ringing
+    # phone-state sensor, silent in sleep/quiet unless the caller is flagged
+    # urgent. Off by default; the listener is dormant until turned on.
+    try:
+        from . import call_announcer
+        resources.add_unsubs([call_announcer.async_setup_listener(
+            hass,
+            honorific_getter=lambda: entry.options.get(
+                CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)),
+            tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+            speakers_getter=lambda: _get_speakers(hass, entry),
+        )])
+    except Exception as exc:
+        _LOGGER.debug("JARVIS: call announcer not started: %s", exc)
 
     hass.data[DOMAIN][entry.entry_id] = {
         "client":             llm_client,
@@ -1199,6 +1312,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "resources":          resources,
         "scheduler":          sched,
         "reminder_watcher":   reminder_watcher,
+        "timer_watcher":      timer_watcher,
+        "escalation_watcher": escalation_watcher,
+        "hazard_watcher":     hazard_watcher,
+        "wellness_watcher":   wellness_watcher,
         "llm_provider_name":  llm_provider_name,
         "schema_version":     CURRENT_SCHEMA_VERSION,
         "event_bus":          event_bus,
@@ -1274,6 +1391,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Auto-start Sentinel + Reminder watcher
     await sentinel.async_start()
     await reminder_watcher.async_start()
+    await timer_watcher.async_start()
+    await escalation_watcher.async_start()
+    await hazard_watcher.async_start()
+    await wellness_watcher.async_start()
 
     # ── v5.2 Observer Mode ──────────────────────────────────────────────────
     # Observer subscribes to state_changed events and proactively announces
@@ -1348,14 +1469,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as exc:
         _LOGGER.warning("JARVIS voice recognition registration failed (non-fatal): %s", exc)
 
-    # ── Faces panel restart persistence (issue #331) ───────────────────────────
+    # ── Faces panel restart persistence (issue #331) & private snapshot setup (#751)
     # Restore the recognition + pinned-snapshot caches from the previous run so the
-    # Faces tab isn't empty after an HA/JARVIS restart. Executor — small file read.
+    # Faces tab isn't empty after an HA/JARVIS restart, migrate any legacy
+    # www/jarvis/{faces,intrusion} snapshots into private storage, and register
+    # the authenticated intrusion snapshot HTTP view.
     try:
         from . import recognition
-        await hass.async_add_executor_job(recognition.warm_start)
+        await hass.async_add_executor_job(recognition.warm_start, hass)
     except Exception as exc:
         _LOGGER.debug("JARVIS recognition cache warm-start failed (non-fatal): %s", exc)
+    try:
+        from . import intrusion
+        intrusion.register_snapshot_view(hass)
+        await hass.async_add_executor_job(intrusion.migrate_legacy_www_snapshots, hass)
+    except Exception as exc:
+        _LOGGER.debug("JARVIS intrusion snapshot setup failed (non-fatal): %s", exc)
 
     try:   # reads routines.yaml — keep file I/O off the event loop
         _routines = await hass.async_add_executor_job(list_routines)
@@ -1411,6 +1540,22 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     reminder_watcher = data.get("reminder_watcher")
     if reminder_watcher:
         await reminder_watcher.async_stop()
+
+    timer_watcher = data.get("timer_watcher")
+    if timer_watcher:
+        await timer_watcher.async_stop()
+
+    escalation_watcher = data.get("escalation_watcher")
+    if escalation_watcher:
+        await escalation_watcher.async_stop()
+
+    hazard_watcher = data.get("hazard_watcher")
+    if hazard_watcher:
+        await hazard_watcher.async_stop()
+
+    wellness_watcher = data.get("wellness_watcher")
+    if wellness_watcher:
+        await wellness_watcher.async_stop()
 
     # Stop observer if it's running
     if data.get("observer_running"):
@@ -1700,7 +1845,8 @@ def _register_services(
         from . import package_monitor
         cam = call.data.get("entity_id")
         report = await package_monitor.periodic_check(
-            hass, client_getter(), honorific, tts, spk, configured_camera=cam
+            hass, client_getter(), honorific, tts, spk,
+            configured_camera=cam, source="manual", force=True,
         )
         _LOGGER.info("JARVIS manual package check: %s", report)
 
@@ -1862,6 +2008,19 @@ def _register_services(
                              k_deleted)
         except Exception as exc:
             _LOGGER.debug("JARVIS DB purge: knowledge purge error: %s", exc)
+        try:
+            from . import recognition, intrusion
+            f_del = await hass.async_add_executor_job(
+                recognition.purge_old_snapshots, days, hass) or 0
+            i_del = await hass.async_add_executor_job(
+                intrusion.purge_old_snapshots, days, hass) or 0
+            if f_del or i_del:
+                _LOGGER.info(
+                    "JARVIS DB purge: %d face and %d intrusion snapshot(s) removed (>%d days)",
+                    f_del, i_del, days,
+                )
+        except Exception as exc:
+            _LOGGER.debug("JARVIS DB purge: snapshot purge error: %s", exc)
 
     _register_service(
         "database_purge",

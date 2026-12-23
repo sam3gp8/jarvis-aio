@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Phase AE certification gate — the observable scenario classes stay wired.
 
-Phase AE (MCU Certification) is the systems-certification bar: *"does the complete
-JARVIS behave as one?"*, expressed as a suite of **scenario classes** each meant to
-run closed-loop and journal-reconstructable. All ten classes are now observed from
-their own live surfaces and fold into one shared ledger — the last two,
-``conflicting_priorities`` (a convenience action withheld while a safety situation
-outranks it) and ``cognitive_error`` (an intrusion belief corrected to BENIGN by a
-false-alarm dismissal), gained honest live surfaces rooted in real lifecycle
-events.
+Phase AE / M12 (MCU Certification) is the systems-certification bar: *"does the
+complete JARVIS behave as one?"*, expressed as a suite of **fourteen scenario
+classes** each meant to run closed-loop and journal-reconstructable. Ten are
+observed from their own live surfaces and fold into one shared ledger. The other
+four (``privacy``, ``multimodal_handoff``, ``hazard``, ``optimization``) are
+required by the M12 gate but have no automated closed-loop surface yet — they are
+demonstrated only under the owner's physical soak + failure injection (M21), so
+they stay honestly UNWIRED here and the dashboard cannot certify without them.
 
 This gate is the *enforce* rung's teeth — a CI check that forbids a silent
 **un-wiring** of the certification suite. It fails the build if the certification
@@ -19,18 +19,21 @@ listed as unobservable must stay unwired, so a hollow observation cannot be
 slipped in to fake certification.
 
 Invariants (all must hold):
-  1. ``kernel/certification.py`` defines the record + tally: the ten ``CLASSES``,
+  1. ``kernel/certification.py`` defines the record + tally: the ``CLASSES``,
      ``CertificationReport``, ``CertificationLedger``, and ``result``/``report``/
      ``from_map``.
-  2. Each of the eight observable classes has its live observer wired — the owning
+  2. Each of the ten observable classes has its live observer wired — the owning
      module emits ``CERT.<CLASS>`` into the shared ledger.
   3. ``cognitive_core`` owns the shared seam: ``certification_observe`` +
      ``certification_report`` defined, and ``status()`` surfaces the dashboard.
   4. ``kernel_adoption`` declares ``certification`` at stage ``enforce``.
   5. HONESTY: any class still listed as not-yet-observable has NO emit call in any
-     owner module — tracked as open work, never faked. (All ten now have an honest
-     live observer, so the list is empty; the invariant stands for any future class
-     whose surface is retired.)
+     owner module — tracked as open work, never faked. The four M12-required
+     classes (privacy, multimodal_handoff, hazard, optimization) sit here until a
+     real live surface + physical soak (M21) earns each one.
+  6. ACCOUNTING: every class in ``kernel.certification.CLASSES`` is either wired
+     (observable) or declared open (unobservable) — none silently escapes the
+     suite, so ``is_certified`` can never cover an unaccounted class.
 
 Pure stdlib; no Home Assistant import. Run ``--check`` in CI; a bare run prints
 each invariant's status.
@@ -65,10 +68,15 @@ _OBSERVED = {
     # belief is corrected to BENIGN by a false-alarm dismissal.
     "COGNITIVE_ERROR": "intrusion.py",
 }
-# Every scenario class now has an honest live observer. Kept as an (empty) tuple
-# so the honesty invariant below still runs: any class listed here must stay
-# unwired — a class is added here only when its live surface is retired.
-_UNOBSERVED: tuple[str, ...] = ()
+# The four M12-required classes with no automated closed-loop surface yet. They
+# are REQUIRED for certification (carried in kernel.certification.CLASSES, so the
+# dashboard can never read "certified" without them) but must stay HONESTLY
+# unwired — demonstrated only under the owner's physical soak + failure injection
+# (M21), never with a hollow emit. The honesty invariant below fails the build if
+# any of them gains a CERT.<CLASS> marker before a real live surface earns it.
+_UNOBSERVED: tuple[str, ...] = (
+    "PRIVACY", "MULTIMODAL_HANDOFF", "HAZARD", "OPTIMIZATION",
+)
 
 _OWNER_FILES = (
     "cognitive_core.py", "agent.py", "actuation.py", "continuity.py",
@@ -126,7 +134,7 @@ def _checks() -> list[tuple[str, bool, str]]:
     except Exception as exc:
         out.append(("certification declared enforce", False, f"read failed: {exc}"))
 
-    # 5. HONESTY: the two unobservable classes must NOT be emitted anywhere
+    # 5. HONESTY: every not-yet-observable class must NOT be emitted anywhere
     for cls in _UNOBSERVED:
         marker = f"CERT.{cls}"
         emitted_in = [f for f, src in owner_src.items() if marker in src]
@@ -134,6 +142,31 @@ def _checks() -> list[tuple[str, bool, str]]:
                     not emitted_in,
                     (f"falsely wired in {', '.join(emitted_in)}" if emitted_in
                      else "no emit — tracked as open work")))
+
+    # 6. ACCOUNTING: every canonical class is either wired (_OBSERVED) or declared
+    #    open (_UNOBSERVED) — no required class silently falls outside the suite.
+    #    A class added to kernel.certification.CLASSES must be classified here, so
+    #    the dashboard can never certify over an unaccounted class.
+    try:
+        cspec = importlib.util.spec_from_file_location("_cert_classes_check", _CERT)
+        cmod = importlib.util.module_from_spec(cspec)
+        # register before exec: the module's dataclasses resolve string annotations
+        # (from __future__ import annotations) via sys.modules[cls.__module__].
+        sys.modules[cspec.name] = cmod
+        try:
+            cspec.loader.exec_module(cmod)   # type: ignore[union-attr]
+            canonical = {c.upper() for c in cmod.CLASSES}
+        finally:
+            sys.modules.pop(cspec.name, None)
+        declared = set(_OBSERVED) | set(_UNOBSERVED)
+        unaccounted = sorted(canonical - declared)
+        out.append(("every canonical class is observed or declared open",
+                    not unaccounted,
+                    (f"unaccounted: {', '.join(c.lower() for c in unaccounted)}"
+                     if unaccounted else f"{len(canonical)} classes accounted")))
+    except Exception as exc:
+        out.append(("every canonical class is observed or declared open", False,
+                    f"read failed: {exc}"))
 
     return out
 
@@ -156,9 +189,10 @@ def main(argv: list[str]) -> int:
             print("\nEach observable scenario class must keep its live observer "
                   "(emitting CERT.<CLASS> into the shared ledger via "
                   "cognitive_core.certification_observe), the dashboard must stay "
-                  "surfaced in status(), and the two not-yet-observable classes "
-                  "must stay unwired (Phase AE enforce). Re-wire it, or update this "
-                  "gate deliberately when a class gains or loses an honest surface.",
+                  "surfaced in status(), the not-yet-observable classes must stay "
+                  "unwired, and every canonical class must stay accounted for "
+                  "(Phase AE / M12 enforce). Re-wire it, or update this gate "
+                  "deliberately when a class gains or loses an honest surface.",
                   file=sys.stderr)
             return 1
         print(f"certification gate OK — {len(_OBSERVED)} observable scenario classes "

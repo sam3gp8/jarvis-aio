@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Model pro konverzaci",
         "data": {
-          "model": "Conversation model"
+          "model": "Model pro konverzaci"
         }
       }
     },
@@ -72,7 +72,7 @@
       "invalid_auth": "API klíč byl odmítnut. Zkontrolujte klíč a zkuste to znovu.",
       "unknown": "Připojení k LLM se nepodařilo ověřit. Zkontrolujte nastavení a zkuste to znovu.",
       "no_models": "No models are available for this provider. Check the provider endpoint and try again.",
-      "no_providers": "No LLM providers are configured. Add a provider key or endpoint in the LLM section first."
+      "no_providers": "Není nakonfigurován žádný poskytovatel LLM. Nejprve přidejte klíč nebo endpoint poskytovatele v sekci LLM."
     },
     "abort": {
       "already_configured": "JARVIS je už nakonfigurován.",
@@ -90,7 +90,7 @@
           "observer": "Pozorovatel — proaktivní vnímání (používá nakonfigurované poskytovatele LLM)",
           "identity": "Identita — rozpoznávání jednotlivých osob",
           "email": "E-mail — schránka pouze pro čtení (heslo přes secrets.yaml)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Agenti — specializovaní podagenti (FRIDAY/HOMER), přepínače autonomie",
           "follow": "Sledování tebe — která světla a reproduktory dům používá"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "Oslovuj mě jako",
           "directive_preset": "Přednastavení direktivy",
           "directive": "Vlastní direktiva (volitelné, přepíše přednastavení)",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "Poskytovatel modelu pro konverzaci",
           "use_hass_api": "Povolit ovládání domácnosti (světla, klima, zámky atd.)",
           "extra_llm_apis": "Další rozhraní LLM API Home Assistant (např. MCP Client, integrace nástrojů HACS)",
           "web_research_llm_fallback": "Umožnit, aby webový výzkum eskaloval na vlastní webové vyhledávání LLM, když výchozí backend nic nenajde"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Model pro konverzaci",
         "data": {
-          "model": "Conversation model"
+          "model": "Model pro konverzaci"
         }
       },
       "routing": {
@@ -181,55 +181,55 @@
         "title": "JARVIS — Režim pozorovatele",
         "description": "proaktivní vnímání. JARVIS sleduje váš domov a ozve se, když stojí něco za zmínku.",
         "menu_options": {
-          "classifier": "Classifier (Tier 1 — cheap)",
-          "reasoning": "Reasoning (Tier 2 — main)",
+          "classifier": "Klasifikátor (Úroveň 1 — levný)",
+          "reasoning": "Uvažování (Úroveň 2 — hlavní)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Nastavení pozorování",
           "back": "Zpět do nabídky konfigurace"
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — Poskytovatel klasifikátoru",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "Poskytovatel modelu klasifikátoru"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — Model klasifikátoru",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "Model klasifikátoru"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — Poskytovatel uvažování",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "Poskytovatel modelu uvažování"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — Model uvažování",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "Model uvažování"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — Poskytovatel recenzí",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "Poskytovatel modelu recenzí"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — Model recenzí",
         "data": {
-          "review_model": "Review model"
+          "review_model": "Model recenzí"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Nastavení pozorování",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Aktivovat režim pozorování",
+          "observer_quiet_start": "Začátek tichých hodin (HH:MM)",
+          "observer_quiet_end": "Konec tichých hodin (HH:MM)"
         }
       },
       "identity": {
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — Agenti",
+        "description": "Specializovaní podagenti a autonomie.\n\n⚠️ FRIDAY (pozadní automatizátor) může KONTROLOVAT ZAŘÍZENÍ, spouštět scény a spouštět skripty sám — na rozdíl od všech ostatních podagentů, které jsou pouze čtečské. Nechte ho VYPNUTÝ, pokud nerozumíte, že může autonomně ovládat váš domov. K povolení musíte také zaškrtnout box potvrzení.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "Povolit FRIDAY automatizátor (může ovládat zařízení) — pokročilé",
+          "friday_confirm": "Rozumím, že FRIDAY může ovládat můj domov; povolte ho",
+          "proximity_volume": "Snížit hlasitost TTS, když jsem blízko reproduktoru (vyžaduje mmWave senzory vzdálenosti)",
+          "host_telemetry": "Monitorovat hardwar hostu (teplota CPU, tlak paměti, NVMe I/O)"
         }
       },
       "follow": {
         "title": "JARVIS — Sledování tebe",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "Vyberte, které světla a reproduktory \"dům vás sleduje\" mohou použít. Pokud necháte pole prázdné, použije všechna světla/reproduktory v každém pokoji (výchozí). To určuje zapnutí světel v pokoji při vstupu, přesun vašeho média s vámi, vypnutí světel v pokoji po opuštění a vypnutí světel, když všichni opustí domov.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Světla sledující vás mohou ovládat",
+          "follow_speakers": "Reproduktory sledující vás mohou použít"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Prázdné = všechna světla v pokoji. Jinak se zapínají/vypínají pouze tato.",
+          "follow_speakers": "Prázdné = všechny reproduktory v pokoji. Jinak se vaše média přesunou pouze na tyto."
         }
       }
     },
@@ -290,8 +290,8 @@
       "invalid_auth": "API klíč byl odmítnut. Zkontrolujte klíč a zkuste to znovu.",
       "unknown": "Připojení k LLM se nepodařilo ověřit. Zkontrolujte nastavení a zkuste to znovu.",
       "no_models": "No models are available for this provider. Check the provider endpoint and try again.",
-      "no_providers": "No LLM providers are configured. Add a provider key or endpoint in the LLM section first.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "no_providers": "Není nakonfigurován žádný poskytovatel LLM. Nejprve přidejte klíč nebo endpoint poskytovatele v sekci LLM.",
+      "friday_confirm_required": "Aktivoval jste FRIDAY, ale nezaškrtl jste políčko potvrzení. FRIDAY může ovládat váš domov, proto zůstává vypnutý, dokud to nezpotvrdíte."
     }
   },
   "issues": {

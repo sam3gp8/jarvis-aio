@@ -230,6 +230,13 @@ const hass = {
       if (m.action === "add_resident" && m.name && !_residents.includes(m.name)) _residents.push(m.name);
       if (m.action === "remove_resident" && m.name) { const i = _residents.indexOf(m.name); if (i >= 0) _residents.splice(i, 1); }
       if (m.action === "set_reference" && m.name && !_faceRefs.includes(m.name.toLowerCase())) _faceRefs.push(m.name.toLowerCase());
+      if (m.action === "remove_reference" && m.name) { const i = _faceRefs.indexOf(m.name.toLowerCase()); if (i >= 0) _faceRefs.splice(i, 1); }
+      if (m.action === "reassign" && m.from_name && m.to_name) {   // #717
+        const i = _faceRefs.indexOf(String(m.from_name).toLowerCase());
+        if (i >= 0) _faceRefs.splice(i, 1);
+        if (!_faceRefs.includes(String(m.to_name).toLowerCase())) _faceRefs.push(String(m.to_name).toLowerCase());
+        return { moved: 1, mode: "move" };
+      }
       if (m.action === "set_guest" && m.name) {
         const i = _guests.findIndex(g => g.name.toLowerCase() === m.name.toLowerCase());
         if (i >= 0) _guests[i] = { name: m.name, note: m.note || "" };
@@ -239,11 +246,17 @@ const hass = {
         const i = _guests.findIndex(g => g.name.toLowerCase() === m.name.toLowerCase());
         if (i >= 0) _guests.splice(i, 1);
       }
+      // Per-person stored-photo counts (#717): referenced names report a count.
+      const _refCounts = {};
+      _residents.concat(_guests.map(g => g.name)).forEach(n => {
+        _refCounts[n] = _faceRefs.includes(String(n).toLowerCase()) ? 2 : 0;
+      });
       return {
         residents: _residents.slice(),
         guests: _guests.slice(),
         guest_notes_in_context: _guestNotesInContext,
         references: _faceRefs.slice(),
+        reference_counts: _refCounts,
         llm_face_recognition: true,
         recent: [
           { name: "Sam", camera_entity: "camera.front", camera: "front_door", confidence: 94.0, age_seconds: 20, is_unknown: false, is_resident: _residents.includes("Sam"), snapshot_url: "/local/jarvis/faces/sam.jpg", is_low_confidence: false, source: "recent_cache" },
@@ -1376,6 +1389,39 @@ setTimeout(async () => {
     ["after toggling off, the control reflects OFF", _gNotesNowOff],
   );
 
+  // ── #717: per-person photo counts, guest reference photos, re-assign ──
+  let _reassignCall = null;
+  const _origCallWSr = el._hass.callWS.bind(el._hass);
+  el._hass.callWS = async (m) => {
+    if (m && m.type === "jarvis/faces" && m.action === "reassign") _reassignCall = m;
+    return _origCallWSr(m);
+  };
+  const _facesSectionsR = [...el.shadowRoot.querySelectorAll(".faces-section-head > span:first-child")]
+    .map(s => s.textContent.trim());
+  const _rFrom = el.shadowRoot.querySelector("#faces-reassign-from");
+  const _rTo = el.shadowRoot.querySelector("#faces-reassign-to");
+  const _rBtn = el.shadowRoot.querySelector("[data-faces-reassign]");
+  // Guests expose a reference-photo upload, name-keyed exactly like residents.
+  const _bobRefInput = el.shadowRoot.querySelector('input[type=file][data-faces-ref="Bob"]');
+  if (_rFrom && _rTo && _rBtn) {
+    _rFrom.value = "Quentin"; _rTo.value = "Sam"; _rBtn.click();
+    await new Promise(r => setTimeout(r, 20));   // let the re-fetch/re-render settle
+  }
+  el._hass.callWS = _origCallWSr;
+  const _facesBodyR = el.shadowRoot.getElementById("faces-body")?.innerHTML || "";
+  checks.push(
+    ["#717 faces tab has a Fix-a-false-match (re-assign) section",
+      _facesSectionsR.includes("Fix a false match")],
+    ["#717 re-assign row has from/to inputs + a button",
+      !!_rFrom && !!_rTo && !!_rBtn],
+    ["#717 re-assigning sends reassign with from_name + to_name",
+      !!_reassignCall && _reassignCall.from_name === "Quentin" && _reassignCall.to_name === "Sam"],
+    ["#717 guests expose a reference-photo upload (name-keyed like residents)",
+      !!_bobRefInput],
+    ["#717 a referenced person shows a stored-photo count badge",
+      /\d+ photo/.test(_facesBodyR)],
+  );
+
   // #140: on-the-fly labeling — build the reference dataset straight from
   // real-world detections instead of manual file uploads.
   const _quentinLabelInput = _quentinCard?.querySelector("input.faces-label-input[list='faces-names-dl']");
@@ -1496,6 +1542,29 @@ setTimeout(async () => {
       _memKeyEl()?.value === "door code" && _memValEl()?.value === "1234"],
   );
   hass.callWS = _cwMem;
+
+  // ── #717: the "People" memory topic + shared/per-person toggle ──
+  const _subjOpts = Array.from(el.shadowRoot.getElementById("mem-subject")?.options || [])
+    .map(o => o.value);
+  const _peopleToggle = el.shadowRoot.getElementById("mem-people-shared");
+  let _peopleCfgCall = null;
+  const _cwPeople = hass.callWS;
+  hass.callWS = async (m) => {
+    if (m.type === "jarvis/update_config" && m.key === "people_topic_shared") { _peopleCfgCall = m; return {}; }
+    return _cwPeople(m);
+  };
+  if (_peopleToggle) {
+    _peopleToggle.checked = false;
+    _peopleToggle.dispatchEvent(new window.Event("change"));
+    await Promise.resolve();
+  }
+  hass.callWS = _cwPeople;
+  checks.push(
+    ["#717 memory topic select offers People", _subjOpts.includes("people")],
+    ["#717 People shared/per-person toggle present", !!_peopleToggle],
+    ["#717 toggling People topic saves people_topic_shared",
+      !!_peopleCfgCall && _peopleCfgCall.value === false],
+  );
 
   el._currentTab = "settings";
   el._render();
@@ -1773,6 +1842,269 @@ setTimeout(async () => {
     );
   }
 
+  // ── M13: conversational-reflex toggles (streaming replies + barge-in) are in
+  //    the UI, off by default, and reflect stored state.
+  {
+    const offHtml = el._reflexRows({});
+    const onHtml = el._reflexRows({ streaming_reply: true, barge_in: true });
+    checks.push(
+      ["M13 streaming_reply toggle renders", /data-cfg-key="streaming_reply"/.test(offHtml)],
+      ["M13 barge_in toggle renders", /data-cfg-key="barge_in"/.test(offHtml)],
+      ["M13 reflex toggles default OFF", /data-cfg-key="streaming_reply"[^>]*>OFF</.test(offHtml) && /data-cfg-key="barge_in"[^>]*>OFF</.test(offHtml)],
+      ["M13 reflex toggles reflect ON state", /data-cfg-key="streaming_reply"[^>]*>ON</.test(onHtml) && /data-cfg-key="barge_in"[^>]*>ON</.test(onHtml)],
+      ["M13 reflex toggles are inside Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="streaming_reply"')],
+    );
+  }
+
+  // ── M16 (owner slice): Google Voice texting rows are in the Notifications
+  //    panel, both switches off by default, and reflect stored state.
+  {
+    const offHtml = el._smsRows({});
+    const onHtml = el._smsRows({ sms_owner_enabled: true, sms_inbound_enabled: true,
+      sms_owner_number: "+15551230000", sms_allowed_numbers: ["+15559870000"],
+      sms_transport_ready: true });
+    checks.push(
+      ["M16 sms_owner_enabled toggle renders", /data-cfg-key="sms_owner_enabled"/.test(offHtml)],
+      ["M16 sms_inbound_enabled toggle renders", /data-cfg-key="sms_inbound_enabled"/.test(offHtml)],
+      ["M16 sms toggles default OFF", /data-cfg-key="sms_owner_enabled"[^>]*>OFF</.test(offHtml) && /data-cfg-key="sms_inbound_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M16 sms toggles reflect ON state", /data-cfg-key="sms_owner_enabled"[^>]*>ON</.test(onHtml) && /data-cfg-key="sms_inbound_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 owner number field shows stored number", /data-cfg-key="sms_owner_number"[\s\S]*value="\+15551230000"/.test(onHtml)],
+      ["M16 approved numbers field saves as a list", /data-cfg-key="sms_allowed_numbers" data-cfg-parse="csv"/.test(onHtml) && onHtml.includes('value="+15559870000"')],
+      ["M16 hint when Google Voice is missing", offHtml.includes("Needs the Google Voice integration")],
+    );
+  }
+
+  // ── M16: SIP calling section — enable off by default, a configurable call
+  //    service, a WRITE-ONLY password (never echoed; only a "set" indicator),
+  //    a contacts map, and the calling-readiness probe button.
+  {
+    const offHtml = el._sipRows({});
+    const onHtml = el._sipRows({ sip_enabled: true, sip_call_service: "voip.call",
+      sip_from: "+15551230000", sip_server: "sip.example.com", sip_username: "jarvis",
+      sip_password_set: true, sip_transport_ready: true, sip_call_send_voice: true,
+      sip_contacts: { Mum: "+15559870000" } });
+    checks.push(
+      ["M16 sip_enabled toggle renders", /data-cfg-key="sip_enabled"/.test(offHtml)],
+      ["M16 sip_enabled defaults OFF", /data-cfg-key="sip_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M16 sip_enabled reflects ON", /data-cfg-key="sip_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 call service field renders", /data-cfg-key="sip_call_service"/.test(offHtml)],
+      ["M16 call service shows stored value", onHtml.includes('value="voip.call"')],
+      ["M16 contacts map editor renders", onHtml.includes('sip_contacts')],
+      ["M16 write-only password save button renders", offHtml.includes('id="sip-pw-save"')],
+      ["M16 password field is type=password (never a cfg-key)", /id="sip-pw"[^>]*type="password"/.test(offHtml) && !/data-cfg-key="sip_password/.test(offHtml)],
+      ["M16 password input carries no value attribute (never echoed back)", !/id="sip-pw"[^>]*\svalue=/.test(onHtml)],
+      ["M16 password shows a 'set' indicator when stored", onHtml.includes('(set)')],
+      ["M16 calling-readiness probe button renders", offHtml.includes('id="sip-probe-btn"')],
+      ["M16 send-voice toggle renders", /data-cfg-key="sip_call_send_voice"/.test(offHtml)],
+      ["M16 send-voice defaults OFF", /data-cfg-key="sip_call_send_voice"[^>]*>OFF</.test(offHtml)],
+      ["M16 send-voice reflects ON", /data-cfg-key="sip_call_send_voice"[^>]*>ON</.test(onHtml)],
+      ["M16 voice payload field names render", /data-cfg-key="sip_call_tts_entity_field"/.test(offHtml) && /data-cfg-key="sip_call_voice_field"/.test(offHtml) && /data-cfg-key="sip_call_language_field"/.test(offHtml)],
+      // Notification fields are drop menus that still accept a custom variable name
+      // (an <input list=…> + a <datalist> of suggestions — free-type preserved).
+      ["M16 call service is a service combobox", /data-cfg-key="sip_call_service"[^>]*list="jx-dl-sip-service"/.test(offHtml) && /<datalist id="jx-dl-sip-service">/.test(offHtml)],
+      ["M16 call payload fields are comboboxes", /data-cfg-key="sip_call_number_field"[^>]*list="jx-dl-sip-number"/.test(offHtml) && /data-cfg-key="sip_call_message_field"[^>]*list="jx-dl-sip-message"/.test(offHtml) && /data-cfg-key="sip_call_caller_id_field"[^>]*list="jx-dl-sip-callerid"/.test(offHtml)],
+      ["M16 voice payload fields are comboboxes", /data-cfg-key="sip_call_tts_entity_field"[^>]*list="jx-dl-sip-tts"/.test(offHtml) && /data-cfg-key="sip_call_voice_field"[^>]*list="jx-dl-sip-voice"/.test(offHtml) && /data-cfg-key="sip_call_language_field"[^>]*list="jx-dl-sip-language"/.test(offHtml)],
+      ["M16 payload menus suggest common field names", /<datalist id="jx-dl-sip-number">[\s\S]*?value="to"/.test(offHtml) && /<datalist id="jx-dl-sip-tts">[\s\S]*?value="tts_entity"/.test(offHtml)],
+      ["Call voice pickers render engine, language and voice selects", /data-sip-voice="engine"/.test(offHtml) && /data-sip-voice="language"/.test(offHtml) && /data-sip-voice="voice"/.test(offHtml)],
+      ["Call voice engine defaults to Same as JARVIS, with language and voice disabled", /data-sip-voice="engine"[\s\S]*?<option value="" selected>Same as JARVIS</.test(offHtml) && /data-sip-voice="language"[^>]*disabled/.test(offHtml) && /data-sip-voice="voice"[^>]*disabled/.test(offHtml)],
+      ["Call voice pickers are not generic cfg-key fields", !/data-cfg-key="sip_call_tts_(engine|language|voice)"/.test(offHtml)],
+      ["Call voice lists languages and voices from Home Assistant", (() => {
+        el._sipTtsLangs = { "tts.cloud": ["en-GB", "en-US"] };
+        el._sipTtsVoices = { "tts.cloud|en-GB": [{ voice_id: "RyanNeural", name: "Ryan" }] };
+        const h = el._sipRows({ sip_call_tts_engine: "tts.cloud", sip_call_tts_language: "en-GB", sip_call_tts_voice: "RyanNeural" });
+        el._sipTtsLangs = undefined; el._sipTtsVoices = undefined;
+        return /<option value="en-GB" selected>en-GB</.test(h) && /<option value="en-US">en-US</.test(h)
+          && /<option value="RyanNeural" selected>Ryan</.test(h) && !/data-sip-voice="voice"[^>]*disabled/.test(h);
+      })()],
+      ["Call voice keeps a saved voice visible before its list loads", (() => {
+        const h = el._sipRows({ sip_call_tts_engine: "tts.cloud", sip_call_tts_language: "en-GB", sip_call_tts_voice: "RyanNeural" });
+        return /Loading voices/.test(h) && /<option value="RyanNeural" selected>RyanNeural</.test(h);
+      })()],
+      ["M16 payload fields still accept a custom value (free-type input, not a locked select)", /<input[^>]*type="text"[^>]*data-cfg-key="sip_call_number_field"[^>]*list="jx-dl-sip-number"/.test(offHtml) && !/<select[^>]*data-cfg-key="sip_call_number_field"/.test(offHtml)],
+    );
+  }
+
+  // ── M14: visual-output (show_on_screen) toggle is in the UI, off by default.
+  {
+    const offHtml = el._visualRows({});
+    const onHtml = el._visualRows({ visual_output: true });
+    checks.push(
+      ["M14 visual_output toggle renders", /data-cfg-key="visual_output"/.test(offHtml)],
+      ["M14 visual_output defaults OFF", /data-cfg-key="visual_output"[^>]*>OFF</.test(offHtml)],
+      ["M14 visual_output reflects ON", /data-cfg-key="visual_output"[^>]*>ON</.test(onHtml)],
+      ["M14 visual_output is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="visual_output"')],
+    );
+  }
+
+  // ── M15: to-do lists toggle is in the UI, on by default.
+  {
+    const defHtml = el._listsRows({});
+    const offHtml = el._listsRows({ lists_enabled: false });
+    checks.push(
+      ["M15 lists toggle renders", /data-cfg-key="lists_enabled"/.test(defHtml)],
+      ["M15 lists defaults ON", /data-cfg-key="lists_enabled"[^>]*>ON</.test(defHtml)],
+      ["M15 lists reflects OFF", /data-cfg-key="lists_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M15 lists toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="lists_enabled"')],
+    );
+  }
+
+  // ── M15: timers toggle is in the UI, on by default.
+  {
+    const defHtml = el._timersRows({});
+    const offHtml = el._timersRows({ timers_enabled: false });
+    checks.push(
+      ["M15 timers toggle renders", /data-cfg-key="timers_enabled"/.test(defHtml)],
+      ["M15 timers defaults ON", /data-cfg-key="timers_enabled"[^>]*>ON</.test(defHtml)],
+      ["M15 timers reflects OFF", /data-cfg-key="timers_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M15 timers toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="timers_enabled"')],
+    );
+  }
+
+  // ── M15: upkeep watch toggle + thresholds are in the UI, on by default.
+  {
+    const defHtml = el._upkeepRows({});
+    const offHtml = el._upkeepRows({ upkeep_watch: false });
+    const setHtml = el._upkeepRows({ upkeep_battery_threshold: 15, upkeep_unavailable_hours: 48, upkeep_backup_max_days: 3 });
+    checks.push(
+      ["M15 upkeep toggle renders", /data-cfg-key="upkeep_watch"/.test(defHtml)],
+      ["M15 upkeep defaults ON", /data-cfg-key="upkeep_watch"[^>]*>ON</.test(defHtml)],
+      ["M15 upkeep reflects OFF", /data-cfg-key="upkeep_watch"[^>]*>OFF</.test(offHtml)],
+      ["M15 upkeep battery threshold control", /data-cfg-key="upkeep_battery_threshold"/.test(defHtml)],
+      ["M15 upkeep unavailable-hours control", /data-cfg-key="upkeep_unavailable_hours"/.test(defHtml)],
+      ["M15 upkeep backup-days control", /data-cfg-key="upkeep_backup_max_days"/.test(defHtml)],
+      ["M15 upkeep thresholds reflect config", setHtml.includes('value="15"') && setHtml.includes('value="48"') && setHtml.includes('value="3"')],
+      ["M15 upkeep toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="upkeep_watch"')],
+    );
+  }
+
+  // ── M16: call announcer toggle + fields are in the UI, OFF by default.
+  {
+    const defHtml = el._callAnnouncerRows({});
+    const onHtml = el._callAnnouncerRows({ call_announcer_enabled: true });
+    checks.push(
+      ["M16 call announcer toggle renders", /data-cfg-key="call_announcer_enabled"/.test(defHtml)],
+      ["M16 call announcer defaults OFF", /data-cfg-key="call_announcer_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M16 call announcer reflects ON", /data-cfg-key="call_announcer_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 call announcer has urgent-callers field", /data-cfg-key="call_announce_urgent"/.test(defHtml)],
+      ["M16 call announcer has sensors picker", defHtml.includes("call_announce_sensors")],
+      ["M16 call announcer has caller-attr field", /data-cfg-key="call_announce_caller_attribute"/.test(defHtml)],
+      ["M16 call announcer toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="call_announcer_enabled"')],
+    );
+  }
+
+  // ── M16: visitor dialogue toggle is in the UI, OFF by default.
+  {
+    const defHtml = el._visitorRows({});
+    const onHtml = el._visitorRows({ visitor_dialogue_enabled: true });
+    checks.push(
+      ["M16 visitor dialogue toggle renders", /data-cfg-key="visitor_dialogue_enabled"/.test(defHtml)],
+      ["M16 visitor dialogue defaults OFF", /data-cfg-key="visitor_dialogue_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M16 visitor dialogue reflects ON", /data-cfg-key="visitor_dialogue_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 visitor dialogue toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="visitor_dialogue_enabled"')],
+    );
+  }
+
+  // ── M16: interpreter mode toggle + timeout are in the UI, OFF by default.
+  {
+    const defHtml = el._interpreterRows({});
+    const onHtml = el._interpreterRows({ interpreter_enabled: true, interpreter_timeout_s: 240 });
+    checks.push(
+      ["M16 interpreter toggle renders", /data-cfg-key="interpreter_enabled"/.test(defHtml)],
+      ["M16 interpreter defaults OFF", /data-cfg-key="interpreter_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M16 interpreter reflects ON", /data-cfg-key="interpreter_enabled"[^>]*>ON</.test(onHtml)],
+      ["M16 interpreter timeout control", /data-cfg-key="interpreter_timeout_s"/.test(defHtml)],
+      ["M16 interpreter timeout reflects config", onHtml.includes('value="240"')],
+      ["M16 interpreter toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="interpreter_enabled"')],
+    );
+  }
+
+  // ── M18 gap 10: photo input toggle is in the UI, ON by default.
+  {
+    const defHtml = el._photoChatRows({});
+    const offHtml = el._photoChatRows({ photo_chat_enabled: false });
+    checks.push(
+      ["M18 photo-input toggle renders", /data-cfg-key="photo_chat_enabled"/.test(defHtml)],
+      ["M18 photo-input defaults ON", /data-cfg-key="photo_chat_enabled"[^>]*>ON</.test(defHtml)],
+      ["M18 photo-input reflects OFF", /data-cfg-key="photo_chat_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M18 photo-input toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="photo_chat_enabled"')],
+    );
+  }
+
+  // ── M18 gap 11: network awareness toggle + sources, OFF by default.
+  {
+    const defHtml = el._networkRows({});
+    const onHtml = el._networkRows({ network_awareness_enabled: true,
+      network_finding_entities: ["binary_sensor.sentinel_new_device"],
+      network_finding_prefix: "pihole" });
+    checks.push(
+      ["M18 network toggle renders", /data-cfg-key="network_awareness_enabled"/.test(defHtml)],
+      ["M18 network defaults OFF", /data-cfg-key="network_awareness_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M18 network reflects ON", /data-cfg-key="network_awareness_enabled"[^>]*>ON</.test(onHtml)],
+      ["M18 network finding-entities picker", /data-mkey="network_finding_entities"/.test(defHtml)],
+      ["M18 network prefix control", /data-cfg-key="network_finding_prefix"/.test(defHtml)],
+      ["M18 network prefix reflects config", onHtml.includes('value="pihole"')],
+      ["M18 network toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="network_awareness_enabled"')],
+    );
+  }
+
+  // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
+  {
+    const defHtml = el._escalationRows({});
+    const onHtml = el._escalationRows({ escalation_enabled: true, escalation_step_seconds: 90,
+      escalation_max_rounds: 5, emergency_contacts: { "+15550001111": "sms" } });
+    checks.push(
+      ["M17 escalation toggle renders", /data-cfg-key="escalation_enabled"/.test(defHtml)],
+      ["M17 escalation defaults OFF", /data-cfg-key="escalation_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M17 escalation reflects ON", /data-cfg-key="escalation_enabled"[^>]*>ON</.test(onHtml)],
+      ["M17 escalation interval control", /data-cfg-key="escalation_step_seconds"/.test(defHtml)],
+      ["M17 escalation rounds control", /data-cfg-key="escalation_max_rounds"/.test(defHtml)],
+      ["M17 escalation interval reflects config", onHtml.includes('value="90"')],
+      ["M17 escalation contacts editor renders", /data-mkey="emergency_contacts"/.test(defHtml)],
+      ["M17 escalation contacts uses enum transport", /data-vtype="enum:call\|sms\|notify"/.test(onHtml)],
+    );
+  }
+
+  // The enum: value type produces a <select> option list (used by the contacts editor).
+  {
+    const html = el._mapValControl("enum:call|sms|notify", "sms");
+    checks.push(
+      ["enum valType renders a select", /^<select/.test(html)],
+      ["enum valType marks the selected option", /value="sms" selected/.test(html)],
+    );
+  }
+
+  // The number value type renders a numeric input (used by the room-limit editor).
+  {
+    const html = el._mapValControl("number", "90");
+    checks.push(
+      ["number valType renders a number input", /type="number"/.test(html) && /value="90"/.test(html)],
+    );
+  }
+
+  // ── M17 gap 8: wellness check — toggle, morning rule, room limits, grace,
+  //    suppression; OFF by default and rendered in the Safety section.
+  {
+    const defHtml = el._wellnessRows({});
+    const onHtml = el._wellnessRows({ wellness_enabled: true, wellness_morning_check: true,
+      wellness_morning_time: "09:30", wellness_response_seconds: 240,
+      wellness_room_limits: { bathroom: 90 } });
+    checks.push(
+      ["M17 wellness toggle renders", /data-cfg-key="wellness_enabled"/.test(defHtml)],
+      ["M17 wellness defaults OFF", /data-cfg-key="wellness_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M17 wellness reflects ON", /data-cfg-key="wellness_enabled"[^>]*>ON</.test(onHtml)],
+      ["M17 wellness morning rule toggle", /data-cfg-key="wellness_morning_check"/.test(defHtml)],
+      ["M17 wellness morning time control", /data-cfg-key="wellness_morning_time"/.test(defHtml)],
+      ["M17 wellness morning time reflects config", onHtml.includes('value="09:30"')],
+      ["M17 wellness room-limits editor renders", /data-mkey="wellness_room_limits"/.test(defHtml)],
+      ["M17 wellness room-limits uses number valType", /data-mkey="wellness_room_limits"[^>]*data-vtype="number"/.test(onHtml)],
+      ["M17 wellness response grace control", /data-cfg-key="wellness_response_seconds"/.test(defHtml)],
+      ["M17 wellness suppress-away toggle", /data-cfg-key="wellness_suppress_when_away"/.test(defHtml)],
+      ["M17 wellness suppress-guests toggle", /data-cfg-key="wellness_suppress_with_guests"/.test(defHtml)],
+      ["M17 wellness morning rule defaults OFF", /data-cfg-key="wellness_morning_check"[^>]*>OFF</.test(defHtml)],
+      ["M17 wellness suppress-away defaults ON", /data-cfg-key="wellness_suppress_when_away"[^>]*>ON</.test(defHtml)],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {
@@ -1788,6 +2120,46 @@ setTimeout(async () => {
       ["gov one-click button renders when a ready shadow is off", /id="gov-enable-ready"/.test(govHtml) && />ENABLE</.test(govHtml)],
       ["gov one-click names the ready shadow, not the excluded grant", govHtml.includes("Spatial model") && !/Turns on[^<]*Graduated autonomy/.test(govHtml)],
       ["gov one-click disables itself when all ready shadows are on", /id="gov-enable-ready"[^>]*disabled/.test(noneHtml)],
+    );
+  }
+
+  // ── #747: basement exterior walk-out doors / egress windows must anchor to
+  //    the basement's FLOOR elevation (not render at grade on the first floor),
+  //    honor custom z_ft, and also appear in the isolated basement view.
+  {
+    const J = window.JARVIS3D;
+    const plan = {
+      '1f':   [ { name: 'Living', x: 0, y: 0, w: 40, d: 30 } ],
+      'bsmt': [ { name: 'Cellar', x: 0, y: 0, w: 40, d: 30 } ],
+    };
+    const bd = { id: 'bd', type: 'door',   kind: 'exterior', wall: 'front', pos: 0.4, w: 3, open: false };
+    const bw = { id: 'bw', type: 'window', kind: 'exterior', wall: 'back',  pos: 0.6, w: 4 };
+    const zrange = (faces) => { let lo = 1e9, hi = -1e9; faces.forEach(f => (f.p || []).forEach(p => { if (p[2] < lo) lo = p[2]; if (p[2] > hi) hi = p[2]; })); return [lo, hi]; };
+    const doorFaces = (faces) => faces.filter(f => f.cls && /(^|\s)door(\s|$)/.test(f.cls));
+
+    const all = J.build({ plan, elements: { bsmt: [bd, bw] }, floor: 'all' });
+    const allDoor = doorFaces(all.faces);
+    const [adLo, adHi] = allDoor.length ? zrange(allDoor) : [NaN, NaN];
+
+    const bsmt   = J.build({ plan, elements: { bsmt: [bd, bw] }, floor: 'bsmt' });
+    const bsmtNo = J.build({ plan, elements: { bsmt: [] },       floor: 'bsmt' });
+    const bsmtD  = J.build({ plan, elements: { bsmt: [bd] },     floor: 'bsmt' });
+    const [bLo, bHi] = zrange(bsmt.faces);
+
+    const custom = J.build({ plan, elements: { bsmt: [bd] }, floor: 'all', spec: { floorZ: { b: [-9, -0.6] } } });
+    const cDoor = doorFaces(custom.faces);
+    const cLo = cDoor.length ? zrange(cDoor)[0] : NaN;
+
+    checks.push(
+      ["#747 JARVIS3D geometry module is reachable for testing", !!(J && typeof J.build === 'function')],
+      ["#747 whole-house: basement ext door renders below grade (basement level, not 1st floor)",
+        allDoor.length === 1 && adHi < 0 && adLo > -7 && adLo < -5],
+      ["#747 basement-only view now includes exterior openings (used to be omitted)",
+        doorFaces(bsmt.faces).length === 1 && bsmtD.faces.length > bsmtNo.faces.length && bsmt.faces.length > bsmtD.faces.length],
+      ["#747 basement-only openings stay within the basement band (never at grade)",
+        bHi <= 0.05 && bLo >= -7.01],
+      ["#747 opening Z honors custom basement z_ft (floor dropped to -9)",
+        Math.abs(cLo - (-8.7)) < 0.01],
     );
   }
 

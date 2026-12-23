@@ -68,17 +68,19 @@ def test_recognition_cache_round_trips(recog):
     assert rec["restored"] is True   # restored entries are tagged
 
 
-def test_snapshot_index_restored_only_if_frame_exists(recog):
+def test_snapshot_index_restored_only_if_frame_exists(recog, monkeypatch):
     mod, _fr, tmp_path, _reset = recog
-    live = tmp_path / "faces" / "sam.jpg"
+    snap_dir = tmp_path / "faces_snap"
+    monkeypatch.setattr(mod, "FACE_SNAP_DIR", str(snap_dir))
+    live = snap_dir / "sam.jpg"
     live.parent.mkdir(parents=True, exist_ok=True)
     live.write_bytes(b"\xff\xd8\xff")      # a frame that still exists on disk
     mod._FACE_SNAPSHOTS["sam"] = {
-        "url": "/local/jarvis/faces/sam.jpg", "path": str(live),
+        "key": "sam", "path": str(live),
         "ts": 1.0, "camera_entity": "camera.front_door"}
     mod._FACE_SNAPSHOTS["ghost"] = {
-        "url": "/local/jarvis/faces/ghost.jpg",
-        "path": str(tmp_path / "faces" / "ghost.jpg"),   # no such file
+        "key": "ghost",
+        "path": str(snap_dir / "ghost.jpg"),   # no such file
         "ts": 1.0, "camera_entity": "camera.driveway"}
     mod._persist_save(force=True)
 
@@ -86,7 +88,35 @@ def test_snapshot_index_restored_only_if_frame_exists(recog):
     mod._persist_load()
 
     assert "sam" in mod._FACE_SNAPSHOTS          # frame present → restored
+    assert "url" not in mod._FACE_SNAPSHOTS["sam"]
     assert "ghost" not in mod._FACE_SNAPSHOTS    # frame gone → dropped
+
+
+def test_legacy_www_snapshot_path_not_restored_unless_migrated(load, recog, monkeypatch):
+    mod, _fr, tmp_path, _reset = recog
+    paths = load("paths")
+    monkeypatch.setattr(paths, "config_path_str", lambda *parts, **k: str(tmp_path.joinpath(*parts)))
+    legacy = tmp_path / "www" / "jarvis" / "faces" / "sam.jpg"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_bytes(b"\xff\xd8\xffOLD")
+    private_dir = tmp_path / "jarvis" / "faces_snap"
+    monkeypatch.setattr(mod, "FACE_SNAP_DIR", str(private_dir))
+    mod._FACE_SNAPSHOTS["sam"] = {
+        "key": "sam", "path": str(legacy),
+        "ts": 1.0, "camera_entity": "camera.front_door"}
+    mod._persist_save(force=True)
+
+    _reset()
+    mod._persist_load()
+    assert "sam" not in mod._FACE_SNAPSHOTS      # unmigrated www/ path rejected
+
+    private_dir.mkdir(parents=True, exist_ok=True)
+    migrated = private_dir / "sam.jpg"
+    migrated.write_bytes(b"\xff\xd8\xffNEW")
+    _reset()
+    mod._persist_load()
+    assert "sam" in mod._FACE_SNAPSHOTS
+    assert mod._FACE_SNAPSHOTS["sam"]["path"] == str(migrated)
 
 
 def test_stale_entries_age_out_on_restore(recog):

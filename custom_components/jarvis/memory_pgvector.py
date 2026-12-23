@@ -192,15 +192,13 @@ def search(query: str, k: int = 5, hours: Optional[int] = None,
             conds.append("ts >= %s")
             params.append(cutoff)
         if requester:
-            try:
-                from .identity import DEFAULT_PERSONAL_SUBJECT as _shared
-            except Exception:
-                _shared = "primary"
-            # Own + legacy/NULL (unattributed → shared) + the shared bucket; never
-            # another identified resident's rows.
-            conds.append("(person IS NULL OR person = '' OR person = %s OR person = %s)")
+            # Own + legacy/NULL (unattributed → shared) + household; never
+            # another identified resident's rows unless explicitly consented.
+            conds.append("(person IS NULL OR person = '' OR person = %s OR person = 'household')")
             params.append(requester)
-            params.append(_shared)
+        else:
+            # #M3: missing/unknown requester is restricted to shared/unattributed rows.
+            conds.append("(person IS NULL OR person = '' OR person = 'household')")
         where = ("WHERE " + " AND ".join(conds)) if conds else ""
         params.append(_vec_literal(vec))
         params.append(int(k))

@@ -279,8 +279,10 @@ async def listen(hass, camera_ref: str, *, entry: Any = None,
         try:
             pcm = await _capture_pcm(hass, cand, secs)
         except Exception as exc:
-            cap_error = str(exc)
-            _LOGGER.debug("camera_listen: capture from %s failed: %s", cand, exc)
+            from .diagnostics import _scrub_secrets_in_text
+            cap_error = _scrub_secrets_in_text(str(exc))
+            safe_cand = _scrub_secrets_in_text(str(cand))
+            _LOGGER.debug("camera_listen: capture from %s failed: %s", safe_cand, cap_error)
             continue
         if pcm:
             break

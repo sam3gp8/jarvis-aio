@@ -193,3 +193,42 @@ class OptimizationReport:
 def report(proposals: Iterable[TuningProposal]) -> OptimizationReport:
     """Roll a set of proposals up into auto-applicable / owner / rejected buckets."""
     return OptimizationReport(tuple(proposals))
+
+
+@dataclass(frozen=True)
+class Improvement:
+    """A before/after measurement of one metric, with whether it improved (in the
+    metric's own direction) and by how much. Lets Y prove a safe-tier tuning
+    produced a *measured* gain against a baseline, not just a proposed one."""
+
+    metric: str
+    before: float
+    after: float
+    improved: bool
+    delta: float      # signed after - before
+    pct: float        # improvement %, positive = better, relative to |before|
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def measure_improvement(before: Optional[Metric], after: Optional[Metric]) -> Improvement:
+    """Compare a baseline and a post-tuning measurement of the same metric and
+    report whether it improved, honouring ``lower_is_better``. ``pct`` is positive
+    when better, relative to the baseline magnitude. A malformed pair reports no
+    improvement rather than raising — self-optimization never claims a gain it
+    cannot measure. Pure; never raises."""
+    if not isinstance(before, Metric) or not isinstance(after, Metric):
+        return Improvement("", 0.0, 0.0, False, 0.0, 0.0)
+    improved = after.improves_on(before)
+    delta = after.value - before.value
+    base = abs(before.value) or 1.0
+    raw = (before.value - after.value) if before.lower_is_better else (after.value - before.value)
+    return Improvement(
+        metric=before.name,
+        before=before.value,
+        after=after.value,
+        improved=improved,
+        delta=delta,
+        pct=round((raw / base) * 100.0, 4),
+    )

@@ -778,7 +778,97 @@ def boot_reconcile(hass=None):
                 )
         except Exception as exc:  # pragma: no cover - defensive
             _LOGGER.debug("agency cognitive reconcile failed: %s", exc)
+        try:
+            boot_resume_decision(hass)
+        except Exception as exc:  # pragma: no cover - defensive
+            _LOGGER.debug("agency boot resume decision failed: %s", exc)
         return report
     except Exception as exc:  # pragma: no cover - defensive
         _LOGGER.debug("agency boot reconcile failed: %s", exc)
         return None
+
+
+def boot_resume_decision(
+    hass=None,
+    *,
+    expected_ha_state: Optional[dict] = None,
+    live_ha_state: Optional[dict] = None,
+    identity_meta: Optional[dict] = None,
+    authority_meta: Optional[dict] = None,
+    delegations: Optional[list] = None,
+    now: Optional[float] = None,
+) -> agency_state.ResumeDecision:
+    """Evaluate and durably journal the post-restart recovery classification
+    (``safe_to_resume``, ``confirm``, ``replan``, or ``abandon``) uniting
+    ``AgencyState``, ``ExecutionJournal``, live HA state, delegations, and
+    long-horizon milestone reconciliation (#M5). Performs synchronous SQLite/file
+    I/O and must be called from an executor thread (like ``boot_reconcile``)."""
+    import os
+    import time as _time
+    ts = float(now if now is not None else _time.time())
+    store = _store(hass)
+    state = store.load_latest()
+
+    # Live HA state lookup for any expected entities when caller didn't pass one
+    resolved_live_ha = dict(live_ha_state or {})
+    if not resolved_live_ha and expected_ha_state and hass is not None:
+        states_obj = getattr(hass, "states", None)
+        if states_obj is not None:
+            for ent in expected_ha_state:
+                try:
+                    st = states_obj.get(ent)
+                    if st is not None:
+                        resolved_live_ha[ent] = getattr(st, "state", None)
+                except Exception:
+                    continue
+
+    # Execution journal steps across all open plans (journal.db)
+    j_steps = None
+    if hass is not None:
+        try:
+            from .kernel import journal as _kjournal
+            jpath = config_path_str("jarvis", "journal.db", hass=hass)
+            if os.path.isfile(jpath):
+                ej = _kjournal.ExecutionJournal(jpath)
+                j_steps = ej.all_open()
+        except Exception as exc:
+            _LOGGER.debug("boot_resume_decision journal read failed: %s", exc)
+
+    # Long-horizon persisted vs live goals
+    lh_pairs = []
+    try:
+        persisted_lh = _long_horizon_load(ts, hass)
+        if persisted_lh:
+            live_lh_by_id = {g.id: g for g in _build_long_horizon_goals(ts)}
+            for pg in persisted_lh:
+                lh_pairs.append((pg, live_lh_by_id.get(pg.id)))
+    except Exception as exc:
+        _LOGGER.debug("boot_resume_decision long_horizon read failed: %s", exc)
+
+    decision = agency_state.evaluate_resume(
+        state,
+        live_cognitive=_live_cognitive(hass),
+        expected_ha_state=expected_ha_state,
+        live_ha_state=resolved_live_ha or None,
+        journal_steps=j_steps,
+        long_horizon_pairs=lh_pairs or None,
+        identity_meta=identity_meta,
+        authority_meta=authority_meta,
+        delegations=delegations,
+        now=ts,
+    )
+    try:
+        store.record_resume_decision(decision)
+    except Exception as exc:
+        _LOGGER.debug("boot_resume_decision journal persist failed: %s", exc)
+    _LOGGER.info("JARVIS (resume): %s", decision.explanation)
+    return decision
+
+
+def recent_resume_decisions(hass=None, limit: int = 20) -> list:
+    """Return recently journaled boot resume decisions (#M5)."""
+    try:
+        return _store(hass).recent_resume_decisions(limit=limit)
+    except Exception:
+        return []
+

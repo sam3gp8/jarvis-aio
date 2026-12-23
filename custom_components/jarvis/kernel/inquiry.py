@@ -179,6 +179,15 @@ class Conclusion:
     contradicted: bool
     within_budget: bool
 
+    @property
+    def requires_authorization(self) -> bool:
+        """A research conclusion is never self-authorizing. Inquiry *concludes* —
+        it holds no actuator and grants no authority. Acting on any conclusion,
+        including a ``RECOMMENDATION``, is a separate step that must pass the normal
+        authority gate, so research can never bypass actuation authorization. Always
+        True (roadmap M11 invariant)."""
+        return True
+
     def to_dict(self) -> dict:
         return {"answer": self.answer, "claim_type": self.claim_type,
                 "confidence": self.confidence, "supported_by": self.supported_by,

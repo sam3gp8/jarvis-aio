@@ -303,13 +303,19 @@ def _can_announce_with_multiplier(
     max_per_hour: int = DEFAULT_MAX_PER_HOUR,
     dedup_minutes: int = DEFAULT_DEDUP_MINUTES,
     reservation_id: Optional[str] = None,
+    hass=None,
+    subject: Optional[str] = None,
+    classification: str = "household",
+    purpose: str = "voice_announcement",
 ) -> tuple[bool, str]:
     """Decide whether this announcement can proceed, then (E2) run the kernel
     attention arbitration in shadow alongside it."""
     allowed, reason = _gate_decision(
         budget_multiplier, entity_id=entity_id, category=category,
         urgency=urgency, message=message, max_per_hour=max_per_hour,
-        dedup_minutes=dedup_minutes, reservation_id=reservation_id)
+        dedup_minutes=dedup_minutes, reservation_id=reservation_id,
+        hass=hass, subject=subject, classification=classification,
+        purpose=purpose)
     _attention_shadow(category=category, urgency=urgency, reason=reason,
                       budget_multiplier=budget_multiplier,
                       max_per_hour=max_per_hour, allowed=allowed)
@@ -348,6 +354,10 @@ def _gate_decision(
     max_per_hour: int = DEFAULT_MAX_PER_HOUR,
     dedup_minutes: int = DEFAULT_DEDUP_MINUTES,
     reservation_id: Optional[str] = None,
+    hass=None,
+    subject: Optional[str] = None,
+    classification: str = "household",
+    purpose: str = "voice_announcement",
 ) -> tuple[bool, str]:
     """
     Decide whether this announcement can proceed.
@@ -356,6 +366,9 @@ def _gate_decision(
     Use sparingly. Cleared by unshush().
 
     Otherwise critical urgency bypasses every gate check.
+    Personal/sensitive announcements are also checked against :mod:`privacy_guard`
+    so Resident A's private data is never spoken on a shared speaker when
+    unconsented residents are present (#M3).
     """
     _load_mutes()
     if _STATE.mute_all:
@@ -363,6 +376,19 @@ def _gate_decision(
 
     if urgency == "critical":
         return True, "critical bypass"
+
+    # #M3: prevent personal/sensitive announcements from leaking to unconsented
+    # residents on shared speakers.
+    if subject and str(classification or "").lower() in ("personal", "sensitive"):
+        try:
+            from . import privacy_guard as _pg
+            if not _pg.can_announce_personal(
+                hass, subject=subject, classification=classification,
+                purpose=purpose, surface="output_gate",
+            ):
+                return False, f"privacy: personal announcement for {subject} withheld from shared audience"
+        except Exception:
+            return False, "privacy: personal announcement withheld (policy error)"
 
     # Explicit mute check
     if entity_id in _STATE.muted_entities:
@@ -404,11 +430,16 @@ def can_announce(
     message: str,
     max_per_hour: int = DEFAULT_MAX_PER_HOUR,
     dedup_minutes: int = DEFAULT_DEDUP_MINUTES,
+    hass=None,
+    subject: Optional[str] = None,
+    classification: str = "household",
+    purpose: str = "voice_announcement",
 ) -> tuple[bool, str]:
     return _can_announce_with_multiplier(
         _budget_multiplier(), entity_id=entity_id, category=category,
         urgency=urgency, message=message, max_per_hour=max_per_hour,
-        dedup_minutes=dedup_minutes)
+        dedup_minutes=dedup_minutes, hass=hass, subject=subject,
+        classification=classification, purpose=purpose)
 
 
 async def _budget_multiplier_async(hass) -> float:
@@ -448,8 +479,10 @@ async def async_reserve_announcement(hass, **kwargs) -> tuple[bool, str, Optiona
     multiplier = await _budget_multiplier_async(hass)
     async with _ANNOUNCEMENT_LOCK:
         reservation_id = f"{time.monotonic_ns()}-{kwargs['entity_id']}-{len(_STATE.reservations)}"
+        gate_kwargs = dict(kwargs)
+        gate_kwargs.setdefault("hass", hass)
         allowed, reason = _can_announce_with_multiplier(
-            multiplier, reservation_id=reservation_id, **kwargs
+            multiplier, reservation_id=reservation_id, **gate_kwargs
         )
         if allowed:
             _STATE.reservations.append(Announcement(

@@ -81,7 +81,7 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
 | `beliefs` | ◐ shadow | `agent` |
 | `budget` | ● enforce | `actuation` |
 | `causal` | ● enforce | `pattern_analyzer` |
-| `certification` | ● enforce | `actuation`, `agent`, `cognitive_core`, `continuity`, `identity`, `intrusion` |
+| `certification` | ● enforce | `actuation`, `agent`, `cognitive_core`, `continuity`, `identity`, `intrusion`, `soak_export` |
 | `conflict` | ◑ parity | `presence` |
 | `coordination` | · pure | — *(staged ahead)* |
 | `correlation` | ◐ shadow | `actuation`, `cognitive_core`, `decision_record`, `observer`, `proactive_audio` |
@@ -91,7 +91,7 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
 | `event_bus` | ◐ shadow | `__init__` |
 | `graph` | ● enforce | `knowledge` |
 | `household` | ● enforce | `proactive_audio` |
-| `identity_fabric` | ● enforce | `identity` |
+| `identity_fabric` | ● enforce | `identity`, `step_up_auth` |
 | `inquiry` | · pure | — *(staged ahead)* |
 | `integration` | ● enforce | `cognitive_core` |
 | `journal` | ◐ shadow | `continuity`, `goals` |
@@ -101,11 +101,11 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
 | `loop_detect` | ● enforce | `actuation` |
 | `optimize` | ◑ parity | `decision_record` |
 | `outcome` | ● enforce | `actuation` |
-| `persistence` | · pure | `decision_record`, `documents`, `embeddings`, `memory` |
+| `persistence` | · pure | `decision_record`, `documents`, `embeddings`, `hazard_situation`, `memory` |
 | `plan` | ◑ parity | `actuation`, `agent`, `goals` |
 | `priority` | · pure | — *(staged ahead)* |
-| `privacy` | ● enforce | `knowledge` |
-| `provenance` | ◐ shadow | `continuity`, `knowledge`, `presence`, `recognition` |
+| `privacy` | ● enforce | `display`, `knowledge`, `privacy_guard` |
+| `provenance` | ◐ shadow | `authority_bridge`, `continuity`, `knowledge`, `presence`, `privacy_guard`, `recognition` |
 | `resilience` | ◐ shadow | `connectivity` |
 | `router` | ◑ parity | `reasoning_loop` |
 | `rsi` | · pure | — |
@@ -122,6 +122,8 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
 
 > *(staged ahead)* — a pure primitive built before the roadmap phase that will consume it: fully tested, zero live callers, deliberately so. No live caller is the intended state, not adoption drift.
 <!-- END kernel-adoption -->
+
+> **Runtime defaults note (M0 baseline):** `● enforce` in the generated table above means an enforce seam is wired to a live caller — **not** that every switch defaults ON out of the box. Six `● enforce` primitives currently default **OFF** (opt-in): `cycle` (`COGNITIVE_CYCLE_ENFORCE=False`), `working_memory` (`WORKING_MEMORY_ENFORCE=False`), `identity_fabric` (`IDENTITY_FABRIC_ENFORCE=False`), `environment` (`ENVIRONMENT_ENFORCE=False`), `space_time` (`SPACE_TIME_ENFORCE=False`), and `autonomy`'s graduated/contextual/earned gates. Additionally, `privacy` (`PRIVACY_ENFORCE=True`) currently enforces only on `knowledge.prompt_block_async()` (single live caller: `conversation.py`, fail-open when `requester` is blank), and `agency` (`AGENCY_ORCHESTRATION_ENFORCE=True`) still constructs a wildcard `"*"` root token. See [`docs/M0_BASELINE_REPORT.md`](docs/M0_BASELINE_REPORT.md) for the full 39-switch ledger.
 
 ## Notes on specific primitives
 
@@ -148,23 +150,18 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
   best-effort callers, and context reads in still-legacy modules — `identity`,
   `presence`, `cognition`, `local_engine`, `observer`, … — remain to be migrated
   per-release, tracked by their own work, not by this stage.)
-- **actuator** is at parity through the shared `actuation` envelope (8.26.0 → 8.31.0, B0): the
-  `control_device` path builds a canonical `ActuatorRequest` (now carrying the
-  expected end-state) and the verify step produces the matching `ActuatorOutcome`
-  (requested → executed → observed → verified / mismatch / failed). Parity, not
-  enforce: the contract records the actuation faithfully, but legacy code still
-  performs the HA service call — routing *execution* through the actuator is a
-  later step.
-- **plan** is at shadow through `actuation` (8.33.0, MCU Phase A/B): `control_device`
-  expresses each actuation as a canonical one-step `Plan` (preconditions → act →
-  postconditions, with an idempotency key) and logs it. Shadow, not parity:
-  `kernel.plan.execute_plan` is synchronous while HA actuation is `await`-ed, so
-  the plan describes the actuation but legacy code still performs it — having the
-  plan own execution needs an async driver and is a later step. As of Phase B
-  (B4/B4b) `control_device` and `execute_plan` route execution *through* the async
-  planner (`aexecute_plan`), and as of **F1** (MCU Phase F) `goals` expresses each
-  goal's ordered steps as a kernel `Plan` in shadow — a goal is a plan pursued
-  across time — so `plan`'s live callers are `actuation`, `agent` and `goals`.
+- **actuator** is at **enforce** through `actuation`, `agent`, and `cognitive_core`:
+  `actuation.execute_actuator` builds a canonical `ActuatorRequest`, dispatches
+  through the async planner (`aexecute_plan`), and records `ActuatorOutcome`
+  (requested → executed → observed → verified / mismatch / failed). Note that
+  `actuation.execute_actuator` does not itself call `authority_bridge`; callers
+  that require authorization invoke `authority_bridge.enforced_decision()` first
+  (see `docs/M0_BASELINE_REPORT.md` §5).
+- **plan** is at **parity** through `actuation`, `agent`, and `goals` (MCU Phase A/B/F):
+  `control_device` and `execute_plan` route execution through the async planner
+  (`aexecute_plan`), and `goals` expresses each goal's ordered steps as a kernel
+  `Plan` in shadow. Full multi-constraint planning, preconditions/postconditions,
+  and compensation belong to M7.
 - **event** is at parity across `agent`, `camera`, `observer`, `proactive_audio`.
   As of 8.32.0 (MCU Phase A) `control_device` publishes a canonical actuation
   `JarvisEvent` (`from_actuation`) on the bus, which the ledger records — so the
@@ -236,11 +233,13 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
   and fail-safe (a `None`/error read suppresses nothing, never missing a real
   intrusion), reversible via `INTRUSION_SITUATION_ENFORCE`. The stateful
   investigation/escalation and the vision-confirm step remain legacy.
-- **priority** (emergency hierarchy) and **causal** (causal inference) remain
-  **pure**: no live path consults them yet, and wiring one without a genuine
-  consumer would be a hollow adoption — left honest at pure until a real caller
-  needs them. **persistence** stays pure by design (an internal seam the other
-  kernel modules build on, not a live-adoption surface).
+- **priority** (emergency hierarchy) remains **pure**: no live path consults it
+  yet, and wiring one without a genuine consumer would be a hollow adoption — left
+  honest at pure until a real caller needs it. **causal** is at **enforce**
+  through `pattern_analyzer` (`CAUSAL_PREDICT_ENFORCE=True`, kill-switchable via
+  `jarvis_config["causal_predict_enforce"]`). **persistence** stays pure by
+  design (an internal seam the other kernel modules build on, not a live-adoption
+  surface).
 - **journal** is at **shadow** through `goals` (MCU Phase F/F2): when a goal is
   created, its shadow `Plan` (F1) is recorded into the kernel execution journal
   (`record_plan`), so the goal → plan → step chain is durably reconstructable —
@@ -276,13 +275,13 @@ SafetyManager, own a safety verdict stays behind its own per-flip go/no-go.
   (`LOOP_DETECT_ENFORCE`) reverts it to shadow. The envelope-wide E4 shadow lens
   in `actuation._agency_shadow` still logs thrash across the whole actuation
   stream, unchanged.
-- **router** is at **shadow** through `reasoning_loop` (MCU Phase E/E3): the
+- **router** is at **parity** through `reasoning_loop` (MCU Phase E/E3): the
   reasoning path computes the kernel local-first provider route
   (`router.route`: cloud when the connectivity breaker is closed, local Mind when
-  it is OPEN) alongside its live decision and logs any divergence. Shadow — the
-  kernel result is ignored and the breaker stays authoritative. The breaker's
-  `allow_request()` is called exactly once and its value reused (it mutates the
-  half-open probe counter), so routing behaviour is unchanged.
+  it is OPEN) alongside its live decision and logs any divergence. Parity — the
+  kernel result is compared and logged while the breaker stays authoritative. The
+  breaker's `allow_request()` is called exactly once and its value reused (it
+  mutates the half-open probe counter), so routing behaviour is unchanged.
 - **beliefs** is at **shadow** through `agent` (MCU Phase E/E1): the
   `cognitive_status` tool surfaces a read-only snapshot of JARVIS's beliefs —
   knowledge-store facts seeded into the kernel's probabilistic belief model

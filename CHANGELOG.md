@@ -1,3 +1,711 @@
+## [9.309.0] — Travel times without external APIs, now fully self-hostable + commute-aware
+
+JARVIS already computes drive time from your live GPS to a calendar event's address with keyless open-source services — OpenStreetMap/Nominatim to geocode, OSRM to route — so no Google, Waze or HERE, and no fixed per-route setup. This makes that pipeline fully self-hostable and adds the routine commute case.
+
+- **Self-hostable geocoder.** The OSRM router was already configurable; now the geocoder is too, via **`departure_nominatim_url`** (a self-hosted Nominatim base URL; blank uses the public OpenStreetMap one). Point both at servers on your own network and no address ever leaves the house.
+- **Local-only switch.** **`departure_local_only`** makes JARVIS never contact the public OSM/OSRM demo servers — self-hosted URLs only. If a trip needs a leg you haven't self-hosted, it falls back to the fixed departure lead instead of reaching out. A `lat,lon` destination (like home) needs no geocoder and stays local regardless.
+- **Routine commute ETA.** New **`commute_travel_enabled`** (opt-in). When a resident is out near the time they usually get home — a learned arrival routine — and has a GPS tracker, JARVIS estimates the drive home from where they are now and when to set off ("leaving work, going home"). Home is the destination, so no geocoder is needed; it honours the same OSRM URL and local-only switch. One heads-up per person per day, and it stays quiet if routing isn't available rather than inventing a time.
+- **Estimates, stated as such.** Without live-traffic data these are free-flow estimates ("about 25 minutes"), and the alert says so.
+- **Drives to the car screen.** The commute ETA is categorised as a travel alert, so with driving mode on it routes to the car (Android Auto) head unit like the departure heads-up.
+- **Settings.** `departure_nominatim_url`, `departure_local_only`, `commute_travel_enabled` — all in Settings → Anticipation & Memory, panel-writable and echoed in `get_panel_data`.
+- **Tests.** `tests/unit/test_travel.py` (+6: self-hosted geocoder endpoint, local-only blocks the public geocoder and router, fully self-hosted routing, coord destination needs only the router). `tests/unit/test_commute.py` (new, 11: ETA when out near the usual return; silent when home / without GPS / when routing is unavailable / outside the window / already home today / no learned routine / basically home; opt-in default off; once-per-day dedup). `tests/unit/test_driving_mode.py` (+1: commute → travel category). `scripts/smoke_panel.js` + the panel audits stay green.
+
+## [9.308.0] — Teach JARVIS the button, remote and camera-event gestures (`MCU-GCR-002` M18, gap 21)
+
+When you ask JARVIS to build an automation off a button, a remote or a camera event, it now knows the shapes Home Assistant actually needs — so the automation fires every time, not just the first.
+
+- **Multi-press and hold.** "When I double-press the bedroom remote…", "while the button is held…" — JARVIS now drafts these with the gesture vocabulary Home Assistant uses (single / double / triple / quadruple press, hold, long-press, release), reading the exact words from the button's own event entity.
+- **The repeated-gesture footgun, fixed.** An event entity's `attribute: event_type` + `to:` trigger fires only when that value *changes*, so pressing the same gesture twice in a row silently never re-fires — a long-standing Home Assistant gotcha. JARVIS now drafts the robust shape (trigger on the entity's state change, gate the gesture with a condition on `event_type`) and refuses to install the buggy shape for a repeatable gesture, pointing at the correct one instead. One-shot events — a doorbell ring, a camera "person" — are left alone.
+- **"While held."** JARVIS knows the hold→release pattern: set a helper on the hold gesture, clear it on the release gesture, and test the helper wherever "is held" is needed.
+- **Camera / ONVIF events.** Line-crossing, person, vehicle and doorbell detections exposed as `event.*` entities use the same shape, with the detection class as the `event_type`.
+- **Remotes with no event entity.** For Zigbee/Z-Wave/deCONZ remotes that expose only device triggers or raw bus events, JARVIS now knows the `device` trigger (`type`/`subtype`) and raw-event (`zha_event`/`deconz_event`) shapes — and that the integration-specific codes must be confirmed, never invented.
+- **Tests.** `tests/unit/test_m18_button_gestures.py` (12): enriched button/doorbell/camera entity hints; the trigger-schema hint (robust shape, hold→release, device/raw-event fallbacks); the semantic check flags repeatable-gesture `attribute:event_type`+`to:` triggers while leaving one-shot doorbell/camera events and the robust shape clean.
+
+## [9.306.0] — JARVIS can tell you what your network monitor found (`MCU-GCR-002` M18, gap 11)
+
+M18 continues: JARVIS's own `sentinel.py` watches entities, not the network. Many homes already run a separate monitor — a Sentinel/AdGuard add-on, a router integration, Pi-hole, an IDS — that surfaces findings as Home Assistant entities. JARVIS can now *read* those into your briefing and answer "what's on the network?". JARVIS reports; your monitor acts.
+
+- **Reads your monitor's findings.** A new device on the network, an unusual destination, a blocked or isolated host — whatever your monitor exposes as a sensor. Point JARVIS at those entities (and/or let it auto-detect any sensor whose name contains your monitor's name, default "sentinel").
+- **In the briefing, once.** A fresh finding appears in your next briefing a single time — no nagging.
+- **A `network_status` tool.** Ask "anything new on the network?" and JARVIS reports what the monitor found. With no monitor connected it says so plainly — silence is never read as "all clear".
+- **Read-only and portable.** JARVIS never blocks, isolates or changes anything on the network — that's your monitor's job. No vendor or entity id is baked in; nothing is sent to a cloud model. Off by default.
+- **Acceptance tests.** `tests/unit/test_m18_network_watch.py` (27): finding discovery (explicit list + name-prefix, de-duplicated, honouring exclusions); state classification (active / inactive / unavailable / numeric / unrecognised-text); active-only filtering and summaries; the report when off, connected-but-quiet, with findings, and with nothing connected; and the briefing line surfacing each finding exactly once.
+
+The rich button / camera-event inputs are the next M18 slice.
+## [9.305.0] — Pick the call voice from Home Assistant's own lists
+
+The calling settings asked for the *field names* of the voice payload (`tts_entity`, `voice`, `language`) as free text. Now they ask for the voice itself, from what Home Assistant actually has.
+
+- **Call voice.** Three pickers in Settings → Calling: a TTS engine (Home Assistant's `tts.*` entities), then one of that engine's languages (`tts/engine/get`), then a voice for that language (`tts/engine/voices`). Changing the engine clears the language and voice, and changing the language clears the voice, because each list belongs to the choice before it.
+- **Defaults keep today's behaviour.** "Same as JARVIS" (the default) speaks calls the way JARVIS speaks replies, as before. With an engine picked, "Engine default" leaves the language or voice to the engine, and JARVIS's own reply voice is not borrowed, since a voice ID only exists inside its engine. A voice is sent only with the language it was picked from.
+- **Field names moved aside.** The payload field-name boxes are still there for call services that name the fields differently, folded under "Change field names". Google Voice's `place_call` needs no change.
+- **Settings.** `sip_call_tts_engine`, `sip_call_tts_language`, `sip_call_tts_voice` (blank by default), panel-writable and echoed in `get_panel_data`.
+- **Tests.** `tests/unit/test_m16_sip_voice.py` (+6): picked engine, language and voice are sent; a picked Piper voice keeps its language; an engine alone uses the engine's defaults; a voice without a language is not sent; a blank engine keeps JARVIS's voice; the send-voice switch still wins. `scripts/smoke_panel.js` (+5) covers the pickers' rendering, defaults and cached lists.
+
+## [9.304.0] — Show JARVIS a photo and ask about it (`MCU-GCR-002` M18, gap 10)
+
+M18 opens up new ways to *show* JARVIS things. First: until now vision ran only on your cameras — there was no way to just share a picture and ask. Now you can.
+
+- **Share a picture in chat.** A 📷 button sits next to the Chat box. Pick an image, type your question ("what kind of plant is this?", "read me this label", "is this ripe?"), and JARVIS answers from the picture using your configured Vision model.
+- **Private to the moment.** The image is held only for that one answer — it is never stored, cached, written to disk, or logged. There is nothing for another resident to retrieve later, and nothing to clean up.
+- **Guarded.** On by default (you're asking about a picture you chose), behind a **Photo input** switch in Settings → Fast chat, with an 8 MB size cap and an allow-list of image types. If your vision model can't take images, JARVIS says so plainly.
+- **Reuses the vision path.** Routed through the same Vision provider/model the camera analysis uses (`vision_provider` / `vision_model`); a reasoning model's `<think>` scratchpad is stripped from the answer.
+- **Acceptance tests.** `tests/unit/test_m18_vision_chat.py` (21): data-URL parsing (type allow-list, base64 validity, size cap); the question routes to the vision seam as an `image_url` part; an empty question defaults sensibly; the honorific is used; an empty model reply and a provider error both fail cleanly without raising; `<think>` is stripped; and two calls never share image state (nothing is retained).
+
+Network awareness and the rich button / camera-event inputs are the next M18 slices.
+
+## [9.303.0] — Satellite background for the floor-plan editor (#779, first slice)
+
+An **opt-in, display-only** Esri World Imagery satellite layer under the floor-plan editor, so the drawn house can be aligned to the real one. Room and lot measurements are unchanged — the plan's fixed scale still governs m²; the satellite `mpu` only calibrates the overlay. First slice of the #779 map overhaul, built to the agreed guardrails.
+
+- **Settings (`floor_plan_sat`, JSON, display-only).** `{enabled, lat, lon, rot, zoom, opacity, mpu, ox, oy}`, default OFF. Panel-writable and echoed in `get_panel_data` (parity kept).
+- **Alignment tools.** "Use HA home coordinates" (defaults the anchor to `hass.config` lat/lon — no hard-coded location), "Origin = house centre" (median of room centres, so large outdoor/lot rooms don't drag it), drag-to-shift, a rotation slider with ±15° quick buttons, and a **two-point calibration** that solves rotation, scale (`mpu`) and origin from two plan points matched to two satellite features — with warnings for a too-short baseline or an off-scale `mpu`.
+- **Local-first & privacy.** Tiles are fetched directly in the browser from Esri (standard Web Mercator XYZ, attribution: Esri, Maxar, Earthstar Geographics); coordinates and `mpu` are local panel settings only — never sent to a cloud model, never logged raw. The overlay is advisory/visual and feeds no reasoning or alarm path. The Esri tile URL and attribution are isolated in one place, ready to swap for another source.
+- **Camera FOV help.** For cameras without a usable manual, lens presets (default ~100° estimate) write a one-time value into the existing `fov`/`fov_src` fields — nothing is fetched at runtime.
+- **Tests.** `tests/unit/sat-calib.test.js` (two-point solve), `tests/unit/cam-fov.test.js`, and an extended `tests/unit/test_panel_settings_audit.py`.
+
+Contributed by @illuminaticaxt-glitch.
+
+## [9.302.0] — A gentle wellness check when a daily routine quietly breaks (`MCU-GCR-002` M17, gap 8)
+
+M17's care side: some concerns never trip a smoke or motion *alarm* — no one has stirred all morning, or a room has been occupied far longer than usual. JARVIS can now check in **gently, by voice, first** on a few plain rules you define for your own home, and only reach your emergency contacts if no one answers. It is supplementary, not a medical or monitored alarm, and it says so.
+
+- **Gentle first, escalate only on silence.** When a rule is met, JARVIS speaks a quiet in-home check-in ("are you all right? just say you're fine"). Movement, or you answering, clears it. Only an *unanswered* check-in, after a grace window you set, arms the emergency escalation ladder (9.299.0) to reach your outside contacts.
+- **Your rules, your home.** A **morning-movement** rule checks in if no movement has been detected anywhere by a time you choose, counting from a daytime start you set. **Room-limit** rules check in if a room you name has been occupied longer than the minutes you set (e.g. a bathroom beyond 90 minutes). Nothing is baked in — you name your own rooms, times and limits in Settings.
+- **Silence is never "all fine".** If the sensors can't tell what's happening — unavailable, dead, or absent — the check-in says exactly that and still lets you answer; missing data is never read as safety.
+- **Fires once, never nags.** A morning rule fires once a day; a room rule fires once per continuous occupancy episode.
+- **Stays out of the way.** Wellness checks pause while the house is confidently empty (no one to check on) and, by default, while a guest JARVIS doesn't recognise is present — both switchable. Deterministic and offline: this is a care path, so it never calls a language model.
+- **Off by default, fully in the panel.** A new **Wellness check** section in Safety carries the toggle, the morning rule and its times, the room-limit editor, the answer-grace window, and the two suppression switches. "Acknowledge the alert" / "I'm fine" clears a pending check-in and disarms any ladder it armed.
+- **Acceptance tests.** `tests/unit/test_m17_wellness.py` (29): rule building; every no-activity and room-occupancy outcome (ok / concern / can't-tell / dead-sensor / inert); away and guest suppression; a fresh concern speaks once per window; an unanswered check-in escalates exactly once; movement or an answer clears it; and the ladder's acknowledgement check routes back to wellness.
+
+This closes M17 (care & emergency reach): the escalation ladder (9.299.0), hazard reach (9.301.0), and now the wellness check.
+
+## [9.301.0] — Smoke, CO and water reach the escalation ladder too (`MCU-GCR-002` M17, hazard-escalation slice)
+
+M17 gap 7, completed on the hazard side: the emergency escalation ladder (9.299.0) now triggers for **life-safety hazards**, not intrusion alone. A confirmed smoke, carbon-monoxide, gas or water alert that goes unacknowledged reaches your outside contacts exactly as an unacknowledged intrusion does.
+
+- **Watches the life-safety sensors.** A new `hazard_watch` observes every `binary_sensor` with a `smoke` / `carbon_monoxide` / `gas` / `moisture` device class and drives each reading through the durable hazard lifecycle (`hazard_situation`) — detection, confirmation, and resolution — then arms the ladder on a confirmed, unacknowledged hazard.
+- **A dead sensor is reported, never read as safety.** An unavailable or stale safety sensor is surfaced through the lifecycle and never clears an open hazard — silence is not "all clear".
+- **Acknowledgement stops it; a cleared sensor stops it.** Say "acknowledge the alert" and JARVIS holds every open hazard and stops its ladder — without pretending the physical hazard is gone. When the sensor itself clears, the ladder resolves on its own.
+- **One switch, both kinds.** The existing **Emergency escalation** toggle now covers intrusion *and* hazards — no new control, dormant until you turn it on. Deterministic and offline like the rest of the ladder, and it never dials emergency services.
+- **Acceptance tests.** `tests/unit/test_m17_hazard_watch.py` (26): device-class→hazard mapping and state classification; a confirmed hazard arms the ladder; an already-open (deduplicated) or already-acknowledged hazard does not re-arm; a cleared sensor resolves and disarms; an unavailable sensor is reported but never escalated; the feature is dormant while the switch is off.
+
+With intrusion (9.299.0) and now smoke/CO/gas/water, M17's escalation reach is complete; the wellness-check slice (gap 8) is next.
+
+## [9.300.0] — Export the certification soak evidence as one shareable file
+
+When an MCU certification soak is needed (the owner-run, multi-day run on real HAOS that the final certification gate — `MCU-GCR-002` M23 — depends on), the owner can now export the soak evidence from the panel as **one JSON file**, for review and for the sign-off. **Settings → General → System Diagnostics → ⬇ EXPORT SOAK.**
+
+- **One self-contained artifact.** The file carries the soak window (how long this continuous run has been going, against the 72 h hard floor / 7-day recommended), the live **14-class certification dashboard** enriched per class with whether an automated observer backs it and the exact physical-soak step it still needs, the scripted **failure-injection checklist** the soak must drive to closure, a curated readiness snapshot, and an honest **sign-off gate**.
+- **Honest gate, never a rubber stamp.** The export can only read `ready_for_owner_review` when **every** required scenario class has closed its loop (the anti-inflation core of M12 — no verdict on a subset) **and** the soak has met its hard-floor duration; otherwise it lists exactly what still blocks sign-off. The owner-decision fields ship blank for the owner to fill.
+- **Safe to share.** Unlike the diagnostics dump, the soak file is **metrics-only and PII-scrubbed** — the readiness snapshot is built from an explicit allowlist of scalars and counts (entity totals and per-domain counts, service-health status, breaker state, authority-parity agreement, latency aggregates, token-locality counts), and the whole live half is run through a scrubber that strips any credential, entity id, phone number, email or IP. No person names, areas, or locations are ever read. It carries its own privacy assertion.
+- **Local-first and read-only.** The export reads live state and writes nothing; it changes no config, flips no switch, and needs no cloud. A fault in any one collector degrades that section and never fails the export.
+- **New `soak_export.py`** with a pure, deterministic report builder (no HA / IO / clock) plus a thin HA collector; new admin-only `jarvis/soak_export` websocket command; a soak-window anchor set at setup (resets on restart). Backed by `tests/unit/test_soak_export.py` (22) covering the builder, the gate, and the PII/credential scrubbers; `scripts/smoke_panel.js` and the panel audit stay green.
+## [9.299.0] — JARVIS reaches out when no one answers (`MCU-GCR-002` M17, emergency escalation slice)
+
+M17 gap 7: an **emergency escalation ladder**. The household push alone assumes someone is home to see it. Now, when a confirmed intrusion goes **unacknowledged**, JARVIS reaches owner-defined *outside* contacts — a real call where you configured one, otherwise an SMS or a push — and keeps trying, round after round, until someone acknowledges.
+
+- **Repeat-until-answered, every round journaled.** After a configurable grace window with no acknowledgement, the ladder reaches each contact through its own transport, waits, and repeats up to a maximum number of rounds. Each round fires a `jarvis_escalation` event and is recorded durably.
+- **A placed call is _not_ an acknowledgement.** A call that "completes" is indistinguishable from one that went to voicemail, so the ladder only ever stops on a *real* acknowledgement — the owner acknowledging or calling off the alert — never because a message was sent.
+- **Never dials emergency services.** It inherits the calling block on 911/988/N11/premium numbers. JARVIS is supplementary, and every outbound message says so.
+- **Deterministic and offline.** This is a safety path: it uses no language model and only the M16 communication seams (call / SMS / push), so it works with the cloud and every model down.
+- **Survives restart.** Active ladders live in SQLite, so an escalation already running before a restart keeps running after it.
+- **Off by default, owner-enabled, portable.** No contact or number is baked in. An **Emergency escalation** switch, a grace/repeat interval, a maximum-rounds setting, and a contacts editor (a phone number or a `notify.*` service → how to reach it) all live in the panel's safety section.
+- **Scope today: a confirmed intrusion only.** Smoke, CO and water alerts **do not trigger the ladder yet** — the engine is general and tested for them, but wiring their live detection through the hazard lifecycle to the ladder is the next M17 step, and M17 is not complete until that lands. The panel says so too.
+- **Acceptance tests.** `tests/unit/test_m17_escalation.py` (21): reaches the first outside contact within the configured window with all models down; acknowledgement at any step stops it and nobody outside is reached; a successful send is never treated as an acknowledgement; rounds exhaust and resolve; the ladder survives a restart; contacts normalise and drop half-filled rows; the non-emergency-services disclaimer is always attached.
+
+This opens M17 (care & emergency reach); the wellness-check slice (gap 8) follows.
+
+## [9.298.0] — Notification call fields are drop menus you can still type into
+
+The payload-field and call-service boxes under **Settings → Notifications** are now drop menus with sensible suggestions, while still accepting a custom value — so a field that takes a variable name no longer means guessing it from memory, and an unusual gateway convention is still typeable.
+
+- **Call service** is a type-to-search picker of the HA services on your install (e.g. `google_voice.place_call`, `voip.call`), with any `domain.service` still typeable.
+- **Call payload fields** (number / message / caller ID) and **Voice payload fields** (TTS engine / voice / language) each open a menu of the common field names for that slot (`number`/`to`/`target`…, `tts_entity`/`engine`/`tts`…), and any custom variable name a gateway uses is still allowed.
+- **No behaviour or storage change.** Each box is still the same free-type `<input>` saving the same string key — a `<datalist>` only adds the suggestions. Existing configs load unchanged; the picks are hints, not a restricted list.
+- Phone-number, SIP host/username and the write-only password fields stay free text (no sensible preset list).
+- Smoke coverage in `scripts/smoke_panel.js` pins each box as a combobox (input + datalist, free-type preserved) with its suggestion menu.
+
+## [9.297.0] — JARVIS interprets between two languages (`MCU-GCR-002` M16, interpreter slice — M16 complete)
+
+M16 gap 17: **interpreter mode**, and with it **M16 is complete**. The owner says "interpret between English and Spanish" (for a visitor or a call) and, while it's on, each spoken turn is translated into the other language and read straight back — until "stop interpreting", the stop tool, or an inactivity timeout.
+
+- **Explicit start and stop, plus a timeout.** `start_interpreter` / `stop_interpreter` tools begin and end a session; either speaker can end it by saying "stop interpreting" (recognised in several languages); and it ends on its own after an inactivity window (default 3 minutes, tunable). Each translated turn refreshes the window.
+- **Rides the live conversation path.** While a session is active, a hook early in the conversation handler (after dedup, before the ambient gates — so both speakers are interpreted regardless of presence) translates the turn and speaks it, bypassing normal handling. Translation auto-detects which of the two languages was spoken and renders the other.
+- **Local-first, degrades gracefully.** Translation uses whatever reasoning model is configured; with no model reachable it says so and keeps the session, rather than erroring.
+- **A conversation/communication mode** — the start/stop tools command no device and change no home state (classified as non-actuators in the coverage gate).
+- **Off by default**, with an **Interpreter mode** switch and a timeout field in the panel.
+- **Acceptance tests.** `tests/unit/test_m16_interpreter.py` (20): start/stop and session lifecycle; two-languages-required and same-language guards; stop-command detection; the inactivity timeout and its refresh-on-activity; translate-the-turn; ends on command and on timeout; and graceful degrade with no model.
+
+With the call announcer (9.295.0), visitor dialogue (9.296.0) and interpreter mode, the remaining M16 work (communications beyond the room) is finished — alongside the earlier SMS, SIP calling and SIP-voice slices.
+
+## [9.296.0] — JARVIS talks to a visitor at the door — and gives nothing away (`MCU-GCR-002` M16, visitor-dialogue slice)
+
+M16 gap 4: **visitor dialogue**. JARVIS can hold a short back-and-forth with someone at a camera/doorbell over the go2rtc backchannel — the owner says "ask who's at the door" or "tell the visitor I'll be right there", and JARVIS greets, listens, replies, and can take a message. **A visitor is the restricted audience**: JARVIS never discloses who is home, whether anyone is home, names, or schedules.
+
+- **"Is anyone home?" learns nothing.** The stranger-audience responder is **deterministic and fail-closed** — occupancy, presence, name, and schedule questions all map to a fixed deflection ("I'm not able to share that. I can pass a message along"), with no yes/no leak either way. It holds even with no LLM and even if a model would over-share. A request to come in is refused (JARVIS can't open a door here). Anything unrecognised becomes an offer to take a message — never a disclosure.
+- **Take a message.** "Tell them the quote is ready" is captured inline and delivered to the owner through the existing owner-text channel; a bare "take a message" invites the message on the next turn. Each taken message also fires a `jarvis_visitor_message` event.
+- **Owner can take over.** With the owner's dictated words, JARVIS speaks them verbatim to the visitor (owner audience, not restricted) — "tell the visitor I'm on my way".
+- **A `talk_to_visitor` agent tool** (camera, optional `say`), classified as a communication action in the coverage gate — like `camera_speak` / `listen_to_camera`, it commands no device and cannot open a door. The loop is bounded (a few turns, stops on goodbye, after a message, or on silence) and rides the camera backchannel, which itself ships muted.
+- **Off by default**, with a **Talk to visitors at the door** panel switch.
+- **Acceptance tests.** `tests/unit/test_m16_visitor_dialogue.py` (26): occupancy/schedule questions are refused with no leak; delivery, entry-request, leaving, and take-a-message intents; the fail-closed default; the full bounded loop (privacy denial then an inline message taken and delivered); stop-on-silence; abort when the camera can't talk back; and owner-dictated verbatim speech.
+
+This is the visitor-dialogue slice of the remaining M16 work; interpreter mode follows next and finishes M16.
+
+## [9.295.0] — JARVIS announces incoming calls in the room (`MCU-GCR-002` M16, call-announcer slice)
+
+Picks the M16 roadmap back up (gap 5): a **call announcer**. When a companion-app phone-state sensor goes to "ringing", JARVIS announces "<caller> is calling" on your announcement speakers — but **stays silent during sleep / quiet hours unless the caller is one you've flagged urgent**. It reads a phone-state sensor and only announces; it never places or answers a call (that's the SIP work). **Off by default**, since it's a proactive interruption.
+
+- **Watches your phone-state sensors.** Lists the sensors you name, or auto-detects `sensor.*_phone_state` (the Home Assistant Android companion app's call-state sensor). Fires only on the edge into "ringing", so it announces once per call. Caller id, where your setup exposes it, comes from a configurable attribute; otherwise the announcement is a generic "There's an incoming call."
+- **Respects sleep and quiet hours.** The decision reuses JARVIS's existing sleep detection (bedroom occupancy + quiet-hours window): if the house is asleep and the caller isn't on your **urgent callers** list, JARVIS says nothing. An urgent caller is announced through (and bypasses mutes and rate-limits as a critical announcement). It also honours the standard announcement gate — a blanket shush silences it.
+- **Reads only.** This slice never dials, answers, or hangs up. It doesn't require a SIP transport and doesn't touch one.
+- **Panel** (per the UI rule): an **Announce incoming calls** switch, a phone-state-sensor picker, an **urgent callers** list, and an optional caller-id attribute field.
+- **Acceptance tests.** `tests/unit/test_m16_call_announcer.py` (19): the core rule (silent asleep unless urgent, announced awake), urgent-caller matching (names/numbers, substring, CSV config), caller-id extraction, ringing-edge detection, sensor auto-discovery, and the end-to-end decide-and-announce path.
+
+This is the call-announcer slice of the remaining M16 work; visitor dialogue at the door and interpreter mode follow in their own releases.
+
+## [9.294.0] — JARVIS keeps an eye on home upkeep (`MCU-GCR-002` M15, upkeep slice)
+
+Final slice of Milestone M15 (gap 6): a read-only **home upkeep watch**. JARVIS notices low batteries, devices that have been offline too long, pending Home Assistant / add-on / device updates, and a stale last backup — and surfaces them in your briefing and when you ask "what needs attention around the house?". It **only ever reports**: it never installs an update and never touches a device. This completes M15 (lists + timers + upkeep).
+
+- **What it watches** — battery sensors below a threshold (and binary low-battery sensors); any entity that has been `unavailable` longer than a threshold; `update.*` entities with an update available (with the version jump); and a backup-timestamp sensor whose last success is older than a threshold. Portable: it reads device classes and domains, not hardcoded entity ids, so it works on any install.
+- **Surfaced as a pull, not a nag.** Upkeep appears once per briefing, not on every state change — the opposite of the observer, which deliberately ignores battery noise. There's also an `upkeep_report` agent tool for on-demand "what needs attention?" questions. Both are read-only and classified as such in the coverage gate.
+- **Never auto-installs.** JARVIS reports a pending update; applying it stays a human decision. The report carries a "read-only; nothing was changed or installed" note.
+- **Tunable, in the panel** (per the UI rule): a **Home upkeep watch** switch plus three thresholds — battery %, offline hours, and backup-stale days.
+- **Acceptance tests.** `tests/unit/test_m15_upkeep.py` (23): a low battery (numeric and binary) is reported and a healthy one isn't; a device unavailable past the threshold is reported and a recently-offline one isn't; pending updates are reported, never applied; a stale backup is flagged and a fresh one isn't; the briefing line is idempotent (shows once per briefing); and the whole report is JSON-safe for the tool path.
+
+## [9.293.0] — JARVIS sets kitchen timers that survive a restart (`MCU-GCR-002` M15, timers slice)
+
+Second slice of Milestone M15: countdown timers by voice — "set a ten minute timer", "set a pasta timer for fifteen minutes", "how long is left on the pasta timer", "cancel the pasta timer". A timer is **data**, like a reminder, not a device. JARVIS keeps its own small persistent store (one SQLite row per timer) rather than leaning on HA's in-memory satellite timer manager, so a **named timer survives a Home Assistant restart and still rings once** when it's up — which the roadmap's acceptance bar requires and the satellite manager can't do. On by default, with a **Timers** switch in the panel.
+
+- **A `manage_timer` tool** — set, query (how long is left), cancel — over named or unnamed timers. Durations are spoken plainly ("ten minutes", "1 hour 30 minutes", "an hour and a half", "90 seconds"). With one timer running, the name is optional when you check or cancel; with several, JARVIS asks which rather than guessing, and "cancel all" clears them. Classified as a utility data op in the coverage gate, not a home-state actuation (it commands no device; firing just announces on your speakers).
+- **Works with the cloud down.** Setting, checking and cancelling are all handled by the offline engine (local_engine), so timers keep working when no LLM is reachable — and the watcher that fires them runs regardless of connectivity. Each offline form requires the word "timer", so ordinary commands and questions are never mistaken for a timer command.
+- **Rings when it's up.** A due timer announces once on the configured speakers ("…your pasta timer is up."). Firing is deliberate and short-lived, so — unlike context-aware reminders — it isn't gated by quiet hours or presence: a timer you set rings when it's up. An atomic claim guarantees it fires exactly once, even across a restart or two overlapping ticks.
+- **Acceptance tests.** `tests/unit/test_m15_timers.py` (42): duration parsing; set / query / cancel (by name, the-only-one, ambiguous-asks, all, unknown); fire-once through a simulated restart; not-yet-due doesn't fire; and the offline set / query / cancel path, which also leaves non-timer commands alone.
+
+This is the timers half of M15. The upkeep watch (low batteries, long-unavailable devices, pending updates, backup age) follows in its own release.
+
+## [9.292.0] — JARVIS keeps your to-do and shopping lists (`MCU-GCR-002` M15, lists slice)
+
+First slice of Milestone M15 (household utilities, gap 3): JARVIS reads and edits your Home Assistant to-do / shopping lists by voice — "add milk to the shopping list", "what's on the shopping list", "tick milk off", "take eggs off the list". A list is **data**, like a calendar, not a device: every change goes through the native `todo.*` services your own lists already expose, so JARVIS stays portable (Local To-do, Shopping List, Google/Microsoft Tasks — whatever `todo.*` entities you have) and embeds no list backend. On by default, with a **To-do lists** switch in the panel to turn it off.
+
+- **A `manage_list` tool** with one compact action set — add, complete (tick off), remove, read — over whichever list you name ("the shopping list"); with a single list, the name is optional. Reads show pending items only; complete/remove match an item by its text. The tool is classified as a data read/write in the actuator-bypass and coverage gates, not a home-state actuation (all `todo.*` calls funnel through one site).
+- **Works with the cloud down.** "Add milk to the shopping list" and "what's on the shopping list" are handled by the offline engine (local_engine), so lists keep working when no LLM is reachable. Each offline form requires the word "list", so ordinary commands and questions ("read my email", "what's on TV") are never mistaken for a list command. Tick-off and remove run through the agent online.
+- **Never guesses the wrong list.** With more than one list and no name given, JARVIS asks which one rather than picking; an unknown name lists what you have.
+- **Acceptance tests.** `tests/unit/test_m15_lists.py` (18): add/read/complete/remove over `todo.*`; pending-only reads; single-list default and the ask-which-one cases; the enable switch blocks every op when off; and the offline add/read path, which also leaves non-list commands alone.
+
+This is the lists half of M15; timers and the upkeep watch (low batteries, long-unavailable devices, pending updates, backup age) follow in their own releases.
+
+## [9.291.0] — SIP calls can speak in JARVIS's own voice (`MCU-GCR-002` M16, calling slice)
+
+Builds on the 9.290.0 calling slice. Where a call service supports it, JARVIS now places the call **in its own voice** instead of the call engine's default — so a spoken call sounds like JARVIS, the same voice it answers in. Strictly additive.
+
+- **Sends JARVIS's set voice with the call.** JARVIS adds its configured speech engine (`tts_entity`), the engine's voice ID (e.g. `en_GB-jarvis-medium`) and, where the engine needs it, a language to the call payload — exactly what JARVIS speaks replies with. The voice ID only exists inside its engine, so it is always sent together with `tts_entity`, never alone; a Piper voice carries its language in the voice name, so no separate language is sent for Piper. This is **on by default for Google Voice** (the call service known to accept the fields) and **off for any other call service**, which may not have them — a service without the fields is never sent them. The **`sip_call_send_voice` switch** in the panel overrides either way: turn it off to use the engine's default voice, or on for another service you know supports it.
+- **A rejected voice never loses the call.** A call service that doesn't know a voice refuses the whole action before anything is dialed (`ServiceValidationError`). Because nothing was dialed, JARVIS retries the call **once without the voice field**, so a voice setting can never drop a call — and never rings anyone twice (a retry only ever follows an error that placed no call). The voice path dispatches in the background, so this never holds up the voice turn.
+- **Portable, like the rest of the payload.** The field names are configurable (`sip_call_tts_entity_field`, `sip_call_voice_field`, `sip_call_language_field`; defaults `tts_entity` / `voice` / `language`) so a call service that names them differently still works. The defaults match `google_voice.place_call`.
+- **In the settings panel** (standing rule): the Place calls (SIP) section gains the **Speak calls in JARVIS's voice** switch and the three voice field-name boxes.
+- **Acceptance tests.** On by default for Google Voice and off for another service; an explicit switch value overrides either way; a sent payload carries `tts_entity` + voice (and language only for a non-Piper engine); an unresolved engine sends nothing; the field names are configurable; a `ServiceValidationError` with a voice present retries once without it; any other error, or no voice field, is not retried; and the retry can't double-ring.
+
+**Note on availability:** the `voice` field needs a call service that accepts it — `google_voice.place_call` from **integration 0.8.0+**. It is on by default for Google Voice; on **0.7.0** (which has `tts_entity`/`language` but not `voice`) each call sends the voice, is refused, and is retried once without it, so it still connects in `tts_entity`'s default voice — update to 0.8.0 for JARVIS's voice. For any other call service the voice is off by default; turn `sip_call_send_voice` on only if that service accepts these fields. As with the 9.290.0 slice, calling has not been verified on real hardware.
+
+## [9.290.0] — JARVIS places phone calls over SIP, with a SIP settings section (`MCU-GCR-002` M16, calling slice)
+
+Advances Milestone M16 (gaps 4, 5, 17 — "communications beyond the room") with the **calling** half, the sibling of the texting slice in 9.288.0. JARVIS can now place a voice call over SIP — ring a saved contact ("call Mum") or a number the owner just spoke — through whatever call service the owner's own SIP/VoIP setup exposes. Ships **behind a `sip_enabled` switch, off by default** (roadmap rule 1), strictly additive, and fail-closed. SIP is an **optional, owner-configured outside-voice transport**: every other channel (notifications, texts, announcements) works with no SIP configured. Per the standing rule, the whole feature has a settings section in the Jarvis panel.
+
+- **A portable calling module (`sip_call.py`, new).** JARVIS does not embed a SIP stack or assume one vendor — it drives the Home Assistant service the owner points it at (`sip_call_service`: a `voip.*` service, a SIP bridge, or a `script`/`rest_command` that tells a PBX such as Asterisk to originate a call). The **payload field names are configurable** (`sip_call_number_field`, `sip_call_message_field`, `sip_call_caller_id_field`, plus a `sip_call_extra` map of fixed fields) so JARVIS conforms to the call service's own convention — a specific SIP gateway's, another SIP server's, or a plain notify service's — rather than fixing one wire shape. Defaults are `number` / `message` / `caller_id`.
+- **Never dials without a grant or confirmation (rule 4), and never an emergency number.** A number the owner entered as a SIP contact, or the owner's own number, is a standing grant; any other number must be confirmed on the turn. Learning can never add a contact — only numbers the owner typed are callable unprompted. JARVIS **refuses emergency and special-service numbers** (911, 988, N11, premium 900/976) before any dialling and never implies it can reach emergency services. Calls are rate-limited (a handful an hour) and de-duplicated, and every call is journaled (masked) — like the SMS and notify paths, placing a call is an outbound communication, so it is classified as a communication path in the actuator-bypass and coverage gates, not a home-state actuation.
+- **A call never holds up a reply.** A call service can block until the call ends (up to minutes), so the call is dispatched non-blocking: JARVIS says it is calling and returns at once, and the call's outcome arrives on the service's own event. The default payload (`number` + `message`, no caller ID unless a from-number is set) matches a `google_voice.place_call`-style service out of the box, while the configurable field names cover other SIP servers.
+- **`place_call` agent tool + the SIP settings section.** The model gets a `place_call(to, message, confirm)` tool. The panel gains a **Place calls (SIP)** section under Notifications: the enable switch, the call service, the configurable payload field names and extra fields, caller ID, SIP server/username, a contacts list, and a **Check calling** button that runs the integration's `probe_calling` readiness check (places no call).
+- **Write-only SIP password.** The SIP account password is stored in Home Assistant's `secrets.yaml` as `jarvis_sip_password` and is **never read back** to the panel, diagnostics or logs — the panel shows only a "set ✓" indicator (a non-secret presence flag). The owner references it from their own SIP config the native way, `!secret jarvis_sip_password`. Diagnostics redacts any `*password*` key as a second line of defence.
+- **Acceptance tests.** Off by default dials nothing; a saved contact and the owner's own number are called directly; an unsaved number is refused without confirmation and placed with it; an unknown contact or an unavailable call service fails with a clear reason; calls are rate-limited and de-duplicated; the payload field names are configurable; the readiness probe places no call; and the password is write-only (absent from panel-writable keys and the readback, redacted in diagnostics, surfaced only as presence).
+
+**Note on availability:** placing a call needs a call service to point at. One such service now exists — `google_voice.place_call` (Google Voice integration 0.7.0 + SIP gateway add-on), which takes `number` + `message` and matches JARVIS's default payload out of the box; set `sip_call_service` to it. Any other `voip.*` / SIP / PBX service works too via the configurable field names. Calling has **not yet been verified on real hardware**, so this slice ships the settings, credentials, safety rules and the `place_call` plumbing — on-device confirmation that a call actually connects is the owner's, as with earlier physical milestones. Reporting how a call ended (the service's `status` / `reason` / `google_voice_call_ended` event) is a follow-up, and M17's escalation ladder will treat "completed" as not yet acknowledged, since voicemail is indistinguishable.
+## [9.289.1] — JARVIS answers every text, not only the newest
+
+JARVIS read incoming texts from the Google Voice "latest" sensor, which only shows the newest one. Two texts within a minute could lose one, and the same text sent twice in a row was answered once.
+
+- **Each text is answered (`sms_link.py`).** Google Voice 0.6.0 reports every new incoming text as a `google_voice_message_received` event, and JARVIS now answers from that. Texts from one number are answered one at a time, in the order they arrived. With an older Google Voice, JARVIS keeps using the sensor, so **update Google Voice to 0.6.0** to get the fix.
+- **Reading a conversation first no longer stops the answer.** With Google Voice 0.6.0, a text you already opened in Google Voice is answered too; the unread check could drop a second text after JARVIS replied to the first.
+- **The other limits are unchanged.** Only approved numbers, one-to-one conversations, never JARVIS's own texts, read-only tools, and at most 20 answers per hour. An answer that takes over three minutes is dropped so it can't hold up the next text.
+- **Not covered.** A text that arrives while Home Assistant restarts isn't answered, nor is one with exactly the same words as something JARVIS texted in the last hour (that check stops JARVIS from answering itself).
+- **Tests.** `test_sms_link.py` covers two texts at once, a repeated text, one answer when both the event and the sensor report a text, and every ignored case for events.
+
+## [9.289.0] — Spoken clock times sound human (#789)
+
+JARVIS now speaks clock times the way a person says them, instead of letting the TTS engine read the raw numeric string. With Piper/espeak, `8:00 PM` was read as "eight zero zero P M" and `00:00` as "zero zero zero zero" — robotic and momentarily confusing on briefings, reminders and announcements.
+
+- **Shared humanizer at every speech egress (`tts_helper.humanize_spoken_text`).** Applied in `tts_helper.async_announce`, `observer._speak`, `proactive_audio._speak_tts` and `camera_audio._tts_audio_url`, so every spoken path is consistent. `8:00 PM → "8 pm"`, `12:00 AM / 00:00 → "midnight"`, `12:00 PM → "noon"`, `8:30 PM → "8:30 pm"`, `20:30 → "8:30 pm"`. Spoken/display text only — entity states, schedules and stored timestamps are untouched.
+- **English only, so other languages are never corrupted (#334).** The spoken base language is resolved from the explicit language, else the Piper voice name (`en_GB-jarvis-*` / `de_DE-*`), else the English default; non-English speech is returned unchanged so no English words leak into a German or Russian voice. Fail-safe: any error returns the original text.
+- **Conservative, no false positives.** 12-hour times always carry am/pm so they are safe; bare 24-hour times are rewritten only for an unambiguous leading-zero hour (00–09) or 13–23, so a timer/score/ratio like "2:30 left" or "3:1" is left alone. A negative lookahead prevents the 24-hour pass from re-tagging a time the 12-hour pass already produced.
+- **Tests.** `tests/unit/test_tts_humanize_times.py` — 34 cases covering phrasing, ambiguity guards, no double-substitution, language gating and fail-safe behaviour.
+
+Reported by @epajfl00.
+
+## [9.288.0] — JARVIS texts you, and answers your texts, through Google Voice (`MCU-GCR-002` M16, owner slice)
+
+Advances Milestone M16 (gap 5, "calls and messages outside the house") for the owner only. JARVIS can now reach the owner's phone by text message, and the owner can text JARVIS a question, through the separate **Google Voice** integration ([sam3gp8/google-voice-ha](https://github.com/sam3gp8/google-voice-ha), 0.3.2+). Both abilities ship **behind their own switches, off by default** (roadmap rule 1). JARVIS only ever texts numbers the owner typed into the panel, so nothing reaches anyone outside the household without the owner's grant, and learning can never add a number (rule 4). Google Voice is disposable transport: the numbers and the journal stay inside JARVIS (rule 7).
+
+- **Texts to the owner (`sms_link.py`, `sms_owner_enabled` + `sms_owner_number`).** Alerts that already push to the owner's phone also go out as a text: cognitive, intrusion and hazard alerts (`cognitive_core`), appliance alerts in notify-only mode, held "tell me when you see them" messages (`notify_queue`) and the `send_notification` tool, which now also works with texts alone. A firing reminder is texted too, and when nobody is home the text replaces waiting for someone to come back. Texts are capped at 320 characters, the same text within two minutes is sent once (so a push plus its fallback never double-texts), and at most 10 go out per hour.
+- **Answering texts (`sms_inbound_enabled` + `sms_allowed_numbers`).** JARVIS watches the Google Voice "latest" sensor (the integration checks the inbox once a minute) and answers a new, unread one-to-one text from the owner's number or a listed number, in the same conversation. A texted turn runs the model with **read-only tools only** (entity state, search, area devices, home summary, calendar, weather): a sender number is not proof of identity, so nothing in the home changes by text. JARVIS never answers its own texts, a group conversation, an unknown number, or a conversation already read in Google Voice (which also keeps it from answering texts the owner sends to other people). At most 20 inbound texts are answered per hour; a short per-number history lets a follow-up question work.
+- **Panel.** Four rows under Settings → Notifications, with a hint when Google Voice isn't installed, translated into all 22 panel languages. The keys join `PANEL_WRITABLE_KEYS` and the panel-data readback.
+- **Gates.** `google_voice` joins the communication domains in the actuator-bypass gate: `send_sms` is an outbound message, not a change to the home.
+- **Tests.** `test_sms_link.py` and `test_sms_link_reminders.py` cover defaults off, the owner number, dedupe, the rate limits, the read-only tool set, every ignored-message case, and each existing owner path texting once. Panel smoke test covers the new rows.
+
+**What the owner verifies on device:** the sender is read from Google Voice's conversation id (`t.+15551234567`), which the integration exposes but which hasn't been checked against a real inbound text yet, and the "unread" signal for an incoming text likewise. Turn on `sms_inbound_enabled`, text JARVIS from your phone, and check the JARVIS log's `SMS` lines.
+## [9.287.0] — M14 Visual output surfaces: show content on a screen (`MCU-GCR-002`)
+
+Advances Milestone M14 (closes gaps 2 and 13). JARVIS could speak an answer but had no way to *show* one — no path to put a camera feed, a dashboard, or a glanceable panel on a screen, and nothing to decide *which* screen or whether the people in front of it are allowed to see it. M14 adds a `show_on_screen` capability that resolves a target screen, classifies what is being shown, clears it through the same fail-closed privacy gate the spoken path uses, drives exactly one surface, and routes through the universal actuator seam so every show is journal-reconstructable. The whole feature ships **behind a `visual_output` switch, off by default** (roadmap rule 1), is strictly additive, and fails closed — an unresolved screen or an unsatisfied viewer check shows nothing and says why.
+
+- **A visual-output surface (`display.py`, new).** Resolves a spoken screen reference — a named room, "here" (the requesting device's area), or an explicit entity — to a concrete display via the existing room/area and device-registry helpers; classifies the content (a camera in a private area is treated as sensitive, a person's agenda as personal to them, weather/energy/charts as household); and picks one back end: a camera plays as a stream on a media player, a dashboard loads through Browser Mod or Fully Kiosk when present, and anything else falls back to a JARVIS panel/HUD event. One request drives one surface — never two at once.
+- **Privacy reuses the M3 disclosure gate.** Before anything is shown, the people the screen faces are resolved from presence, and personal or sensitive content is cleared through `privacy_guard.can_disclose` for **every** viewer: one bystander who may not see it blocks the whole screen, and an empty or unknown audience fails closed. Household content shows without gating. A private-room camera on a shared screen, or one person's agenda in front of a guest, is refused with a spoken reason and no actuation.
+- **Routed through the actuator seam (`agent.py`, `actuation`).** The new `show_on_screen` tool (content, target, screen, person) and its handler converge on `actuation.execute_actuator`, so a show is planned, executed, and published as a canonical event the ledger records — the episode reconstructs from the journal like any other actuation. It changes no safety-relevant home state, so it is declared a non-actuator display/disclosure surface in the coverage gate (like playing music).
+- **Panel control.** `visual_output` ships with a toggle in the Jarvis panel, honouring the standing rule that every new option has a UI control.
+- **Acceptance tests.** A camera plays on a named TV as a stream; a sensitive private-room camera and another person's agenda are both blocked on a shared screen with nothing actuated; an unknown or offline screen fails with a clear reason and no actuation; one request fires exactly one surface; the feature off by default refuses and shows nothing; plus the full voice→screen→privacy-check→single-surface scenario, verified journal-reconstructable on the real seam.
+
+## [9.286.0] — M13 Conversational reflex: streaming replies + barge-in (`MCU-GCR-002`)
+
+Advances Milestone M13 (closes gaps 1 and 9). The reply pipeline could only return a whole answer, so text-to-speech couldn't start until the model finished, and interruption was limited to short "stop" commands. M13 adds real token streaming end to end and lets a new utterance cut in mid-answer. Both abilities ship **behind their own switches, off by default** (roadmap rule 1), are strictly additive, and fail closed to today's whole-answer path. Faster answers never skip authority: a tool call is driven to completion and cleared through the normal gates before anything runs, and only text is ever spoken (rule 6).
+
+- **Providers stream tokens (`llm_provider.py`).** Every streaming-capable provider (OpenAI-compatible and the Ollama path) now exposes `supports_streaming()` and a `chat_stream()` that yields text deltas as they generate, accumulates tool-call deltas for the final result, records time-to-first-audio, and falls back to the whole-answer call if a stream can't start or breaks before any token. The Ollama concurrency gate is held for the stream's lifetime and released on an early close (barge-in).
+- **The tool loop and the native agent loop stream the answer (`tool_driver.py`, `agent.py`).** Given an `on_text_delta` callback and a streaming client, each turn streams its visible text live while tool calls run first and are never spoken. A tool call split across deltas executes exactly once, after it is whole and authority-cleared. Fail-closed: a stream that yields nothing falls through to the blocking call, so every existing recovery path (Responses-API retry, tool-unsupported drop, 413 slim retry, reasoning-tier fallback) still runs and there is no double-speak.
+- **Deltas feed Home Assistant's chat log (`reply_streaming.py`, `conversation.py`).** A new fail-closed bridge hands HA's `async_add_delta_content_stream` (2025.7+) the turn's tokens so HA's own TTS starts on the first sentence, running the agent concurrently. It engages only when the owner turns on `streaming_reply` and the running HA exposes the API; once the chat log has streamed the reply, the Cast announce and whole-answer speech are suppressed so the answer never plays twice.
+- **Barge-in (`tts_helper.py`, `continued_conversation.py`, `conversation.py`).** Announcements are registered against their speakers; a new utterance that passes the relevance gate stops the in-flight announcement on that device and folds the cut-off answer into the turn so a correction ("no, the other lamp") resolves in context. **Safety and grave announcements** (hazard, intrusion, evacuate, …) are never cut off by casual speech — only an explicit stop command forces through. Behind the `barge_in` switch, off by default.
+- **Time-to-first-audio in diagnostics + panel controls.** The config-entry diagnostics gain a `first_audio` block (per provider/tier count and avg/min/max ms, timings only), so the owner can measure whether streaming lowered median first-audio. Both new switches ship with toggles in the Jarvis panel (under Fast Chat), honouring the standing rule that every new option has a UI control.
+- **Acceptance tests.** First audio arrives before the whole answer exists; a split tool call executes once and only after it clears authority; a non-streaming provider and an HA without the API both fall back to whole-answer; a grave announcement survives casual speech but yields to an explicit stop; and a full mid-sentence-correction scenario reconstructs end to end.
+
+**On-device verification is the owner's**, as with earlier physical milestones: the DoD's "median time-to-first-audio measurably lower" and "interruption works on a satellite" are runtime measurements on real hardware. Turn on `streaming_reply` and `barge_in`, then read the `first_audio` diagnostics to confirm the win on this install. The formal M13 certification scenario class is added at the final `MCU-GCR-002` certification gate.
+
+## [9.285.0] — M12 MCU systems certification — readiness, not a certificate (`MCU-GCR-001`)
+
+Advances Milestone M12 (the final gate) as far as it can honestly go from off-device: it makes the certification suite complete and impossible to fake, proves every available primitive, and hands the owner a precise soak checklist. **M12 is recorded as NOT CERTIFIED** — true verification and owner sign-off are deferred to the physical soak at M21. Deferring verification is not a sign-off.
+
+- **The suite is now the full fourteen required classes (`kernel/certification.py`).** The roadmap's M12 gate requires fourteen scenario classes; the kernel carried ten. Added the four missing required classes — `privacy`, `multimodal_handoff`, `hazard`, `optimization` — appended so the ten wired classes keep their canonical ranks. They have **no automated closed-loop surface yet** and are held open (demonstrated only under the owner's physical soak), so `is_certified` can never read True over a subset of the suite. This is the anti-inflation core of M12: no "certified" verdict while any required class is unproven.
+- **The certification CI gate keeps it honest (`scripts/kernel_certification_check.py`).** The four open classes join the honesty invariant (they must stay *unwired* — a hollow emit fails the build), and a new **accounting invariant** fails the build if any class in `certification.CLASSES` is neither wired nor declared open. So a future class can never silently escape the suite.
+- **Anti-inflation guard tests (`tests/unit/test_m12_certification_suite.py`).** Pin that the suite is exactly the fourteen required classes; that driving every live observer closes at most 10/14 and **cannot** certify; that the open classes are never hollow-wired; and that the gate accounts for every class.
+- **Certification-readiness runbook (`docs/M12_CERTIFICATION_READINESS.md`).** Per scenario class, splits what is proven by automated evidence from what the M21 physical soak must still close. It is install-agnostic: it names which config-entry diagnostics fields to read for readiness (service health and breaker state, authority parity, token telemetry, turn latency, and the shadow certification dashboard) without baking in any one install's private figures, and defines the recommended 7-day soak with scripted failure injection and the recertification triggers.
+
+No runtime behaviour changes: the four new classes are observe-only placeholders in a pure kernel record, everything stays in its current shadow/enforce state, and the change is strictly fail-closed (the dashboard denominator grows from 10 to 14, so coverage can only read lower, never higher).
+
+## [9.284.1] — Governance: show the four opt-in shadows the panel was hiding
+
+Four owner-opt-in enforce rungs were built, tested and kill-switched with their own config keys, but never joined the governance registry (`enforcement.py`). The Governance tab only renders registry switches, so these shadows kept running observe-only with no way to promote them from the panel:
+
+- **Working memory quiets announcements** (`output_gate.WORKING_MEMORY_ENFORCE`, `working_memory_enforce`, Phase K) — tighten-only.
+- **Presence alone doesn't identify a person** (`identity.IDENTITY_FABRIC_ENFORCE`, `identity_fabric_enforce`, Phase I½, #237).
+- **Kernel decides when the home is over peak** (`energy.ENVIRONMENT_ENFORCE`, `environment_enforce`, Phase X).
+- **Proactive loop runs as the cognitive cycle** (`cognitive_core.COGNITIVE_CYCLE_ENFORCE`, Phase J4, #239). Its config key lives in the entry config, so the switch drives the module flag, which the consumer already honours.
+
+All four join as **capabilities that ship OFF**, so nothing changes until you turn one on. None is `bulk_safe`: the one-click "enable all ready & fail-safe shadows" control still flips the same five switches.
+
+- **Tests (`tests/unit/test_enforcement.py`).** Seven new tests: the four are registered with the right module/attr/alias and reach the panel's capability list; each can be switched on; the one-click control leaves them alone; each alias is the key its consumer reads; every registered flag exists in its module with a matching default; and a guard that fails if any shipped-OFF `*_ENFORCE` flag in the package is missing from the registry again.
+
+## [9.284.0] — M11 Self-Optimization & Research Agency (`MCU-GCR-001`)
+
+Completes Milestone M11 by proving — and closing the last gaps in — the self-optimization and research-agency primitives: per-request/per-tier/per-model/lifetime cost telemetry with honest unknown-price surfacing, a tiered tuning guardrail with measured-improvement comparison and immutable forbidden parameters, and bounded, claim-typed, provenanced research that can never self-authorize an action.
+
+- **Honest unknown-price surfacing (`kernel/token_telemetry.py`).** Added `PriceBook.price_known()` and `pricing_coverage()`: an unpriced model's token counts are still recorded but its *cost* is reported as unknown, and a total that includes any unpriced call is flagged `cost_is_lower_bound=True` with the unpriced model ids — so a cost figure is a labelled bounded estimate, never a silent zero. (Attribution by tier/model/correlation and cross-restart lifetime totals via `merge_totals` were already present and are now covered by M11 acceptance tests; `TOKEN_TELEMETRY_ENFORCE` is already live.)
+- **Measured-improvement comparison (`kernel/optimize.py`).** Added `Improvement` + `measure_improvement()` so a safe-tier tuning can be proven to yield a *measured* gain against a baseline (honouring each metric's `lower_is_better` direction), with a regression honestly reported as no improvement. The existing tiered guardrail (SAFE self-tunable within owner bounds, SENSITIVE owner-gated, FORBIDDEN/unknown rejected) is unchanged; `kernel/rsi.py` keeps governance-core files immutable to recursive self-improvement.
+- **Research never self-authorizes (`kernel/inquiry.py`).** Added `Conclusion.requires_authorization` (always `True`): the inquiry layer concludes but holds no actuator and grants no authority, so acting on any conclusion — even a high-confidence `recommendation` — is a separate step that must pass the normal authority gate. Claim-typing (fact/observation/inference/prediction/hypothesis/recommendation), per-finding provenance, the hard spend cap, and contradiction-capped confidence were already present.
+- **Verification (`tests/unit/test_m11_self_optimization_research.py`).** Added 10 M11 acceptance tests covering usage attribution by tier/model/correlation, lifetime totals surviving restart, unknown-price surfacing, safe-tier tuning within bounds + measured improvement, unknown-parameter immutability, forbidden-governance-parameter and governance-file immutability, research claim-typing, provenance + surfaced contradictions, hard investigation budgets, and research-cannot-bypass-authorization.
+
+No enforce/safety/autonomy switch flipped. M11 is the pure-primitive + acceptance-proof + honest-surfacing layer; enforce-promotion and physical-HAOS/soak proof remain owner-gated / M12.
+## [9.283.0] — Natural-language automation builder: context, schema & serialization hardening
+
+Hardens the natural-language → YAML automation generator (`automation_creator.py`) across seven audited gaps so a drafted automation binds real entities/services, emits valid Home Assistant action schemas, and serializes cleanly — the LLM's logic was already strong; the surrounding context, service awareness, and serialization layers were where it broke. All changes are local-first, fail-open, and leave the fast service/learned-installer paths (which pass `validate=False`) unchanged.
+
+- **Richer entity context (P1).** `event.*` is now a first-class trigger source alongside `person.*`, so the model stops confessing "no doorbell/person entity exists" and hallucinating `person.sam` or proxying a chime with a plate sensor. Each candidate carries a domain-specific suffix: a `person`'s live state, an `event`'s valid `event_type` values (e.g. `ring`), and a `media_player` speaker-**group** marker.
+- **Live service & TTS discovery (P2).** The drafting prompt now injects the home's real `notify.*` services (so "my Pixel 9 Pro" → `notify.mobile_app_pixel_9_pro` instead of a `notify.notify` fallback) plus the configured TTS engine and JARVIS voice id (`tts.piper` / `en_GB-jarvis-medium`), discovered via `tts_helper`.
+- **Action-schema guidance (P3).** The prompt teaches the two shapes the model got wrong at runtime: `tts.speak` targets a `tts.*` engine with the speaker under `data.media_player_entity_id` (never a `media_player` in `target`), and high-priority Android push options (`ttl`, `priority`, `channel`, `importance`, `tag`) nest under `data.data`.
+- **Execution hygiene (P4).** A plain `state` trigger watching a specific `to:` state now defaults to `not_from: [unavailable, unknown]` so a bulb reconnecting as `on` can't fire a phantom "turned on"; an attribute trigger or one the author already constrained is left untouched. `mode: single` now emits `max_exceeded: silent` by default (overridable).
+- **Idiomatic serialization (P5).** The built config is ordered `id, alias, description, triggers, conditions, actions, mode, max_exceeded` and every `yaml.dump` uses `sort_keys=False, allow_unicode=True`, so output is no longer alphabetically scrambled and `JARVIS · …` is no longer mangled to `\xB7`.
+- **Native schema validation + id-collision guard (P6).** When validating, the draft now also passes through Home Assistant's own automation schema (`async_validate_config_item`) to catch an invalid payload/target before any write (fail-open when HA isn't importable). A generated id that would collide with a *different* existing automation is suffixed (`_2`, `_3`, …) instead of silently overwriting the user's own automation; updating JARVIS's own automation keeps its id.
+- **Domain disambiguation (P7).** A lamp exposed as both `light.*` and `switch.*` resolves to the `light.*` entity when the request is about a lamp/light; standalone switches and non-light requests are unaffected.
+- **Verification (`tests/unit/test_automation_builder_hardening.py`).** 22 new tests covering every priority's deterministic layer (context, prompt, post-processing, validation, serialization); the full automation suite stays green.
+
+## [9.282.0] — M10 Resilient Local & Remote Compute (`MCU-GCR-001`)
+
+Completes Milestone M10 task-class compute capability matrix, local-first fallback by task class and risk, bounded timeout/retry budgets and work-queue admission, provider-handover correlation/idempotency (a recovered provider never double-acts), structural canonical-state-stays-home invariant, and an honest offline-capability envelope documented to match tested behaviour:
+
+- **Task-class capability matrix, local-first fallback & honest offline envelope (`kernel/resilience.py`).** Added compute modes (`deterministic` on-box floor → `local_model` → `cloud_model`), risk classes, and six task classes (`safety`, `device_control`, `conversation`, `proactive`, `vision`, `research`) with a `CAPABILITY_MATRIX` of `TaskClassSpec` fallback chains. Added `resolve_task()` (walks the local-first chain, states offline-unavailability honestly rather than silently degrading) and `offline_envelope()` (which classes are served, by which mode, for a given mode health). **Safety's only mode is deterministic — a hazard/intrusion alert fires with every LLM provider down** (architecture rule 5). Every actuating resolution carries `authority_required=True` in every mode and the module exposes no "authorized" verdict, so a local/deterministic fallback can never bypass the authority/privacy gate.
+- **Bounded budgets, bounded queues, canonical-state invariant (`kernel/resilience.py`).** Added `Budget` (per-attempt `timeout_ms`, `max_retries`, hard `max_total_ms` ceiling) whose `plan()` truncates retries that would overrun the ceiling — retries are bounded by construction — with per-class `BUDGETS` (safety never retries; research gets the most patience). Added `admit()` bounded work-queue admission (`reject_new` / `drop_oldest`) so camera/audio queues never exceed capacity under overload, and `canonical_integrity()` proving a cloud/edge outage cannot lose canonical goals/permissions/journal (the canonical tier is never an offload target).
+- **Provider-handover correlation & idempotent recovery (`kernel/resilience.py`).** Added `HandoffTicket` + `start_handoff()` / `next_attempt()` / `settle()` / `should_execute_on_return()`: a failover to another mode preserves the correlation and idempotency keys, and a recovered provider's late result is a no-op once the task's idempotency key is settled — so provider return never duplicates an actuation a fallback already completed.
+- **Live observe-only binder (`connectivity.py`).** The circuit breaker now folds its real cloud-reachability into the M10 capability matrix and logs the offline envelope (which task classes stay served, by which mode) on each reachable↔down transition — observe-only, same `resilience_shadow` kill-switch, the breaker's own verdict unchanged. The Ollama concurrency gate and bounded 503 backoff in `llm_provider` are the live enforcement of the queue/retry bounds.
+- **Honest offline-capability documentation (`docs/LOCAL_PARITY.md`).** Added the offline-capability envelope table and its three structural invariants (safety never needs an LLM; local fallback cannot bypass authority; canonical state stays home) so README/LOCAL_PARITY claims match the tested matrix. Enforce-promotion of the federation policy and physical-HAOS soak proof remain owner-gated / M12.
+- **Verification (`tests/unit/test_m10_resilient_compute.py`).** Added 9 M10 acceptance tests covering cloud-outage safety/deterministic availability, safe local-model fallback, idempotent no-double-actuation on provider return, bounded timeouts/retries, correlation survival across handover, local-fallback authority gate, bounded work queues under overload, canonical-state preservation through compute outage, and offline-envelope/documentation parity.
+
+## [9.281.0] — Memory panel: "About me" facts survive a refresh (#775)
+
+Fixes a Memory-panel read/write inconsistency where a personal **About me** fact taught through the panel appeared immediately but vanished on the next fresh read (F5 or tab switch), while Household and People facts survived. Nothing was ever deleted — the row stayed live in `knowledge.db`; only the panel's display was wrong.
+
+- **Root cause (`websocket.py`, `ws_get_knowledge`).** The fresh read applied the M3 privacy filter against the WS caller's *resolved* subject (an authenticated admin often maps to a non-`primary` subject, e.g. `my_home_administrator`), so owner `primary` facts were withheld on read even though the unfiltered TEACH response had just shown them. Household/People are shared by default, so only personal subjects disappeared.
+- **Fix.** The panel is the owner's management UI (TEACH/FORGET are already `@require_admin`). An **admin** caller now reads the union of their resolved subject **and** the owner subject `primary`, so their own About-me facts are visible on a fresh read. Non-admin callers keep their single resolved audience — other residents' personal facts stay withheld, so the M3 cross-subject non-disclosure rule is unchanged for them.
+- **Verification (`tests/unit/test_m3_identity_privacy_enforcement.py`).** Added coverage for an unmapped admin (sees household + own `primary`, never another resident's), a mapped admin (union of their subject and `primary`), and an unmapped non-admin (household only — no `primary` fallback, no privacy regression).
+
+Contributed by @illuminaticaxt-glitch.
+
+## [9.280.0] — M9 Physical-World & Multimodal Continuity (`MCU-GCR-001`)
+
+Completes Milestone M9 environmental fact provenance/freshness/availability, epistemic fact-kind separation, multimodal evidence correlation, cross-surface interaction handoff with requester/intent preservation, single-announcement privacy/audience arbitration, and floor/area spatial routing with documented fallback:
+
+- **Environmental provenance, freshness, availability & multimodal correlation (`kernel/environment.py`).** Added `FACT_KINDS` (`observation`, `inference`, `prediction`, `recommendation`) and `AVAILABILITY_STATES` (`available`, `stale`, `missing`, `unavailable`) on `Reading` with `is_fresh_at()` / `is_usable_at()`. Added `assess_with_freshness()` so stale/missing/unavailable sensors are explicitly flagged and never scored as normal fresh readings. Added `MultimodalEvidence`, `MultimodalTrace`, and `correlate_multimodal()` enforcing freshness windows, `identity ≠ presence` (presence/motion never assumes identity), and explicit authority boundaries.
+- **Cross-surface handoff & single-announcement privacy arbiter (`kernel/surfaces.py`).** Extended `Interaction` / `start_interaction()` / `handoff()` to preserve `requester` and `intent` alongside `interaction_id` across voice → mobile → HUD handoffs. Extended `Surface` with optional `area`, `audience`, `authorized_users`, and fail-closed `allows_restricted(subject)`. Added thread-safe `DeliveryArbiter` guaranteeing each `event_id` is emitted at most once while honoring mute and room-audience privacy rules.
+- **Spatial routing with documented fallback (`kernel/space_time.py`).** Added `SpatialGraph.route_area()` routing across `exact` → `graph_hop` → `same_floor` → `fallback` → `none`.
+- **Verification (`tests/unit/test_m9_multimodal_continuity.py`).** Added 5 M9 acceptance tests covering all M9 acceptance criteria.
+
+## [9.279.0] — M8 Graduated/Contextual Autonomy & Hazard Lifecycle (`MCU-GCR-001`)
+
+Completes Milestone M8 unified per-capability graduated autonomy with immutable owner ceilings, contextual tightening, life-safety pinning, and durable offline-safe multi-hazard lifecycles (smoke, CO, gas, water, freeze):
+
+- **Unified per-capability trust, immutable owner ceiling & contextual tightening (`kernel/autonomy.py`).** Extended `AutonomyContext` with `away`, `uncertainty`, and `safety_event` alongside `guests_present`, `asleep`, and `low_confidence` (plus `.restrictive_reasons`). Added `AutonomyPolicy` (verified sample count, success rate, and minimum confidence bound), `is_life_safety_capability()`, `UnifiedAutonomyDecision`, and `evaluate_autonomy()` combining verified evidence, immutable `owner_ceiling`, failure/correction demotion, downward-only contextual tightening, and `SECURITY`/life-safety pinning.
+- **Durable multi-hazard lifecycle manager (`hazard_situation.py`).** Added `SUPPORTED_HAZARDS` (`smoke`, `co`, `gas`, `water`, `freeze`) and `HazardLifecycleManager` backed by `situations.db` covering detection, confirmation, escalation, deduplication, stale/unavailable sensor handling (never silently clearing active hazards), durable owner acknowledgement without clearing physical hazard state, resolution, recurrence tracking, restart persistence, authoritative HA alarm attribution, and zero-LLM deterministic operation.
+- **Verification (`tests/unit/test_m8_autonomy_hazard_lifecycle.py`).** Added 8 M8 acceptance tests covering evidence + confidence graduation, failure/correction demotion, all 6 contextual modifiers + immutable owner ceiling, security/life-safety pinning + optimizer immutability, and full lifecycle + restart persistence across all 5 hazard kinds.
+
+## [9.278.0] — M7 Advanced Planning, Verification & Recovery (`MCU-GCR-001`)
+
+Completes Milestone M7 multi-constraint planning, explained alternative selection, 6-state verification, controlled authorized saga/compensation recovery, honest non-reversible reporting, journal-backed restart deduplication, and traceable replanning:
+
+- **Constraints, explained alternatives, 6-state verification, saga executor & replanning (`kernel/plan.py`).** Added `PlanConstraint` + `evaluate_constraints()` (`user`, `household`, `safety`, `time`, `resource`, mandatory fail-closed), `AlternativeSelection` + `select_plan_alternative()` (precondition/constraint filtering with selection explanation), 6 canonical verification states (`success`, `failure`, `partial`, `timeout`, `unknown`, `succeeded_but_unverified`) + `classify_verification()`, documented `REVERSIBLE_ACTIONS` + `is_reversible_action()`, `PlanRevision` + `replan_on_change()`, and `execute_saga()` / `SagaResult` (mandatory constraint gating, durable `ExecutionJournal` idempotency dedup across restarts, authorized reverse-order compensation for reversible actions, and honest reporting of non-reversible or unauthorized compensations).
+- **Durable plan revision & compensation journaling (`kernel/journal.py`).** Added `plan_revisions` SQLite migration + `ExecutionJournal.record_revision()` and `revisions()` so replans and compensations are durably traceable.
+- **Verification (`tests/unit/test_m7_planning_verification_recovery.py`).** Added 6 M7 acceptance tests covering multi-constraint blocking, alternative selection explanations, all 6 verification states, authorized compensation vs non-reversible honest reporting, unauthorized compensation blocking, restart journal dedup, and traceable replanning.
+
+## [9.277.0] — M6 Bounded Agency & Delegation (`MCU-GCR-001`)
+
+Completes Milestone M6 least-privilege explicit root capabilities, strict child capability/scope/risk subset enforcement, durable 8-state delegation lifecycle, multi-dimensional budgets, action/cost attribution, cancellation & revocation cascade, restart reconciliation, and peer bid/claim/execute/settle coordination:
+
+- **Strict least-privilege root & durable delegation registry (`kernel/agency.py`, `agent.py`).** Added `strict_root()` (rejecting wildcard `"*"` in production), `CapabilityGrant` + `is_subset_grant()` (enforcing strict subset across operation, target scope, and risk class), `DelegationBudget` (`max_tokens`, `max_seconds`, `max_retries`, `max_actions`, `max_depth`), full 8-state lifecycle (`requested`, `approved`, `spawned`, `active`, `settled`, `failed`, `cancelled`, `expired`), and `DelegationRegistry` (durable atomic persistence, strict subset checks, budget exhaustion, cancellation/revocation cascade to descendants, action/cost attribution, and `reconcile_on_restart()`). Replaced all 4 wildcard `("*",)` root calls in `agent.py` with `_explicit_root_capabilities()` + `strict_root()`.
+- **Peer bid/claim/execute/settle coordination (`kernel/coordination.py`).** Added thread-safe `PeerCoordinator` with single-winner arbitration, lease TTLs, exclusive `begin_execute()` locking to prevent duplicate concurrent actuation, safe expiry of failed/timed-out claims, and settlement.
+- **Verification (`tests/unit/test_m6_bounded_agency.py`).** Added 5 M6 acceptance tests verifying wildcard rejection, explicit root enforcement, strict subset narrowing, durable lifecycle & restart reconciliation, cancellation cascade, budget exhaustion, attribution, and peer coordination without double-actuation.
+
+## [9.276.0] — M5 Full Cognitive Continuity & Safe Resume (`MCU-GCR-001`)
+
+Completes Milestone M5 versioned cognitive snapshot migration, live HA & long-horizon state reconciliation, recovery classification (`safe_to_resume`/`confirm`/`replan`/`abandon`), stale identity/authority stripping, delegation checks, idempotent-only action recovery, and durable resume-decision journaling:
+
+- **Snapshot v2 migration, safe-resume classifier, and durable resume journal (`kernel/agency_state.py`).** Bumped `SCHEMA_VERSION = 2` with transparent v1 migration, optional completeness/freshness `meta` (omitted when empty so commitment-only JSON remains byte-identical), and safe skipping of corrupt or future-schema snapshots. Added `RESUME_SAFE`/`RESUME_CONFIRM`/`RESUME_REPLAN`/`RESUME_ABANDON`, `ResumeDecision`, `resume_explanation()`, `evaluate_resume()` (stripping expired/cached identity & authority, checking delegation authority/budget/expiry, reconciling live HA state, plan steps, and long-horizon milestones), and `AgencyStore.record_resume_decision()` / `recent_resume_decisions()`.
+- **Plan step breakdown & idempotent-only recovery (`kernel/journal.py`).** Added `PlanStepBreakdown`, `classify_plan_steps()`, `is_step_recoverable()`, `ExecutionJournal.all_open()`, and opt-in `require_idempotent=True` on `recover()` so non-idempotent actions are never blindly repeated after restart.
+- **Long-horizon milestone reconciliation & unified boot resume (`kernel/long_horizon.py`, `continuity.py`).** Added `MilestoneReconcileReport` and `reconcile_goal()` to detect completed-while-down, drifted, stalled, and vanished milestones. Added `continuity.boot_resume_decision()` and `recent_resume_decisions()` unifying `AgencyState`, `journal.db`, live HA states, delegations, and `long_horizon_ledger.json`, wired into `boot_reconcile()`.
+- **Verification (`tests/unit/test_m5_cognitive_continuity.py`).** Added 7 M5 acceptance and integration tests (129 continuity/journal/long-horizon/M0 tests passing, `scripts/audit.py` clean, all 7 kernel gates green).
+
+## [9.275.0] — M4 Unified Cognitive Context & Cycle (`MCU-GCR-001`)
+
+Completes Milestone M4 unified versioned `CognitiveContext`, single-correlation cognitive cycle execution, bounded step/time budgets and cancellation, fault rollback isolation, and journal-based cycle reconstruction:
+
+- **Versioned `CognitiveContext`, budgets, fault isolation, and `CycleJournal` (`kernel/cycle.py`).** Added `CONTEXT_SCHEMA_VERSION = 1`, `CognitiveContext` (covering `world_state`, `beliefs`, `uncertainty`, `situation`, `attention`, `working_memory`, `identity`, `intent`, `plan`, `authority`, `autonomy`, `execution`, `verification`, `outcome`, plus `faults` and `cancelled` with hardened `snapshot_fields()`/`restore_fields()` and `to_dict()`/`from_dict()`), `CycleBudget(max_total_ms, max_step_ms, max_steps)`, `CycleResult`, `CycleJournal` (atomic persistence + `reconstruct(cycle_id)`), and `CognitiveCycle.run_context()` / `run_context_async()` (entering `kernel.correlation.scope(cycle_id)`, enforcing cancellation, step/time budgets including `max_step_ms`, per-step rollback on non-critical exceptions, and non-blocking `asyncio.to_thread` journal writes).
+- **Authoritative tick cycle, single correlation ID, and executor-offloaded journal (`cognitive_core.py`).** Wrapped `_tick()` in a single `kernel.correlation.scope(cycle_id)` spanning perception, `run_authoritative_tick_cycle()`, working memory (`_populate_working_memory_shadow`), parity shadow (`_run_cognitive_cycle_shadow`), integration loop shadow, and executor-offloaded `CycleJournal` persistence (`<config>/jarvis/cycle_journal.json`, path-keyed thread-safe cache). Added `recent_cycle_journal()` and `reconstruct_cycle()`, with fail-safe fallback to legacy action order whenever `trace.ok` is false or an exception occurs.
+- **Verification (`tests/unit/test_m4_unified_cognitive_cycle.py`).** Added 11 M4 acceptance tests covering schema round-trip, single correlation ID from perception through outcome, multi-consumer canonical context consistency, non-critical fault rollback, critical fault halt, cancellation + step/time budgets (sync & async), deterministic working-memory eviction & pins, authoritative tick cycle parity, and path-isolated journal reconstruction.
+
+## [9.274.0] — M3 Identity & Privacy Enforcement (`MCU-GCR-001`)
+
+Completes Milestone M3 identity assurance by risk class, step-up authentication coverage for unlock/disarm/garage-cover opening, fail-closed personal-data enforcement across knowledge/memory/conversation/voice/WebSocket/delegated sub-agents, persisted purpose-specific consent & revocation, and decision provenance:
+
+- **Risk-class identity assurance & step-up coverage (`kernel/authority.py`, `authority_bridge.py`).** Classified `cover.open_cover`, `cover.open`, and `lock.open` as `SECURITY` alongside `lock.unlock` and `alarm_control_panel.alarm_disarm`, and added `required_assertion_tier(capability)` (`SAFE -> none`, `SENSITIVE -> recognition`, `SECURITY -> authentication`). Updated `authority_bridge` to hold explicitly unestablished (presence-only/expired/weak) or contested `IdentityResolution` objects on `SECURITY` actions, check identity and authority separately, and record thread-safe bounded `kernel.provenance.Provenance` entries (`recent_decision_provenance`).
+- **Centralized fail-closed privacy guard & persisted consent (`privacy_guard.py`).** Added `<config>/jarvis/privacy_consents.json` (atomic writes via `paths.atomic_write_bytes()`, thread-safe path-keyed cache) with `grant_consent()`, `revoke_consent()` (bumping monotonic `_CONSENT_EPOCH` to invalidate cached/delegated access immediately), `consented_audiences()`, strict nested `DelegatedScope` narrowing (audience, purpose intersection, classification ceiling, inherited revoked epoch), `can_disclose()` (unknown/missing requester restricted to `PUBLIC`/`HOUSEHOLD`), `can_announce_personal()`, and `recent_privacy_provenance()`.
+- **Requester-aware enforcement across disclosure surfaces (`knowledge.py`, `memory.py`, `memory_pgvector.py`, `conversation.py`, `agent.py`, `output_gate.py`, `websocket.py`).**
+  - Unknown/blank requesters are restricted to shared/household facts and memories in `knowledge._privacy_enforce_filter`, `memory._visible_to` / `_scope_memories`, and `memory_pgvector.search()` SQL clauses.
+  - `conversation.py` resolves M2/M3 `IdentityResolution` once before memory & knowledge recall so unknown speakers stay in household scope instead of falling back to `"primary"`.
+  - `agent._run_delegated()` binds a narrowed `DelegatedScope` (fail-closed on error) so sub-agents cannot exceed parent audience, purpose, or classification or survive consent revocation.
+  - `output_gate.can_announce()`, `async_reserve_announcement()`, and `_gate_decision()` check `privacy_guard.can_announce_personal()` so personal/sensitive voice announcements are withheld when unconsented residents are home.
+  - `websocket.ws_get_knowledge` and `ws_search_memory` enforce authenticated requester filtering in executor (with filtered `stats` counts), and `ws_add_knowledge` falls back to `"household"` instead of `"primary"` when unmapped.
+- **Docs & verification (`docs/PRIVACY_AND_DATA_INVENTORY.md`, `KERNEL_ADOPTION.md`, `tests/unit/test_m3_identity_privacy_enforcement.py`).** Documented persisted stores, owner-approved defaults, and kill-switches; synced `KERNEL_ADOPTION.md`; added 11 M3 acceptance and review-hardening tests (288 unit tests passing, `scripts/audit.py` clean, all 7 kernel gates green).
+
+## [9.273.0] — M2 Identity Assertion Pipeline (`MCU-GCR-001`)
+
+Completes Milestone M2 standardized identity assertions, deduplicated multi-source corroboration, persisted revocation, and requester propagation across conversation, panel, and action paths (while keeping `IDENTITY_FABRIC_ENFORCE = False` by default, held for M3 and owner approval):
+
+- **Kernel identity fabric hardening (`kernel/identity_fabric.py`).** Added `assertion_id` on `IdentityAssertion`, `corroboration_key()` deduplication so duplicate `(source, method)` evidence takes `max(confidence)` instead of double-counting while independent sources combine via noisy-OR (in both `resolve()` and `corroborate()`), `effective_subject` / `require_confirmation` properties on `IdentityResolution`, and total `revoked_subjects` / `revoked_ids` filtering.
+- **Standardized multi-source assertion pipeline & persisted revocation (`identity.py`, `step_up_auth.py`, `voice_recognition.py`).** Added `collect_assertions()` and `resolve_assertions()` emitting purely derived evidence (no biometric media) from HA session `user_id`, camera/face (`0..100` normalized to `0..1`, excluding `restored=True`), voice/voiceprint (respecting `identity_voice_fingerprint` and enforcing freshness on per-person `binary_sensor.*_voice`), fresh `device_tracker` proximity (case-insensitive owner lookup, rejecting stale/missing timestamps), step-up PIN proofs (`step_up_auth.emit_assertion()` with true `issued_ts`, scoped only to already-asserted turn-local subjects to prevent impersonation), and non-identifying `presence_signal`. Added thread-safe, path-keyed atomic revocation persistence (`<config>/jarvis/identity_revocations.json`), `requester_subject()` (never defaults to owner), and `compare_pipeline_parity()`.
+- **Requester propagation & authority bridge (`conversation.py`, `agent.py`, `authority_bridge.py`, `websocket.py`).** Propagated `IdentityResolution` from `conversation.py` (with live `compare_pipeline_parity()` observe-only logging) through `agent.run_agent()` (`_CURRENT_REQUESTER` `ContextVar`), `_run_delegated()` sub-agents, and all 6 `authority_bridge.enforced_decision()` call sites. Updated `authority_bridge.py` to normalize `IdentityResolution`/`Identification` objects, hold contested identities for confirmation, verify mid-turn PIN revocations, and avoid legacy `quick_identify` fallback when an explicit `IdentityResolution` is supplied. Added `websocket._connection_requester(..., include_ambient=False)` so authenticated panel users map cleanly without ambient house signal leakage.
+- **Verification & docs (`tests/unit/test_m2_identity_pipeline.py`, `KERNEL_ADOPTION.md`).** Added 19 M2 acceptance and regression tests covering presence-only rejection, deduplication/corroboration, expiry/persisted revocation across restart, contested voice/camera ambiguity, stale device/voice rejection, PIN impersonation prevention, requester propagation, and M2 enforce-off default.
+
+## [9.272.0] — M1 Privacy & Security Verification (`MCU-GCR-001`)
+
+Completes Milestone M1 security hardening, retention enforcement, diagnostics redaction, and data inventory documentation:
+
+- **Symlink escape & atomic-write hardening (`paths.py`, `recognition.py`, `intrusion.py`).** Added shared thread-safe `paths.atomic_write_bytes()` and `paths.safe_move_file()` (using `NamedTemporaryFile` + `os.replace` with cleanup on error and `EXDEV` fallback) so snapshot writes and legacy `www/jarvis/{faces,intrusion}` migrations never follow or overwrite symlinks. Added symlink containment and dynamic `_face_ref_dir()` resolution to `face_reference_path()`, and containment validation on `_persist_load()` restore.
+- **Time-based snapshot retention & purge (`recognition.py`, `intrusion.py`, `__init__.py`).** Added `purge_old_snapshots(max_age_days, hass)` for both `faces_snap/` and `intrusion_snaps/`, wired into the daily `_db_retention_tick` (`snapshot_retention_days`, default `min(db_retention_days, 30)`, independent of `db_retention_days == 0` when explicitly configured) and the `jarvis.database_purge` service.
+- **Admin guard & diagnostics/log redaction (`websocket.py`, `diagnostics/__init__.py`, `diagnostics/service_health.py`, `camera_listen.py`).** Added `@websocket_api.require_admin` + `_deny_non_admin` to `ws_step_up_set_pin`. Expanded `_REDACT_KEYS` (`memory_pgvector_dsn`, `camera_listen_source`, `camera_streams`, `hazard_lat/lon`, `floor_plan_bg`, `imap_host`), added recursive value-level scrubbing (`authSig=`, `Bearer`, `scheme://user:pass@`, API keys) across all exported diagnostics strings and logs, and redacted RTSP/Ollama URLs and exceptions in `service_health.py` and `camera_listen.py`.
+- **Documentation & verification (`docs/PRIVACY_AND_DATA_INVENTORY.md`, `tests/unit/test_m1_privacy_security.py`, `tests/integration/test_snapshot_security.py`).** Documented the complete on-disk personal-data inventory, retention/purge/audience rules, #751 verification summary, and HAOS upgrade migration notes, backed by unit tests and a real-HA PHACC HTTP auth test (`401` unauthenticated, `200` signed, `401` expired signature, `404` symlink/traversal).
+
+## [9.271.0] — MCU Gap-Closure Roadmap & M0 Baseline Reconciliation (`MCU-GCR-001`)
+
+Establishes the version-controlled M0 baseline and reconciles documentation, kernel matrices, and runtime switch defaults against live code:
+
+- **Roadmap & M0 baseline report.** Added [`docs/MCU_GAP_CLOSURE_ROADMAP.md`](docs/MCU_GAP_CLOSURE_ROADMAP.md) (`MCU-GCR-001`, Milestones M0–M12) and [`docs/M0_BASELINE_REPORT.md`](docs/M0_BASELINE_REPORT.md) with verified green CI run URLs for `v9.270.0` (`95bc37cd`), the complete 39-flag runtime switch ledger (21 registered in `enforcement.py`, 18 unregistered) plus the 5 switchless `enforce` primitives, full inventories of consequential action paths and personal-data disclosure paths, and explicit evidence-tier separation.
+- **Documentation & matrix reconciliation.** Updated `README.md` (70.5% applicable / 57.7% full / 40.3% of 91 cells, 48 primitives, honest Local Mind heuristic fallback phrasing), `KERNEL_COVERAGE.md` (fixed stale `all-84` wording, `situation` N/A glyph, and `authority` G4b note), `KERNEL_ADOPTION.md` (added default-OFF opt-in enforce note and updated stale `actuator`/`plan`/`causal`/`router` notes), `docs/JARVIS_CONSTITUTION.md`, `docs/KERNEL_PLAN.md` (`I½`, `J4`, `K`, `W`), and `kernel/privacy.py` docstring.
+- **Automated drift guard.** Added `tests/unit/test_m0_baseline_truth.py` to enforce in CI that `README.md`, `KERNEL_COVERAGE.md`, N/A cell justifications, and every boolean `*_ENFORCE` switch default in `docs/M0_BASELINE_REPORT.md` stay in sync with live code.
+
+## [9.270.0] — Store face and intrusion snapshots privately outside `www/` (#751)
+
+Fixes a security/privacy exposure flagged by Spook ("Anyone can download the files in `/local/jarvis/`"):
+
+- **Private face snapshots (`<config>/jarvis/faces_snap/`).** `capture_face_snapshot()` and `capture_unknown_snapshot()` in `recognition.py` no longer write to `<config>/www/jarvis/faces/` or emit unauthenticated `/local/jarvis/faces/` URLs. Instead, snapshots are stored privately outside `www/` (matching enrolled reference photos since #394), exposed to the Faces panel via a new authenticated `jarvis/face_snapshot` WebSocket command as inline base64 data URLs, with automatic fallback to enrolled references or live camera frames if a file is missing.
+- **Private intrusion snapshots (`<config>/jarvis/intrusion_snaps/`) & signed notification URLs.** `intrusion.py` now writes snapshots privately outside `www/` and serves them only behind Home Assistant auth: via `jarvis/intrusion_snapshot` WebSocket data URLs in the panel (Intrusion card & log), and via an authenticated `HomeAssistantView` (`/api/jarvis/intrusion_snapshot/{filename}`, `requires_auth = True`) whose URLs are signed with `async_sign_path()` (24h TTL) in `_notification_image_data()` for Android/iOS Companion App push notifications.
+- **Automatic legacy cleanup.** On startup, existing `.jpg` files in `<config>/www/jarvis/faces/` and `<config>/www/jarvis/intrusion/` are migrated into the new private directories and empty legacy `www/jarvis/` folders are removed so Spook's repair clears automatically.
+
+## [9.269.0] — Stop continual false package & mail alerts (vision parsing, live frames, burst throttling)
+
+Diagnostics from `camera.front_doorbell_2` revealed why false package and mail alerts
+kept repeating even after v9.258.0's stability debounce — always logging the exact
+pair `delivered (pkg=True mail=True n=1)` and `mail (pkg=True mail=True n=1)` on an
+empty night-time porch, then flipping back to `removed (pkg=False mail=False n=0)`
+minutes later:
+
+- **Vision JSON failures no longer fabricate `(pkg=True, mail=True, n=1)`.**
+  `detect_on_camera()` previously fell back to free-text keyword scanning
+  (`detection_from_text()`) whenever JSON parsing failed — and called Ollama with
+  `max_tokens=120`, default `temperature=0.7`, and no `<think>` / `/no_think`
+  handling. Whenever a local vision model (`qwen4-ha-vision`, Gemma 4, …) emitted a
+  `<think>` trace or truncated `{"package": false, "mail": false, ...` at 120 tokens,
+  keyword matching saw both `"package"` and `"mail"` and turned the negative reply
+  into a phantom delivery + mail alert. `detect_on_camera()` now uses `temperature=0.0`,
+  honors `vision_thinking_enabled` / `/no_think` and `_vision_max_tokens` (256 base
+  with one larger-budget retry on `<think>` truncation), strips `<think>` tags before
+  JSON extraction, coerces string booleans (`"false"` → `False`), and ignores
+  unparseable replies instead of keyword-scanning them.
+- **Multi-sensor bursts can no longer defeat `_STABLE_CYCLES = 2` in seconds.**
+  A single car passing on the street tripped multiple sibling Frigate sensors at once
+  (`front_yard_*`, `driveway_*`), bypassing the per-sensor debounce in `__init__.py`
+  and launching concurrent/back-to-back `periodic_check()` sweeps seconds apart.
+  Motion triggers now share a sweep-level debounce (`45s`), coalesce the `+60s`
+  follow-up timer (cleaned up on unload), ignore startup `unknown`/`unavailable → on`
+  edges, and exclude animal-only occupancy sensors. `periodic_check()` also guards
+  against concurrent (`_IN_FLIGHT`) and rapid back-to-back (`< 30s`) sweeps on the
+  same camera (manual `jarvis.check_packages` bypasses via `force=True`).
+- **Second-frame confirmation now runs on the committing cycle too.**
+  `_confirm_new_positive()` / `_confirm_transitions()` now key off the committed
+  `announced_*` state instead of the raw cycle-1 reading, so cycle 2 of
+  `_STABLE_CYCLES` still requires two-frame agreement before announcing.
+- **Fresh live frames instead of stale frozen event snapshots.**
+  `FrigateBackend` and `NestBackend` in `camera_backends.py` now enforce
+  `EVENT_FRESH_SECONDS` (`120s`) on `_EVENT_CACHE` entries, and `detect_on_camera()`
+  requests `prefer_live=True` from `_get_best_image()` so Frigate cameras grab a fresh
+  live frame on every look rather than re-reading the same frozen event snapshot across
+  confirmation beats (idle Nest WebRTC cameras still fall back to fresh event media).
+- **Tighter free-text doorbell matching & clearer diagnostics.**
+  `detection_from_text()` no longer treats bare `"post"` (porch/lamp post) as mail or
+  `"planter box"` / `"utility box"` as a parcel, handles key-value negatives and
+  uncertainty clauses, and package-monitor logs now include the vision description.
+
+## [9.268.0] — Basement exterior doors/windows render at basement level, not the first floor
+
+On the Residence 3D view, exterior doors and windows placed on the **basement**
+floor rendered at first-floor (grade) height — a basement walk-up door looked
+like an exterior door in the room directly above it, even though it was correctly
+assigned to `bsmt`. The basement-only 3D view also dropped those openings entirely
+(#747, reported by @jwrdavis).
+
+- **Basement openings now sit at the basement's floor elevation.** The basement
+  walk-out doors and egress windows are anchored to the resolved basement floor
+  (`_planZ('bsmt')`) instead of absolute grade heights, so they render at the same
+  vertical level as the basement room. Custom storey heights (`z_ft`) are honored,
+  and the opening is clamped under the basement ceiling. The sloped cellar/bulkhead
+  behavior is unchanged (it sits at grade by design), and door open/closed state
+  still follows the mapped contact sensor.
+- **The isolated Basement view shows its exterior openings too.** Selecting
+  **Basement** now draws the same walk-out doors / egress windows placed through
+  `floor_plan_elements`, which the single-floor path previously omitted.
+- Internal: the whole-house and basement-only paths now share one
+  `basementExtOpenings` helper so their geometry can't drift, and the `JARVIS3D`
+  geometry module is published to `window`/`module.exports` (as its header already
+  documented) so the render geometry can be unit-tested directly. Five new
+  geometry assertions cover the fix in `scripts/smoke_panel.js`.
+
+## [9.267.0] — Stop a camera narrating where you are, and surface the toggle
+
+v9.263.0 silenced the per-person "who's where" clause in the reasoning/reply
+context, but residents still heard JARVIS call out their location at night — and
+in Home Assistant's default voice, not the JARVIS voice. The read-out was coming
+from a different mouth (the camera auto-analysis), and the toggle people went
+looking for had no panel control.
+
+- **A recognised resident is no longer a spoken camera alert.** On automatic
+  camera review, a `known_resident` scene ("Sam is in the kitchen…") now stays
+  silent unless you opt into location narration — regardless of the alert level.
+  The vision model occasionally over-rates a resident moving around at night, and
+  without this that slipped past even the `urgent` alert level as a false
+  "someone is in the <room>". A genuine intrusion (unknown person / armed-away) is
+  a separate always-on path and never classifies as `known_resident`, so it is
+  unaffected; a manual "what do you see?" and `all` narration mode also still
+  report in full.
+- **The narration toggle now has a panel control.** "Narrate where residents are"
+  (Settings, default OFF) is the single switch for both the ambient whereabouts
+  read-out and a camera calling out a recognised resident. Follow-you lighting and
+  room-aware audio keep working with it off — only the spoken read-out is gated.
+- Note on voice: if announcements come out in Home Assistant's default voice
+  instead of the JARVIS voice, that is the separate **"Use Home Assistant's TTS
+  voice"** setting being ON — turn it off to put the JARVIS voice back on
+  announcements. No defaults changed here.
+
+## [9.266.0] — A "People" memory topic: shared or per-person
+
+JARVIS could remember facts under **Household** or **About me**, but there was no
+home for the people in the household's life — residents, guests, neighbours,
+family (#717). This adds a **People** topic, with an owner choice for how private
+it is.
+
+- **New "People" topic on the Memory tab.** Teach facts about the people in the
+  home (who's a neighbour, a relative, a regular guest) alongside the existing
+  Household / About-me topics, and JARVIS recalls them in conversation.
+- **Shared or per-person, your call (`people_topic_shared`, default shared).**
+  **On** — one shared household directory every resident recalls. **Off** — each
+  resident keeps their own people notes, private to them; one resident's notes
+  never reach another's context. A toggle on the Memory tab; takes effect without
+  a reload.
+- Built on the knowledge store's privacy model: `people` is classified HOUSEHOLD
+  (shared to all) or PERSONAL (per-resident) by the toggle, the recall scope
+  includes it only when shared, and the privacy enforce rung discloses a shared
+  people fact to any resident but withholds a per-person one from a different
+  resident. `docs/SETTINGS.md` documents it.
+
+## [9.265.0] — "Stop!" is heard over the music
+
+Shouting "MUSIK STOP!" (or a bare "stop" / "stopp" / "halt") at a satellite while
+a speaker was playing did nothing: the ambient relevance gate goes strict during
+media playback and drops anything that carries no command signal, and its command
+check only looked at the FIRST word — so a stop word that wasn't first ("musik
+*stop*") was binned as background TV noise (#717).
+
+- **A stop/cancel/be-quiet command always beats the ambient gate.** The gate now
+  recognises a short stop command wherever the stop word sits and in every
+  supported language ("musik stop", "please stop", "arrête", "basta", "ruhe", …),
+  so a barge-in is never mistaken for ambient speech. The bound is deliberate —
+  only a short utterance (≤4 words) counts, so a long TV sentence that merely
+  contains "stop" is still dropped.
+- **"Stop" actually halts what's playing.** New local fast-path patterns map the
+  noun-first, bare and German stop phrasings ("music stop", "stop", "stopp",
+  "halt", "musik aus", "sei still") to pausing the single ACTIVE media player —
+  instantly, without a round-trip to the model. With nothing (or more than one
+  thing) playing it falls through to the agent rather than guessing, and a
+  non-media "stop" (e.g. "stop the laundry") is not hijacked.
+
+## [9.264.0] — Faces tab: the camera dropdown stays inside its card
+
+The per-person "– camera –" dropdown on the Faces tab grew to the width of its
+longest camera name and spilled out of its card, overlapping the neighbouring
+cards' controls on desktop Firefox/Edge at every resolution — and on a phone the
+masthead/version badge ran off the right edge (#717). (This is the *width* bug
+from #717; the earlier 9.250.0 `color-scheme: dark` fix only addressed the option
+popup's *contrast*.) Thanks to @illuminaticaxt-glitch for the precise root-cause.
+
+- **Camera dropdown capped to its card.** The `<select>` carries both
+  `.faces-assign-sel` and `.faces-snap-cam`; `.faces-assign-sel`'s `max-width:
+  100%` was declared later at equal specificity and beat the intended 140px cap,
+  so the control sized to its longest option. A higher-specificity
+  `.faces-card-snap select.faces-snap-cam` rule re-asserts `max-width: min(140px,
+  100%)`, and the card + snapshot row get `min-width: 0` so a long camera name can
+  no longer hold the grid column open or overflow the card.
+- **Masthead fits a phone.** At ≤600px the brand row now wraps (`flex-wrap`) and
+  its spans ellipsize, and the status badge is slimmed, so the version badge stays
+  on screen instead of overflowing the viewport. Verified headless at 1100px and
+  390px (long camera name): dropdown 372px→140px with no card overflow, brand row
+  right edge 422px→266px inside a 390px viewport.
+
+## [9.263.0] — Stop narrating where you are
+
+JARVIS was speaking a running commentary on residents' location around the
+house — "Sam is in the dining room", "Sam just moved to the kitchen" — often
+wrong, and intermittently in Piper's own default voice instead of the JARVIS
+voice. The room-level whereabouts model was being written into the text that
+feeds every reasoning and reply prompt, so the model kept reading it back aloud.
+
+- **Whereabouts narration is now opt-in (default OFF).** A new `narrate_whereabouts`
+  switch, separate from the `person_whereabouts` model master, gates whether the
+  per-person "who's where" clause is injected into the ambient reasoning/reply
+  context. OFF (the new default) stops JARVIS announcing a resident's room or
+  movement. The fused whereabouts MODEL is untouched — follow-you, room-aware
+  audio routing, and "is this motion notable given who's present" all keep using
+  it; only the spoken read-out is suppressed. Set `narrate_whereabouts: true` to
+  restore the old behaviour.
+- **The observer and the conversation agent are told not to volunteer location.**
+  Even with narration on, a resident simply being in / arriving in / moving to a
+  room is explicitly not a reason to speak — report the event and what it means,
+  not the person's whereabouts. A resident can still ask "where is everyone".
+- **JARVIS keeps its own voice on fallback.** When the configured Piper voice
+  quality (e.g. `en_GB-jarvis-medium`) is missing, announcements now fall back to
+  another installed JARVIS quality before dropping to Piper's default voice — so
+  the voice stays consistent instead of flipping intermittently. The engine
+  default is used only when no JARVIS voice works at all.
+
+## [9.262.0] — No more phantom-delivery recitals
+
+v9.253.0 added a verification beat, but false package and mail alerts kept
+firing — roughly every two minutes — because the real fault wasn't a dark frame,
+it was a doorbell camera whose package vision *flaps* present↔absent from one
+check to the next. The beat's two frames (2.5s apart) both land inside one flap
+and agree, so a phantom "delivered" still got through; "removed" had no second
+look at all; and each kind (delivered / removed / mail) kept its own cooldown, so
+they took turns. This release stops the recital at the source.
+
+- **A stability check before any transition.** A package (or mail) now has to be
+  seen in the same state for two consecutive checks before JARVIS announces it.
+  A flapping signal never holds long enough, so it never speaks; a genuine
+  delivery — which persists — still announces, once.
+- **A hard, delivery-wide anti-repeat.** The same spoken line can no longer
+  repeat within 30 minutes, whatever camera, kind, or path produced it. No more
+  "a package has been delivered" on a loop.
+- **Mail-area motion sensors no longer masquerade as a mailbox.** An
+  occupancy/motion sensor named for the mail (which trips on any passing
+  movement) no longer announces "mail has arrived" on its own — only a real
+  mailbox contact/opening sensor does; a motion sensor can still prompt a camera
+  check where a carrier is actually confirmed.
+- Builds on v9.253.0's verification beat and darkness/haze handling; still fully
+  local, with no new settings.
+
+## [9.261.0] — Judgment calibration finally has data to show
+
+The Settings dashboard's **Judgment calibration** panel — stated confidence vs.
+how often JARVIS was actually right — stayed empty since it shipped. The read
+needs decision records that carry *both* a confidence and a recorded outcome, and
+almost nothing wrote both: intrusion alerts were judged (a false-alarm call-off)
+but logged with no confidence, and anticipations carried a confidence but were
+never judged. Only an installed/dismissed automation suggestion had both — a rare
+event — so the chart (and the adaptive feedback loop and interruption budget that
+read the same records) sat starved.
+
+This feeds the chart from the richest signal JARVIS already produces — its own
+intrusion investigations — **without changing any detection behaviour** (pure
+outcome logging):
+
+- **The initial intrusion ping now carries a stated confidence**, graded by
+  corroboration (armed panel > open entry point > bare motion-while-away), so the
+  calibration read no longer skips every intrusion decision.
+- **Balanced outcomes from the investigation's own signals.** A false-alarm
+  call-off stays `wrong`; a low-confidence ping that cleared to nothing with no
+  escalation is `unnecessary`; a **confirmed** intrusion the user did *not* call
+  off becomes `good` — but only after a settle window.
+- **A call-off always wins.** The "good" verdict is deferred past the call-off
+  window and every outcome write is exactly-once / unjudged-only, so a user
+  dispute (including a confirmed person who turns out to be an unrecognised
+  resident) is recorded as a false alarm, never a win. Best-effort and in-memory:
+  a reload simply leaves a record unjudged — a fail-safe under-count, never a
+  miscount.
+
+No config keys or defaults change.
+
+## [9.260.0] — Manage faces: guest photos, photo counts, fix a false match
+
+The Faces tab could add residents and curate guests, but a camera that mislabels
+a face (mixed-up siblings, a wrong name auto-inserted) left you no way to fix the
+stored photos, guests couldn't have a reference photo, and there was no sign of
+how many photos were stored for anyone (#717).
+
+- **Guests get reference photos too.** A curated guest can now be given a
+  reference photo (upload or change) exactly like a resident — same name-keyed
+  store — with a per-guest remove-photo control.
+- **Per-person photo counts.** Each resident and guest shows how many reference
+  photos are stored for them, so the household can see what's enrolled rather
+  than guess.
+- **Fix a false match.** A new "Fix a false match" control moves one person's
+  stored photos onto the correct identity (the sibling / wrong-name cleanup the
+  reporter asked for). The source is left with no stored photos and its
+  best-effort training is reset; a backend alias is folded onto its canonical
+  name first. When the target has no photos yet the move is wholesale; otherwise
+  the photos fold into the target's gallery (cap honoured) and its own manual
+  reference stays sticky.
+- Backend: `recognition.reference_count` / `reference_counts` /
+  `reassign_references`, and a `reassign` action (+ `reference_counts`) on the
+  admin-gated `jarvis/faces` WebSocket command. All name-keyed, so guests and
+  residents behave the same. `docs/SETTINGS.md` documents the roster management.
+
 ## [9.258.0] — One-click "enable all ready & fail-safe shadows"
 
 Governance exposes every kernel enforce switch, but moving a home onto the
@@ -23,6 +731,7 @@ decision to you.
   `enforcement.enable_ready_shadows()` + `jarvis/enable_ready_shadows` websocket
   command; no shipped defaults change (the control is opt-in, nothing is
   auto-enabled).
+
 ## [9.257.0] — Continued conversation that actually continues
 
 Continued conversation still didn't work on a satellite whose reply plays on a
@@ -68,6 +777,7 @@ for a while across every log line with a long tag.
 - **Phones stack the row.** On narrow screens the timestamp and tag sit on one
   line with the full-width message below, so long tags show in full with no
   clipping or overlap. Dark theme unchanged.
+
 ## [9.254.0] — Bound how long a reply can take
 
 A per-request HTTP timeout bounds one provider call, but a single JARVIS turn can

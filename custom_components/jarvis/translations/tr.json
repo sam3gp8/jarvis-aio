@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Konuşma Modeli",
         "data": {
-          "model": "Conversation model"
+          "model": "Konuşma modeli"
         }
       }
     },
@@ -90,7 +90,7 @@
           "observer": "Gözlemci — proaktif farkındalık (yapılandırılmış LLM sağlayıcılarını kullanır)",
           "identity": "Kimlik — kişi bazlı tanıma",
           "email": "E-posta — salt okunur gelen kutusu (parola secrets.yaml üzerinden)",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "Ajanlar — uzman alt ajanlar (FRIDAY/HOMER), özerklik anahtarları",
           "follow": "Seni takip — evin hangi ışıkları ve hoparlörleri kullanacağı"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "Bana şöyle hitap et",
           "directive_preset": "Direktif ön ayarı",
           "directive": "Özel direktif (isteğe bağlı, ön ayarı geçersiz kılar)",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "Konuşma modeli sağlayıcısı",
           "use_hass_api": "Ev kontrolünü etkinleştir (ışıklar, iklim, kilitler vb.)",
           "extra_llm_apis": "Ek Home Assistant LLM API'leri (ör. MCP Client, HACS araç entegrasyonları)",
           "web_research_llm_fallback": "Varsayılan arka uç hiçbir şey bulamadığında web araştırmasının LLM'in kendi web aramasına yükseltilmesine izin ver"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — Konuşma Modeli",
         "data": {
-          "model": "Conversation model"
+          "model": "Konuşma modeli"
         }
       },
       "routing": {
@@ -181,55 +181,55 @@
         "title": "JARVIS — Gözlemci Modu",
         "description": "proaktif farkındalık. JARVIS evinizi izler ve kayda değer bir şey olduğunda söz alır.",
         "menu_options": {
-          "classifier": "Classifier (Tier 1 — cheap)",
-          "reasoning": "Reasoning (Tier 2 — main)",
+          "classifier": "Sınıflandırıcı (Seviye 1 — ucuz)",
+          "reasoning": "Akıl Yürütme (Seviye 2 — ana)",
           "review": "Review (Tier 3 — periodic)",
-          "observer_settings": "Observer settings",
+          "observer_settings": "Gözlemci ayarları",
           "back": "Yapılandırma menüsüne dön"
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — Sınıflandırıcı Sağlayıcısı",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "Sınıflandırıcı modeli sağlayıcısı"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — Sınıflandırıcı Modeli",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "Sınıflandırıcı modeli"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — Akıl Yürütme Sağlayıcısı",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "Akıl Yürütme modeli sağlayıcısı"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — Akıl Yürütme Modeli",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "Akıl yürütme modeli"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — İnceleme Sağlayıcısı",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "İnceleme modeli sağlayıcısı"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — İnceleme Modeli",
         "data": {
-          "review_model": "Review model"
+          "review_model": "İnceleme modeli"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — Gözlemci Ayarları",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "Gözlemci modunu etkinleştir",
+          "observer_quiet_start": "Sessiz saatler başlangıcı (SS:DD)",
+          "observer_quiet_end": "Sessiz saatler bitişi (SS:DD)"
         }
       },
       "identity": {
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — Ajanlar",
+        "description": "Özel alt ajanlar ve özerklik.\n\n⚠️ FRIDAY (arka plan otomatörü) CİHAZLARI KONTROL EDEBİLİR, sahne çalıştırabilir ve kendi başına betik çalıştırabilir — okuma yalnızca olan diğer tüm alt ajanların aksine. Evinizi özerk olarak harekete geçirebileceğini anladığınız sürece KAPALI bırakın. Etkinleştirmek için onay kutucuğunu da işaretlemelisiniz.",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "FRIDAY otomatörünü etkinleştirin (cihazları kontrol edebilir) — gelişmiş",
+          "friday_confirm": "FRIDAY'ın evimi harekete geçirebileceğini anlıyorum; etkinleştirin",
+          "proximity_volume": "Hoparlöre yakın olduğumda TTS sesini kısın (mmWave mesafe sensörleri gereklidir)",
+          "host_telemetry": "Ana bilgisayar donanımını izleyin (CPU sıcaklığı, bellek basıncı, NVMe G/Ç)"
         }
       },
       "follow": {
         "title": "JARVIS — Seni takip",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "\"Ev sizi takip eder\" özelliğinin hangi ışık ve hoparlörleri kullanacağını seçin. Her odadaki her ışık/hoparlörü kullanmak için bir alanı boş bırakın (varsayılan). Bu, odaya girerken odanın ışıklarını açmayı, medyayı sizinle taşımayı, odadan ayrıldıktan sonra odanın ışıklarını kapatmayı ve herkes evden ayrıldığında ışıkları kapatmayı yönetir.",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "Sizi takip eden ışıklar şunları kontrol edebilir",
+          "follow_speakers": "Sizi takip eden hoparlörler şunları kullanabilir"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "Boş = odadaki her ışık. Aksi takdirde yalnızca bunlar açılır/kapatılır.",
+          "follow_speakers": "Boş = odadaki her hoparlör. Aksi takdirde medyanız yalnızca bunlara taşınır."
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "LLM bağlantısı doğrulanamadı. Ayarları kontrol edip tekrar deneyin.",
       "no_models": "Bu sağlayıcı için kullanılabilir model yok. Sağlayıcı uç noktasını kontrol edip tekrar deneyin.",
       "no_providers": "Henüz LLM sağlayıcısı yapılandırılmadı. Önce LLM bölümünden bir API anahtarı veya uç nokta ekleyin.",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "FRIDAY'ı etkinleştirdiniz ancak onay kutucuğunu işaretlemediniz. FRIDAY evinizi harekete geçirebilir, bu nedenle onaylayana kadar kapalı kalır."
     }
   },
   "issues": {

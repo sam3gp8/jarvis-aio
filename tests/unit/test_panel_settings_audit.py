@@ -124,6 +124,69 @@ def test_no_duplicate_keys_in_config_block():
     assert not dups, f"duplicate keys in the get_panel_data config block: {dups}"
 
 
+def test_sat_calibration_two_point_and_tile_placement():
+    # Two-point similarity calibration (GIS control points) + the tile
+    # placement fix. The solver is a pure function, unit-tested by extraction
+    # in tests/unit/sat-calib.test.js (node) — here we pin the wiring:
+    # the CALIBRATE button, the capture-phase click handler, the review /
+    # APPLY path, and that calibration persists through the SAME writable
+    # key 'floor_plan_sat' (no new backend key, no new backend code).
+    js = _js()
+    assert "_satCalibSolve(p1, p2, g1, g2, org)" in js, "two-point solver missing"
+    assert 'id="fp-sat-calib"' in js, "CALIBRATE button missing"
+    assert "this._satCalib = { step: 0" in js, "calibration state init missing"
+    assert "c.gA = self._satPlanToLatLon" in js, "image-click geo recovery missing"
+    assert "_satCalibReview()" in js, "calibration review missing"
+    assert "_saveSatSettings" in js and "s.lat = r.lat" in js, "APPLY must persist solved lat/lon/rot/mpu"
+    # Tile placement must add the origin back (p is origin-relative).
+    assert "x: p.x + org.x, y: p.y + org.y" in js, (
+        "tiles drawn at origin-relative coords — the whole layer sits shifted by -org")
+
+
+def test_cam_fov_help_without_manual():
+    # FOV fallback for cameras with no (usable) manual: lens calculator,
+    # presets, diagonal->horizontal converter, default. The math is a pure
+    # function, unit-tested by extraction in tests/unit/cam-fov.test.js (node)
+    # — here we pin the wiring and that the values land in the EXISTING
+    # camera object (persisted via Save Layout / floor_plan_cameras), i.e.
+    # no new backend key and no update_config write.
+    js = _js()
+    assert "_camFovFromLens(focalMm, sensorWmm)" in js, "lens->horizontal formula missing"
+    assert "_camFovDiagToHorizontal(diagDeg, aspectW, aspectH)" in js, "diagonal->horizontal converter missing"
+    for frag in ('cam-fh-toggle', 'cam-fh-apply-lens', 'cam-fh-apply-diag', 'cam-fh-preset', 'cam-fh-default'):
+        assert frag in js, f"FOV help control missing: {frag}"
+    assert "cam.fov_src = 'manual'" in js, "manual slider edit must clear the ~est badge"
+    assert "cam.fov_src = src" in js, "helper Apply must record the estimate source"
+    assert "fov_lens" in js and "fov_sensor" in js, "helper must remember lens/sensor for re-open"
+
+
+def test_floor_plan_sat_is_writable_and_echoed():
+    # Regression: the Esri satellite overlay saved via jarvis/update_config with
+    # key 'floor_plan_sat' — without the allowlist entry every save was rejected
+    # ("Key 'floor_plan_sat' is not writable from the panel") and, without the
+    # get_panel_data echo, settings were lost on reload.
+    assert "floor_plan_sat" in _writable_keys(), (
+        "floor_plan_sat missing from PANEL_WRITABLE_KEYS")
+    assert "floor_plan_sat" in _config_keys(), (
+        "floor_plan_sat not echoed in ws_get_panel_data config")
+    js = _js()
+    assert "key: 'floor_plan_sat'" in js, (
+        "panel no longer saves satellite settings via update_config")
+    # Lat/Lon + the "Use HA home coordinates" button must stay editable while
+    # the layer is OFF, otherwise coordinates can never be entered at all
+    # (the rest of the section may stay gated behind enabled).
+    for frag in ('id="fp-sat-lat"', 'id="fp-sat-lon"', 'id="fp-sat-home"'):
+        line = next((ln for ln in js.splitlines() if frag in ln), "")
+        assert line and "+ dis +" not in line, (
+            f"{frag} still disabled-gated — coordinates unreachable when off")
+    # Esri REST API tile order is level/row/column (z/ty/tx), NOT OGC XYZ
+    # z/x/y: the latter loads a tile near lat -10, lon -61 (Amazon rainforest)
+    # instead of the house. Verified against live Esri tiles (Harvesse village
+    # vs. Amazon forest).
+    assert "/MapServer/tile/' + z + '/' + ty + '/' + tx" in js, (
+        "satellite tile URL uses z/x/y order — Esri expects z/y/x")
+
+
 def test_diagnostics_service_buttons_present():
     js = _js()
     for svc in ("jarvis.test_routing", "jarvis.unshush", "jarvis.backup"):

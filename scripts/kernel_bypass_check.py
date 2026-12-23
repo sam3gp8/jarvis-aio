@@ -39,6 +39,9 @@ import sys
 _COMM_DOMAINS = frozenset({
     "notify", "persistent_notification", "tts", "assist_satellite",
     "conversation", "logbook",
+    # Google Voice integration: send_sms is an outbound text message, used only
+    # by sms_link to text the owner's own approved numbers.
+    "google_voice",
 })
 
 # literal (domain, service) that read or reload config rather than mutate devices
@@ -46,6 +49,10 @@ _READONLY_META = frozenset({
     ("weather", "get_forecasts"),
     ("automation", "reload"),
     ("calendar", "get_events"),
+    # Pure query: returns the vacuum's room/segment list; mutates nothing.
+    # (send_vacuum resolves a room name with it before actuating send_segment
+    # through the seam.)
+    ("vacuum", "get_segments"),
 })
 
 # media_player services that are playback/announcement (TTS), not device control
@@ -89,6 +96,10 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     # user-requested calendar write: creates a calendar entry via
     # calendar.create_event — calendar data, not a physical device state change.
     ("comms.py", "create_event"): "calendar data write — calendar.create_event (#554)",
+    # user-requested to-do list read/write via the native todo.* services (M15,
+    # gap 3) — list data, not a physical device state change. All todo.* calls
+    # funnel through this one site.
+    ("lists.py", "_todo_call"): "to-do list data read/write — todo.* (M15)",
     # user-requested music playback: music_assistant.play_media starts audio on a
     # Music Assistant speaker (#593) — a house-speaker playback action, the same
     # communication/entertainment class as the announce/TTS paths above, not a
@@ -98,6 +109,17 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     # on the playback path; classified here because the checker sees a dynamic
     # domain.
     ("music.py", "_search_uri"): "music search (read) — music_assistant.search (#593)",
+    # user-/owner-requested SIP call placed through the owner's configured call
+    # service (sip_call_service, a dynamic domain) — an outbound communication
+    # like the notify/SMS paths, not a device state change. Grant/confirmation +
+    # rate-limit live in sip_call (M16 calling slice).
+    ("sip_call.py", "place_call"): "config-driven SIP call placement (communication)",
+    ("sip_call.py", "_dispatch_with_voice_retry"): "config-driven SIP call placement with JARVIS-voice retry (communication)",
+    # M17 — emergency escalation ladder. The 'notify' transport reaches an
+    # owner-configured notify.* service (an outbound communication, like the
+    # call/SMS paths); the call and SMS transports reuse the already-classified
+    # sip_call / sms_link seams. Off by default, owner-enabled, never 911/988.
+    ("escalation.py", "_default_send"): "config-driven emergency contact reach — notify transport (communication, M17)",
 }
 
 

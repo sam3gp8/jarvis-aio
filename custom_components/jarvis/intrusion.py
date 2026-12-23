@@ -11,9 +11,12 @@ Two additions to the existing SafetyManager intrusion flow:
      active investigation, suppresses further escalation for a cooldown, and
      records the false alarm so repeated benign triggers can be learned from.
 
-Snapshots are written under /config/www/jarvis/intrusion (served at
-/local/jarvis/intrusion/...) so HA can render them in notifications and the
-panel. Everything here is defensive and never raises to the caller.
+Snapshots are written privately under ``<config>/jarvis/intrusion_snaps``
+(NOT under ``www/``, so they are never served unauthenticated at ``/local``)
+and served via the authenticated ``/api/jarvis/intrusion_snapshot/{filename}``
+view (signed for mobile push notifications) and the ``jarvis/intrusion_snapshot``
+websocket command for the panel (#751). Everything here is defensive and never
+raises to the caller.
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ import asyncio
 import functools
 import logging
 import os
+import re
 import time
 import json
 from pathlib import Path
@@ -30,10 +34,22 @@ from .paths import config_path, config_path_str, has_hass_config_path
 
 _LOGGER = logging.getLogger(__name__)
 
-# Servable snapshot dir: /config/www/... is exposed at /local/...
-SNAPSHOT_DIR = config_path_str("www", "jarvis", "intrusion")
-SNAPSHOT_URL_BASE = "/local/jarvis/intrusion"
+# Private snapshot dir outside www/ (#751); served only behind HA auth.
+SNAPSHOT_DIR = config_path_str("jarvis", "intrusion_snaps")
+_DEFAULT_SNAPSHOT_DIR = SNAPSHOT_DIR
+SNAPSHOT_URL_BASE = "/api/jarvis/intrusion_snapshot"
+_SAFE_SNAPSHOT_RE = re.compile(r"^[a-zA-Z0-9_-]+\.jpg$")
 _MAX_SNAPSHOTS = 40           # keep the last N, prune older
+
+
+def _snapshot_dir(hass=None) -> str:
+    """Resolve the private intrusion-snapshot directory dynamically (after
+    ``paths.set_config_dir_from_hass`` on non-``/config`` installs), while
+    still honoring test monkeypatches to ``SNAPSHOT_DIR``."""
+    if SNAPSHOT_DIR != _DEFAULT_SNAPSHOT_DIR:
+        return SNAPSHOT_DIR
+    from . import paths as _paths
+    return _paths.config_path_str("jarvis", "intrusion_snaps", hass=hass)
 
 # Call-off state (module-level; the investigation itself lives in SafetyManager)
 _called_off_until = 0.0       # suppress escalation until this ts
@@ -300,6 +316,102 @@ def clear_pending_generation(generation: int) -> None:
     _pending_decision_generations.discard(generation)
 
 
+# ── Decision-record outcome capture (feeds Judgment calibration) ──────────────
+# The intrusion decision record is judged from the real signals the investigation
+# already produces, so the confidence-vs-correctness calibration has data instead
+# of staying empty:
+#
+#   * a user false-alarm call-off           → "wrong"       (_persist_dismissal)
+#   * a low-confidence ping that cleared to  → "unnecessary" (persist_benign)
+#     nothing with no escalation (noise)
+#   * a CONFIRMED intrusion the user did NOT → "good"        (settle-window below)
+#     call off within the settle window
+#
+# Why "good" is DEFERRED: a false alarm can only be known once the user disputes
+# it, and a call-off can arrive after the alarm. So a confirmed intrusion is only
+# scored "good" once INTRUSION_CONFIRM_SETTLE_S has passed with no call-off. The
+# outcome write is exactly-once / unjudged-only (decision_record.set_outcome),
+# so a call-off within the window marks "wrong" FIRST and the deferred "good"
+# then no-ops — the user's dispute always wins. In-memory + best-effort: a reload
+# drops a pending confirmation, leaving the record unjudged (a fail-safe UNDER-
+# count of "good", never a miscount). None of this changes intrusion DETECTION.
+INTRUSION_CONFIRM_SETTLE_S = _CALLOFF_COOLDOWN   # 10 min, matches the call-off window
+_pending_confirmations: dict[int, float] = {}    # decision_id -> confirmed_ts
+
+
+def last_decision_id() -> Optional[int]:
+    """The decision_record row id of the current/last intrusion, or None."""
+    return _last_decision_id
+
+
+def has_pending_confirmations() -> bool:
+    """Whether any confirmed-intrusion "good" outcome is waiting to settle. Lets
+    the caller skip the executor hop on the common (empty) tick."""
+    return bool(_pending_confirmations)
+
+
+def note_confirmed_decision(decision_id: Optional[int],
+                            now: Optional[float] = None) -> None:
+    """Record that THIS intrusion decision escalated to a confirmed alarm, queuing
+    a deferred "good" outcome (see INTRUSION_CONFIRM_SETTLE_S). In-memory only —
+    writes nothing here and never raises."""
+    if decision_id is None:
+        return
+    try:
+        _pending_confirmations[int(decision_id)] = (
+            now if now is not None else time.time())
+    except Exception:
+        pass
+
+
+def flush_confirmation_outcomes(now: Optional[float] = None,
+                                db_path: Optional[str] = None) -> int:
+    """Write the deferred "good" outcome for every confirmed intrusion whose
+    settle window has elapsed and that was never called off (still unjudged).
+    Returns how many were marked. Cheap and safe to call every monitoring tick;
+    never raises."""
+    if not _pending_confirmations:
+        return 0
+    t = now if now is not None else time.time()
+    try:
+        from . import decision_record
+    except Exception:
+        return 0
+    marked = 0
+    for did, cts in list(_pending_confirmations.items()):
+        if t - cts < INTRUSION_CONFIRM_SETTLE_S:
+            continue
+        _pending_confirmations.pop(did, None)
+        try:
+            if decision_record.set_outcome(
+                    did, "good", "intrusion_confirmed", db_path=db_path):
+                marked += 1
+        except Exception:
+            pass
+    return marked
+
+
+def persist_benign(decision_id: Optional[int],
+                   db_path: Optional[str] = None) -> bool:
+    """A low-confidence intrusion ping that cleared to nothing with no escalation
+    was noise → score its decision record "unnecessary". Best-effort and
+    unjudged-only, so a prior call-off's "wrong" stands; also drops any pending
+    confirmation for it. Never raises."""
+    if decision_id is None:
+        return False
+    try:
+        did = int(decision_id)
+    except Exception:
+        return False
+    _pending_confirmations.pop(did, None)
+    try:
+        from . import decision_record
+        return decision_record.set_outcome(
+            did, "unnecessary", "intrusion_benign", db_path=db_path)
+    except Exception:
+        return False
+
+
 def acknowledge(reason: str = "") -> dict:
     """User acknowledges the alert ('I see it', 'I'm looking', 'standby') WITHOUT
     declaring it a false alarm. This holds the no-response auto-escalation for a
@@ -318,29 +430,206 @@ def is_acknowledged() -> bool:
     return (time.time() - _acknowledged_ts) < _ACK_WINDOW
 
 
+def snapshot_path(filename: str, hass=None) -> Optional[str]:
+    """Resolve an intrusion snapshot filename inside the private snapshot dir,
+    or None if invalid, outside the snapshot dir, or missing (#751)."""
+    if not filename or not isinstance(filename, str):
+        return None
+    if not _SAFE_SNAPSHOT_RE.match(filename):
+        return None
+    try:
+        snap_dir = _snapshot_dir(hass=hass)
+        base_real = os.path.realpath(snap_dir)
+        cand_real = os.path.realpath(os.path.join(snap_dir, filename))
+        if os.path.commonpath([base_real, cand_real]) == base_real and os.path.isfile(cand_real):
+            return cand_real
+    except Exception:
+        pass
+    return None
+
+
+def _read_snapshot_bytes(filename: str, hass=None) -> Optional[bytes]:
+    """Resolve and read an intrusion snapshot file. Executor-only; never raises."""
+    path = snapshot_path(filename, hass=hass)
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        return raw or None
+    except Exception:
+        return None
+
+
+def migrate_legacy_www_snapshots(hass=None) -> int:
+    """Move any legacy intrusion snapshots out of ``<config>/www/jarvis/intrusion``
+    into ``<config>/jarvis/intrusion_snaps`` and remove empty legacy directories
+    so ``/local/jarvis/`` is no longer exposed (#751, M1). Refuses symlinks so
+    a symlink under ``www/`` cannot pull external files into private storage.
+    Executor-only; never raises."""
+    moved = 0
+    try:
+        from . import paths as _paths
+        legacy_dir = _paths.config_path_str("www", "jarvis", "intrusion", hass=hass)
+        if os.path.islink(legacy_dir) or not os.path.isdir(legacy_dir):
+            return 0
+        private_dir = _paths.config_path_str("jarvis", "intrusion_snaps", hass=hass)
+        os.makedirs(private_dir, exist_ok=True)
+        legacy_real = os.path.realpath(legacy_dir)
+        for fname in list(os.listdir(legacy_dir)):
+            src = os.path.join(legacy_dir, fname)
+            if os.path.islink(src) or not os.path.isfile(src):
+                continue
+            if os.path.commonpath([legacy_real, os.path.realpath(src)]) != legacy_real:
+                continue
+            if _SAFE_SNAPSHOT_RE.match(fname):
+                dst = os.path.join(private_dir, fname)
+                try:
+                    if not os.path.exists(dst) and not os.path.islink(dst):
+                        _paths.safe_move_file(src, dst)
+                    else:
+                        os.remove(src)
+                    moved += 1
+                except Exception:
+                    pass
+        for d in (legacy_dir, os.path.dirname(legacy_dir)):
+            try:
+                if not os.path.islink(d) and os.path.isdir(d):
+                    leftover = os.listdir(d)
+                    if not leftover:
+                        os.rmdir(d)
+                    else:
+                        _LOGGER.debug(
+                            "legacy intrusion snapshot dir %s not empty after migration (%d item(s))",
+                            d, len(leftover),
+                        )
+            except Exception:
+                pass
+    except Exception as exc:
+        _LOGGER.debug("legacy intrusion snapshot migration note: %s", exc)
+    return moved
+
+
+def purge_old_snapshots(max_age_days: int, hass=None) -> int:
+    """Delete private intrusion snapshots in ``intrusion_snaps/`` older than
+    ``max_age_days`` by mtime, skipping symlinks, and clear ``_last_snapshot``
+    if its file was purged (M1 retention). ``max_age_days <= 0`` is a no-op.
+    Executor-only; never raises."""
+    global _last_snapshot
+    try:
+        days = int(max_age_days)
+    except (TypeError, ValueError):
+        return 0
+    if days <= 0:
+        return 0
+    removed = 0
+    try:
+        snap_dir = _snapshot_dir(hass=hass)
+        if os.path.islink(snap_dir) or not os.path.isdir(snap_dir):
+            return 0
+        base_real = os.path.realpath(snap_dir)
+        cutoff = time.time() - (days * 86400.0)
+        removed_paths: set[str] = set()
+        for fname in list(os.listdir(snap_dir)):
+            if not _SAFE_SNAPSHOT_RE.match(fname):
+                continue
+            p = os.path.join(snap_dir, fname)
+            if os.path.islink(p) or not os.path.isfile(p):
+                continue
+            real_p = os.path.realpath(p)
+            if os.path.commonpath([base_real, real_p]) != base_real:
+                continue
+            try:
+                if os.path.getmtime(p) < cutoff:
+                    os.remove(p)
+                    removed += 1
+                    removed_paths.add(p)
+                    removed_paths.add(real_p)
+            except Exception:
+                pass
+        if removed_paths and _last_snapshot:
+            lp = _last_snapshot.get("path")
+            if lp and (lp in removed_paths or os.path.realpath(lp) in removed_paths):
+                _last_snapshot = {}
+    except Exception as exc:
+        _LOGGER.debug("intrusion snapshot retention purge note: %s", exc)
+    return removed
+
+
+def build_snapshot_view_class():
+    """Return the authenticated ``HomeAssistantView`` class serving private
+    intrusion snapshots at ``/api/jarvis/intrusion_snapshot/{filename}`` (#751).
+    Signed paths from ``async_sign_path`` are authenticated automatically by
+    Home Assistant's HTTP auth middleware."""
+    try:
+        from homeassistant.components.http import HomeAssistantView as _BaseView
+    except Exception:
+        class _BaseView:  # type: ignore[no-redef]
+            pass
+
+    class JarvisIntrusionSnapshotView(_BaseView):
+        url = f"{SNAPSHOT_URL_BASE}/{{filename}}"
+        name = "api:jarvis:intrusion_snapshot"
+        requires_auth = True
+
+        async def get(self, request, filename: str):
+            from aiohttp import web
+            hass = request.app.get("hass")
+            if hass is not None:
+                raw = await hass.async_add_executor_job(_read_snapshot_bytes, filename, hass)
+            else:
+                raw = _read_snapshot_bytes(filename)
+            if not raw:
+                return web.Response(status=404)
+            return web.Response(
+                body=raw,
+                content_type="image/jpeg",
+                headers={"Cache-Control": "private, max-age=300"},
+            )
+
+    return JarvisIntrusionSnapshotView
+
+
+def register_snapshot_view(hass) -> bool:
+    """Register the authenticated intrusion snapshot HTTP view on ``hass.http``
+    (idempotent, best-effort, never raises)."""
+    try:
+        http = getattr(hass, "http", None)
+        if http is None or not hasattr(http, "register_view"):
+            return False
+        view_cls = build_snapshot_view_class()
+        http.register_view(view_cls())
+        return True
+    except Exception as exc:
+        _LOGGER.debug("intrusion snapshot view register note: %s", exc)
+        return False
+
+
 async def capture_snapshot(hass, camera_entity: str,
                            tag: str = "intrusion") -> Optional[dict]:
-    """Grab a still from camera_entity and write it to the servable dir. Returns
-    {path, url, camera, ts} or None. Never raises."""
+    """Grab a still from camera_entity and write it to the private snapshot dir.
+    Returns {path, url, filename, camera, ts} or None. Never raises."""
     if not camera_entity:
         return None
     try:
         global SNAPSHOT_DIR
         if has_hass_config_path(hass):
-            SNAPSHOT_DIR = config_path_str("www", "jarvis", "intrusion", hass=hass)
+            SNAPSHOT_DIR = config_path_str("jarvis", "intrusion_snaps", hass=hass)
         from homeassistant.components.camera import async_get_image as _get_image
         image = await _get_image(hass, camera_entity, timeout=10)
         content = getattr(image, "content", None)
         if not content:
             return None
         ts = int(time.time())
-        slug = camera_entity.split(".", 1)[-1]
-        fname = f"{tag}_{slug}_{ts}.jpg"
-        path = os.path.join(SNAPSHOT_DIR, fname)
+        safe_tag = re.sub(r"[^a-zA-Z0-9_-]", "_", str(tag or "intrusion"))[:32] or "intrusion"
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", camera_entity.split(".", 1)[-1])[:64] or "cam"
+        fname = f"{safe_tag}_{safe_slug}_{ts}.jpg"
+        path = os.path.join(_snapshot_dir(hass=hass), fname)
         await hass.async_add_executor_job(_store_snapshot, path, content)
         info = {
             "path": path,
             "url": f"{SNAPSHOT_URL_BASE}/{fname}",
+            "filename": fname,
             "camera": camera_entity,
             "ts": ts,
         }
@@ -355,22 +644,23 @@ async def capture_snapshot(hass, camera_entity: str,
 
 
 def _write_bytes(path: str, data: bytes) -> None:
-    with open(path, "wb") as f:
-        f.write(data)
+    from . import paths as _paths
+    _paths.atomic_write_bytes(path, data)
 
 
 def _store_snapshot(path: str, data: bytes) -> None:
-    os.makedirs(SNAPSHOT_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     _write_bytes(path, data)
     _prune_old()
 
 
 def _prune_old() -> None:
     try:
+        snap_dir = _snapshot_dir()
         files = [
-            os.path.join(SNAPSHOT_DIR, f)
-            for f in os.listdir(SNAPSHOT_DIR)
-            if f.endswith(".jpg")
+            os.path.join(snap_dir, f)
+            for f in os.listdir(snap_dir)
+            if f.endswith(".jpg") and not os.path.islink(os.path.join(snap_dir, f))
         ]
         files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
         for old in files[_MAX_SNAPSHOTS:]:
@@ -557,6 +847,19 @@ def _load_log() -> list:
                 data = json.load(f)
             if isinstance(data, list):
                 _log = data[-_MAX_LOG:]
+                for ev in _log:
+                    if not isinstance(ev, dict):
+                        continue
+                    url = ev.get("snapshot_url") or ""
+                    fname = ev.get("snapshot_filename") or ""
+                    if not fname and url:
+                        cand = os.path.basename(url.split("?", 1)[0])
+                        if _SAFE_SNAPSHOT_RE.match(cand):
+                            fname = cand
+                    if fname:
+                        ev["snapshot_filename"] = fname
+                        if url.startswith("/local/jarvis/intrusion/"):
+                            ev["snapshot_url"] = f"{SNAPSHOT_URL_BASE}/{fname}"
     except Exception as exc:
         _LOGGER.debug("intrusion log: load failed: %s", exc)
         _log = []
@@ -609,6 +912,11 @@ def record_event(kind: str, reason: str = "", breach: Optional[str] = None,
     Event-loop callers use :func:`async_record_event`."""
     _load_log()
     ts = time.time()
+    snap = snapshot or {}
+    snap_url = snap.get("url") or ""
+    snap_fname = snap.get("filename") or (
+        os.path.basename(snap_url.split("?", 1)[0]) if snap_url else ""
+    )
     ev = {
         "id": f"evt_{int(ts)}_{len(_log)}",
         "ts": ts,
@@ -616,9 +924,10 @@ def record_event(kind: str, reason: str = "", breach: Optional[str] = None,
         "reason": reason or "",
         "breach": breach or "",
         "breach_area": breach_area or "",
-        "camera": camera or (snapshot or {}).get("camera") or "",
-        "snapshot_url": (snapshot or {}).get("url") or "",
-        "snapshot_path": (snapshot or {}).get("path") or "",
+        "camera": camera or snap.get("camera") or "",
+        "snapshot_url": snap_url,
+        "snapshot_filename": snap_fname,
+        "snapshot_path": snap.get("path") or "",
         "zones": list(zones or []),
         "max_depth": max_depth,
         "label": None,

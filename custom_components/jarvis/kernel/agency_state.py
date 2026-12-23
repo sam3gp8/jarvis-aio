@@ -21,7 +21,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Callable, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from . import persistence
 
@@ -30,14 +30,22 @@ _LOGGER = logging.getLogger(__name__)
 # Bump when the persisted payload shape changes incompatibly. A snapshot written
 # by a newer schema is ignored on load (fail-safe to "no prior state") rather than
 # mis-parsed — continuity is best-effort and must never raise into the boot path.
-SCHEMA_VERSION = 1
+# v1 → v2 migration is handled transparently in AgencyState.from_json().
+SCHEMA_VERSION = 2
 
 # Commitment kinds JARVIS currently tracks. Open-ended on purpose: unknown kinds
 # round-trip untouched so a newer capture site can add one without a migration.
 GOAL = "goal"
 SITUATION = "situation"
 
+# Recovery classifications (#M5).
+RESUME_SAFE = "safe_to_resume"
+RESUME_CONFIRM = "confirm"
+RESUME_REPLAN = "replan"
+RESUME_ABANDON = "abandon"
+
 _TABLE = "agency_snapshots"
+_DECISIONS_TABLE = "resume_decisions"
 
 _MIGRATIONS = [
     lambda conn: conn.execute(
@@ -49,6 +57,13 @@ _MIGRATIONS = [
     ),
     lambda conn: conn.execute(
         f"CREATE INDEX IF NOT EXISTS idx_{_TABLE}_captured ON {_TABLE} (captured_ts)"
+    ),
+    lambda conn: conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {_DECISIONS_TABLE} ("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " ts REAL NOT NULL,"
+        " classification TEXT NOT NULL,"
+        " payload TEXT NOT NULL)"
     ),
 ]
 
@@ -142,6 +157,7 @@ class AgencyState:
     commitments: Tuple[Commitment, ...] = ()
     cognitive: Optional[CognitiveContext] = None
     schema_version: int = SCHEMA_VERSION
+    meta: Optional[Mapping[str, Any]] = None
 
     def of_kind(self, kind: str) -> List[Commitment]:
         return [c for c in self.commitments if c.kind == kind]
@@ -155,7 +171,7 @@ class AgencyState:
         return self.of_kind(SITUATION)
 
     def to_json(self) -> str:
-        payload = {
+        payload: Dict[str, Any] = {
             "schema_version": self.schema_version,
             "captured_ts": self.captured_ts,
             "mode": self.mode,
@@ -165,11 +181,18 @@ class AgencyState:
         # content, so a commitment-only snapshot serializes byte-identically to I-A.
         if self.cognitive is not None and not self.cognitive.is_empty():
             payload["cognitive"] = self.cognitive.to_dict()
+        if self.meta:
+            payload["meta"] = dict(self.meta)
         return json.dumps(payload, separators=(",", ":"), sort_keys=True)
 
     @classmethod
     def from_json(cls, raw: str) -> "AgencyState":
         d = json.loads(raw)
+        if not isinstance(d, Mapping):
+            raise ValueError("agency snapshot payload must be a JSON object")
+        sv = int(d.get("schema_version", SCHEMA_VERSION))
+        if sv > SCHEMA_VERSION:
+            raise ValueError(f"unsupported agency snapshot schema_version={sv}")
         comms = tuple(
             Commitment.from_dict(c) for c in (d.get("commitments") or [])
             if isinstance(c, Mapping)
@@ -177,12 +200,16 @@ class AgencyState:
         cog_raw = d.get("cognitive")
         cognitive = (CognitiveContext.from_dict(cog_raw)
                      if isinstance(cog_raw, Mapping) else None)
+        meta_raw = d.get("meta")
+        meta = dict(meta_raw) if isinstance(meta_raw, Mapping) and meta_raw else None
+        # v1 → v2 migration preserves schema_version=sv while accepting optional meta.
         return cls(
             captured_ts=float(d.get("captured_ts", 0.0)),
             mode=d.get("mode"),
             commitments=comms,
             cognitive=cognitive,
-            schema_version=int(d.get("schema_version", SCHEMA_VERSION)),
+            schema_version=sv,
+            meta=meta,
         )
 
 
@@ -213,6 +240,7 @@ def capture(
     situations: Iterable[Mapping] = (),
     extra: Iterable[Commitment] = (),
     cognitive: Optional[CognitiveContext] = None,
+    meta: Optional[Mapping[str, Any]] = None,
     now: Optional[Callable[[], float]] = None,
 ) -> AgencyState:
     """Build an :class:`AgencyState` from plain, already-extracted data.
@@ -231,11 +259,13 @@ def capture(
     commitments.extend(_commitments_from(SITUATION, situations))
     commitments.extend(c for c in extra if isinstance(c, Commitment))
     cog = cognitive if (cognitive is not None and not cognitive.is_empty()) else None
+    meta_dict = dict(meta) if isinstance(meta, Mapping) and meta else None
     return AgencyState(
         captured_ts=float(clock()),
         mode=(str(mode) if mode is not None else None),
         commitments=tuple(commitments),
         cognitive=cog,
+        meta=meta_dict,
     )
 
 
@@ -488,3 +518,275 @@ class AgencyStore:
     def clear(self) -> None:
         with persistence.transaction(self._db_path) as conn:
             conn.execute(f"DELETE FROM {_TABLE}")
+
+    def record_resume_decision(self, decision: "ResumeDecision") -> int:
+        """Durably journal a boot resume decision for audit & explanation (#M5)."""
+        with persistence.transaction(self._db_path) as conn:
+            cur = conn.execute(
+                f"INSERT INTO {_DECISIONS_TABLE} (ts, classification, payload) "
+                "VALUES (?,?,?)",
+                (
+                    float(decision.ts),
+                    str(decision.classification),
+                    json.dumps(decision.to_dict(), separators=(",", ":"), sort_keys=True),
+                ),
+            )
+            row_id = int(cur.lastrowid)
+            conn.execute(
+                f"DELETE FROM {_DECISIONS_TABLE} WHERE id NOT IN "
+                f"(SELECT id FROM {_DECISIONS_TABLE} ORDER BY id DESC LIMIT ?)",
+                (max(20, self._keep),),
+            )
+        return row_id
+
+    def recent_resume_decisions(self, limit: int = 20) -> List[Dict[str, Any]]:
+        conn = persistence.connect(self._db_path)
+        try:
+            rows = conn.execute(
+                f"SELECT payload FROM {_DECISIONS_TABLE} ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        finally:
+            conn.close()
+        out: List[Dict[str, Any]] = []
+        for (raw,) in rows:
+            try:
+                out.append(json.loads(raw))
+            except Exception:
+                continue
+        return out
+
+
+@dataclass(frozen=True)
+class ResumeDecision:
+    """Explainable recovery classification produced at restart (#M5)."""
+
+    classification: str
+    reasons: Tuple[str, ...] = ()
+    confidence: float = 1.0
+    uncertainty: Tuple[str, ...] = ()
+    stale_identity_stripped: bool = False
+    stale_authority_stripped: bool = False
+    delegation_issues: Tuple[str, ...] = ()
+    changed_ha_entities: Tuple[str, ...] = ()
+    plan_breakdown: Optional[Dict[str, Any]] = None
+    long_horizon_reports: Tuple[Dict[str, Any], ...] = ()
+    explanation: str = ""
+    ts: float = 0.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "classification": self.classification,
+            "reasons": list(self.reasons),
+            "confidence": round(max(0.0, min(1.0, float(self.confidence))), 4),
+            "uncertainty": list(self.uncertainty),
+            "stale_identity_stripped": self.stale_identity_stripped,
+            "stale_authority_stripped": self.stale_authority_stripped,
+            "delegation_issues": list(self.delegation_issues),
+            "changed_ha_entities": list(self.changed_ha_entities),
+            "plan_breakdown": dict(self.plan_breakdown) if self.plan_breakdown else None,
+            "long_horizon_reports": [dict(r) for r in self.long_horizon_reports],
+            "explanation": self.explanation,
+            "ts": self.ts,
+        }
+
+
+def resume_explanation(decision: ResumeDecision) -> str:
+    """Render a concise human-readable explanation of why JARVIS resumed,
+    asked for confirmation, re-planned, or abandoned (#M5)."""
+    verb = {
+        RESUME_SAFE: "Resuming",
+        RESUME_CONFIRM: "Asking for confirmation before resuming",
+        RESUME_REPLAN: "Re-planning before resuming",
+        RESUME_ABANDON: "Abandoning prior task",
+    }.get(decision.classification, f"Resume decision ({decision.classification})")
+    reason_str = "; ".join(decision.reasons) if decision.reasons else "state consistent"
+    unc_str = (
+        f" Uncertainty: {'; '.join(decision.uncertainty)}."
+        if decision.uncertainty else ""
+    )
+    return (
+        f"{verb} (confidence {decision.confidence:.0%}): {reason_str}.{unc_str}"
+    )
+
+
+def evaluate_resume(
+    state: Optional[AgencyState],
+    *,
+    live_cognitive: Optional[CognitiveContext] = None,
+    expected_ha_state: Optional[Mapping[str, Any]] = None,
+    live_ha_state: Optional[Mapping[str, Any]] = None,
+    journal_steps: Optional[Iterable[Any]] = None,
+    long_horizon_pairs: Optional[Iterable[Tuple[Any, Any]]] = None,
+    identity_meta: Optional[Mapping[str, Any]] = None,
+    authority_meta: Optional[Mapping[str, Any]] = None,
+    delegations: Optional[Iterable[Mapping[str, Any]]] = None,
+    now: Optional[float] = None,
+    max_snapshot_age: float = 3600.0,
+) -> ResumeDecision:
+    """Classify post-restart recovery as ``safe_to_resume``, ``confirm``,
+    ``replan``, or ``abandon`` (#M5).
+
+    Enforces:
+    - Never restores expired/stale identity or authority as valid permission.
+    - Checks delegation authority, budget, and expiry before resumption.
+    - Detects changed live HA state and triggers replanning.
+    - Classifies journaled plan steps (completed/failed/uncertain/pending) and
+      prevents blind replay of non-idempotent steps.
+    - Reconciles long-horizon milestones against actual task state.
+    - Emits confidence, uncertainty, and an explicit explanation.
+    """
+    from . import journal as _kjournal
+    from . import long_horizon as _klh
+
+    ts = float(now if now is not None else time.time())
+    if state is None:
+        d = ResumeDecision(
+            classification=RESUME_ABANDON,
+            reasons=("no readable prior snapshot",),
+            confidence=1.0,
+            uncertainty=("prior cognitive state unavailable",),
+            ts=ts,
+        )
+        return ResumeDecision(**{**d.__dict__, "explanation": resume_explanation(d)})
+
+    reasons: List[str] = []
+    uncertainty: List[str] = []
+    delegation_issues: List[str] = []
+    changed_entities: List[str] = []
+    stale_id_stripped = False
+    stale_auth_stripped = False
+    confidence = 1.0
+
+    # 1. Snapshot freshness & completeness check
+    age = max(0.0, ts - float(state.captured_ts or 0.0))
+    if max_snapshot_age > 0 and age > max_snapshot_age:
+        reasons.append(f"snapshot stale ({int(age)}s old)")
+        uncertainty.append("world state may have drifted while offline")
+        confidence -= 0.25
+    if isinstance(state.meta, Mapping):
+        comp = state.meta.get("completeness")
+        if isinstance(comp, (int, float)) and comp < 0.5:
+            uncertainty.append(f"partial cognitive snapshot ({comp:.0%} complete)")
+            confidence -= 0.15
+
+    # 2. Identity freshness: NEVER restore expired or cached authentication as valid
+    id_info = dict(identity_meta or {})
+    if id_info:
+        exp = float(id_info.get("expires_at", 0.0) or 0.0)
+        if id_info.get("authenticated") or (exp and exp <= ts):
+            stale_id_stripped = True
+            reasons.append("restored identity expired or unverified; authentication stripped")
+            uncertainty.append("requester must re-authenticate for security actions")
+            confidence -= 0.2
+    elif state.cognitive and state.cognitive.identity and age > 300.0:
+        stale_id_stripped = True
+        uncertainty.append("prior identity hint is stale and not valid as authentication")
+        confidence -= 0.1
+
+    # 3. Authority freshness: NEVER restore stale authority grant as valid permission
+    auth_info = dict(authority_meta or {})
+    if auth_info:
+        exp = float(auth_info.get("expires_at", 0.0) or 0.0)
+        if auth_info.get("revoked") or (exp and exp <= ts) or not auth_info.get("valid", True):
+            stale_auth_stripped = True
+            reasons.append("prior authority grant expired or revoked; stripped")
+            uncertainty.append("re-authorization required before acting")
+            confidence -= 0.25
+
+    # 4. Delegation authority, budget, and expiry checks
+    for idx, dlg in enumerate(delegations or ()):
+        if not isinstance(dlg, Mapping):
+            continue
+        did = str(dlg.get("id") or f"delegation-{idx}")
+        exp = float(dlg.get("expires_at", 0.0) or 0.0)
+        budget_rem = dlg.get("budget_remaining", 1)
+        if dlg.get("revoked"):
+            delegation_issues.append(f"{did}: revoked")
+        elif exp and exp <= ts:
+            delegation_issues.append(f"{did}: expired")
+        elif not dlg.get("authority_valid", True):
+            delegation_issues.append(f"{did}: invalid authority")
+        elif isinstance(budget_rem, (int, float)) and budget_rem <= 0:
+            delegation_issues.append(f"{did}: budget exhausted")
+    if delegation_issues:
+        reasons.append(f"delegation check failed ({', '.join(delegation_issues)})")
+        confidence -= 0.25
+
+    # 5. Live HA state reconciliation
+    exp_ha = dict(expected_ha_state or {})
+    cur_ha = dict(live_ha_state or {})
+    for ent, expected_val in exp_ha.items():
+        if ent in cur_ha and cur_ha[ent] != expected_val:
+            changed_entities.append(f"{ent}: {expected_val}->{cur_ha[ent]}")
+    if changed_entities:
+        reasons.append(f"live HA state changed ({', '.join(changed_entities)})")
+        confidence -= 0.25
+
+    # 6. Plan step breakdown (completed, failed, uncertain, pending)
+    breakdown_dict: Optional[Dict[str, Any]] = None
+    has_non_idempotent_uncertain = False
+    has_failed_steps = False
+    if journal_steps is not None:
+        bd = _kjournal.classify_plan_steps(journal_steps)
+        breakdown_dict = bd.to_dict()
+        has_failed_steps = bd.has_failed
+        for st in bd.uncertain:
+            if not _kjournal.is_step_recoverable(st):
+                has_non_idempotent_uncertain = True
+        if bd.uncertain:
+            uncertainty.append(f"{len(bd.uncertain)} in-flight/unverified step(s)")
+            confidence -= 0.15
+        if has_non_idempotent_uncertain:
+            reasons.append("non-idempotent uncertain step(s) cannot be blindly repeated")
+            confidence -= 0.15
+        if has_failed_steps:
+            reasons.append(f"{len(bd.failed)} plan step(s) failed")
+            confidence -= 0.2
+
+    # 7. Long-horizon milestone reconciliation
+    lh_reports: List[Dict[str, Any]] = []
+    lh_needs_replan = False
+    for persisted_g, live_g in (long_horizon_pairs or ()):
+        rep = _klh.reconcile_goal(persisted_g, live_g, now=ts)
+        lh_reports.append(rep.to_dict())
+        if rep.needs_replan:
+            lh_needs_replan = True
+            reasons.append(f"long-horizon goal {rep.goal_id} drifted or vanished")
+            confidence -= 0.2
+
+    # 8. Cognitive context diff (if live_cognitive supplied)
+    if live_cognitive is not None and state.cognitive is not None:
+        cog_rep = reconcile_cognitive(state.cognitive, live_cognitive)
+        if cog_rep.changed:
+            uncertainty.append(f"cognitive fields changed: {', '.join(cog_rep.changed)}")
+            confidence -= 0.1
+
+    # 9. Classify recovery outcome (strictest applicable class wins)
+    if age > max_snapshot_age * 4 and not state.commitments:
+        classification = RESUME_ABANDON
+    elif changed_entities or has_failed_steps or lh_needs_replan:
+        classification = RESUME_REPLAN
+    elif stale_auth_stripped or delegation_issues or has_non_idempotent_uncertain or stale_id_stripped:
+        classification = RESUME_CONFIRM
+    else:
+        classification = RESUME_SAFE
+        if not reasons:
+            reasons.append("prior commitments and world state are consistent")
+
+    confidence = max(0.05, min(1.0, round(confidence, 4)))
+    prelim = ResumeDecision(
+        classification=classification,
+        reasons=tuple(reasons),
+        confidence=confidence,
+        uncertainty=tuple(uncertainty),
+        stale_identity_stripped=stale_id_stripped,
+        stale_authority_stripped=stale_auth_stripped,
+        delegation_issues=tuple(delegation_issues),
+        changed_ha_entities=tuple(changed_entities),
+        plan_breakdown=breakdown_dict,
+        long_horizon_reports=tuple(lh_reports),
+        ts=ts,
+    )
+    return ResumeDecision(**{**prelim.__dict__, "explanation": resume_explanation(prelim)})
+

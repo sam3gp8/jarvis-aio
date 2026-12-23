@@ -29,7 +29,9 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Optional
@@ -216,6 +218,21 @@ INTRUSION_SUSTAINED_SECS = 60    # multi-zone motion sustained this long (no bre
 # should fail toward alerting, not toward silently waiting. Configurable via
 # `intrusion_response_timeout` (v6.69.0).
 INTRUSION_RESPONSE_TIMEOUT_SECS = 120
+
+
+def _intrusion_ping_confidence(armed: bool, open_entry: bool) -> float:
+    """Stated confidence for the INITIAL intrusion alert — a deliberately
+    low-confidence ping that the investigation then confirms or clears. Graded by
+    the corroboration present at the breach so the Judgment-calibration chart can
+    later test whether a ping at this confidence really came true this often:
+    an armed panel is the strongest corroboration, an open entry point weaker,
+    bare motion-while-away weakest. Pure/no I/O."""
+    if armed:
+        return 0.6
+    if open_entry:
+        return 0.5
+    return 0.35
+
 
 # ── Graduated autonomy (v5.9.07) ────────────────────────────────────────────
 # A suggestion that the user approves repeatedly earns the right to auto-apply.
@@ -868,6 +885,16 @@ class SafetyManager:
         held lockdown infers away. Night interior monitoring still runs via the
         asleep path below."""
         now = time.time()
+        # Settle any confirmed-intrusion "good" outcomes whose window has passed
+        # with no call-off (feeds Judgment calibration). Skip the executor hop on
+        # the common empty tick. Best-effort; never gates detection.
+        try:
+            from . import intrusion as _intr
+            if _intr.has_pending_confirmations():
+                await self.hass.async_add_executor_job(
+                    _intr.flush_confirmation_outcomes)
+        except Exception:
+            pass
         away = self._residents_away()
         if not away and confined:
             # Confinement engaged. Infer 'away' UNLESS it is a home arming posture
@@ -1034,6 +1061,10 @@ class SafetyManager:
                         interpretation={"assessment": "possible intrusion — investigating from the point of entry"},
                         decision="raise initial intrusion alert and investigate silently",
                         reason="motion while away with corroborating breach (open entry or armed alarm)",
+                        # Low-confidence initial ping, graded by corroboration, so
+                        # the Judgment-calibration chart has a stated confidence to
+                        # score the later outcome against (was it really a break-in?).
+                        confidence=_intrusion_ping_confidence(armed, bool(breach_name)),
                     )
                 )
                 try:
@@ -1425,6 +1456,15 @@ class SafetyManager:
         # motion with no real route through the house (v6.74.0).
         if not inv["escalated"] and confirmed:
             inv["escalated"] = True
+            # Decision Record: a CONFIRMED intrusion was a correct alert. Queue a
+            # deferred "good" outcome — scored only once the call-off window passes
+            # with no false-alarm dismissal, so a user call-off always wins. Pure
+            # in-memory; never affects the alert below.
+            try:
+                from . import intrusion as _intr
+                _intr.note_confirmed_decision(_intr.last_decision_id())
+            except Exception:
+                pass
             honorific = self.config.get("honorific", "sir")
             snap = None
             if cam_entity:
@@ -1453,6 +1493,19 @@ class SafetyManager:
                     "snapshot_path": (snap or {}).get("path"),
                     "camera": (snap or {}).get("camera"),
                 })
+            except Exception:
+                pass
+            # M17: arm the emergency escalation ladder so an unacknowledged
+            # confirmed intrusion reaches owner-defined outside contacts,
+            # repeat-until-answered. No-op unless the owner enabled escalation and
+            # set contacts; it self-resolves the moment the alert is acknowledged.
+            try:
+                from . import escalation
+
+                def _arm_escalation():
+                    return escalation.arm(self.hass, alert_key="intrusion",
+                                          kind="intrusion", message=msg)
+                await self.hass.async_add_executor_job(_arm_escalation)
             except Exception:
                 pass
             # Log it for review/labeling. A CONFIRMED intrusion is never damped
@@ -1537,6 +1590,17 @@ class SafetyManager:
         if not inv["escalated"] and (quiet_for > INTRUSION_CLEAR_QUIET_SECS
                                      or elapsed > INTRUSION_MAX_INVESTIGATE_SECS):
             self._investigation = None            # nothing of note
+            # Decision Record: a low-confidence ping that never escalated and
+            # cleared to nothing was noise → score it "unnecessary" (best-effort,
+            # unjudged-only, so a prior call-off's "wrong" still stands).
+            try:
+                from . import intrusion as _intr
+                _bid = _intr.last_decision_id()
+                if _bid is not None:
+                    await self.hass.async_add_executor_job(
+                        _intr.persist_benign, _bid)
+            except Exception:
+                pass
         elif inv["escalated"] and quiet_for > INTRUSION_CLEAR_QUIET_SECS:
             self._investigation = None            # situation settled
         return None
@@ -3605,11 +3669,20 @@ def _emit_space_time_coverage_parity(hass, config) -> None:
 # ── Main Evaluation Loop ───────────────────────────────────────────────────
 
 async def _tick():
-    """Single evaluation tick — reviews home state and decides actions."""
-    hass = _CORE.hass
-    config = _CORE.config
+    """Single evaluation tick — reviews home state and decides actions under
+    one cycle correlation ID (#M4)."""
+    from .kernel import correlation as _correlation
     _CORE.tick_count += 1
     _CORE.last_tick = time.time()
+    cycle_id = f"tick-{_CORE.tick_count}-{uuid.uuid4().hex[:8]}"
+    with _correlation.scope(cycle_id):
+        await _tick_body(cycle_id)
+
+
+async def _tick_body(cycle_id: str):
+    """Body of a single evaluation tick running inside ``correlation.scope(cycle_id)``."""
+    hass = _CORE.hass
+    config = _CORE.config
 
     # Phase R (integration shadow): signals for this pass's loop trace. perceive
     # is always true below (we read the world); predict/learn are set where they
@@ -3819,6 +3892,7 @@ async def _tick():
                          + cognition.predict_proximity(hass, now_t)
                          + await cognition.async_predict_routine_start(hass, now_t))
                 preds += await cognition.predict_departure(hass, now_t)
+                preds += await cognition.async_predict_commute(hass, now_t)
                 for pred in preds:
                     actions.append(pred)
                     from .websocket import jarvis_log
@@ -3852,33 +3926,52 @@ async def _tick():
     except Exception as exc:
         _LOGGER.debug("Goal tick error: %s", exc)
 
-    # Process actions. Under the J4 enforce flip the proactive dispatch plan is
-    # produced by the kernel CognitiveCycle's DECIDE phase — this subsystem's loop
-    # genuinely IS the cycle — then performed here (ACT). Default OFF (the plan is
-    # just `actions`); fail-safe — any cycle error falls back to the legacy order;
-    # dispatch runs exactly once over the chosen plan, so there is no double-fire.
-    # Safety (intrusion/freeze/lockdown) never routes through this proactive loop.
-    plan = actions
-    if _cognitive_cycle_enforce_on():
-        try:
+    # Process actions through the unified CognitiveCycle (#M4). The cycle owns
+    # the canonical CognitiveContext (world_state, beliefs, uncertainty,
+    # situation, attention, working_memory, identity, intent, plan, authority,
+    # autonomy, execution, verification, outcome) and journals every tick for
+    # reconstruction. Fail-safe: any cycle error or trace.ok == False falls back
+    # to the legacy action order so no action is silently dropped.
+    plan = list(actions)
+    _cycle_result = None
+    try:
+        _cycle_result = run_authoritative_tick_cycle(
+            hass, config,
+            actions=actions,
+            people=len(_people),
+            anyone_home=anyone_home,
+            sleeping=sleeping,
+            cycle_id=cycle_id,
+        )
+        if _cycle_result.trace.ok:
+            plan = list(_cycle_result.context.plan)
+        else:
+            _LOGGER.warning(
+                "cognitive-cycle trace not ok (faults=%d); using legacy order",
+                len(_cycle_result.context.faults),
+            )
+            plan = list(actions)
+        if _cognitive_cycle_enforce_on():
             plan = _cognitive_cycle_plan(
-                actions, people=len(_people), anyone_home=anyone_home, sleeping=sleeping)
-        except Exception as exc:
-            _LOGGER.warning("cognitive-cycle enforce failed; using legacy order: %s", exc)
-            plan = actions
+                plan, people=len(_people), anyone_home=anyone_home,
+                sleeping=sleeping, cycle_id=cycle_id)
+    except Exception as exc:
+        _LOGGER.warning("cognitive-cycle dispatch failed; using legacy order: %s", exc)
+        plan = list(actions)
     emitted = 0
     for action in plan:
         await _emit_action(hass, config, action, sleeping)
         emitted += 1
+    if _cycle_result is not None:
+        _cycle_result.context.execution["emitted"] = emitted
+        _cycle_result.context.outcome["dispatched"] = emitted
+        _cycle_result.context.outcome["parity_ok"] = (len(actions) == emitted)
+        try:
+            await hass.async_add_executor_job(_record_cycle_journal, hass, _cycle_result)
+        except Exception as exc:
+            _LOGGER.debug("cycle journal record error: %s", exc)
 
     # ── Phase J (J3, parity): unified cognitive cycle, observe-only ──────────
-    # Run the kernel CognitiveCycle over this same pass and compare its view to
-    # what the loop actually did: the cycle's DECIDE count must equal the number
-    # of actions the loop dispatched (ACT). It still drives nothing — the real
-    # decisions above stand — but now it logs an AGREEMENT flag over real
-    # traffic, the parity bar before a subsystem's loop IS the cycle (enforce
-    # J4). Fully fail-safe + kill-switched; any error is swallowed so it can
-    # never affect the loop.
     try:
         _run_cognitive_cycle_shadow(
             anyone_home=anyone_home,
@@ -3886,15 +3979,12 @@ async def _tick():
             people=len(_people),
             decided=len(actions),
             emitted=emitted,
+            cycle_id=cycle_id,
         )
     except Exception as exc:
         _LOGGER.debug("cognitive-cycle parity error: %s", exc)
 
     # ── Phase K (shadow): populate the kernel working memory, observe-only ────
-    # Fold this tick's cognitive context into the decaying kernel working set and
-    # log its bounded snapshot. Independent of the cycle switch above and drives
-    # nothing — the ladder's parity rung (attention consults it) and enforce rung
-    # come later. Fully fail-safe + kill-switched.
     try:
         _populate_working_memory_shadow(
             people=len(_people),
@@ -3902,6 +3992,7 @@ async def _tick():
             sleeping=sleeping,
             decided=len(actions),
             emitted=emitted,
+            correlation_id=cycle_id,
         )
     except Exception as exc:
         _LOGGER.debug("working-memory shadow error: %s", exc)
@@ -3916,7 +4007,7 @@ async def _tick():
             decided=bool(actions),
             acted=bool(emitted),
             learned=_loop_learned or _acted_auto,
-            correlation_id=f"tick-{getattr(_CORE, 'tick_count', 0)}",
+            correlation_id=cycle_id,
         )
     except Exception as exc:
         _LOGGER.debug("integration loop shadow emit error: %s", exc)
@@ -3933,6 +4024,204 @@ async def _tick():
         )
     except Exception as exc:
         _LOGGER.debug("certification shadow emit error: %s", exc)
+
+
+# ── Unified Cognitive Cycle Journal & Authoritative Tick Runner (#M4) ───────
+
+_CYCLE_JOURNALS: dict = {}
+_CYCLE_JOURNAL_LOCK = threading.Lock()
+
+
+def _cycle_journal(hass=None):
+    """Return the bounded CycleJournal keyed by resolved config path (or
+    ``":memory:"`` when no ``hass`` path is available). Thread-safe."""
+    from .kernel import cycle as _kcycle
+    path = None
+    if hass is not None:
+        try:
+            path = config_path_str("jarvis", "cycle_journal.json", hass=hass)
+        except Exception as exc:
+            _LOGGER.debug("cycle journal path resolve failed: %s", exc)
+            path = None
+    key = path or ":memory:"
+    with _CYCLE_JOURNAL_LOCK:
+        journal = _CYCLE_JOURNALS.get(key)
+        if journal is None:
+            journal = _kcycle.CycleJournal(capacity=100, path=path)
+            _CYCLE_JOURNALS[key] = journal
+        return journal
+
+
+def _record_cycle_journal(hass, result) -> None:
+    """Executor-safe helper to persist a CycleResult without blocking the HA event loop."""
+    _cycle_journal(hass).record(result)
+
+
+def recent_cycle_journal(hass=None, limit: int = 20) -> list:
+    """Return the most recent journaled cognitive cycles."""
+    return _cycle_journal(hass).recent(limit=limit)
+
+
+def reconstruct_cycle(cycle_id: str, hass=None) -> Optional[dict]:
+    """Reconstruct a journaled cognitive cycle (trace + CognitiveContext) by ID."""
+    return _cycle_journal(hass).reconstruct(cycle_id)
+
+
+def run_authoritative_tick_cycle(
+    hass,
+    config: Optional[dict],
+    *,
+    actions: list,
+    people: int,
+    anyone_home: bool,
+    sleeping: bool,
+    cycle_id: Optional[str] = None,
+    budget=None,
+    cancel_event=None,
+    extra_steps: Optional[dict] = None,
+):
+    """Run one canonical 5-phase ``CognitiveCycle`` over a versioned
+    ``CognitiveContext`` so the proactive dispatch subsystem is cycle-owned
+    (#M4).
+
+    Consumers (perception, working memory, decision, execution, reflection)
+    read and populate the single canonical ``CognitiveContext`` correlated to
+    ``cycle_id``. Non-critical faults are recorded without corrupting unrelated
+    context fields.
+    """
+    from .kernel import cycle as _kcycle
+    from .kernel import correlation as _correlation
+    from .kernel import working_memory as _wm
+
+    cid = cycle_id or _correlation.current() or f"cycle-{uuid.uuid4().hex[:12]}"
+    ctx = _kcycle.CognitiveContext(cycle_id=cid, started_ts=time.time())
+    legacy_snapshot = [dict(a) if isinstance(a, dict) else a for a in (actions or [])]
+
+    def _perceive(c: _kcycle.CognitiveContext):
+        c.world_state = {
+            "people_count": int(people),
+            "anyone_home": bool(anyone_home),
+            "sleeping": bool(sleeping),
+        }
+        c.situation = {
+            "occupancy": "occupied" if anyone_home else "empty",
+            "sleeping": bool(sleeping),
+            "people": int(people),
+            "mode": (config or {}).get("mode", "normal"),
+        }
+        c.identity = {
+            "requester": "system:cognitive_core",
+            "household_present": bool(anyone_home),
+        }
+        try:
+            snap = _wm.shared().snapshot(now=time.time())
+            c.working_memory = {
+                "total": snap.total,
+                "capacity": snap.capacity,
+                "summary": snap.summary(),
+                "correlation_id": cid,
+            }
+        except Exception as exc:
+            _LOGGER.debug("cognitive cycle perceive working_memory snapshot failed: %s", exc)
+            c.working_memory = {"total": 0, "correlation_id": cid}
+
+    def _interpret(c: _kcycle.CognitiveContext):
+        urgencies = [
+            str(a.get("urgency", "normal"))
+            for a in legacy_snapshot
+            if isinstance(a, dict)
+        ]
+        c.beliefs = {
+            "home_occupied": bool(c.situation.get("occupancy") == "occupied"),
+            "household_sleeping": bool(c.situation.get("sleeping")),
+            "candidate_count": len(legacy_snapshot),
+        }
+        c.uncertainty = {
+            "presence_confidence": 0.9 if people > 0 or not anyone_home else 0.5,
+        }
+        c.attention = {
+            "candidate_count": len(legacy_snapshot),
+            "urgencies": urgencies,
+            "high_urgency": any(u in ("high", "critical", "emergency") for u in urgencies),
+        }
+        c.intent = {
+            "goal": "proactive_dispatch" if legacy_snapshot else "observe",
+            "action_count": len(legacy_snapshot),
+        }
+
+    def _decide(c: _kcycle.CognitiveContext):
+        # Cycle owns the ordered dispatch plan derived from canonical context:
+        # reads situation (sleeping/occupancy), attention, and identity.
+        is_sleeping = bool(c.situation.get("sleeping"))
+        planned = []
+        for item in legacy_snapshot:
+            if isinstance(item, dict):
+                copy_item = dict(item)
+                copy_item.setdefault("cycle_id", c.cycle_id)
+                copy_item.setdefault("quiet_delivery", is_sleeping and copy_item.get("urgency") not in ("critical", "emergency"))
+                planned.append(copy_item)
+            else:
+                planned.append(item)
+        c.plan = planned
+        c.authority = {
+            "subsystem": "proactive_dispatch",
+            "requester": c.identity.get("requester", "system:cognitive_core"),
+            "safety_bypass": False,
+        }
+        c.autonomy = {
+            "autonomous_actions_total": int(getattr(_CORE, "autonomous_actions", 0)),
+            "planned_count": len(planned),
+        }
+
+    def _act(c: _kcycle.CognitiveContext):
+        c.execution = {
+            "planned": len(c.plan),
+            "cycle_id": c.cycle_id,
+            "quiet_count": sum(1 for p in c.plan if isinstance(p, dict) and p.get("quiet_delivery")),
+        }
+        try:
+            if c.plan:
+                _wm.shared().remember(
+                    _wm.KIND_ACTION,
+                    "cycle_plan",
+                    content=f"{len(c.plan)} planned",
+                    salience=0.7,
+                    now=time.time(),
+                    correlation_id=c.cycle_id,
+                    source="cognitive_cycle",
+                )
+        except Exception as exc:
+            _LOGGER.debug("cognitive cycle act working_memory remember failed: %s", exc)
+
+    def _reflect(c: _kcycle.CognitiveContext):
+        legacy_types = [a.get("type") if isinstance(a, dict) else a for a in legacy_snapshot]
+        cycle_types = [p.get("type") if isinstance(p, dict) else p for p in c.plan]
+        parity = (legacy_types == cycle_types)
+        c.verification = {
+            "legacy_count": len(legacy_snapshot),
+            "cycle_count": len(c.plan),
+            "order_match": parity,
+            "parity_ok": parity,
+        }
+        c.outcome = {
+            "status": "cancelled" if c.cancelled else ("degraded" if c.faults else "ok"),
+            "fault_count": len(c.faults),
+            "parity_ok": parity,
+        }
+
+    handlers = {
+        _kcycle.PERCEIVE: _perceive,
+        _kcycle.INTERPRET: _interpret,
+        _kcycle.DECIDE: _decide,
+        _kcycle.ACT: _act,
+        _kcycle.REFLECT: _reflect,
+    }
+    if extra_steps:
+        handlers.update(extra_steps)
+
+    return _kcycle.standard_cycle(handlers).run_context(
+        ctx, budget=budget, cancel_event=cancel_event
+    )
 
 
 # Phase J (J4): ENFORCE — the proactive dispatch loop IS the kernel
@@ -3960,7 +4249,8 @@ def _cognitive_cycle_enforce_on() -> bool:
     return False
 
 
-def _cognitive_cycle_plan(actions, *, people: int, anyone_home: bool, sleeping: bool):
+def _cognitive_cycle_plan(actions, *, people: int, anyone_home: bool,
+                          sleeping: bool, cycle_id: Optional[str] = None):
     """Run the kernel CognitiveCycle so its DECIDE phase owns the ordered proactive
     dispatch plan (J4 enforce) — the proactive loop genuinely becomes the cycle.
     Returns the ordered action list (== ``actions`` on the happy path). Raises on
@@ -3994,7 +4284,7 @@ def _cognitive_cycle_plan(actions, *, people: int, anyone_home: bool, sleeping: 
         cycle.DECIDE: _decide,
         cycle.ACT: _act,
         cycle.REFLECT: _reflect,
-    }).tick()
+    }).tick(cycle_id=cycle_id)
     if not trace.ok:
         raise RuntimeError("cognitive cycle did not complete")
     return decided["plan"]
@@ -4008,7 +4298,8 @@ COGNITIVE_CYCLE_SHADOW = True
 
 def _run_cognitive_cycle_shadow(*, anyone_home: bool, sleeping: bool,
                                 people: int, decided: int,
-                                emitted: int) -> None:
+                                emitted: int,
+                                cycle_id: Optional[str] = None) -> None:
     """Run the kernel cognitive cycle alongside ``_tick`` (J3, parity).
 
     Builds a :class:`kernel.cycle.CycleTrace` over the canonical phases from
@@ -4056,7 +4347,7 @@ def _run_cognitive_cycle_shadow(*, anyone_home: bool, sleeping: bool,
             cycle.ACT: _act,
             cycle.REFLECT: _reflect,
         }
-    ).tick()
+    ).tick(cycle_id=cycle_id)
 
     agree = decided == emitted
     try:
@@ -4244,7 +4535,8 @@ WORKING_MEMORY_SHADOW = True
 
 def _populate_working_memory_shadow(*, people: int, anyone_home: bool,
                                     sleeping: bool, decided: int,
-                                    emitted: int) -> None:
+                                    emitted: int,
+                                    correlation_id: str = "") -> None:
     """Phase K shadow: fold this tick's cognitive context into the shared kernel
     working set and log its bounded snapshot. Best-effort, never raises; reads
     nothing back, drives nothing. Only genuinely-present context is remembered —
@@ -4260,6 +4552,8 @@ def _populate_working_memory_shadow(*, people: int, anyone_home: bool,
         pass
     try:
         from .kernel import working_memory as wm
+        from .kernel import correlation as _correlation
+        cid = correlation_id or _correlation.current() or ""
         mem = wm.shared()
         now = time.time()
         # Current situation: home occupancy / sleep — the frame everything else
@@ -4268,16 +4562,18 @@ def _populate_working_memory_shadow(*, people: int, anyone_home: bool,
         if sleeping:
             occ += ", household asleep"
         mem.remember(wm.KIND_SITUATION, "home_occupancy", content=occ,
-                     salience=0.8, now=now, source="cognitive_core")
+                     salience=0.8, now=now, correlation_id=cid,
+                     source="cognitive_core")
         # People in play (more people → more salient).
         mem.remember(wm.KIND_OBSERVATION, "people_present", content=str(people),
                      salience=min(1.0, 0.3 + 0.1 * max(0, people)), now=now,
-                     source="cognitive_core")
+                     correlation_id=cid, source="cognitive_core")
         # Actions this tick — only when something happened, so a quiet tick lets
         # the entry decay out rather than refreshing noise.
         if decided:
             mem.remember(wm.KIND_ACTION, "tick_decisions", content=str(decided),
-                         salience=0.6, now=now, source="cognitive_core")
+                         salience=0.6, now=now, correlation_id=cid,
+                         source="cognitive_core")
         snap = mem.snapshot(now=now)
         try:
             from .websocket import jarvis_log
@@ -4717,8 +5013,13 @@ async def request_lockdown(on: bool, reason: str = "requested", hass: HomeAssist
     return True
 
 
-async def _push_notification(hass, config, message, action_type, snapshot_url=None):
-    """Push notification to phone, with an optional snapshot image (v6.69.0)."""
+async def _push_notification(hass, config, message, action_type, snapshot_url=None,
+                             sms=True):
+    """Push notification to phone, with an optional snapshot image (v6.69.0).
+    Also texts the owner through Google Voice when that switch is on (sms_link);
+    ``sms=False`` when a caller already texted this alert."""
+    if sms:
+        await _text_owner_copy(hass, message, action_type)
     notify_svc = config.get("notify_service", "")
     if not notify_svc:
         return
@@ -4739,15 +5040,39 @@ async def _push_notification(hass, config, message, action_type, snapshot_url=No
         _LOGGER.debug("Cognitive: push notification failed: %s", exc)
 
 
+async def _text_owner_copy(hass, message, action_type):
+    """Text a copy of an owner alert (Google Voice; off unless the owner turned
+    on sms_owner_enabled). Never raises, never blocks the push."""
+    try:
+        from . import sms_link
+        await sms_link.async_text_owner(hass, message, kind=str(action_type or "alert"))
+    except Exception as exc:
+        _LOGGER.debug("Cognitive: owner text failed: %s", exc)
+
+
 def _notification_image_data(hass, snapshot_url):
     """Build the mobile_app notification `data` block that attaches an image.
     iOS uses `attachment.url`; Android uses `image`. We set both so whichever
-    platform receives it renders the snapshot. Returns {} if no snapshot."""
+    platform receives it renders the snapshot. Returns {} if no snapshot.
+
+    Authenticated ``/api/jarvis/...`` snapshot paths are signed with Home
+    Assistant's ``async_sign_path`` (24h TTL) so mobile apps can fetch them
+    without exposing snapshots unauthenticated under ``/local`` (#751)."""
     if not snapshot_url:
         return {}
-    # Make the /local path absolute so the companion app can fetch it off-LAN.
     url = snapshot_url
     try:
+        if url.startswith("/api/jarvis/"):
+            try:
+                from homeassistant.components.http.auth import async_sign_path
+                try:
+                    url = async_sign_path(
+                        hass, url, timedelta(hours=24), use_content_user=True
+                    )
+                except TypeError:
+                    url = async_sign_path(hass, url, timedelta(hours=24))
+            except Exception as exc:
+                _LOGGER.debug("notification image path signing skipped: %s", exc)
         if url.startswith("/"):
             base = ""
             try:
@@ -4793,9 +5118,12 @@ async def _notify_all_devices(hass, config, message, action_type, snapshot_url=N
     except Exception as exc:
         _LOGGER.debug("Cognitive: enumerate notify services failed: %s", exc)
 
+    await _text_owner_copy(hass, message, action_type)
+
     # Fall back to the configured single service if nothing device-specific fired.
     if sent == 0:
-        await _push_notification(hass, config, message, action_type, snapshot_url)
+        await _push_notification(hass, config, message, action_type, snapshot_url,
+                                 sms=False)
 
     # Always-visible catch-all for a confirmed intrusion.
     if action_type == "intrusion_confirmed":

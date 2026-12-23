@@ -47,18 +47,52 @@ EFFICIENCY = "efficiency"
 # Natural priority tier for each objective (both strictly below a safety concern).
 _OBJECTIVE_TIER = {COMFORT: priority.CONVENIENCE, EFFICIENCY: priority.HOUSEHOLD}
 
+# ── epistemic fact kinds & sensor availability (#M9) ─────────────────────────
+FACT_OBSERVATION = "observation"
+FACT_INFERENCE = "inference"
+FACT_PREDICTION = "prediction"
+FACT_RECOMMENDATION = "recommendation"
+FACT_KINDS = (FACT_OBSERVATION, FACT_INFERENCE, FACT_PREDICTION, FACT_RECOMMENDATION)
+
+AVAIL_AVAILABLE = "available"
+AVAIL_STALE = "stale"
+AVAIL_MISSING = "missing"
+AVAIL_UNAVAILABLE = "unavailable"
+AVAILABILITY_STATES = (AVAIL_AVAILABLE, AVAIL_STALE, AVAIL_MISSING, AVAIL_UNAVAILABLE)
+
 _EPS = 1e-9
 
 
 @dataclass(frozen=True)
 class Reading:
-    """One environmental measurement — plain injected data (no HA types)."""
+    """One environmental measurement — plain injected data (no HA types),
+    carrying optional provenance, freshness, quality, availability, and
+    epistemic fact_kind (#M9)."""
 
     kind: str
-    value: float
+    value: Optional[float]
     area: Optional[str] = None
     entity_id: Optional[str] = None
     unit: str = ""
+    source: str = ""
+    observed_ts: float = 0.0
+    max_age_s: float = 0.0
+    confidence: float = 1.0
+    quality: str = "good"
+    availability: str = AVAIL_AVAILABLE
+    fact_kind: str = FACT_OBSERVATION
+
+    def is_fresh_at(self, now: float) -> bool:
+        if self.availability != AVAIL_AVAILABLE or self.value is None:
+            return False
+        if self.max_age_s > 0:
+            if self.observed_ts <= 0:
+                return False
+            return (float(now) - float(self.observed_ts)) <= float(self.max_age_s)
+        return True
+
+    def is_usable_at(self, now: float) -> bool:
+        return self.value is not None and self.is_fresh_at(now)
 
 
 @dataclass(frozen=True)
@@ -137,11 +171,11 @@ class ComfortReport:
 
 def comfort(state: EnvironmentState,
             bands: Dict[str, ComfortBand]) -> ComfortReport:
-    """Score every reading whose kind has a `ComfortBand`. Pure aggregation."""
+    """Score every available reading whose kind has a `ComfortBand`. Pure aggregation."""
     entries = []
     for r in state.readings:
         band = bands.get(r.kind)
-        if band is None:
+        if band is None or r.value is None:
             continue
         entries.append(ComfortEntry(r, band.classify(r.value), band.score(r.value)))
     if entries:
@@ -184,9 +218,9 @@ class Recommendation:
     """An advisory suggestion from the model — never an action.
 
     ``tier`` is its place on the priority ladder; ``blocked_by_safety`` is set when
-    an active safety concern outranks it, so the suggestion is surfaced but marked
-    not-to-be-pursued. ``actionable`` is the single flag a caller reads: it is
-    never True while a safety concern is active.
+    an active safety concern outranks it, and ``blocked_by_authority`` is set when
+    the caller does not hold authority to pursue it. ``actionable`` is the single
+    flag a caller reads: it is never True while safety or authority blocks it.
     """
 
     objective: str
@@ -194,10 +228,12 @@ class Recommendation:
     detail: str
     tier: str
     blocked_by_safety: bool = False
+    blocked_by_authority: bool = False
+    fact_kind: str = FACT_RECOMMENDATION
 
     @property
     def actionable(self) -> bool:
-        return not self.blocked_by_safety
+        return (not self.blocked_by_safety) and (not self.blocked_by_authority)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -217,14 +253,17 @@ def recommend(comfort_report: Optional[ComfortReport] = None,
               efficiency_report: Optional[EfficiencyReport] = None,
               *,
               safety_active: bool = False,
-              safety_tier: str = priority.LIFE_SAFETY) -> Tuple[Recommendation, ...]:
+              safety_tier: str = priority.LIFE_SAFETY,
+              authority_granted: bool = True) -> Tuple[Recommendation, ...]:
     """Build advisory recommendations from the objective reports.
 
     A comfort recommendation is emitted for each reading classified outside its
     band; an efficiency recommendation when draw is over peak. Every one is tagged
     with its priority tier and flagged ``blocked_by_safety`` when a safety concern
-    outranks it — so comfort/efficiency can never override safety, structurally.
+    outranks it, and ``blocked_by_authority`` when ``authority_granted`` is False —
+    so comfort/efficiency can never override safety or authority, structurally.
     """
+    auth_blocked = not bool(authority_granted)
     recs = []
     if comfort_report is not None:
         for e in comfort_report.entries:
@@ -240,6 +279,7 @@ def recommend(comfort_report: Optional[ComfortReport] = None,
                 blocked_by_safety=_guard(_OBJECTIVE_TIER[COMFORT],
                                          safety_active=safety_active,
                                          safety_tier=safety_tier),
+                blocked_by_authority=auth_blocked,
             ))
     if efficiency_report is not None and efficiency_report.over:
         recs.append(Recommendation(
@@ -251,6 +291,7 @@ def recommend(comfort_report: Optional[ComfortReport] = None,
             blocked_by_safety=_guard(_OBJECTIVE_TIER[EFFICIENCY],
                                      safety_active=safety_active,
                                      safety_tier=safety_tier),
+            blocked_by_authority=auth_blocked,
         ))
     return tuple(recs)
 
@@ -279,16 +320,220 @@ def assess(state: EnvironmentState,
            power_w: Optional[float] = None,
            peak_w: Optional[float] = None,
            safety_active: bool = False,
-           safety_tier: str = priority.LIFE_SAFETY) -> EnvironmentAssessment:
+           safety_tier: str = priority.LIFE_SAFETY,
+           authority_granted: bool = True) -> EnvironmentAssessment:
     """One-shot: score comfort + efficiency and build the guarded recommendations.
 
     ``power_w`` / ``peak_w`` together add the efficiency objective; either missing
     skips it. Nothing here acts — the result is advisory, and every recommendation
-    yields to an active safety concern.
+    yields to an active safety concern or missing authority.
     """
     comfort_report = comfort(state, bands)
     eff = (efficiency(power_w, peak_w=peak_w)
            if power_w is not None and peak_w is not None else None)
     recs = recommend(comfort_report, eff,
-                     safety_active=safety_active, safety_tier=safety_tier)
+                     safety_active=safety_active, safety_tier=safety_tier,
+                     authority_granted=authority_granted)
     return EnvironmentAssessment(comfort_report, eff, recs)
+
+
+# ── M9 Freshness-Aware Environmental Assessment & Multimodal Correlation ─────
+
+_IDENTIFYING_METHODS = frozenset({"voiceprint", "face", "ha_session", "pin", "step_up"})
+
+
+def assess_with_freshness(
+    state: EnvironmentState,
+    *,
+    bands: Dict[str, ComfortBand],
+    now: float,
+    power_w: Optional[float] = None,
+    peak_w: Optional[float] = None,
+    safety_active: bool = False,
+    safety_tier: str = priority.LIFE_SAFETY,
+    authority_granted: bool = True,
+) -> dict:
+    """Assess environmental state while explicitly excluding stale, missing,
+    or unavailable readings from normal fresh scoring (#M9)."""
+    fresh: list = []
+    degraded: list = []
+    for r in state.readings:
+        if r.is_usable_at(now):
+            fresh.append(r)
+        else:
+            reason = (
+                r.availability
+                if r.availability != AVAIL_AVAILABLE
+                else (AVAIL_MISSING if r.value is None else AVAIL_STALE)
+            )
+            degraded.append({
+                "kind": r.kind,
+                "entity_id": r.entity_id,
+                "area": r.area,
+                "source": r.source,
+                "observed_ts": r.observed_ts,
+                "reason": reason,
+            })
+    assessment = assess(
+        EnvironmentState(tuple(fresh)),
+        bands=bands,
+        power_w=power_w,
+        peak_w=peak_w,
+        safety_active=safety_active,
+        safety_tier=safety_tier,
+        authority_granted=authority_granted,
+    )
+    return {
+        "assessment": assessment,
+        "fresh_count": len(fresh),
+        "degraded_readings": degraded,
+        "has_degraded": bool(degraded),
+    }
+
+
+@dataclass(frozen=True)
+class MultimodalEvidence:
+    """One timestamped multimodal evidence item (camera, audio, voice,
+    presence, or device) with provenance and freshness window (#M9)."""
+
+    modality: str
+    source: str
+    observed_ts: float
+    area: str = ""
+    confidence: float = 0.5
+    identity_method: str = "presence"
+    subject: str = ""
+    fact_kind: str = FACT_OBSERVATION
+    max_age_s: float = 60.0
+    detail: str = ""
+
+    def is_fresh_at(self, now: float) -> bool:
+        if self.max_age_s <= 0:
+            return True
+        return (float(now) - float(self.observed_ts)) <= float(self.max_age_s)
+
+
+@dataclass(frozen=True)
+class MultimodalTrace:
+    """Single reconstructed multimodal trace with provenance, uncertainty,
+    identity-without-assumption, and explicit authority boundary (#M9)."""
+
+    trace_id: str
+    area: str
+    fresh_evidence: Tuple[MultimodalEvidence, ...]
+    stale_evidence: Tuple[MultimodalEvidence, ...]
+    inferred_subject: str
+    identity_established: bool
+    confidence: float
+    uncertainty: Tuple[str, ...]
+    authority_granted: bool
+    can_act: bool
+    fact_kind: str = FACT_INFERENCE
+
+    def to_dict(self) -> dict:
+        def _ev_dict(ev: MultimodalEvidence) -> dict:
+            return {
+                "modality": ev.modality,
+                "source": ev.source,
+                "observed_ts": ev.observed_ts,
+                "area": ev.area,
+                "confidence": round(max(0.0, min(1.0, float(ev.confidence))), 4),
+                "identity_method": ev.identity_method,
+                "fact_kind": ev.fact_kind,
+            }
+
+        return {
+            "trace_id": self.trace_id,
+            "area": self.area,
+            "fresh_count": len(self.fresh_evidence),
+            "stale_count": len(self.stale_evidence),
+            "fresh_evidence": [_ev_dict(ev) for ev in self.fresh_evidence],
+            "stale_evidence": [_ev_dict(ev) for ev in self.stale_evidence],
+            "inferred_subject": self.inferred_subject,
+            "identity_established": self.identity_established,
+            "confidence": round(self.confidence, 4),
+            "uncertainty": list(self.uncertainty),
+            "authority_granted": self.authority_granted,
+            "can_act": self.can_act,
+            "fact_kind": self.fact_kind,
+        }
+
+
+def correlate_multimodal(
+    evidence,
+    *,
+    now: float,
+    area: str = "",
+    authority_granted: bool = False,
+    trace_id: str = "",
+) -> MultimodalTrace:
+    """Correlate camera, audio, voice, presence, and device evidence within
+    freshness windows (#M9):
+
+    - Stale evidence outside its freshness window is separated, never treated
+      as fresh.
+    - Presence/camera-motion/audio-energy NEVER assume identity; only explicit
+      identifying methods (``voiceprint``, ``face``, ``ha_session``, ``pin``,
+      ``step_up``) establish ``identity_established=True``.
+    - Multimodal evidence alone NEVER bypasses authority: ``can_act`` is True
+      only when ``authority_granted=True``.
+    """
+    import uuid
+    fresh: list = []
+    stale: list = []
+    for ev in (evidence or ()):
+        if not isinstance(ev, MultimodalEvidence):
+            continue
+        if area and ev.area and ev.area.lower() != area.lower():
+            continue
+        if ev.is_fresh_at(now):
+            fresh.append(ev)
+        else:
+            stale.append(ev)
+
+    uncertainty: list = []
+    if stale:
+        uncertainty.append(f"{len(stale)} stale evidence item(s) excluded")
+    if not fresh:
+        uncertainty.append("no fresh multimodal evidence")
+
+    # Identify only from identifying methods (never assume identity from presence/motion).
+    id_candidates = [
+        ev for ev in fresh
+        if str(ev.identity_method or "").strip().lower() in _IDENTIFYING_METHODS
+        and str(ev.subject or "").strip()
+    ]
+    subjects = {str(ev.subject).strip().lower() for ev in id_candidates}
+    if len(subjects) == 1:
+        inferred_subject = next(iter(subjects))
+        identity_established = True
+    elif len(subjects) > 1:
+        inferred_subject = ""
+        identity_established = False
+        uncertainty.append("conflicting identity assertions across modalities")
+    else:
+        inferred_subject = ""
+        identity_established = False
+        if fresh:
+            uncertainty.append("presence/multimodal cues do not establish identity")
+
+    # Combined noisy-OR confidence over fresh evidence.
+    prod = 1.0
+    for ev in fresh:
+        c = max(0.0, min(1.0, float(ev.confidence)))
+        prod *= (1.0 - c)
+    conf = (1.0 - prod) if fresh else 0.0
+
+    return MultimodalTrace(
+        trace_id=trace_id or ("mm_" + uuid.uuid4().hex[:12]),
+        area=area or (fresh[0].area if fresh else ""),
+        fresh_evidence=tuple(fresh),
+        stale_evidence=tuple(stale),
+        inferred_subject=inferred_subject,
+        identity_established=identity_established,
+        confidence=conf,
+        uncertainty=tuple(uncertainty),
+        authority_granted=bool(authority_granted),
+        can_act=bool(authority_granted and fresh),
+    )
+

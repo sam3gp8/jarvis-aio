@@ -49,6 +49,140 @@ Set **`notify_service`** to your Home Assistant companion‑app service, e.g.
 `notify.mobile_app_yourphone` (**Settings → Routing**, or the panel). JARVIS uses
 it when you're away or asleep, and for the `send_notification` tool.
 
+### …texts to my phone, and texting JARVIS back?
+Install and sign in to the **Google Voice** integration
+([sam3gp8/google-voice-ha](https://github.com/sam3gp8/google-voice-ha), 0.3.2 or
+later). Then in the panel (**Settings → Notifications**) enter **`sms_owner_number`**
+and turn on **`sms_owner_enabled`**: alerts and reminders also arrive as texts.
+To ask JARVIS things by text, turn on **`sms_inbound_enabled`**. JARVIS answers
+texts from your number and any **`sms_allowed_numbers`**, about once a minute, and
+only looks things up: nothing in the home changes by text. Google Voice 0.6.0 or
+later is needed for JARVIS to answer every text when several arrive close
+together or the same text is sent twice; with an older version, also restart Home
+Assistant once if Google Voice was installed after JARVIS.
+
+### …JARVIS to place phone calls (SIP)?
+Optional and off by default. JARVIS places a call through whatever Home Assistant
+service your own SIP/VoIP setup exposes — point **`sip_call_service`** at it (a
+`voip.*` service, a `notify.*` SIP bridge, or a `script`/`rest_command` that tells
+your PBX to originate a call; it should accept a `number` field). Then in the panel
+(**Settings → Notifications → Place calls (SIP)**) turn on **`sip_enabled`** and add
+your people under **SIP contacts** (name → number). JARVIS will ring a saved contact
+or your own number directly; any other number must be confirmed on the turn —
+learning never adds a contact. Say "call Mum" or "call 555‑0142". The SIP
+**password** is write‑only: it is stored in Home Assistant's `secrets.yaml` as
+`jarvis_sip_password` (shown back only as "set ✓", never echoed), so you can
+reference it from your SIP config as `!secret jarvis_sip_password`. **Check calling**
+runs your integration's calling‑readiness probe without placing a call. Every other
+channel (notifications, texts, announcements) works with no SIP configured.
+
+A spoken call sounds like JARVIS, not the call engine's default voice: JARVIS sends its
+configured speech engine, voice and language with the call. This is **on by default for
+Google Voice** (`google_voice.place_call`, the service known to accept these fields) and
+**off for any other call service**, which may not have them. Use **`sip_call_send_voice`**
+to override: turn it off to use the engine's default voice, or on for another service you
+know accepts these fields. JARVIS's voice needs Google Voice integration **0.8.0 or
+later**; on 0.7.0 the voice is refused and the call is retried once without it (it still
+connects in the engine's default voice), so a voice setting never loses a call. The
+payload field names are configurable
+(`sip_call_tts_entity_field` / `sip_call_voice_field` / `sip_call_language_field`) if
+your service names them differently; the defaults match `google_voice.place_call`.
+
+### …JARVIS to reach someone if an emergency isn't acknowledged?
+Off by default. Turn on **Emergency escalation** (**`escalation_enabled`**) and add
+**Emergency contacts** — a phone number (for a call or SMS) or a `notify.*` service,
+each with how to reach it. When a **confirmed intrusion** or a **smoke, CO, gas or
+water** alert goes unacknowledged for the **grace & repeat interval**
+(**`escalation_step_seconds`**, default 120), JARVIS reaches every contact, waits, and
+repeats up to **maximum rounds** (**`escalation_max_rounds`**, default 3). It stops the
+moment you acknowledge ("acknowledge the alert") or the sensor clears — a placed call
+is *not* an acknowledgement, because voicemail looks the same as an answer.
+Acknowledging holds the alert without pretending the physical hazard is gone, and a
+dead or unavailable safety sensor is reported rather than read as "all clear". The one
+switch covers both intrusion and hazard escalation. It never dials 911/988 or any
+emergency service: this is a
+supplementary heads-up, not a monitored alarm. It works with the cloud and every model
+down, and a ladder running before a restart keeps running after it. Calls need SIP
+calling set up, and SMS needs the Google Voice transport; a contact set to a transport
+you haven't configured is simply skipped.
+
+### …JARVIS to check in gently if a daily routine quietly breaks?
+Off by default. Turn on **Wellness check** (**`wellness_enabled`**) and define a rule or
+two for your own home. A **morning-movement** rule (**`wellness_morning_check`**) checks
+in if no movement has been detected anywhere by **check-by time**
+(**`wellness_morning_time`**, default 10:00), counting from the **day-starts-at** time
+(**`wellness_morning_since`**, default 00:00). **Room-limit** rules
+(**`wellness_room_limits`**, a map of room name → minutes) check in if a room you name
+has been occupied longer than that (e.g. a bathroom beyond 90 minutes). When a rule is
+met, JARVIS speaks a quiet in-home check-in first ("are you all right? just say you're
+fine"); movement or your answer clears it. Only if no one answers within the **wait for
+an answer** window (**`wellness_response_seconds`**, default 300) does it arm the same
+emergency ladder above to reach your contacts. If the sensors can't tell what's
+happening — unavailable, dead, or absent — the check-in says exactly that; missing data
+is never read as "all fine". A morning rule fires once a day, a room rule once per
+occupancy episode. Wellness checks pause while the house is confidently empty
+(**`wellness_suppress_when_away`**, default on) and while an unrecognised guest is
+present (**`wellness_suppress_with_guests`**, default on). It is deterministic and
+offline, and it is supplementary — not a medical or monitored alarm.
+
+### …JARVIS to interpret between two languages?
+Off by default. Turn on **Interpreter mode** (**`interpreter_enabled`**), then say
+"interpret between English and Spanish" (for a visitor or a call). While it's on,
+each spoken turn is translated into the other language and read back. It ends when
+you say "stop interpreting", when the stop runs, or after an inactivity timeout
+(**`interpreter_timeout_s`**, default 180 seconds). Translation uses your
+configured reasoning model; with no model reachable it says so and stays on rather
+than failing. It takes over the normal chat while active, which is why it's
+opt-in.
+
+### …JARVIS to answer questions about a photo?
+On by default. In the **Chat** tab a 📷 button sits next to the message box: pick
+an image, type a question about it, and JARVIS answers using your configured Vision
+model (`vision_provider` / `vision_model` — the same one camera analysis uses). The
+image is held only for that one answer — never stored, cached, written to disk or
+logged — so there is nothing for anyone else to retrieve afterwards. Turn it off with
+**Photo input** (**`photo_chat_enabled`**) in Settings → Fast chat if you'd rather no
+picture ever leave the box (your vision model may be a cloud one). There is an 8 MB
+size cap and only standard image types (JPEG, PNG, WebP, GIF) are accepted; if your
+vision model can't take images, JARVIS tells you plainly.
+
+### …JARVIS to tell me what my network monitor found?
+Off by default. If you run a network monitor that surfaces findings as Home Assistant
+entities — a Sentinel/AdGuard add-on, a router integration, Pi-hole, an IDS — turn on
+**Network awareness** (**`network_awareness_enabled`**) and point JARVIS at those
+sensors (**`network_finding_entities`**), and/or let it auto-detect any sensor whose
+name contains your monitor's name (**`network_finding_prefix`**, default `sentinel`).
+A new device, an unusual destination or a blocked host then appears in your next
+briefing once, and you can ask "anything new on the network?" (the `network_status`
+tool). JARVIS only **reports** what the monitor found — it never blocks, isolates or
+changes anything on the network; that stays your monitor's job. With no monitor
+connected, it says so plainly rather than implying all is clear. Nothing is sent to a
+cloud model, and no vendor or entity is baked in.
+
+### …JARVIS to talk to someone at the door?
+Off by default. Turn on **Talk to visitors at the door**
+(**`visitor_dialogue_enabled`**) — it also needs camera audio on (Settings →
+Cameras; it ships muted). Then the owner can say "ask who's at the front door" or
+"tell the visitor I'll be right there", and JARVIS greets, listens, replies, and
+can take a message over the camera's backchannel. A visitor is treated as a
+**stranger**: JARVIS never reveals who is home, whether anyone is home, names, or
+schedules — "is anyone home?" gets a polite deflection, not an answer. It can take
+a message ("tell them the quote is ready"), which is delivered to you through your
+owner-text channel. It cannot open a door. You can also dictate exact words for
+JARVIS to say to the visitor.
+
+### …JARVIS to announce incoming calls?
+Off by default. Turn on **Announce incoming calls** (**`call_announcer_enabled`**).
+JARVIS watches a phone-state sensor and, when it rings, announces "&lt;caller&gt; is
+calling" on your announcement speakers. Point it at your sensors with
+**`call_announce_sensors`**, or leave it empty and it auto-detects
+`sensor.*_phone_state` (the Home Assistant **Android companion app**'s call-state
+sensor). If your setup exposes the caller's name/number in a sensor attribute,
+name it in **`call_announce_caller_attribute`**; otherwise the announcement is a
+generic "There's an incoming call." During sleep / quiet hours JARVIS stays
+**silent** unless the caller matches your **`call_announce_urgent`** list (names or
+numbers). It only announces — it never places or answers the call.
+
 ### …spoken announcements on my speakers?
 Set **`broadcast_group`** to a media_player group (typically your Chromecast/Nest
 home group) — used for critical and high‑urgency announcements. For a curated
@@ -147,6 +281,12 @@ degrades what JARVIS sees.
 - **`llm_face_recognition`** — best‑effort resident recognition via the local
   vision model (opt‑in); **`llm_face_autotrain`** auto‑enrols reference photos
   from confident recognitions.
+- **Managing the roster (Faces tab).** Residents *and* curated **guests** can be
+  added, removed, and given a **reference photo** (upload, change, or grab from a
+  camera); each person shows **how many photos are stored** for them. When a
+  camera mislabels a face — e.g. mixed‑up siblings, or a wrong name auto‑inserted
+  — use **Fix a false match** to move one person's stored photos onto the correct
+  identity; the source is left clean and its best‑effort training is reset.
 - **`identity_voice_fingerprint`** — voice‑ID tier; needs a **local GPU** running
   a speaker‑ID model, so it's off by default.
 - Local in‑process speaker ID (**Voices** tab, "Identify speakers in‑process",
@@ -177,6 +317,16 @@ degrades what JARVIS sees.
   have fired (media / lights, by person and room) — so you can judge it before
   flipping; the same tally is in **Download Diagnostics** under `presence_follow`.
 
+### …what JARVIS remembers about people?
+Teach durable facts on the **Memory** tab (a *what* and an *is*), choosing a topic:
+**Household** (shared), **About me** (the primary resident), or **People** — a
+directory of the people in the home's life: residents, guests, neighbours, family.
+- **`people_topic_shared`** (toggle on the Memory tab, **on** by default) decides
+  how the **People** topic is scoped. **On** — one shared household directory every
+  resident recalls (who comes and goes, who's a friend/neighbour/relative). **Off**
+  — each resident keeps their own people notes, private to them (one resident's
+  notes never enter another's context). Changing it takes effect without a reload.
+
 ### …proactive awareness (Observer)?
 Turn on **`observer_enabled`** and set the three model tiers (**Classifier**,
 **Reasoning**, optional **Review**) under **Settings → Observer**. Set **quiet
@@ -202,6 +352,23 @@ location) and a travel‑time source (**`departure_travel_sensor`** or an OSRM U
 in **`departure_osrm_url`**), and a lead time (**`departure_lead_minutes`**).
 **`departure_require_location`** skips online‑only meetings.
 
+Travel time is computed from your live GPS to the event's address with
+**keyless open‑source services only** — OpenStreetMap/Nominatim to geocode the
+address, OSRM to route — so no Google/Waze/HERE and no fixed per‑route setup.
+The defaults use the public OSM/OSRM demo servers; point them at your own with
+**`departure_osrm_url`** (router) and **`departure_nominatim_url`** (geocoder),
+and set **`departure_local_only`** to never contact a public server (it falls
+back to the fixed lead when a self‑hosted leg is missing). Without live‑traffic
+data these are estimates.
+
+### …a travel estimate for my usual commute home?
+Turn on **`commute_travel_enabled`**. When a resident is out near the time they
+usually get home (a learned arrival routine) and has a GPS tracker, JARVIS
+estimates the drive home from where they are now and when to set off — the
+"leaving work, going home" case. Home is the destination, so no geocoder is
+needed; it honours the same OSRM URL and `departure_local_only` switch. Opt‑in;
+one heads‑up per person per day; stays quiet if routing isn't available.
+
 ### …alerts to my car screen (Android Auto)?
 Turn on **`driving_mode_enabled`** and pick the head‑unit sensor
 (**`driving_car_sensor`**, blank = auto‑detect). Choose what routes to the car
@@ -212,6 +379,45 @@ for routed alerts (`driving_suppress_home_audio`).
 **Settings → Email**: enable **`imap_enabled`**, set host/port/user/folder/SSL.
 The password is **not** stored in the panel — put it in `secrets.yaml` under the
 key named by **`imap_secret_key`** (default `jarvis_imap_password`).
+
+### …JARVIS to keep my to-do / shopping lists?
+On by default. JARVIS reads and edits your Home Assistant to-do lists (`todo.*`
+entities — Local To-do, Shopping List, Google/Microsoft Tasks, whatever you have):
+"add milk to the shopping list", "what's on the shopping list", "tick milk off",
+"take eggs off the list". With one list, you can leave the name out; with several,
+name the one you mean. Add and read also work with the cloud down. Turn it off with
+the **To-do lists** switch (**`lists_enabled`**) in the panel. JARVIS never creates a
+list — it uses the ones Home Assistant already has.
+
+### …JARVIS to set countdown timers?
+On by default. Set kitchen-style timers by voice: "set a ten minute timer", "set
+a pasta timer for fifteen minutes", "how long is left on the pasta timer", "cancel
+the pasta timer". Durations are spoken plainly ("ten minutes", "1 hour 30
+minutes", "90 seconds"). Name a timer so you can ask after it or cancel it by
+name; with only one running you can leave the name out. A named timer is kept in
+JARVIS's own store, so it **survives a Home Assistant restart** and still rings
+once on your announcement speakers when it's up. Setting, checking and cancelling
+all work with the cloud down. Turn it off with the **Timers** switch
+(**`timers_enabled`**) in the panel.
+
+### …JARVIS to keep an eye on home upkeep?
+On by default. JARVIS runs a **read-only** health check of your home and surfaces
+what needs attention — in your briefing, and when you ask ("what needs attention
+around the house?", "anything running low?", "is anything offline?"). It watches:
+
+- **Low batteries** — battery sensors at or below a threshold (default 20%), and
+  "battery low" binary sensors.
+- **Offline devices** — anything that has been `unavailable` longer than a
+  threshold (default 24 hours).
+- **Pending updates** — Home Assistant / add-on / device updates that are
+  available. JARVIS **only reports** them; it never installs anything.
+- **Stale backup** — when your last successful backup is older than a threshold
+  (default 7 days), read from a backup timestamp sensor.
+
+Turn it off with the **Home upkeep watch** switch (**`upkeep_watch`**), and tune
+the thresholds (**`upkeep_battery_threshold`**, **`upkeep_unavailable_hours`**,
+**`upkeep_backup_max_days`**) in the panel. Upkeep appears once per briefing, not
+on every state change.
 
 ### …let JARVIS act on its own (FRIDAY / autonomy)?
 This is deliberately gated:
@@ -290,11 +496,25 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | Setting | What it does |
 | --- | --- |
 | `notify_service` | Phone notify service (e.g. `notify.mobile_app_*`). |
+| `sms_owner_enabled` | Also text alerts, reminders and held messages to `sms_owner_number` through the Google Voice integration. Off by default. |
+| `sms_owner_number` | Your phone number for those texts, e.g. `+15551234567`. |
+| `sms_inbound_enabled` | Answer texts from your number and `sms_allowed_numbers` (read‑only: questions, not actions). Off by default. |
+| `sms_allowed_numbers` | Extra numbers allowed to text JARVIS. Nobody else gets a reply. |
+| `sip_enabled` | Let JARVIS place phone calls over SIP via `sip_call_service`. Off by default. |
+| `sip_call_service` | The HA service (`domain.service`) that places a call; it should accept a `number` field. |
+| `sip_contacts` | Name → number the model may call directly ("call Mum"). Learning never adds one. |
+| `sip_from` | Caller ID / from‑number passed to the call service. |
+| `sip_server` / `sip_username` | Your SIP account host and username (informational). The password is write‑only in `secrets.yaml` as `jarvis_sip_password`. |
+| `sip_call_send_voice` | Speak calls in JARVIS's own voice (`tts_entity` + voice + language). On by default for Google Voice, off for other call services; override with this switch. A rejected voice is retried once without it. |
+| `sip_call_tts_entity_field` / `sip_call_voice_field` / `sip_call_language_field` | Payload field names for the voice, when sent. Defaults `tts_entity` / `voice` / `language` (match `google_voice.place_call`). |
 | `quiet_hours_push_critical_only` | During quiet hours, push only critical items. |
 | `departure_alerts_enabled` | "Leave now" / travel‑time heads‑ups for calendar events. |
 | `departure_require_location` | Only alert for events with a physical location. |
 | `departure_lead_minutes` | How far ahead to warn. |
-| `departure_origin_entity`, `departure_travel_sensor`, `departure_osrm_url` | Home location + travel‑time source. |
+| `departure_origin_entity`, `departure_travel_sensor`, `departure_osrm_url` | Origin location + travel‑time source (OSRM router). |
+| `departure_nominatim_url` | Self‑hosted Nominatim geocoder base URL; blank uses the public OpenStreetMap geocoder. |
+| `departure_local_only` | Never contact the public OSM/OSRM servers — self‑hosted URLs only, else fall back to the fixed lead. |
+| `commute_travel_enabled` | Routine commute ETA: estimate the drive home from your current location near your usual return time (opt‑in). |
 | `arrival_greeting_enabled`, `arrival_min_away_minutes`, `arrival_greeting_start/end` | Welcome‑home greeting on arrival + its window. |
 | `greeting_follow_presence` | Greet the arriver on the speakers in the room they walked into (via `person_whereabouts`), not house‑wide; falls back to broadcast when their room is unknown. On by default. |
 | `arrival_push_enabled` | Also push the "heading home" anticipation alert to phones. |

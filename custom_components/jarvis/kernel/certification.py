@@ -15,6 +15,21 @@ the **MCU System Done** bar. It is not a single gate but a suite of explicit
     provider_failure        cloud unavailable → local degradation
     cognitive_error         bad belief → observation → correction
     restart                 mid-agency restart → reconciliation → resume
+    privacy                 resident B cannot retrieve resident A's data
+    multimodal_handoff      voice → mobile/HUD/speaker, no duplicate output
+    hazard                  critical sensor lifecycle persists through restart
+    optimization            safe tuning improves a metric; forbidden settings held
+
+These are the **fourteen required scenario classes** of the M12 systems-
+certification gate (docs/MCU_GAP_CLOSURE_ROADMAP.md). The first ten each have an
+honest live observer folded into the shared ledger. The last four
+(``privacy``, ``multimodal_handoff``, ``hazard``, ``optimization``) are required
+for certification but have **no automated closed-loop surface yet** — they are
+demonstrated only under the owner's physical soak + failure injection (M21), and
+``scripts/kernel_certification_check.py`` keeps them honestly *unwired* so a
+hollow observation can never fake-certify them. Carrying all fourteen here means
+``is_certified`` can never read True while any required class is unproven — the
+anti-inflation core of M12: no "certified" verdict on a subset of the suite.
 
 This module is the **pure record** of that suite: the canonical class list, a
 :class:`ScenarioResult` per class (exercised? closed-loop? a note), and a
@@ -41,10 +56,18 @@ CONFLICTING_PRIORITIES = "conflicting_priorities"
 PROVIDER_FAILURE = "provider_failure"
 COGNITIVE_ERROR = "cognitive_error"
 RESTART = "restart"
+# M12: four more required classes with no automated closed-loop surface yet — see
+# the module docstring. They are appended (never interleaved) so the ten wired
+# classes keep their canonical ranks. A report cannot certify without them.
+PRIVACY = "privacy"
+MULTIMODAL_HANDOFF = "multimodal_handoff"
+HAZARD = "hazard"
+OPTIMIZATION = "optimization"
 
 CLASSES: Tuple[str, ...] = (
     CONVERSATIONAL, PROACTIVE, LONG_HORIZON, DELEGATION, FAILURE, SECURITY,
     CONFLICTING_PRIORITIES, PROVIDER_FAILURE, COGNITIVE_ERROR, RESTART,
+    PRIVACY, MULTIMODAL_HANDOFF, HAZARD, OPTIMIZATION,
 )
 _RANK: Dict[str, int] = {c: i for i, c in enumerate(CLASSES)}
 

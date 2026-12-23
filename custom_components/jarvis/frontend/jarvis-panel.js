@@ -893,6 +893,36 @@ const JARVIS3D = (function () {
     }
   }
 
+  // Exterior walk-out doors / egress windows placed on the BASEMENT floor.
+  // They anchor to the basement's resolved floor elevation (_planZ('bsmt'))
+  // so they render at the basement's vertical level rather than at grade, and
+  // respect custom z_ft + the basement ceiling. Sloped cellar bulkheads keep
+  // their at-grade slope by design. Live open/closed state rides on e.open
+  // (the mapped contact sensor). Shared by the whole-house and basement-only
+  // views so the two paths can never drift (#747).
+  function basementExtOpenings(L, GL, placedB, hb, minx, miny, maxx, maxy) {
+    if (!hb || !placedB.length) return;
+    var bz = _planZ('bsmt'), bf = bz[0], bc = bz[1];
+    var wz0 = bf + 0.6, wz1 = Math.min(bf + 3.4, bc - 0.1);   // egress window on the basement wall
+    var dz0 = bf + 0.3, dz1 = Math.min(bf + 6.4, bc - 0.1);   // walk-out door, clamped under the basement ceiling
+    placedB.forEach(function (e) {
+      var p = e.pos != null ? e.pos : 0.5, w = e.w || 4, horiz = (e.wall === 'front' || e.wall === 'back'), cx, cy;
+      if (e.x != null) { cx = e.x; cy = e.y; }
+      else if (e.wall === 'front') { cx = hb.x0 + p * (hb.x1 - hb.x0); cy = miny; }
+      else if (e.wall === 'back') { cx = hb.x0 + p * (hb.x1 - hb.x0); cy = maxy; }
+      else if (e.wall === 'left') { cx = (hb.x0 - minx < 3) ? minx : hb.x0; cy = hb.y0 + p * (hb.y1 - hb.y0); }
+      else { cx = (maxx - hb.x1 < 3) ? maxx : hb.x1; cy = hb.y0 + p * (hb.y1 - hb.y0); }
+      if (e.type === 'window') {
+        if (horiz) winY(L, GL, cy, cx - w / 2, cx + w / 2, wz0, wz1, 'off', true, e.wall === 'front' ? -0.06 : 0.06);
+        else winX(L, GL, cx, cy - w / 2, cy + w / 2, wz0, wz1, 'off', true, e.wall === 'left' ? -0.06 : 0.06);
+      } else if (e.kind === 'cellar') {
+        bulkheadDoor(L, GL, e.wall, cx, cy, Math.max(w, 5), e.open);
+      } else {
+        doorOnWall(L, GL, e.wall, cx, cy, Math.max(w, 3), dz0, dz1, e.open);
+      }
+    });
+  }
+
   // Clean exterior shell for the whole-house view — presence shows as lit
   // windows, exactly like the original approved model, but built from the
   // editor's footprint + rooms + home type (v7.94.0).
@@ -1264,24 +1294,7 @@ const JARVIS3D = (function () {
       else { hb.x0 = Math.min(hb.x0, r.x); hb.y0 = Math.min(hb.y0, r.y); hb.x1 = Math.max(hb.x1, r.x + r.w); hb.y1 = Math.max(hb.y1, r.y + r.d); }
     });
     var placedB = ((opts.elements && opts.elements['bsmt']) || []).filter(function (e) { return e.type === 'window' || (e.type === 'door' && e.kind !== 'interior' && e.kind !== 'cased'); });
-    if (hb && placedB.length) {
-      placedB.forEach(function (e) {
-        var p = e.pos != null ? e.pos : 0.5, w = e.w || 4, horiz = (e.wall === 'front' || e.wall === 'back'), cx, cy;
-        if (e.x != null) { cx = e.x; cy = e.y; }
-        else if (e.wall === 'front') { cx = hb.x0 + p * (hb.x1 - hb.x0); cy = miny; }
-        else if (e.wall === 'back') { cx = hb.x0 + p * (hb.x1 - hb.x0); cy = maxy; }
-        else if (e.wall === 'left') { cx = (hb.x0 - minx < 3) ? minx : hb.x0; cy = hb.y0 + p * (hb.y1 - hb.y0); }
-        else { cx = (maxx - hb.x1 < 3) ? maxx : hb.x1; cy = hb.y0 + p * (hb.y1 - hb.y0); }
-        if (e.type === 'window') {
-          if (horiz) winY(L, GL, cy, cx - w / 2, cx + w / 2, 0.6, 3.4, 'off', true, e.wall === 'front' ? -0.06 : 0.06);
-          else winX(L, GL, cx, cy - w / 2, cy + w / 2, 0.6, 3.4, 'off', true, e.wall === 'left' ? -0.06 : 0.06);
-        } else if (e.kind === 'cellar') {
-          bulkheadDoor(L, GL, e.wall, cx, cy, Math.max(w, 5), e.open);
-        } else {
-          doorOnWall(L, GL, e.wall, cx, cy, Math.max(w, 3), 0.3, 6.4, e.open);
-        }
-      });
-    }
+    basementExtOpenings(L, GL, placedB, hb, minx, miny, maxx, maxy);
     // auto bulkhead only when nothing is placed on the 1st floor or basement —
     // and not when the household says the basement is entered from INSIDE (the
     // European norm: dig the hole, build on it, reach the cellar by interior
@@ -1432,6 +1445,18 @@ const JARVIS3D = (function () {
         if (e.wall === 'front' || e.wall === 'back') winY(L, GL, cy, cx - w / 2, cx + w / 2, zd0, zd1, stt, true, e.wall === 'front' ? -0.07 : 0.07, 2);
         else winX(L, GL, cx, cy - w / 2, cy + w / 2, zd0, zd1, stt, true, e.wall === 'left' ? -0.07 : 0.07);
       });
+      // Basement-only view: also show its exterior walk-out doors / egress
+      // windows, anchored to the basement floor. The whole-house view draws
+      // these, but the isolated basement view used to omit them (#747).
+      if (pf === 'b' || pf === 'bsmt') {
+        var _hbB = null;
+        (plan[pf] || []).forEach(function (r) {
+          if (!_hbB) _hbB = { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.d };
+          else { _hbB.x0 = Math.min(_hbB.x0, r.x); _hbB.y0 = Math.min(_hbB.y0, r.y); _hbB.x1 = Math.max(_hbB.x1, r.x + r.w); _hbB.y1 = Math.max(_hbB.y1, r.y + r.d); }
+        });
+        var _placedB = ((opts.elements && opts.elements[pf]) || []).filter(function (e) { return e.type === 'window' || (e.type === 'door' && e.kind !== 'interior' && e.kind !== 'cased'); });
+        if (_hbB) basementExtOpenings(L, GL, _placedB, _hbB, _hbB.x0, _hbB.y0, _hbB.x1, _hbB.y1);
+      }
       return { faces: L, glow: GL, labels: LBL };
     }
     // Whole-house view: exterior shell with presence as lit windows ...
@@ -1641,6 +1666,13 @@ const JARVIS3D = (function () {
   return { build: build, renderSVG: renderSVG, fixedBox: fixedBox, project: project, dims: { GW: GW, HW: HW, D: D, WALL: WALL, RIDGE: RIDGE } };
 })();
 
+// Publish the geometry module as the header documents — window.JARVIS3D in the
+// browser, module.exports under Node. The panel class below still uses the
+// JARVIS3D binding directly; this only makes the same object reachable so test
+// harnesses can drive buildFromPlan geometry without rendering the whole panel.
+if (typeof window !== 'undefined') window.JARVIS3D = JARVIS3D;
+if (typeof module !== 'undefined' && module.exports) module.exports = JARVIS3D;
+
 class JarvisPanel extends HTMLElement {
   constructor() {
     super();
@@ -1663,6 +1695,7 @@ class JarvisPanel extends HTMLElement {
     this._chatMessages = [];
     this._chatBusy = false;         // a request is in flight (disables send)
     this._chatConvId = null;        // HA conversation_id, for multi-turn context
+    this._pendingImage = null;      // {dataUrl, name} staged for a photo question (M18)
     this._knowledge = { facts: [], stats: {} }; // curated memory tab state
     this._knowledgeLoaded = false;
     this._logFilter = "all";       // log category filter
@@ -1684,6 +1717,18 @@ class JarvisPanel extends HTMLElement {
     this._rot3dX = -18;            // 3D house rotation X (gentle, so the gable reads as a mass)
     this._zoom3d = 1;              // 3D house zoom level
     this._zoomAuto = true;         // auto-fit house to column until user zooms
+    this._viewLock = { residence: false, editor: false, editor3d: false };  // #717 + r7: 3D preview lock is independent of the 2D editor lock
+    this._fpEditMode = false;      // Grundriss r7: default = Pan (drag pans the map, click selects); orange button = edit (drag moves objects)
+    try {
+      const _vl = JSON.parse(window.localStorage.getItem('jarvis_view_lock') || '{}');
+      this._viewLock.residence = !!(_vl && _vl.residence);
+      this._viewLock.editor = !!(_vl && _vl.editor);
+      this._viewLock.editor3d = !!(_vl && _vl.editor3d);
+    } catch (_) {}
+    try {
+      const _em = window.localStorage.getItem('jarvis_fp_edit_mode');
+      this._fpEditMode = _em === null ? window.localStorage.getItem('jarvis_fp_pan_mode') === '0' : _em === '1';  // default Pan; migrate legacy pan='0' -> edit active
+    } catch (_) {}
     this._pendingRender = false;   // owed full render deferred during editing
     this._lastLogSig = null;       // signature of currently-rendered log
     this._lastLogFilter = null;    // filter the log was last rendered under
@@ -2795,7 +2840,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
                 : m.role === "error" ? "chat-msg chat-error"
                 : "chat-msg chat-jarvis";
       const who = m.role === "user" ? "YOU" : m.role === "error" ? "ERROR" : "JARVIS";
-      return `<div class="${cls}"><span class="chat-who">${who}</span><span class="chat-text">${this._esc(m.text)}</span></div>`;
+      const img = m.image ? `<img class="chat-img" src="${this._esc(m.image)}" alt="shared image">` : "";
+      return `<div class="${cls}"><span class="chat-who">${who}</span>${img}<span class="chat-text">${this._esc(m.text)}</span></div>`;
     }).join("");
     const typing = this._chatBusy
       ? `<div class="chat-msg chat-jarvis chat-typing"><span class="chat-who">JARVIS</span><span class="chat-text">…</span></div>`
@@ -2827,25 +2873,39 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (this._chatBusy) return;
     const input = this.shadowRoot?.getElementById("chat-input");
     const text = (input?.value || "").trim();
-    if (!text) return;
+    const image = this._pendingImage;           // {dataUrl, name} or null (M18)
+    if (!text && !image) return;
     if (input) input.value = "";
-    this._chatMessages.push({ role: "user", text });
+    this._chatMessages.push({ role: "user", text, image: image?.dataUrl });
+    this._pendingImage = null;
+    this._renderPendingImage();
     this._chatBusy = true;
     this._refreshChat();
     try {
-      const payload = {
-        type: "conversation/process",
-        text,
-        language: this._hass?.language || undefined,
-      };
-      const agent = this._jarvisAgentId();
-      if (agent) payload.agent_id = agent;
-      if (this._chatConvId) payload.conversation_id = this._chatConvId;
-      const res = await this._hass.callWS(payload);
-      this._chatConvId = res?.conversation_id || this._chatConvId;
-      const reply = res?.response?.speech?.plain?.speech
-        || "(JARVIS returned no text.)";
-      this._chatMessages.push({ role: "jarvis", text: reply });
+      if (image) {
+        // Photo question (M18 gap 10): route to the Vision role. The image is
+        // request-scoped — the backend holds it only for this one turn.
+        const res = await this._hass.callWS({
+          type: "jarvis/vision_chat",
+          image: image.dataUrl,
+          text: text || undefined,
+        });
+        this._chatMessages.push({ role: "jarvis", text: res?.response || "(JARVIS returned no text.)" });
+      } else {
+        const payload = {
+          type: "conversation/process",
+          text,
+          language: this._hass?.language || undefined,
+        };
+        const agent = this._jarvisAgentId();
+        if (agent) payload.agent_id = agent;
+        if (this._chatConvId) payload.conversation_id = this._chatConvId;
+        const res = await this._hass.callWS(payload);
+        this._chatConvId = res?.conversation_id || this._chatConvId;
+        const reply = res?.response?.speech?.plain?.speech
+          || "(JARVIS returned no text.)";
+        this._chatMessages.push({ role: "jarvis", text: reply });
+      }
     } catch (err) {
       this._chatMessages.push({
         role: "error",
@@ -2856,6 +2916,56 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._refreshChat();
       this.shadowRoot?.getElementById("chat-input")?.focus();
     }
+  }
+
+  // Stage an image for the next chat send (M18 gap 10). Reads the file as a data
+  // URL, caps the size client-side, and shows a small preview the user can clear.
+  _onChatImagePick(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type || "")) {
+      this._chatMessages.push({ role: "error", text: "That file isn't an image." });
+      this._refreshChat();
+      return;
+    }
+    const MAX = 8 * 1024 * 1024;
+    if (file.size > MAX) {
+      this._chatMessages.push({ role: "error", text: "That image is too large (limit 8 MB)." });
+      this._refreshChat();
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      this._pendingImage = { dataUrl: String(reader.result || ""), name: file.name || "image" };
+      this._renderPendingImage();
+    };
+    reader.onerror = () => {
+      this._chatMessages.push({ role: "error", text: "Couldn't read that image." });
+      this._refreshChat();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // The 📷 attach control, shown only when photo input is enabled (M18 gap 10).
+  // Returned as a built string (not an inline template ternary) so the chat-tab
+  // block stays a single clean template literal.
+  _chatAttachControls() {
+    if (this._data()?.config?.photo_chat_enabled === false) return "";
+    const dis = this._chatBusy ? "disabled" : "";
+    return '<input id="chat-image-file" class="chat-image-file" type="file" accept="image/*" hidden>'
+      + '<button id="chat-attach" class="chat-attach-btn" ' + dis
+      + ' title="Share a photo to ask about it">\u{1F4F7}</button>';
+  }
+
+  _renderPendingImage() {
+    const strip = this.shadowRoot?.getElementById("chat-attach-preview");
+    if (!strip) return;
+    if (!this._pendingImage) { strip.innerHTML = ""; strip.style.display = "none"; return; }
+    strip.style.display = "flex";
+    strip.innerHTML = `<img class="chat-attach-thumb" src="${this._esc(this._pendingImage.dataUrl)}" alt="attached">`
+      + `<span class="chat-attach-name">${this._esc(this._pendingImage.name)}</span>`
+      + `<button id="chat-attach-clear" class="chat-attach-clear" title="Remove">\u00d7</button>`;
+    const clr = this.shadowRoot?.getElementById("chat-attach-clear");
+    if (clr) clr.addEventListener("click", () => { this._pendingImage = null; this._renderPendingImage(); });
   }
 
   _render() {
@@ -3078,6 +3188,279 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <button class="toggle-btn" type="button" data-fast-test
                 title="List the fast provider's models and check the fast model is there. Never downloads anything.">Test fast model</button>
         <span class="fast-chat-test-result" data-fast-test-result></span>
+      </div>
+      ${this._reflexRows(cfg)}
+      ${this._visualRows(cfg)}
+      ${this._listsRows(cfg)}
+      ${this._timersRows(cfg)}
+      ${this._upkeepRows(cfg)}
+      ${this._callAnnouncerRows(cfg)}
+      ${this._visitorRows(cfg)}
+      ${this._interpreterRows(cfg)}
+      ${this._photoChatRows(cfg)}
+      ${this._networkRows(cfg)}`;
+  }
+
+  // Network awareness (M18 gap 11): read the owner's network monitor's findings
+  // (new device, unusual destination, blocked/isolated host) into briefings and
+  // the network_status tool. Read-only — JARVIS reports; the monitor acts. Off
+  // by default; the owner points it at their monitor's entities.
+  _networkRows(cfg) {
+    const on = !!(cfg && cfg.network_awareness_enabled);
+    const prefix = (cfg && cfg.network_finding_prefix) || 'sentinel';
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Network awareness</span>
+        <span class="toggle-desc">Let JARVIS read what your network monitor (a Sentinel/AdGuard add-on, router, Pi-hole or IDS) finds — a new device, an unusual destination, a blocked host — into your briefing and a "what's on the network?" answer. Read-only: JARVIS reports; your monitor acts. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="network_awareness_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Finding entities <span class="mode-bind-sub">the sensors your monitor exposes for findings</span></label>
+        ${this._renderEntityMulti('network_finding_entities', (cfg && cfg.network_finding_entities), { placeholder: 'type to find a monitor sensor…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Auto-detect by name <span class="cfg-sub">also read any sensor whose name contains this (e.g. your add-on's name)</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="network_finding_prefix" value="${this._esc(prefix)}" placeholder="sentinel">
+      </div>`;
+  }
+
+  // Photo input (M18 gap 10): share a picture in the chat tab and ask about it.
+  // The image is routed to the Vision role and held only for that one turn —
+  // never stored, so another resident can't retrieve it later. On by default.
+  _photoChatRows(cfg) {
+    const on = !(cfg && cfg.photo_chat_enabled === false);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS answer questions about a photo you share in the Chat tab ('what kind of plant is this?', 'read me this label'). A 📷 button appears next to the chat box. The image is sent to your Vision model and kept only for that one answer — never stored, so no one else can retrieve it. Default on.">Photo input (ask about a picture)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="photo_chat_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Interpreter mode (M16): two-language live interpreting for a visitor or call.
+  // Explicit start/stop, and it also ends on an inactivity timeout. While on,
+  // each spoken turn is translated into the other language and read back. Needs
+  // a reachable language model. Off by default (it takes over the chat path).
+  _interpreterRows(cfg) {
+    const on = !!(cfg && cfg.interpreter_enabled);
+    const to = (cfg && cfg.interpreter_timeout_s != null) ? cfg.interpreter_timeout_s : 180;
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS interpret live between two languages for a visitor or a call — 'interpret between English and Spanish'. While on, each turn is translated into the other language and read back, until you say 'stop interpreting' or it times out. Needs a reachable language model. Default off.">Interpreter mode</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="interpreter_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="End interpreting automatically after this many seconds with nothing said.">Interpreter timeout (seconds)</span>
+        <input class="cfg-field cfg-num" type="number" min="30" max="3600" step="10"
+               data-cfg-key="interpreter_timeout_s" value="${to}" placeholder="180">
+      </div>`;
+  }
+
+  // Visitor dialogue (M16): a bounded listen-and-reply with someone at the door,
+  // over the camera backchannel. A visitor is the restricted audience — JARVIS
+  // never reveals who's home, whether anyone's home, names or schedules; it can
+  // only take a message. Needs camera audio (muted by default). Off by default.
+  _visitorRows(cfg) {
+    const on = !!(cfg && cfg.visitor_dialogue_enabled);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS talk with someone at a camera/doorbell — 'ask who's at the door', 'tell the visitor I'll be right there', 'take a message'. A visitor is treated as a stranger: JARVIS never reveals who is home, whether anyone is home, names or schedules; it can only take a message. Uses the camera backchannel (enable camera audio too). Default off.">Talk to visitors at the door</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="visitor_dialogue_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Emergency escalation ladder (M17): when a confirmed intrusion goes
+  // unacknowledged, reach owner-defined OUTSIDE contacts — a real call where
+  // configured, otherwise an SMS or a push — repeat-until-answered, every round
+  // journaled. A placed call is not an acknowledgement. Never dials emergency
+  // services; JARVIS is supplementary. Off by default, and it only ever reaches
+  // the contacts listed here.
+  _escalationRows(cfg) {
+    const on = !!(cfg && cfg.escalation_enabled);
+    const step = (cfg && cfg.escalation_step_seconds != null) ? cfg.escalation_step_seconds : 120;
+    const rounds = (cfg && cfg.escalation_max_rounds != null) ? cfg.escalation_max_rounds : 3;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Emergency escalation</span>
+        <span class="toggle-desc">If a confirmed intrusion or a smoke / CO / gas / water alert isn't acknowledged, reach the contacts below &mdash; a call where you set one, otherwise an SMS or a push &mdash; and keep trying until someone acknowledges. A placed call is not an acknowledgement. A dead or unavailable safety sensor is reported, never read as "all clear". Never dials 911/988 or any emergency service; this is a supplementary heads-up, not a monitored alarm. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="escalation_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Grace &amp; repeat interval <span class="cfg-sub">seconds to wait for an acknowledgement before reaching out, and between rounds</span></label>
+        <input class="cfg-field cfg-num" type="number" min="15" max="3600" step="15" data-cfg-key="escalation_step_seconds" value="${step}" placeholder="120">
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Maximum rounds <span class="cfg-sub">how many times to cycle the contacts before giving up</span></label>
+        <input class="cfg-field cfg-num" type="number" min="1" max="20" step="1" data-cfg-key="escalation_max_rounds" value="${rounds}" placeholder="3">
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Emergency contacts <span class="mode-bind-sub">a phone number (for call/SMS) or a notify.* service &rarr; how to reach it</span></label>
+        ${this._renderKvMap('emergency_contacts', (cfg && cfg.emergency_contacts) || {}, { keyType: 'text', valType: 'enum:call|sms|notify', addLabel: '+ Contact', empty: 'None \u2014 add a number or a notify.* service and pick how to reach it.' })}
+      </div>`;
+  }
+
+  // Wellness check (M17, gap 8): gentle, owner-defined care rules. JARVIS speaks a
+  // quiet in-home check-in first ("are you all right?") and only escalates via the
+  // emergency contacts above if no one answers. Missing/dead sensors are reported
+  // honestly, never read as "all fine". Supplementary, non-medical, off by default.
+  _wellnessRows(cfg) {
+    const on = !!(cfg && cfg.wellness_enabled);
+    const morning = !!(cfg && cfg.wellness_morning_check);
+    const mtime = (cfg && cfg.wellness_morning_time) || '10:00';
+    const since = (cfg && cfg.wellness_morning_since) || '00:00';
+    const resp = (cfg && cfg.wellness_response_seconds != null) ? cfg.wellness_response_seconds : 300;
+    const away = !(cfg && cfg.wellness_suppress_when_away === false);
+    const guests = !(cfg && cfg.wellness_suppress_with_guests === false);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Wellness check</span>
+        <span class="toggle-desc">Gentle, owner-defined care rules. JARVIS speaks a quiet check-in first ("are you all right? just say you're fine") and only reaches the emergency contacts above if no one answers. A missing or dead sensor is reported honestly &mdash; silence is never read as "all fine". JARVIS is supplementary, not a medical or monitored alarm. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="wellness_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Morning movement</span>
+        <span class="toggle-desc">Check in if no movement has been detected anywhere in the house by the time below.</span>
+        <button class="toggle-btn ${morning ? 'on' : 'off'}" data-cfg-key="wellness_morning_check" data-cfg-val="${morning ? 'false' : 'true'}">${morning ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${(on && morning) ? '' : 'style="opacity:.5"'}>
+        <label>Check by <span class="cfg-sub">time of day (HH:MM) by which some movement is expected</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="wellness_morning_time" value="${this._esc(mtime)}" placeholder="10:00">
+      </div>
+      <div class="cfg-row" ${(on && morning) ? '' : 'style="opacity:.5"'}>
+        <label>Day starts at <span class="cfg-sub">movement counts from this time (HH:MM) &mdash; usually midnight</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="wellness_morning_since" value="${this._esc(since)}" placeholder="00:00">
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Room occupied too long <span class="mode-bind-sub">name a room &rarr; minutes before a gentle check-in</span></label>
+        ${this._renderKvMap('wellness_room_limits', (cfg && cfg.wellness_room_limits) || {}, { keyType: 'text', valType: 'number', addLabel: '+ Room', empty: 'None \u2014 name a room (e.g. bathroom) and set how many minutes is too long.' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Wait for an answer <span class="cfg-sub">seconds to wait after the spoken check-in before reaching your contacts</span></label>
+        <input class="cfg-field cfg-num" type="number" min="60" max="3600" step="30" data-cfg-key="wellness_response_seconds" value="${resp}" placeholder="300">
+      </div>
+      <div class="toggle-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Pause when everyone's away</span>
+        <span class="toggle-desc">Don't run wellness checks while the house is confidently empty.</span>
+        <button class="toggle-btn ${away ? 'on' : 'off'}" data-cfg-key="wellness_suppress_when_away" data-cfg-val="${away ? 'false' : 'true'}">${away ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Pause when a guest is present</span>
+        <span class="toggle-desc">Don't run wellness checks while someone JARVIS doesn't recognise is in the home.</span>
+        <button class="toggle-btn ${guests ? 'on' : 'off'}" data-cfg-key="wellness_suppress_with_guests" data-cfg-val="${guests ? 'false' : 'true'}">${guests ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // To-do / shopping lists (M15): read and edit the household's Home Assistant
+  // todo.* lists by voice ("add milk to the shopping list"). Add and read also
+  // work offline. On by default — a benign, always owner-initiated utility.
+  _listsRows(cfg) {
+    const on = !(cfg && cfg.lists_enabled === false);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS read and edit your Home Assistant to-do / shopping lists — 'add milk to the shopping list', 'what's on the shopping list', 'tick milk off'. Add and read also work with the cloud down. Default on.">To-do lists</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="lists_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Countdown timers (M15): kitchen-style timers by voice ("set a ten minute
+  // timer", "how long on the pasta timer", "cancel it"). Named timers survive a
+  // restart and ring on the speakers. Set/query/cancel all work offline. On by
+  // default — a benign, always owner-initiated utility.
+  _timersRows(cfg) {
+    const on = !(cfg && cfg.timers_enabled === false);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS set countdown timers by voice — 'set a ten minute timer', 'set a pasta timer for 15 minutes', 'how long is left on the pasta timer', 'cancel the pasta timer'. Named timers survive a restart and ring on your speakers when they're up. Setting, checking and cancelling all work with the cloud down. Default on.">Timers</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="timers_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Home upkeep watch (M15): a read-only health scan — low batteries, devices
+  // offline too long, pending updates, stale backup — surfaced in the briefing
+  // and via "what needs attention?". It only reports; it never installs or
+  // changes anything. On by default, with tunable thresholds.
+  _upkeepRows(cfg) {
+    const on = !(cfg && cfg.upkeep_watch === false);
+    const batt = (cfg && cfg.upkeep_battery_threshold != null) ? cfg.upkeep_battery_threshold : 20;
+    const hrs = (cfg && cfg.upkeep_unavailable_hours != null) ? cfg.upkeep_unavailable_hours : 24;
+    const days = (cfg && cfg.upkeep_backup_max_days != null) ? cfg.upkeep_backup_max_days : 7;
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="A read-only home health check: low batteries, devices that have been offline too long, pending Home Assistant / add-on / device updates, and a stale backup. Surfaced in your briefing and when you ask 'what needs attention?'. JARVIS only reports — it never installs an update or changes a device. Default on.">Home upkeep watch</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="upkeep_watch" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Flag a battery at or below this percentage.">Battery low below (%)</span>
+        <input class="cfg-field cfg-num" type="number" min="1" max="100" step="1"
+               data-cfg-key="upkeep_battery_threshold" value="${batt}" placeholder="20">
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Report a device that has been unavailable (offline) at least this many hours.">Offline for at least (hours)</span>
+        <input class="cfg-field cfg-num" type="number" min="1" max="720" step="1"
+               data-cfg-key="upkeep_unavailable_hours" value="${hrs}" placeholder="24">
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Flag when the last successful backup is older than this many days.">Backup stale after (days)</span>
+        <input class="cfg-field cfg-num" type="number" min="1" max="365" step="1"
+               data-cfg-key="upkeep_backup_max_days" value="${days}" placeholder="7">
+      </div>`;
+  }
+
+  // Call announcer (M16): announce "<caller> is calling" on a ringing phone-state
+  // sensor, in the house's announcement speakers — silent in sleep / quiet hours
+  // unless the caller is flagged urgent. Reads a phone sensor; never places or
+  // answers a call. Off by default (a proactive interruption surface).
+  _callAnnouncerRows(cfg) {
+    const on = !!(cfg && cfg.call_announcer_enabled);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Announce incoming calls ('Alice is calling') on your speakers when a phone-state sensor rings. Silent during sleep / quiet hours unless the caller is in your urgent list. JARVIS only announces — it never places or answers the call. Default off.">Announce incoming calls</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="call_announcer_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label style="flex:1">Phone-state sensors <span class="mode-bind-sub">which sensors ring (empty = auto-detect *_phone_state)</span></label>
+        ${this._renderEntityMulti('call_announce_sensors', cfg && cfg.call_announce_sensors, { domain: 'sensor', placeholder: 'type to find a phone-state sensor…' })}
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Comma-separated names or numbers that should be announced even during sleep / quiet hours.">Urgent callers (announce even when quiet)</span>
+        <input class="cfg-field" type="text" data-cfg-key="call_announce_urgent" data-cfg-parse="csv"
+               value="${this._cfgCsv ? this._cfgCsv(cfg && cfg.call_announce_urgent) : ((cfg && cfg.call_announce_urgent || []).join(', '))}" placeholder="e.g. Mum, Work, 555-0100">
+      </div>
+      <div class="model-hint model-thinking-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span title="Optional: the sensor attribute that holds the caller's name or number, if your setup exposes one.">Caller-id attribute (optional)</span>
+        <input class="cfg-field" type="text" data-cfg-key="call_announce_caller_attribute"
+               value="${(cfg && cfg.call_announce_caller_attribute) || ''}" placeholder="e.g. caller">
+      </div>`;
+  }
+
+  // Visual output (M14): let JARVIS put a camera feed, agenda, weather, energy or
+  // a chart on a screen via the show_on_screen tool. Off by default — it's a new
+  // disclosure surface; every push is privacy-checked for who can see the screen.
+  _visualRows(cfg) {
+    const on = !!(cfg && cfg.visual_output);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS show a camera, agenda, weather, energy or a chart on a display when you ask ('show the front door on the living room TV'). Every push is checked against who can see that screen — a private-room camera or someone else's agenda won't appear on a shared screen. Default off.">Show on screen (visual output)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="visual_output" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Conversational reflex (M13): stream the reply so TTS starts on the first
+  // sentence, and let a new utterance interrupt JARVIS mid-answer. Both ship off
+  // — streaming uses HA's chat-log TTS pipeline (needs HA 2025.7+) instead of
+  // Cast routing, and barge-in stops an in-flight announcement (grave/safety
+  // alerts are never cut by casual speech). Turn on and measure first-audio in
+  // the diagnostics download.
+  _reflexRows(cfg) {
+    const stream = !!(cfg && cfg.streaming_reply);
+    const barge = !!(cfg && cfg.barge_in);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Stream the reply into Home Assistant's chat log so text-to-speech starts on the first sentence while the rest generates. Uses HA's own voice pipeline (2025.7+) rather than Cast routing. Default off.">Streaming replies (first-sentence TTS)</span>
+        <button class="toggle-btn ${stream ? 'on' : 'off'}" data-cfg-key="streaming_reply" data-cfg-val="${stream ? 'false' : 'true'}">${stream ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row">
+        <span title="Let a new utterance stop JARVIS while it is speaking, and answer the follow-up in context. Safety and emergency announcements are never cut off by casual speech. Default off.">Barge-in (interrupt mid-answer)</span>
+        <button class="toggle-btn ${barge ? 'on' : 'off'}" data-cfg-key="barge_in" data-cfg-val="${barge ? 'false' : 'true'}">${barge ? 'ON' : 'OFF'}</button>
       </div>`;
   }
 
@@ -3455,12 +3838,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap;align-items:center;">
         <input id="su-set-person" type="text" autocomplete="off" placeholder="person (blank = household)" style="${inp}">
         <input id="su-set-pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="new PIN (blank clears)" style="${inp}">
-        <button id="su-set-btn" class="toggle-btn off" style="flex:0 0 auto;">Set PIN</button>
+        <button id="su-set-btn" class="toggle-btn off no-knob" style="flex:0 0 auto;">Set PIN</button>
       </div>
       <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap;align-items:center;">
         <input id="su-auth-person" type="text" autocomplete="off" placeholder="person" style="${inp}">
         <input id="su-auth-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" style="${inp}">
-        <button id="su-auth-btn" class="toggle-btn on" style="flex:0 0 auto;">Authenticate</button>
+        <button id="su-auth-btn" class="toggle-btn on no-knob" style="flex:0 0 auto;">Authenticate</button>
       </div>`;
   }
 
@@ -3965,6 +4348,293 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     </div>`;
   }
 
+  // Text messages through the Google Voice integration (sms_link.py). Both
+  // switches ship off. JARVIS only ever texts the numbers typed here: the
+  // owner's number, plus extra approved numbers that may text JARVIS. Texted
+  // questions are answered read-only (nothing in the home changes by text).
+  _smsRows(cfg) {
+    const out = !!(cfg && cfg.sms_owner_enabled);
+    const inb = !!(cfg && cfg.sms_inbound_enabled);
+    const own = (cfg && cfg.sms_owner_number) || '';
+    let extra = (cfg && cfg.sms_allowed_numbers) || '';
+    if (Array.isArray(extra)) extra = extra.join(', ');
+    const ready = !!(cfg && cfg.sms_transport_ready);
+    return `
+          <div class="toggle-row">
+            <span class="toggle-label">Text me (Google Voice)</span>
+            <span class="toggle-desc">${ready ? 'Also text alerts and reminders to my phone number below' : 'Needs the Google Voice integration installed and signed in'}</span>
+            <button class="toggle-btn ${out ? 'on' : 'off'}" data-cfg-key="sms_owner_enabled" data-cfg-val="${out ? 'false' : 'true'}">${out ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">My phone number</span>
+            <span class="toggle-desc">Where JARVIS texts you, e.g. +15551234567</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sms_owner_number"
+              value="${this._esc(own)}" placeholder="+15551234567"/>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Answer my texts</span>
+            <span class="toggle-desc">Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.</span>
+            <button class="toggle-btn ${inb ? 'on' : 'off'}" data-cfg-key="sms_inbound_enabled" data-cfg-val="${inb ? 'false' : 'true'}">${inb ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Other approved numbers</span>
+            <span class="toggle-desc">Comma-separated. Only these and my number get replies.</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sms_allowed_numbers" data-cfg-parse="csv"
+              value="${this._esc(extra)}" placeholder="+15559876543"/>
+          </div>`;
+  }
+
+  // Place phone calls over SIP (sip_call.py). Off by default. JARVIS calls
+  // through whatever HA service you point it at (sip_call_service); it only
+  // dials a saved contact, your own number, or a number you confirm on the turn.
+  // The SIP password is write-only: it is stored in secrets.yaml as
+  // jarvis_sip_password and only ever shown back as "set ✓".
+  _sipRows(cfg) {
+    const on = !!(cfg && cfg.sip_enabled);
+    const svc = (cfg && cfg.sip_call_service) || '';
+    const server = (cfg && cfg.sip_server) || '';
+    const user = (cfg && cfg.sip_username) || '';
+    const from = (cfg && cfg.sip_from) || '';
+    const ready = !!(cfg && cfg.sip_transport_ready);
+    const pwSet = !!(cfg && cfg.sip_password_set);
+    const voiceOn = !!(cfg && cfg.sip_call_send_voice);
+    const contacts = (cfg && cfg.sip_contacts) || {};
+    return `
+          <div class="toggle-row">
+            <span class="toggle-label">Place calls (SIP)</span>
+            <span class="toggle-desc">${svc ? (ready ? 'Let JARVIS ring a saved contact or a number you confirm' : 'The call service below isn\u2019t available right now') : 'Set a call service below, then turn this on'}</span>
+            <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="sip_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Call service</span>
+            <span class="toggle-desc">The HA service that places a call, as domain.service (e.g. voip.call or script.place_call). Pick one from the menu or type your own. It should accept a <code>number</code> field.</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_service" list="jx-dl-sip-service" autocomplete="off"
+              value="${this._esc(svc)}" placeholder="domain.service"/>${this._serviceDatalist('jx-dl-sip-service')}
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Call payload fields</span>
+            <span class="toggle-desc">Field names JARVIS sends to the call service, so it matches your gateway's convention or any SIP server. Pick a common name from the menu or type your own. Defaults in the boxes.</span>
+            <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_number_field" list="jx-dl-sip-number" autocomplete="off" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_number_field) || '')}" placeholder="number"/>${this._fieldNameDatalist('jx-dl-sip-number', ['number', 'to', 'target', 'phone', 'destination', 'called_number'])}
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_message_field" list="jx-dl-sip-message" autocomplete="off" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_message_field) || '')}" placeholder="message"/>${this._fieldNameDatalist('jx-dl-sip-message', ['message', 'text', 'body', 'tts'])}
+              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_caller_id_field" list="jx-dl-sip-callerid" autocomplete="off" style="max-width:120px;"
+                value="${this._esc((cfg && cfg.sip_call_caller_id_field) || '')}" placeholder="caller_id"/>${this._fieldNameDatalist('jx-dl-sip-callerid', ['caller_id', 'from', 'from_number', 'callerid'])}
+            </span>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Extra call fields</span>
+            <span class="toggle-desc">Fixed fields merged into every call (e.g. a trunk or from-extension your service needs).</span>
+            ${this._renderKvMap('sip_call_extra', (cfg && cfg.sip_call_extra) || {}, { keyType: 'text', valType: 'text', addLabel: '+ Field', empty: 'None \u2014 just number, message and caller ID.' })}
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Speak calls in JARVIS's voice</span>
+            <span class="toggle-desc">Send JARVIS's own voice with each call so it doesn't sound like the engine's default. On by default for Google Voice (which accepts it); off for other call services. A rejected voice is retried once without it, so a call isn't lost. Turn it off here to use the engine's default voice.</span>
+            <button class="toggle-btn ${voiceOn ? 'on' : 'off'}" data-cfg-key="sip_call_send_voice" data-cfg-val="${voiceOn ? 'false' : 'true'}">${voiceOn ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Call voice</span>
+            <span class="toggle-desc">The text-to-speech engine, language and voice calls speak with, listed from Home Assistant. Pick an engine, then one of its languages, then a voice for that language. "Same as JARVIS" speaks calls the way JARVIS speaks; "Engine default" leaves that choice to the engine.</span>
+            <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              ${this._sipVoicePickers(cfg)}
+            </span>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Voice field names</span>
+            <span class="toggle-desc">Only for a call service that names these fields differently. The defaults match Google Voice's place_call.</span>
+            <details>
+              <summary class="toggle-desc" style="cursor:pointer;">Change field names</summary>
+              <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+                <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_tts_entity_field" list="jx-dl-sip-tts" autocomplete="off" style="max-width:120px;"
+                  value="${this._esc((cfg && cfg.sip_call_tts_entity_field) || '')}" placeholder="tts_entity"/>${this._fieldNameDatalist('jx-dl-sip-tts', ['tts_entity', 'entity_id', 'engine', 'tts'])}
+                <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_voice_field" list="jx-dl-sip-voice" autocomplete="off" style="max-width:120px;"
+                  value="${this._esc((cfg && cfg.sip_call_voice_field) || '')}" placeholder="voice"/>${this._fieldNameDatalist('jx-dl-sip-voice', ['voice', 'voice_id', 'voice_name'])}
+                <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_language_field" list="jx-dl-sip-language" autocomplete="off" style="max-width:120px;"
+                  value="${this._esc((cfg && cfg.sip_call_language_field) || '')}" placeholder="language"/>${this._fieldNameDatalist('jx-dl-sip-language', ['language', 'lang', 'language_code', 'locale'])}
+              </span>
+            </details>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Caller ID</span>
+            <span class="toggle-desc">Optional from-number shown to the person you call, e.g. +15551234567</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_from"
+              value="${this._esc(from)}" placeholder="+15551234567"/>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">SIP server</span>
+            <span class="toggle-desc">Optional registrar/host for your SIP account (informational)</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_server"
+              value="${this._esc(server)}" placeholder="sip.example.com"/>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">SIP username</span>
+            <span class="toggle-desc">Optional SIP account username</span>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_username"
+              value="${this._esc(user)}" placeholder="username"/>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">SIP password</span>
+            <span class="toggle-desc">${pwSet ? 'Stored (set \u2713). Enter a new value to replace it, or Clear to remove it. Never shown back. Reference it in your config as !secret jarvis_sip_password.' : 'Stored write-only in secrets.yaml as jarvis_sip_password. Reference it in your config as !secret jarvis_sip_password.'}</span>
+            <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input id="sip-pw" type="password" autocomplete="off" placeholder="${pwSet ? '•••••• (set)' : 'SIP password'}" class="cfg-field cfg-text"/>
+              <button id="sip-pw-save" class="toggle-btn on no-knob" style="flex:0 0 auto;">Save</button>
+              <button id="sip-pw-clear" class="toggle-btn off no-knob" style="flex:0 0 auto;">Clear</button>
+            </span>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">SIP contacts</span>
+            <span class="toggle-desc">Name a contact \u2192 their number. JARVIS may call these directly ("call Mum"); any other number must be confirmed. Only what you enter here is callable.</span>
+            ${this._renderKvMap('sip_contacts', contacts, { keyType: 'text', valType: 'text', addLabel: '+ Contact', empty: 'None \u2014 no saved contacts.' })}
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Check calling</span>
+            <span class="toggle-desc">Run the Google Voice calling-readiness probe (places no call).</span>
+            <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button id="sip-probe-btn" class="toggle-btn on no-knob" style="flex:0 0 auto;">Check calling</button>
+              <span id="sip-probe-result" class="toggle-desc"></span>
+            </span>
+          </div>`;
+  }
+
+  // Call voice pickers (sip_call_tts_engine/_language/_voice). Every choice
+  // comes from Home Assistant: the engines are its tts.* entities, the
+  // languages come from tts/engine/get and the voices from tts/engine/voices.
+  // Language and voice lists load once per engine/language and are cached, so
+  // a re-render draws them straight away; _wireSip fills them on first load.
+  _sipVoicePickers(cfg) {
+    const engine = String((cfg && cfg.sip_call_tts_engine) || '');
+    const lang = String((cfg && cfg.sip_call_tts_language) || '');
+    const voice = String((cfg && cfg.sip_call_tts_voice) || '');
+    const engineSel = `<select class="cfg-field" data-sip-voice="engine" style="max-width:180px;">${this._ttsEntityOptions(engine, { placeholder: 'Same as JARVIS' })}</select>`;
+    const langSel = `<select class="cfg-field" data-sip-voice="language" style="max-width:160px;"${engine ? '' : ' disabled'}>${this._sipLanguageOptions(engine, lang)}</select>`;
+    const voiceSel = `<select class="cfg-field" data-sip-voice="voice" style="max-width:200px;"${engine && lang ? '' : ' disabled'}>${this._sipVoiceOptions(engine, lang, voice)}</select>`;
+    return engineSel + langSel + voiceSel;
+  }
+
+  _sipLanguageOptions(engine, selected) {
+    if (!engine) return '<option value="">Same as JARVIS</option>';
+    const cache = (this._sipTtsLangs || {})[engine];
+    const langs = Array.isArray(cache) ? cache.slice() : [];
+    if (selected && !langs.includes(selected)) langs.unshift(selected);
+    const head = '<option value=""' + (!selected ? ' selected' : '') + '>' + (cache === undefined ? 'Loading languages…' : 'Engine default') + '</option>';
+    return head + langs.map(l => '<option value="' + this._esc(l) + '"' + (l === selected ? ' selected' : '') + '>' + this._esc(l) + '</option>').join('');
+  }
+
+  _sipVoiceOptions(engine, lang, selected) {
+    if (!engine) return '<option value="">Same as JARVIS</option>';
+    if (!lang) return '<option value="">Engine default (pick a language to choose a voice)</option>';
+    const cache = (this._sipTtsVoices || {})[engine + '|' + lang];
+    const voices = Array.isArray(cache) ? cache.slice() : [];
+    if (selected && !voices.some(v => v.voice_id === selected)) voices.unshift({ voice_id: selected, name: selected });
+    const head = '<option value=""' + (!selected ? ' selected' : '') + '>' + (cache === undefined ? 'Loading voices…' : (voices.length ? 'Engine default' : 'Engine default (no voices listed)')) + '</option>';
+    return head + voices.map(v => '<option value="' + this._esc(v.voice_id) + '"' + (v.voice_id === selected ? ' selected' : '') + '>' + this._esc(v.name || v.voice_id) + '</option>').join('');
+  }
+
+  // Load the language and voice lists the call voice pickers need, then redraw
+  // just those two selects. A list that fails to load is cached as empty, so the
+  // picker falls back to "Engine default" instead of retrying on every render.
+  async _sipLoadVoiceLists(root, cfg) {
+    if (!this._hass || !root) return;
+    const engine = String((cfg && cfg.sip_call_tts_engine) || '');
+    const lang = String((cfg && cfg.sip_call_tts_language) || '');
+    if (!engine) return;
+    this._sipTtsLangs = this._sipTtsLangs || {};
+    this._sipTtsVoices = this._sipTtsVoices || {};
+    if (this._sipTtsLangs[engine] === undefined) {
+      try {
+        const res = await this._hass.callWS({ type: 'tts/engine/get', engine_id: engine });
+        const langs = (res && res.provider && res.provider.supported_languages) || [];
+        this._sipTtsLangs[engine] = Array.from(new Set(langs.map(String))).sort();
+      } catch (_) {
+        this._sipTtsLangs[engine] = [];
+      }
+      const el = root.querySelector('select[data-sip-voice="language"]');
+      if (el) el.innerHTML = this._sipLanguageOptions(engine, lang);
+    }
+    const key = engine + '|' + lang;
+    if (lang && this._sipTtsVoices[key] === undefined) {
+      try {
+        const res = await this._hass.callWS({ type: 'tts/engine/voices', engine_id: engine, language: lang });
+        this._sipTtsVoices[key] = ((res && res.voices) || [])
+          .filter(v => v && v.voice_id)
+          .map(v => ({ voice_id: String(v.voice_id), name: String(v.name || v.voice_id) }));
+      } catch (_) {
+        this._sipTtsVoices[key] = [];
+      }
+      const el = root.querySelector('select[data-sip-voice="voice"]');
+      if (el) el.innerHTML = this._sipVoiceOptions(engine, lang, String((cfg && cfg.sip_call_tts_voice) || ''));
+    }
+  }
+
+  _wireSip(root) {
+    if (!root || !this._hass) return;
+    const saveBtn = root.querySelector("#sip-pw-save");
+    const clearBtn = root.querySelector("#sip-pw-clear");
+    const setSecret = async (value) => {
+      try {
+        const res = await this._hass.callWS({ type: "jarvis/set_sip_secret", value });
+        this._toast(res && res.set ? "✓ SIP password set" : "✓ SIP password cleared", "ok");
+        const p = root.querySelector("#sip-pw"); if (p) p.value = "";
+        this._fetchLiveData && this._fetchLiveData();
+      } catch (err) {
+        this._toast(`✗ ${err?.message || err}`, "err");
+      }
+    };
+    if (saveBtn && !saveBtn._wired) {
+      saveBtn._wired = true;
+      saveBtn.addEventListener("click", () => {
+        const v = root.querySelector("#sip-pw")?.value || "";
+        if (!v) { this._toast("Enter a password to save", "err"); return; }
+        setSecret(v);
+      });
+    }
+    if (clearBtn && !clearBtn._wired) {
+      clearBtn._wired = true;
+      clearBtn.addEventListener("click", () => setSecret(""));
+    }
+    // Call voice pickers: changing the engine clears the language and voice,
+    // and changing the language clears the voice, because each list belongs to
+    // the choice before it.
+    const cfg = (this._data && this._data().config) || {};
+    root.querySelectorAll('select[data-sip-voice]').forEach(el => {
+      if (el._wired) return;
+      el._wired = true;
+      el.addEventListener('change', async () => {
+        const which = el.getAttribute('data-sip-voice');
+        const value = el.value;
+        if (which === 'engine') {
+          await this._saveConfig('sip_call_tts_engine', value);
+          await this._saveConfig('sip_call_tts_language', '');
+          await this._saveConfig('sip_call_tts_voice', '');
+        } else if (which === 'language') {
+          await this._saveConfig('sip_call_tts_language', value);
+          await this._saveConfig('sip_call_tts_voice', '');
+        } else {
+          await this._saveConfig('sip_call_tts_voice', value);
+        }
+        await this._fetchAndRender();
+      });
+    });
+    this._sipLoadVoiceLists(root, cfg);
+    const probeBtn = root.querySelector("#sip-probe-btn");
+    if (probeBtn && !probeBtn._wired) {
+      probeBtn._wired = true;
+      probeBtn.addEventListener("click", async () => {
+        const out = root.querySelector("#sip-probe-result");
+        if (out) out.textContent = "Checking…";
+        try {
+          const res = await this._hass.callWS({ type: "jarvis/sip_probe" });
+          if (out) out.textContent = res && res.available
+            ? (res.detail || "calling is available")
+            : (res && res.detail) || "no calling service installed";
+        } catch (err) {
+          if (out) out.textContent = `✗ ${err?.message || err}`;
+        }
+      });
+    }
+  }
+
   _renderNotifyOptions(d) {
     const svcs = d.config?.notify_services_available || [];
     const current = d.config?.notify_service || '';
@@ -4299,6 +4969,53 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const v = this._editVB; if (!v || !svgEl) return;
     svgEl.setAttribute('viewBox', v.x + ' ' + v.y + ' ' + v.w + ' ' + v.h);
     svgEl.querySelectorAll('.fp-grid-rect').forEach(r => { r.setAttribute('x', v.x); r.setAttribute('y', v.y); r.setAttribute('width', v.w); r.setAttribute('height', v.h); });
+    this._refreshSatTiles(svgEl);   // satellite tiles follow pan/zoom
+    this._updateSatOverlay();      // scale bar follows pan/zoom
+  }
+  // Compass + scale-bar overlay for the satellite background. The rose is
+  // drawn with N up and rotated by -rot (SVG rotate(-rot) maps up to the
+  // true north direction in plan coords), so it always shows where north
+  // is, whatever rotation the layer uses. The scale bar picks a "nice"
+  // distance from the current viewBox zoom + mpu.
+  _satOverlayHTML(s) {
+    const rot = ((-s.rot % 360) + 360) % 360;
+    return '<div class="fp-sat-overlay" id="fp-sat-overlay">'
+      + '<div class="fp-sat-compass" title="North — plan rotation ' + Math.round(rot) + '° (0° = north up)">'
+      + '<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">'
+      + '<circle cx="32" cy="32" r="30" fill="rgba(0,20,30,0.55)" stroke="rgba(0,242,254,0.6)" stroke-width="1"/>'
+      + '<g transform="rotate(' + (-rot).toFixed(1) + ' 32 32)">'
+      + '<path d="M32 6 L37 33 L27 33 Z" fill="#ff6b6b"/>'
+      + '<path d="M32 58 L37 31 L27 31 Z" fill="rgba(255,255,255,0.75)"/>'
+      + '<text x="32" y="15" text-anchor="middle" font-size="11" font-weight="bold" fill="#ffd7d7">N</text>'
+      + '<text x="52" y="36" text-anchor="middle" font-size="11" font-weight="bold" fill="#cfe">E</text>'
+      + '<text x="32" y="54" text-anchor="middle" font-size="11" font-weight="bold" fill="#cfe">S</text>'
+      + '<text x="12" y="36" text-anchor="middle" font-size="11" font-weight="bold" fill="#cfe">W</text>'
+      + '</g><circle cx="32" cy="32" r="2.5" fill="var(--cyan)"/>'
+      + '</svg><div class="fp-sat-compass-lbl">rot ' + Math.round(rot) + '°</div>'
+      + '</div>'
+      + '<div class="fp-sat-scale"><div class="fp-sat-scale-lbl" id="fp-sat-scale-lbl">—</div>'
+      + '<div class="fp-sat-scale-bar" id="fp-sat-scale-bar"><span class="fp-sat-seg on"></span><span class="fp-sat-seg"></span><span class="fp-sat-seg on"></span><span class="fp-sat-seg"></span></div></div>'
+      + '</div>';
+  }
+  _updateSatOverlay() {
+    const bar = this.shadowRoot.querySelector('#fp-sat-scale-bar');
+    const svgEl = this.shadowRoot.querySelector('#fp-editor-svg');
+    if (!bar || !svgEl) return;
+    const s = this._satSettings();
+    if (!s.enabled || !Number.isFinite(s.mpu) || s.mpu <= 0) return;
+    const p = (svgEl.getAttribute('viewBox') || '').split(/\s+/).map(Number);
+    if (p.length < 4 || !p.every(isFinite) || !(p[2] > 0)) return;
+    const pxPerUnit = svgEl.getBoundingClientRect().width / p[2];
+    if (!(pxPerUnit > 0)) return;
+    const nice = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+    let meters = nice[0]; // fallback: even 0.5 m is wider than 170 px
+    for (let i = nice.length - 1; i >= 0; i--) {
+      if ((nice[i] / s.mpu) * pxPerUnit <= 170) { meters = nice[i]; break; }
+    }
+    const px = Math.max(24, Math.min(170, (meters / s.mpu) * pxPerUnit));
+    bar.style.width = px.toFixed(1) + 'px';
+    const lbl = this.shadowRoot.querySelector('#fp-sat-scale-lbl');
+    if (lbl) lbl.textContent = meters + ' m';
   }
   _zonePoints(r) {
     if (r && Array.isArray(r.points) && r.points.length >= 3) return r.points;
@@ -4671,12 +5388,19 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
 
   // ---------- 3D navigation: view cube + toolbar (Fusion-style) (#attic-floor) ----------
-  _navOverlay(scope) {
+  _navOverlay(scope, lockScope) {
     const ic = (d) => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
     const b = (act, title, d) => '<button class="nav-b" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
+    lockScope = lockScope || scope;  // r7: the 3D preview gets its own lock key (editor3d), decoupled from the 2D editor lock
+    const locked = !!(this._viewLock && this._viewLock[lockScope]);
     return '<div class="nav3d" data-scope="' + scope + '">' +
       '<svg class="viewcube" data-scope="' + scope + '" viewBox="-52 -52 104 104"></svg>' +
       '<div class="navbar">' +
+        // #717: lock toggle at the head of the toolbar — 🔒 freezes wheel/drag
+        // on this view, 🔓 releases it; state persists in localStorage.
+        '<button class="nav-b nav-lock' + (locked ? ' on' : '') + '" data-lock="1" data-zscope="' + lockScope + '"' +
+          ' title="' + (locked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
+          (locked ? '🔒' : '🔓') + '</button>' +
         b('orbl', 'Orbit left', '<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/>') +
         b('home', 'Home view', '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>') +
         '<span class="nav-sep"></span>' +
@@ -4783,6 +5507,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         if (t) { const dp = t.getAttribute('data-p'); return this._animateTheta(scope, parseFloat(t.getAttribute('data-t')), dp == null ? null : parseFloat(dp)); }
         if (!b) return;
         const a = b.getAttribute('data-nav');
+        const _lk = nav.querySelector('.nav-lock');
+        if (this._viewLock && this._viewLock[_lk ? _lk.getAttribute('data-zscope') : scope] && a !== 'roof') return;   // #717/r7: nav governed by its own lock key
         if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
         else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
         else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35, 30); }
@@ -4825,12 +5551,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const el = this.shadowRoot && this.shadowRoot.querySelector('#fp-3d-preview');
     if (!el || el._dragWired) return;
     el._dragWired = true;
-    el.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+    el.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.editor3d) return; e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     let dragging = false, lastX = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
     const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
     const up = () => { dragging = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
-    const down = (e) => { dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
     el.addEventListener('mousedown', down); el.addEventListener('touchstart', down, { passive: true });
   }
 
@@ -5412,7 +6138,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const scene = this.shadowRoot?.querySelector('#house3d-scene');
     if (!scene || scene._house3dWired) return;
     scene._house3dWired = true;
-    scene.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomBy('residence', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+    scene.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.residence) return; e.preventDefault(); this._zoomBy('residence', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     // Lamps react on mousedown (capture): the SVG is re-rendered often, which can
     // swallow the click between press and release; it also keeps the drag from starting.
     const lampDown = (e) => {
@@ -5455,6 +6181,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up);
     };
     const down = (e) => {
+      if (this._viewLock && this._viewLock.residence) return;   // #717: locked view ignores drag-rotation
       const p = pt(e);
       dragging = true; axis = null; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
       scene.classList.add('dragging');
@@ -5496,11 +6223,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       html += '<button class="floor-tab fp-ed-floor ' + (fk === floor ? 'active' : '') + '" data-ed-floor="' + fk + '">' + plan[fk].label + '</button>';
     }
     html += '</div>';
-    html += '<div style="display:flex;gap:6px;align-items:center;">';
+    html += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px;">';
     html += '<label class="ctrl" style="padding:5px 10px;font-size:9px;cursor:pointer;">Import BG <input type="file" accept="image/*" class="fp-import-img" style="display:none"/></label>';
     // Import a floor plan straight from a vacuum-robot map / dashboard image
     // entity — no manual upload (#405). Populated from jarvis/floorplan_sources.
-    html += '<select class="fp-import-entity ctrl" title="Import a floor plan from a vacuum map or image entity" style="padding:5px 8px;font-size:9px;max-width:170px;"><option value="">Map/vacuum…</option></select>';
+    html += '<select class="fp-import-entity ctrl" title="Import a floor plan from a vacuum map or image entity" style="padding:5px 8px;font-size:9px;max-width:100%;min-width:0;flex:0 1 170px;"><option value="">Map/vacuum…</option></select>';
     html += '<button class="ctrl" id="fp-import-entity-btn" style="padding:5px 10px;font-size:9px;">Import Map</button>';
     // Auto-detect room SHAPES from the selected vacuum/map entity (#405 follow-up)
     // — segments the map's room colours into polygons you review, then Save.
@@ -5527,17 +6254,32 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // Instructions
     html += '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);letter-spacing:0.06em;margin-bottom:6px;">DRAG to move · Bottom-right handle to resize · Right-click to delete · Click to select · select a room → ◇ Reshape for L-shapes · drag door/window markers onto any wall</div>';
 
-    // Floor plan canvas (full width)
-    html += '<div class="nav-host"><div class="fp-3d-preview" id="fp-3d-preview">' + this._renderEditorPreview() + '</div>' + this._navOverlay('editor') + '</div>';
-    html += '<div class="fp-zoom-bar" style="display:flex;align-items:center;gap:8px;margin:4px 0 6px;">'
+    // Grundriss r4: map on the left, settings in a collapsible side column on the
+    // right (sticky, independently scrollable) instead of stacked below the map.
+    html += '<div class="fp-workbench"><div class="fp-main">';
+    html += '<div class="nav-host"><div class="fp-3d-preview" id="fp-3d-preview">' + this._renderEditorPreview() + '</div>' + this._navOverlay('editor', 'editor3d') + '</div>';
+    const _fpLocked = !!(this._viewLock && this._viewLock.editor);
+    html += '<div class="fp-zoom-bar" style="display:flex;align-items:center;gap:8px;margin:4px 0 6px;flex-wrap:wrap;">'
+      + '<button class="zoom-btn nav-lock' + (_fpLocked ? ' on' : '') + '" id="fp-lock" data-lock="1" data-zscope="editor"' +
+        ' title="' + (_fpLocked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
+        (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
-      + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom \u00b7 middle-drag or drag empty space to pan</span></div>';
-    html += '<div class="fp-editor-canvas" id="fp-editor-canvas" style="min-height:820px;">';
+      + '<button class="ctrl' + (this._fpEditMode ? ' warn' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
+      + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Edit (orange) = move objects</span></div>';
+    html += '<div class="fp-editor-canvas" id="fp-editor-canvas">';
     html += this._renderEditableSVG(plan, floor);
-    html += '</div>';
-    html += this._renderOpenings(floor);
-    html += this._renderCameras(floor);
-    html += this._renderPlanEntities(floor);
+    const _satOv = this._satSettings();
+    if (_satOv.enabled && Number.isFinite(_satOv.lat) && Number.isFinite(_satOv.lon)) {
+      html += this._satOverlayHTML(_satOv);
+    }
+    html += '</div></div>';  // close .fp-main
+    html += '<aside class="fp-side">'
+      + this._fpSideSection('bg', 'BACKGROUND · IMPORTED PLAN', this._renderBgSection(floor))
+      + this._fpSideSection('sat', 'SATELLITE · Esri World Imagery', this._renderSatSection(floor))
+      + this._fpSideSection('openings', 'OPENINGS · Windows, Doors & Dormers', this._renderOpenings(floor))
+      + this._fpSideSection('cameras', 'CAMERAS · Field of View', this._renderCameras(floor))
+      + this._fpSideSection('entities', 'DEVICES ON PLAN', this._renderPlanEntities(floor))
+      + '</aside></div>';  // close .fp-side + .fp-workbench
 
     // Selected room info
     html += '<div id="fp-selected-info" style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);padding:8px 0;min-height:22px;letter-spacing:0.08em;"></div>';
@@ -5676,6 +6418,19 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (rooms.some(r => r.type === 'stairs')) out.push('open staircase');
     return out;
   }
+  // FOV fallback for cameras with no (usable) manual — "China junk" included.
+  // The cone needs the HORIZONTAL angle; manuals often quote the diagonal,
+  // so the diagonal -> horizontal conversion lives next to the lens formula.
+  // Pure functions — unit-tested by extraction (tests/unit/cam-fov.test.js).
+  _camFovFromLens(focalMm, sensorWmm) {
+    if (!isFinite(focalMm) || !isFinite(sensorWmm) || focalMm <= 0 || sensorWmm <= 0) return null;
+    return 2 * Math.atan(sensorWmm / (2 * focalMm)) * 180 / Math.PI;
+  }
+  _camFovDiagToHorizontal(diagDeg, aspectW, aspectH) {
+    if (!isFinite(diagDeg) || !isFinite(aspectW) || !isFinite(aspectH) || diagDeg <= 0 || diagDeg >= 180 || aspectW <= 0 || aspectH <= 0) return null;
+    // tan(h/2) = tan(diag/2) * (sensor width / sensor diagonal)
+    return 2 * Math.atan(Math.tan(diagDeg * Math.PI / 360) * aspectW / Math.hypot(aspectW, aspectH)) * 180 / Math.PI;
+  }
   _renderCameras(floor) {
     const cams = this._camsFor(floor), uL = this._fpUnitLabel();
     const geo = cams.length ? this._planGeometry(floor) : null;
@@ -5691,6 +6446,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + ' <select class="cam-field" data-cam="entity" data-ci="' + i + '" title="camera entity">' + this._cameraEntityOptions(c.entity || '') + '</select>'
         + ' <label class="cam-lbl">aim <input class="cam-field" data-cam="angle" data-ci="' + i + '" type="range" min="0" max="359" step="1" value="' + (c.angle != null ? c.angle : 270) + '" title="facing direction"></label>'
         + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="20" max="170" step="5" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
+        + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
+        + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
         + ' <label class="cam-lbl">range <input class="cam-field cam-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
         + ' <button class="cam-io ' + (c.indoor === false ? 'out' : 'in') + '" data-ci="' + i + '" title="indoor = bounded by walls, outdoor = by range">' + (c.indoor === false ? 'OUTDOOR' : 'INDOOR') + '</button>'
         + ' <button class="op-del cam-del" data-ci="' + i + '" title="Remove">\u00d7</button>'
@@ -5699,29 +6456,395 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const llmLine = (cvg && cvg.reason)
         ? '<div class="cam-cov-llm">' + ((cvg.covered && cvg.covered.length) ? '<span class="cam-cov-conf">\u2713 confirms ' + cvg.covered.map(r => this._esc(r)).join(', ') + '</span> \u2014 ' : '') + '<span class="cam-cov-reason">' + this._esc(cvg.reason) + '</span></div>'
         : '';
-      return '<div class="cam-item">' + row + covLine + llmLine + '</div>';
+      return '<div class="cam-item">' + row + this._renderCamFovHelp(c, i) + covLine + llmLine + '</div>';
     }).join('');
     return '<div class="fp-cameras">'
-      + '<div class="op-headr">CAMERAS \u00b7 field of view <span class="op-hint">drop a camera, bind its entity, aim it \u00b7 drag the dot on the plan to move \u00b7 indoor sees until walls, outdoor by range \u00b7 right-click a dot to delete</span></div>'
+      + '<div class="op-hint" style="margin-bottom:8px;">drop a camera, bind its entity, aim it \u00b7 drag the dot on the plan to move \u00b7 indoor sees until walls, outdoor by range \u00b7 right-click a dot to delete</div>'
       + '<div class="op-add"><button class="ctrl" id="cam-add">+ Camera</button>' + (cams.length ? '<button class="ctrl" id="cam-compute" title="AI: judge what each camera can confirm + describe it">Compute coverage</button>' : '') + '</div>'
       + (rows || '<div class="op-empty">No cameras placed on this floor yet \u2014 add one above.</div>')
       + '</div>';
   }
-  _renderPlanEntities(floor) {
-    const ents = this._entsFor(floor);
+  // FOV helper (no manual needed): lens calculator, presets, and a
+  // diagonal->horizontal converter for manual quotes. Collapsed by default;
+  // which camera's panel is open survives re-renders via _camFovHelpOpen.
+  _renderCamFovHelp(c, i) {
+    const sensors = [
+      { k: '5.6', label: '1/2.8\u2033 \u00b7 5.6 mm' },
+      { k: '4.8', label: '1/3\u2033 \u00b7 4.8 mm' },
+      { k: '5.3', label: '1/2.7\u2033 \u00b7 5.3 mm' },
+      { k: '6.4', label: '1/2.5\u2033 \u00b7 6.4 mm' },
+      { k: '7.7', label: '1/1.8\u2033 \u00b7 7.7 mm' },
+    ];
+    const lens = (c.fov_lens != null && isFinite(c.fov_lens)) ? c.fov_lens : 2.8;
+    const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '5.6';
+    const hLens = this._camFovFromLens(lens, parseFloat(sensor));
+    const hDiag = this._camFovDiagToHorizontal(110, 16, 9);
+    return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
+      + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
+      + '<label class="cam-lbl">Sensor <select class="cam-fh-sensor" data-ci="' + i + '">' + sensors.map(s => '<option value="' + s.k + '"' + (s.k === sensor ? ' selected' : '') + '>' + s.label + '</option>').join('') + '</select></label>'
+      + '<span class="cam-fh-out">\u2192 <b>' + (hLens != null ? Math.round(hLens * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
+      + '<button class="ctrl cam-fh-apply-lens" data-ci="' + i + '">Apply</button></div>'
+      + '<div class="fp-bg-row"><button class="ctrl cam-fh-preset" data-mm="2.8" data-ci="' + i + '">Wide 2.8mm</button>'
+      + '<button class="ctrl cam-fh-preset" data-mm="3.6" data-ci="' + i + '">Standard 3.6mm</button>'
+      + '<button class="ctrl cam-fh-preset" data-mm="6" data-ci="' + i + '">Tele 6mm</button></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal <input class="cam-fh-diag" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">\u00b0</label>'
+      + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9">16:9</option><option value="4:3">4:3</option></select></label>'
+      + '<span class="cam-fh-diag-out">\u2192 <b>' + (hDiag != null ? Math.round(hDiag * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
+      + '<button class="ctrl cam-fh-apply-diag" data-ci="' + i + '">Apply</button></div>'
+      + '<div class="fp-bg-row"><button class="ctrl cam-fh-default" data-ci="' + i + '">No idea? Use default 100\u00b0 (estimated)</button></div>'
+      + '</div>';
+  }
+  // Grundriss r4: collapsible side-panel section. Open state persists per key
+  // in localStorage so a long openings/camera list can be folded away.
+  _fpSideSection(key, title, body) {
+    let open = true;
+    try { open = window.localStorage.getItem('jarvis_fp_side_' + key) !== '0'; } catch (_) {}
+    return '<details class="fp-side-sec" data-sec="' + key + '"' + (open ? ' open' : '') + '><summary>' + title + '</summary><div class="fp-sec-body">' + body + '</div></details>';
+  }
+  _bgTransforms() {
+    try {
+      const raw = this._data().config?.floor_plan_bg_transform;
+      const t = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
+      return (t && typeof t === 'object') ? t : {};
+    } catch (_) { return {}; }
+  }
+  // Default placement for an imported plan: the rooms' bounding box (padded), in
+  // plan units — NOT the viewBox, so wheel-zoom/pan can never rescale or shift
+  // the image relative to the rooms (the old 100%-of-viewBox bug).
+  _bgDefaultTransform(floor) {
+    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+    if (rooms.length) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
+      if (isFinite(x0) && isFinite(x1)) {
+        const pad = Math.max(10, Math.max(x1 - x0, y1 - y0) * 0.08);
+        return { x: Math.round(x0 - pad), y: Math.round(y0 - pad), w: Math.round((x1 - x0) + 2 * pad), h: Math.round((y1 - y0) + 2 * pad), rot: 0 };
+      }
+    }
+    return { x: 0, y: 0, w: 320, h: 140, rot: 0 };
+  }
+  _bgTransform(floor) {
+    const saved = this._bgTransforms()[floor];
+    if (saved && isFinite(saved.x) && isFinite(saved.y) && saved.w > 0 && saved.h > 0)
+      return { x: saved.x, y: saved.y, w: saved.w, h: saved.h, rot: isFinite(saved.rot) ? ((saved.rot % 360) + 360) % 360 : 0 };
+    return this._bgDefaultTransform(floor);
+  }
+  async _saveBgTransform(floor, t) {
+    const map = this._bgTransforms();
+    if (t) map[floor] = t; else delete map[floor];
+    const val = JSON.stringify(map);
+    await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_bg_transform', value: val });
+    if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_bg_transform = map;
+  }
+
+  // ---- Satellite background (Esri World Imagery, XYZ tiles) ----
+  // Additive and opt-in (default OFF). Tiles are <image> elements in plan
+  // units, so pan/zoom moves them for free like the imported background.
+  // Display only: room/lot m² still come from the fixed 0.2 ft/unit plan
+  // scale — `mpu` here only calibrates the satellite overlay itself.
+  _satSettings() {
+    let raw = this._data().config?.floor_plan_sat;
+    let s = {};
+    try { s = (typeof raw === 'string') ? (JSON.parse(raw || '{}') || {}) : (raw || {}); } catch (_) { s = {}; }
+    if (!s || typeof s !== 'object') s = {};
+    const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : null; };
+    const rot = num(s.rot), mpu = num(s.mpu), op = num(s.opacity);
+    const zoom = parseInt(s.zoom, 10);
+    return {
+      enabled: s.enabled === true,
+      lat: num(s.lat), lon: num(s.lon),
+      rot: rot == null ? 0 : ((rot % 360) + 360) % 360,
+      mpu: (mpu != null && mpu > 0) ? mpu : 0.06096,
+      zoom: (zoom >= 12 && zoom <= 19) ? zoom : 17,
+      opacity: (op != null && op >= 0.1 && op <= 1) ? op : 0.85,
+      ox: num(s.ox), oy: num(s.oy),
+    };
+  }
+  async _saveSatSettings(s) {
+    this._satTileKeyCache = null;
+    const val = JSON.stringify(s);
+    await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_sat', value: val });
+    if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_sat = s;
+  }
+  // Robust house centre: median of the room centres. A bounding-box centre
+  // is dragged off the house by huge lot/outdoor rooms (Garten, Strasse,
+  // Vorgarten…), which are common on the ground floor; the median is not.
+  _satHouseCentre(floor) {
+    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+    const pts = rooms.filter(r => r && isFinite(r.x) && isFinite(r.y))
+      .map(r => ({ x: r.x + (r.w || 0) / 2, y: r.y + (r.h || r.d || 0) / 2 }));
+    if (!pts.length) return null;
+    const med = arr => { const a = arr.slice().sort((p, q) => p - q); const m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+    return { x: med(pts.map(p => p.x)), y: med(pts.map(p => p.y)) };
+  }
+  // Plan-unit origin: stored ox/oy, else the current floor's house centre.
+  _satOrigin(floor) {
+    const s = this._satSettings();
+    if (Number.isFinite(s.ox) && Number.isFinite(s.oy)) return { x: s.ox, y: s.oy };
+    return this._satHouseCentre(floor) || { x: 0, y: 0 };
+  }
+  // rot = plan rotation, degrees clockwise from north-up (rot 0: +x east, +y south).
+  _satPlanToLatLon(dx, dy, s) {
+    const r = s.rot * Math.PI / 180, m = s.mpu;
+    const east = m * (dx * Math.cos(r) - dy * Math.sin(r));
+    const north = m * (-dx * Math.sin(r) - dy * Math.cos(r));
+    return { lat: s.lat + north / 111320, lon: s.lon + east / (111320 * Math.cos(s.lat * Math.PI / 180)) };
+  }
+  _satLatLonToPlan(lat, lon, s) {
+    const r = s.rot * Math.PI / 180;
+    const east = (lon - s.lon) * 111320 * Math.cos(s.lat * Math.PI / 180);
+    const north = (lat - s.lat) * 111320;
+    return { x: (east * Math.cos(r) - north * Math.sin(r)) / s.mpu, y: (-east * Math.sin(r) - north * Math.cos(r)) / s.mpu };
+  }
+  // Two-point similarity calibration (GIS control points). Given two plan
+  // points (absolute plan coords, exact) and the SAME two physical features
+  // as lat/lon, solve the full transform the renderer uses: rotation, mpu
+  // and the origin's lat/lon. Pure function — no `this` — so it can be
+  // unit-tested by extraction. Uses the same 111320 / cos(lat) convention as
+  // _satPlanToLatLon, so the solved values round-trip through the tile
+  // renderer. Returns null for degenerate input (coincident points).
+  _satCalibSolve(p1, p2, g1, g2, org) {
+    if (!p1 || !p2 || !g1 || !g2 || !org) return null;
+    if (!isFinite(p1.x) || !isFinite(p1.y) || !isFinite(p2.x) || !isFinite(p2.y)) return null;
+    if (!isFinite(g1.lat) || !isFinite(g1.lon) || !isFinite(g2.lat) || !isFinite(g2.lon)) return null;
+    const dPlanX = p2.x - p1.x, dPlanY = p2.y - p1.y;
+    const planLen = Math.hypot(dPlanX, dPlanY);
+    if (!(planLen > 0)) return null;
+    // g2 in local tangent-plane metres relative to g1 (same convention as
+    // _satPlanToLatLon: 111320 m/deg, cos(lat) for longitude).
+    const east = (g2.lon - g1.lon) * 111320 * Math.cos(g1.lat * Math.PI / 180);
+    const north = (g2.lat - g1.lat) * 111320;
+    const geoLen = Math.hypot(east, north);
+    if (!(geoLen > 0)) return null;
+    const mpu = geoLen / planLen;
+    // Angle of the geo vector clockwise from east toward south (plan +y is
+    // southward) minus the same angle of the plan vector => plan rotation.
+    const rot = ((Math.atan2(-north, east) - Math.atan2(dPlanY, dPlanX)) * 180 / Math.PI + 360) % 360;
+    const r = rot * Math.PI / 180;
+    // Origin's geo position: p1 sits at plan offset (p1 - org); its geo
+    // offset from the origin follows the same rotation/scale as the renderer.
+    const dx1 = p1.x - org.x, dy1 = p1.y - org.y;
+    const eastOff = mpu * (dx1 * Math.cos(r) - dy1 * Math.sin(r));
+    const northOff = mpu * (-dx1 * Math.sin(r) - dy1 * Math.cos(r));
+    const lat = g1.lat - northOff / 111320;
+    const lon = g1.lon - eastOff / (111320 * Math.cos(g1.lat * Math.PI / 180));
+    const warnings = [];
+    if (geoLen < 8) warnings.push('short baseline (' + geoLen.toFixed(1) + ' m) — rotation is unreliable; pick features far apart');
+    if (Math.abs(mpu - 0.06096) / 0.06096 > 0.15) warnings.push('derived mpu ' + mpu.toFixed(5) + ' differs >15% from the plan scale 0.06096 — the drawing is off-scale; the calibration still aligns the map');
+    return { lat, lon, rot, mpu, baselineM: geoLen, warnings };
+  }
+  _satTileXY(lat, lon, z) {
+    const n = Math.pow(2, z), la = Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI / 180;
+    return { x: Math.floor(n * (lon + 180) / 360), y: Math.floor(n * (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2) };
+  }
+  _satTileNW(tx, ty, z) {
+    const n = Math.pow(2, z);
+    return { lon: tx / n * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * ty / n))) * 180 / Math.PI };
+  }
+  // Tiles covering `vb` (plan units), as plan-space rectangles. The grid is
+  // capped at 9x9 by lowering the zoom — never above the user's detail pick.
+  _satTilesForVB(vb, floor) {
+    const s = this._satSettings();
+    if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || !vb || !(vb.w > 0) || !(vb.h > 0)) return { tiles: [], key: '' };
+    const org = this._satOrigin(floor);
+    // All four viewBox corners in lat/lon: with rotation the extremes are
+    // NOT at the NW/SE plan corners — using only two left black triangles
+    // at the other two corners.
+    const corners = [
+      this._satPlanToLatLon(vb.x - org.x, vb.y - org.y, s),
+      this._satPlanToLatLon(vb.x + vb.w - org.x, vb.y - org.y, s),
+      this._satPlanToLatLon(vb.x + vb.w - org.x, vb.y + vb.h - org.y, s),
+      this._satPlanToLatLon(vb.x - org.x, vb.y + vb.h - org.y, s)
+    ];
+    // Zoomed in (viewBox smaller than the plan's room extent) -> allow
+    // sharper tiles up to z19; at the fit view / zoomed out, cap at the
+    // user's Detail pick so the tile count stays sane.
+    let zMax = s.zoom;
+    const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
+    if (rooms.length) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
+      if (isFinite(x0) && isFinite(x1) && vb.w * vb.h < (x1 - x0) * (y1 - y0)) zMax = 19;
+    }
+    let z = zMax, a, b;
+    do {
+      const xs = [], ys = [];
+      corners.forEach(c => { const t = this._satTileXY(c.lat, c.lon, z); xs.push(t.x); ys.push(t.y); });
+      const x0 = Math.min(...xs), x1 = Math.max(...xs);
+      const y0 = Math.min(...ys), y1 = Math.max(...ys);
+      if ((x1 - x0 + 1) <= 9 && (y1 - y0 + 1) <= 9) { a = { x: x0, y: y0 }; b = { x: x1, y: y1 }; break; }
+      z--;
+    } while (z > 12);
+    // Final normalization (also covers the z-floor exit above).
+    a = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) };
+    b = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) };
+    const tiles = [];
+    for (let ty = a.y; ty <= b.y; ty++) {
+      for (let tx = a.x; tx <= b.x; tx++) {
+        const c = this._satTileNW(tx, ty, z);
+        const p = this._satLatLonToPlan(c.lat, c.lon, s);
+        const pE = this._satLatLonToPlan(c.lat, c.lon + 360 / Math.pow(2, z), s);
+        const cS = this._satTileNW(tx, ty + 1, z);
+        const pS = this._satLatLonToPlan(cS.lat, c.lon, s);
+        tiles.push({
+          // p is origin-RELATIVE (_satLatLonToPlan inverts _satPlanToLatLon,
+          // which takes dx/dy from the origin) — the SVG is in ABSOLUTE plan
+          // coords, so the tile must be drawn at p + org. Without this the
+          // whole layer sat shifted by -org (and the Move-satellite drag,
+          // which only changes ox/oy, never moved the image at all).
+          x: p.x + org.x, y: p.y + org.y,
+          w: Math.hypot(pE.x - p.x, pE.y - p.y),
+          h: Math.hypot(pS.x - p.x, pS.y - p.y),
+          // Esri REST API tile order is level/row/column (z/ty/tx) — NOT the
+          // OGC XYZ z/x/y order. z/x/y loads a tile near lat -10, lon -61
+          // (Amazon rainforest) instead of the house.
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + ty + '/' + tx
+        });
+      }
+    }
+    return { tiles, key: z + ':' + a.x + ',' + a.y + ':' + b.x + ',' + b.y + ':' + s.rot + ':' + org.x + ',' + org.y + ':' + s.mpu };
+  }
+  _satTilesInner(tiles, s) {
+    let h = '';
+    tiles.forEach(t => {
+      h += '<g transform="translate(' + t.x.toFixed(2) + ' ' + t.y.toFixed(2) + ') rotate(' + (-s.rot).toFixed(2) + ')">'
+        + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + t.url + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
+    });
+    return h;
+  }
+  _satLayerHTML(vb, floor) {
+    const r = this._satTilesForVB(vb, floor);
+    if (!r.tiles.length) return '';
+    return '<g id="fp-sat-layer" class="fp-sat-layer" pointer-events="none">' + this._satTilesInner(r.tiles, this._satSettings()) + '</g>';
+  }
+  // Crosshair markers for the two-point calibration plan points picked so
+  // far (state in this._satCalib). Rebuilt with every editor render, so they
+  // survive pan/zoom and _rerenderFloorEditor.
+  _satCalibMarkersHTML() {
+    const c = this._satCalib;
+    if (!c) return '';
+    let h = '<g id="fp-sat-calib-markers" pointer-events="none">';
+    const mark = (p, label) => {
+      if (!p) return '';
+      return '<g stroke="#ffd166" stroke-width="1.2" fill="none">'
+        + '<circle cx="' + p.x + '" cy="' + p.y + '" r="4"/>'
+        + '<path d="M ' + (p.x - 7) + ' ' + p.y + ' L ' + (p.x + 7) + ' ' + p.y + ' M ' + p.x + ' ' + (p.y - 7) + ' L ' + p.x + ' ' + (p.y + 7) + '"/>'
+        + '<text x="' + (p.x + 9) + '" y="' + (p.y - 6) + '" fill="#ffd166" stroke="none" font-size="4" font-family="JetBrains Mono">' + label + '</text></g>';
+    };
+    h += mark(c.pA, 'A');
+    h += mark(c.pB, 'B');
+    return h + '</g>';
+  }
+  // Pan/zoom only touches the viewBox — rebuild just the tile group, and
+  // only when the visible tile range actually changed.
+  _refreshSatTiles(svgEl) {
+    if (!svgEl || typeof svgEl.querySelector !== 'function') return;
+    const g = svgEl.querySelector('#fp-sat-layer');
+    if (!g) return;
+    const vbAttr = svgEl.getAttribute('viewBox');
+    if (!vbAttr) return;
+    const p = vbAttr.split(/\s+/).map(Number);
+    if (p.length < 4 || !p.every(isFinite)) return;
+    const floor = this._editorFloor || '1f';
+    const r = this._satTilesForVB({ x: p[0], y: p[1], w: p[2], h: p[3] }, floor);
+    if (!r.tiles.length) { if (g.innerHTML) g.innerHTML = ''; return; }
+    if (r.key && r.key === this._satTileKeyCache) return;
+    this._satTileKeyCache = r.key;
+    g.innerHTML = this._satTilesInner(r.tiles, this._satSettings());
+  }
+  // Grundriss r4: imported-plan controls live in the side column (opacity,
+  // position/size, fit, delete) instead of a buried footer under the devices.
+  _renderBgSection(floor) {
     let _op = parseFloat(this._data().config?.floor_plan_bg_opacity);
     if (!(isFinite(_op) && _op >= 0 && _op <= 1)) _op = 0.2;
     let hasBg = false;
     try { const b = this._data().config?.floor_plan_bg; const bd = typeof b === 'string' ? JSON.parse(b || '{}') : (b || {}); hasBg = !!bd[floor]; } catch (_) {}
+    if (!hasBg) return '<div class="op-empty">No imported plan on this floor yet \u2014 use <b>Import BG</b> or <b>Import Map</b> (vacuum map) above.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Opacity <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '" disabled> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label></div>';
+    const t = this._bgTransform(floor);
+    const num = (k, label) => '<label class="cam-lbl">' + label + ' <input class="op-field fp-bg-coord" data-bg="' + k + '" type="number" step="1" value="' + t[k] + '"></label>';
+    return '<div class="op-hint" style="margin-bottom:8px;">Drag the image on the plan to move it, drag its corner handle to resize \u2014 it stays fixed to the rooms when you zoom/pan.</div>'
+      + '<div class="fp-bg-coord-grid">' + num('x', 'X') + num('y', 'Y') + num('w', 'W') + num('h', 'H') + '</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Opacity <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '"> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-bg-rot" type="range" min="0" max="360" step="5" value="' + (t.rot || 0) + '"> <span id="fp-bg-rot-val">' + Math.round(t.rot || 0) + '\u00b0</span></label>'
+      + '<button class="ctrl" id="fp-bg-rot-r" style="padding:5px 10px;font-size:9px;" title="Rotate 90\u00b0 clockwise">+90\u00b0 \u27f3</button></div>'
+      + '<div class="fp-bg-row"><button class="ctrl" id="fp-bg-fit" style="padding:5px 10px;font-size:9px;">Fit to rooms</button>'
+      + '<button class="ctrl" id="fp-bg-del" style="padding:5px 10px;font-size:9px;color:#ff8a8a;">\u2715 Delete imported plan</button></div>';
+  }
+  _renderSatSection(floor) {
+    const s = this._satSettings();
+    const org = this._satOrigin(floor);
+    const dis = s.enabled ? '' : ' disabled';
+    const needGeo = s.enabled && (!Number.isFinite(s.lat) || !Number.isFinite(s.lon));
+    return '<div class="op-hint" style="margin-bottom:8px;">Esri World Imagery satellite background under the plan — align lat/lon/rotation so the house matches the plan. Display only: room sizes stay exactly as drawn.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl"><input type="checkbox" id="fp-sat-on"' + (s.enabled ? ' checked' : '') + '> Show satellite background</label></div>'
+      + '<div class="fp-bg-coord-grid">'
+      + '<label class="cam-lbl">Lat <input id="fp-sat-lat" class="op-field" type="number" step="0.0001" value="' + (s.lat != null ? s.lat : '') + '"></label>'
+      + '<label class="cam-lbl">Lon <input id="fp-sat-lon" class="op-field" type="number" step="0.0001" value="' + (s.lon != null ? s.lon : '') + '"></label>'
+      + '</div>'
+      + '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-home" style="padding:5px 10px;font-size:9px;">Use HA home coordinates</button>'
+      + '<button class="ctrl" id="fp-sat-center" style="padding:5px 10px;font-size:9px;"' + dis + '>Origin = house center</button>'
+      + '<button class="ctrl' + (this._satShiftMode ? ' warn' : '') + '" id="fp-sat-shift" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Drag on the plan to shift the satellite background until the house matches">\u270b Move satellite</button>'
+      + '<button class="ctrl' + (this._satCalib ? ' warn' : '') + '" id="fp-sat-calib" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Align the map exactly: click two plan points and the same two features on the satellite image — rotation, scale and position are solved automatically">\ud83c\udfaf Calibrate · 2 points</button></div>'
+      + this._renderSatCalib(floor)
+      + '<div class="fp-bg-row"><label class="cam-lbl">Rotation <input id="fp-sat-rot" type="range" min="0" max="360" step="1" value="' + s.rot + '"' + dis + '> <span id="fp-sat-rot-val">' + Math.round(s.rot) + '\u00b0</span></label>'
+      + '<button class="ctrl" id="fp-sat-rot-m15" style="padding:5px 8px;font-size:9px;"' + dis + ' title="Rotate 15° counter-clockwise">\u221215\u00b0</button>'
+      + '<button class="ctrl" id="fp-sat-rot-p15" style="padding:5px 8px;font-size:9px;"' + dis + ' title="Rotate 15° clockwise">+15\u00b0</button>'
+      + '<button class="ctrl" id="fp-sat-rot-0" style="padding:5px 8px;font-size:9px;"' + dis + ' title="North up">0\u00b0</button></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Detail <select id="fp-sat-zoom" class="op-field"' + dis + '>' + [15, 16, 17, 18, 19].map(z => '<option value="' + z + '"' + (z === s.zoom ? ' selected' : '') + '>z' + z + '</option>').join('') + '</select></label>'
+      + '<label class="cam-lbl">Opacity <input id="fp-sat-op" type="range" min="0.3" max="1" step="0.05" value="' + s.opacity + '"' + dis + '> <span id="fp-sat-op-val">' + Math.round(s.opacity * 100) + '%</span></label></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">m / plan unit <input id="fp-sat-mpu" class="op-field" type="number" step="0.001" min="0.001" value="' + s.mpu + '"' + dis + '></label>'
+      + '<button class="ctrl" id="fp-sat-mpu-reset" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Reset to the plan scale (0.2 ft per unit)">Plan scale 0.06096</button></div>'
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">The plan itself is drawn at 0.06096 m/unit (0.2 ft) — only change this if your plan was drawn off-scale. A value ~14× larger zooms the satellite layer way out (forest instead of house).</div>'
+      + (needGeo ? '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Enter lat/lon — or use HA home coordinates — then the satellite layer appears.</div>' : '')
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from Esri — no data goes to JARVIS. Attribution: Esri, Maxar, Earthstar Geographics.</div>';
+  }
+  // Solved transform for the current calibration picks, or null while
+  // incomplete / degenerate. Shared by the review UI and the APPLY handler.
+  _satCalibReview() {
+    const c = this._satCalib;
+    if (!c || !c.pA || !c.gA || !c.pB || !c.gB) return null;
+    return this._satCalibSolve(c.pA, c.pB, c.gA, c.gB, this._satOrigin(this._editorFloor || '1f'));
+  }
+  // Calibration status in the sidebar: step instructions while picking,
+  // the solved values + APPLY/CANCEL once both pairs are in.
+  _renderSatCalib(floor) {
+    const c = this._satCalib;
+    if (!c) return '';
+    const steps = [
+      '1/4 — Click <b>plan point A</b> on the drawing (e.g. a house corner).',
+      '2/4 — Click the <b>same feature</b> on the satellite image (the roof corner).',
+      '3/4 — Click <b>plan point B</b> — far from A (opposite corner).',
+      '4/4 — Click the <b>same feature B</b> on the satellite image.',
+    ];
+    let h = '<div class="fp-bg-row" style="border:1px solid #ffd166;padding:8px;">'
+      + '<div style="font-size:9px;color:#ffd166;font-family:var(--font-mono);">🎯 CALIBRATING — the map moves, the house stays the anchor.</div>'
+      + '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">' + steps[c.step] + '</div>';
+    if (c.step >= 4) {
+      const r = this._satCalibReview();
+      if (!r) {
+        h += '<div style="font-size:9px;color:#ff8a8a;font-family:var(--font-mono);">Could not solve (points too close together?). Pick again.</div>';
+      } else {
+        h += '<div style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Baseline ' + r.baselineM.toFixed(1) + ' m · rotation ' + r.rot.toFixed(1) + '° · mpu ' + r.mpu.toFixed(5) + ' m/unit · origin ' + r.lat.toFixed(6) + ', ' + r.lon.toFixed(6) + '</div>';
+        r.warnings.forEach(w => { h += '<div style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">⚠ ' + w + '</div>'; });
+        h += '<div class="fp-bg-row"><button class="ctrl primary" id="fp-sat-calib-apply" style="padding:5px 10px;font-size:9px;">✓ Apply calibration</button>'
+          + '<button class="ctrl" id="fp-sat-calib-cancel" style="padding:5px 10px;font-size:9px;">✕ Cancel</button></div>';
+      }
+    } else {
+      h += '<div class="fp-bg-row"><button class="ctrl" id="fp-sat-calib-cancel" style="padding:5px 10px;font-size:9px;">✕ Cancel</button></div>';
+    }
+    return h + '</div>';
+  }
+  _renderPlanEntities(floor) {
+    const ents = this._entsFor(floor);
     const chips = ents.length
       ? ents.map((e, i) => '<span class="pl-chip">' + this._esc(this._entMarkerStyle(e.e).name) + '<button class="ent-del" data-ei="' + i + '" title="Remove">\u00d7</button></span>').join('')
       : '<span class="pl-empty">No devices placed on this floor yet.</span>';
     return '<div class="fp-entities">'
-      + '<div class="op-headr">DEVICES ON PLAN <span class="op-hint">add a device, then drag its pin on the plan \u00b7 tap a pin to open its controls</span></div>'
+      + '<div class="op-hint" style="margin-bottom:8px;">add a device, then drag its pin on the plan \u00b7 tap a pin to open its controls</div>'
       + '<div class="pl-add"><input id="fp-ent-input" list="fp-ent-list" class="op-field pl-input" placeholder="type to find an entity\u2026" autocomplete="off"><datalist id="fp-ent-list">' + this._allEntityDatalist() + '</datalist><button class="ctrl" id="ent-add">+ Add</button></div>'
       + '<div class="pl-chips">' + chips + '</div>'
-      + '<div class="op-headr" style="margin-top:10px;">IMPORTED PLAN <span class="op-hint">' + (hasBg ? 'opacity of the uploaded floor-plan image behind the rooms' : 'upload a floor-plan image above, then set its opacity here') + '</span></div>'
-      + '<label class="cam-lbl">opacity <input id="fp-bg-op" type="range" min="0" max="1" step="0.05" value="' + _op + '"> <span id="fp-bg-op-val">' + Math.round(_op * 100) + '%</span></label>'
       + '</div>';
   }
   _mediaPlayerOptions(selected) {
@@ -5799,6 +6922,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       Object.keys(svcs[dom] || {}).sort().forEach(s => out.push(dom + '.' + s));
     });
     return '<datalist id="' + id + '">' + out.map(s => '<option value="' + this._esc(s) + '"></option>').join('') + '</datalist>';
+  }
+
+  // A type-to-search datalist of common field/variable names for a payload-field
+  // box: the usual names appear in the drop menu, but any custom variable name a
+  // gateway uses is still allowed (the <input list=…> stays free-type). `names`
+  // is the suggestion list; render it right after the matching input.
+  _fieldNameDatalist(id, names) {
+    return '<datalist id="' + id + '">'
+      + (names || []).map(n => '<option value="' + this._esc(n) + '"></option>').join('')
+      + '</datalist>';
   }
 
   // Coerce a stored list value (list, JSON string, or CSV string) to an array.
@@ -5882,6 +7015,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const dom = String(valType).slice('entity:'.length);
       return '<select class="jx-mv">' + this._domainEntityOptions(dom, sel) + '</select>';
     }
+    if (String(valType).startsWith('enum:')) {
+      const opts = String(valType).slice('enum:'.length).split('|').filter(Boolean);
+      const body = opts.map(o => '<option value="' + this._esc(o) + '"' + (o === sel ? ' selected' : '') + '>' + this._esc(o) + '</option>').join('');
+      return '<select class="jx-mv">' + body + '</select>';
+    }
+    if (valType === 'number') return '<input class="jx-mv op-field" type="number" value="' + this._esc(sel) + '" placeholder="minutes\u2026" min="1">';
     if (valType === 'service') return '<input class="jx-mv op-field" type="text" list="jx-dl-services" value="' + this._esc(sel) + '" placeholder="domain.service\u2026" autocomplete="off">';
     if (valType === 'honorific') return '<input class="jx-mv op-field" type="text" list="jx-dl-honorific" value="' + this._esc(sel) + '" placeholder="sir / ma\u2019am / a name\u2026" autocomplete="off">';
     return '<input class="jx-mv op-field" type="text" value="' + this._esc(sel) + '" placeholder="value\u2026">';
@@ -6061,7 +7200,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }).join('');
     const dBtns = floor === '2f' ? '<button class="ctrl" id="op-add-fdormer">+ Front Dormer</button><button class="ctrl" id="op-add-rdormer">+ Rear Dormer</button>' : '';
     return '<div class="fp-openings">'
-      + '<div class="op-headr">OPENINGS \u00b7 windows, doors &amp; dormers <span class="op-hint">drag a marker on the plan and it snaps onto the nearest wall \u2014 incl. L-room notch walls and detached buildings \u00b7 or pick the room + wall edge below \u00b7 a balcony door is full-height glass \u00b7 a cased opening is a doorway with no door \u00b7 dormers on the 2nd floor</span></div>'
+      + '<div class="op-hint" style="margin-bottom:8px;">drag a marker on the plan and it snaps onto the nearest wall \u2014 incl. L-room notch walls and detached buildings \u00b7 or pick the room + wall edge below \u00b7 a balcony door is full-height glass \u00b7 a cased opening is a doorway with no door \u00b7 dormers on the 2nd floor</div>'
       + '<div class="op-add"><button class="ctrl" id="op-add-window">+ Window</button><button class="ctrl" id="op-add-intwindow">+ Interior Window</button><button class="ctrl" id="op-add-extdoor">+ Exterior Door</button><button class="ctrl" id="op-add-frenchdoor">+ Balcony Door</button><button class="ctrl" id="op-add-cellar">+ Cellar Door</button><button class="ctrl" id="op-add-intdoor">+ Interior Door</button><button class="ctrl" id="op-add-cased">+ Cased Opening</button>' + dBtns + '</div>'
       + (rows || '<div class="op-empty">No openings placed on this floor yet \u2014 add one above.</div>')
       + '</div>';
@@ -6095,7 +7234,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }
 
     if (this._editVB) { const _v = this._editVB; vb = _v.x + ' ' + _v.y + ' ' + _v.w + ' ' + _v.h; }   // user zoom/pan overrides auto-fit
-    let svg = '<svg viewBox="' + vb + '" class="fp-svg fp-editor-svg" id="fp-editor-svg" style="width:100%;height:100%;min-height:760px;background:rgba(0,5,10,0.9);border:1px solid var(--line);border-radius:var(--radius);cursor:crosshair;">';
+    let svg = '<svg viewBox="' + vb + '" class="fp-svg fp-editor-svg" id="fp-editor-svg" style="width:100%;height:100%;background:rgba(0,5,10,0.9);border:1px solid var(--line);border-radius:var(--radius);cursor:crosshair;">';
 
     // Grid — 10px with 50px major lines
     svg += '<defs>';
@@ -6108,6 +7247,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const _gx = _vbp[0], _gy = _vbp[1], _gw = _vbp[2], _gh = _vbp[3];
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-sm)"/>';
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-lg)"/>';
+
+    // Satellite background (Esri World Imagery) — under the imported plan,
+    // rooms and cones. Display only; no effect on plan geometry or m² math.
+    try { svg += this._satLayerHTML({ x: _gx, y: _gy, w: _gw, h: _gh }, floor); } catch (_) {}
+    // Two-point calibration markers (plan points picked so far).
+    svg += this._satCalibMarkersHTML();
 
     // Axis labels across the whole viewBox
     for (let x = Math.ceil(_gx / 50) * 50; x < _gx + _gw; x += 50) {
@@ -6125,7 +7270,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         if (bgData[floor]) {
           let _bgOp = parseFloat(this._data().config?.floor_plan_bg_opacity);
           if (!(isFinite(_bgOp) && _bgOp >= 0 && _bgOp <= 1)) _bgOp = 0.2;
-          svg += '<image href="' + bgData[floor] + '" x="0" y="0" width="100%" height="100%" opacity="' + _bgOp + '" preserveAspectRatio="xMidYMid meet"/>';
+          // Grundriss r4: fixed rectangle in PLAN units (draggable, resizable),
+          // never 100% of the viewBox — zoom/pan used to rescale + shift it.
+          const _bt = this._bgTransform(floor);
+          svg += '<g transform="rotate(' + (_bt.rot || 0) + ' ' + (_bt.x + _bt.w / 2) + ' ' + (_bt.y + _bt.h / 2) + ')">'
+            + '<image class="fp-bg-img" href="' + bgData[floor] + '" x="' + _bt.x + '" y="' + _bt.y + '" width="' + _bt.w + '" height="' + _bt.h + '" opacity="' + _bgOp + '" preserveAspectRatio="xMidYMid meet" style="cursor:move"/>'
+            + '<rect class="fp-bg-handle" x="' + (_bt.x + _bt.w - 6) + '" y="' + (_bt.y + _bt.h - 6) + '" width="12" height="12" fill="#00f2fe" stroke="#0a0a0a" stroke-width="0.7" style="cursor:nwse-resize"/></g>';
         }
       } catch (_) {}
     }
@@ -6219,11 +7369,24 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     var _cams = [];
     try { _cams = this._camsFor(floor) || []; } catch (_) { _cams = []; }
     var _camGeo = _cams.length ? this._planGeometry(floor) : null;
+    // Satellite on + property line drawn: split outdoor cones by the
+    // property — red = cone beyond the line (overshoot), orange = inside.
+    var _satOn = false, _propPts = [];
+    try { var _ss = this._satSettings(); _satOn = _ss.enabled && Number.isFinite(_ss.lat) && Number.isFinite(_ss.lon); _propPts = this._propertyPts() || []; } catch (_) {}
+    if (_satOn && _propPts.length >= 3) {
+      svg += '<defs><clipPath id="fp-prop-clip"><polygon points="' + _propPts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ') + '"/></clipPath></defs>';
+    }
     for (var _ci = 0; _ci < _cams.length; _ci++) {
       var _cam = _cams[_ci], _out = _cam.indoor === false;
-      svg += '<g class="fp-cam" data-cam-idx="' + _ci + '">'
-        + '<path class="fp-cam-cone" d="' + this._clippedCone(_cam, _camGeo) + '" fill="' + (_out ? 'rgba(255,170,60,0.10)' : 'rgba(255,80,80,0.10)') + '" stroke="' + (_out ? 'rgba(255,185,90,0.6)' : 'rgba(255,110,110,0.6)') + '" stroke-width="0.7" pointer-events="none"/>'
-        + '<circle class="fp-cam-dot" cx="' + _cam.x + '" cy="' + _cam.y + '" r="3.2" fill="' + (_out ? '#ffaa3c' : '#ff5a5a') + '" stroke="#fff" stroke-width="0.7" style="cursor:grab"/>'
+      var _d = this._clippedCone(_cam, _camGeo);
+      svg += '<g class="fp-cam" data-cam-idx="' + _ci + '">';
+      if (_out && _satOn && _propPts.length >= 3) {
+        svg += '<path class="fp-cam-cone" d="' + _d + '" fill="rgba(255,80,80,0.10)" stroke="rgba(255,110,110,0.6)" stroke-width="0.7" pointer-events="none"/>'
+          + '<path class="fp-cam-cone-in" d="' + _d + '" clip-path="url(#fp-prop-clip)" fill="rgba(255,170,60,0.16)" stroke="rgba(255,185,90,0.7)" stroke-width="0.7" pointer-events="none"/>';
+      } else {
+        svg += '<path class="fp-cam-cone" d="' + _d + '" fill="' + (_out ? 'rgba(255,170,60,0.10)' : 'rgba(255,80,80,0.10)') + '" stroke="' + (_out ? 'rgba(255,185,90,0.6)' : 'rgba(255,110,110,0.6)') + '" stroke-width="0.7" pointer-events="none"/>';
+      }
+      svg += '<circle class="fp-cam-dot" cx="' + _cam.x + '" cy="' + _cam.y + '" r="3.2" fill="' + (_out ? '#ffaa3c' : '#ff5a5a') + '" stroke="#fff" stroke-width="0.7" style="cursor:grab"/>'
         + '<text x="' + _cam.x + '" y="' + (_cam.y - 5) + '" text-anchor="middle" fill="' + (_out ? '#ffaa3c' : '#ff7a7a') + '" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">' + (_ci + 1) + '</text>'
         + '</g>';
     }
@@ -6739,6 +7902,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
               ${(d.config?.intrusion_breach_only !== false) ? 'ON' : 'OFF'}
             </button>
           </div>
+          ${this._escalationRows(d.config || {})}
+          ${this._wellnessRows(d.config || {})}
           <div class="toggle-row">
             <span class="toggle-label">Observer</span>
             <span class="toggle-desc">AI event awareness (uses API)</span>
@@ -6961,6 +8126,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <button class="toggle-btn ${(d.config?.departure_require_location !== false) ? 'on' : 'off'}" data-cfg-key="departure_require_location" data-cfg-val="${(d.config?.departure_require_location !== false) ? 'false' : 'true'}">${(d.config?.departure_require_location !== false) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">
+            <label>Routine commute ETA<span class="cfg-hint">when you're out near the time you usually get home, estimate the drive home from where you are now and when to set off. Uses your learned arrival routine and a GPS tracker; open-source routing only (no Google/Waze/HERE). Times are estimates — no live traffic. Opt-in.</span></label>
+            <button class="toggle-btn ${(d.config?.commute_travel_enabled) ? 'on' : 'off'}" data-cfg-key="commute_travel_enabled" data-cfg-val="${(d.config?.commute_travel_enabled) ? 'false' : 'true'}">${(d.config?.commute_travel_enabled) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
             <label>Routine alerts</label>
             <button class="toggle-btn ${(d.config?.routine_alerts_enabled) ? 'on' : 'off'}" data-cfg-key="routine_alerts_enabled" data-cfg-val="${(d.config?.routine_alerts_enabled) ? 'false' : 'true'}">${(d.config?.routine_alerts_enabled) ? 'ON' : 'OFF'}</button>
           </div>
@@ -7003,6 +8172,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <div class="cfg-row">
             <label>Use Home Assistant's TTS voice<span class="cfg-hint">briefings &amp; announcements use the voice selected in your HA Assist pipeline instead of JARVIS's built-in Piper voice &mdash; change voices in HA &rarr; Settings &rarr; Voice assistants, no config editing needed</span></label>
             <button class="toggle-btn ${(d.config?.tts_use_ha_voice) ? 'on' : 'off'}" data-cfg-key="tts_use_ha_voice" data-cfg-val="${(d.config?.tts_use_ha_voice) ? 'false' : 'true'}">${(d.config?.tts_use_ha_voice) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
+            <label>Narrate where residents are<span class="cfg-hint">speak a running read-out of which room each resident is in ("Sam is in the kitchen") &mdash; and let a camera call out a recognised resident. OFF (default) keeps JARVIS quiet about your whereabouts; the follow-you lights and room-aware audio still work either way.</span></label>
+            <button class="toggle-btn ${(d.config?.narrate_whereabouts) ? 'on' : 'off'}" data-cfg-key="narrate_whereabouts" data-cfg-val="${(d.config?.narrate_whereabouts) ? 'false' : 'true'}">${(d.config?.narrate_whereabouts) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row" style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">
             <label>Arrival greeting <span class="cfg-hint">greet a resident by name when they come through a chosen door &mdash; identified by face (if the door has a camera) or by their phone/tracker arriving home; stays silent if it can't tell who. Opt-in.</span></label>
@@ -7049,6 +8222,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <div class="cfg-row">
             <label>OSRM URL <span class="cfg-hint">optional self-hosted routing server (OSRM); blank uses the free public router</span></label>
             <input class="cfg-field cfg-text" type="text" data-cfg-key="departure_osrm_url" value="${this._esc(d.config?.departure_osrm_url || '')}" placeholder="self-host (optional)">
+          </div>
+          <div class="cfg-row">
+            <label>Geocoder URL <span class="cfg-hint">optional self-hosted address lookup (Nominatim base URL, e.g. http://nominatim.lan:8080); blank uses the free public OpenStreetMap geocoder. Not needed for the commute-home ETA, which routes straight to home.</span></label>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="departure_nominatim_url" value="${this._esc(d.config?.departure_nominatim_url || '')}" placeholder="self-host (optional)">
+          </div>
+          <div class="cfg-row">
+            <label>Local-only routing <span class="cfg-hint">never contact the public OSM/OSRM servers — use only your self-hosted URLs above. If a trip needs a server you haven't self-hosted, JARVIS falls back to the fixed departure lead instead of reaching out. Fully offline/no-external-API.</span></label>
+            <button class="toggle-btn ${(d.config?.departure_local_only) ? 'on' : 'off'}" data-cfg-key="departure_local_only" data-cfg-val="${(d.config?.departure_local_only) ? 'false' : 'true'}">${(d.config?.departure_local_only) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">
             <label>Travel sensor <span class="cfg-hint">optional override &mdash; a sensor that already reports drive-time in minutes (Waze, Google/HERE Maps&hellip;); blank computes it from your origin via OSRM</span></label>
@@ -7139,6 +8320,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
               ${this._renderNotifyOptions(d)}
             </select>
           </div>
+          ${this._smsRows(d.config || {})}
+          ${this._sipRows(d.config || {})}
         </div>
       </div>
       <!-- MUTED ANNOUNCEMENTS (#181) -->
@@ -7339,6 +8522,7 @@ ${this._renderExcludedEntities(d)}
         <div class="doclib-controls">
           <button class="cam-diag-btn" id="diag-refresh">⟳ RUN CHECK</button>
           <button class="cam-diag-btn" id="diag-download" title="Download JARVIS's full diagnostics as a JSON file (credential-redacted) — for sharing when reporting an issue.">⬇ DOWNLOAD DIAG</button>
+          <button class="cam-diag-btn" id="soak-export" title="Export MCU certification soak evidence as one JSON file (metrics-only, credential- and PII-scrubbed) — for an M23 certification soak and sign-off.">⬇ EXPORT SOAK</button>
         </div>
         <div class="diag-body" id="diag-body">
           <div class="mmwave-empty">Loading…</div>
@@ -7731,9 +8915,14 @@ ${this._renderExcludedEntities(d)}
         <select id="mem-subject" class="mem-input mem-select">
           <option value="household">Household</option>
           <option value="primary">About me</option>
+          <option value="people">People</option>
         </select>
         <button id="mem-add" class="mem-btn" disabled title="Fill in both the “what” and the “is” fields">TEACH</button>
       </div>
+      <label class="mem-people-toggle" title="When on, the People topic (residents, guests, neighbours, family) is one shared household directory everyone recalls. When off, each resident keeps their own people notes, private to them.">
+        <input type="checkbox" id="mem-people-shared" ${this._data()?.config?.people_topic_shared !== false ? 'checked' : ''} />
+        <span>Share the <b>People</b> topic across the household <span class="mem-people-hint">(off = each resident keeps their own)</span></span>
+      </label>
       <div id="mem-status" class="mem-status" role="status" aria-live="polite"></div>
       <div id="memory-list" class="mem-list"><div class="mem-empty">Loading…</div></div>
     </div>
@@ -7767,7 +8956,9 @@ ${this._renderExcludedEntities(d)}
         <span class="side">${this._chatAgentLabel()}</span>
       </div>
       <div id="chat-log" class="chat-log">${this._renderChatMessages()}</div>
+      <div id="chat-attach-preview" class="chat-attach-preview" style="display:none"></div>
       <div class="chat-compose">
+        ${this._chatAttachControls()}
         <textarea id="chat-input" class="chat-input" rows="1" placeholder="Type a message — Enter to send, Shift+Enter for a new line" ${this._chatBusy ? 'disabled' : ''} autocomplete="off"></textarea>
         <button id="chat-send" class="chat-send" ${this._chatBusy ? 'disabled' : ''} title="Send">${this._chatBusy ? '…' : 'SEND'}</button>
       </div>
@@ -8324,6 +9515,19 @@ ${this._renderExcludedEntities(d)}
     // Chat tab (issue #322) — send on button click or Enter (Shift+Enter = newline).
     const chatSend = this.shadowRoot.querySelector("#chat-send");
     if (chatSend) chatSend.addEventListener("click", () => this._sendChat());
+    // Photo input (M18 gap 10): the paperclip opens a file picker; the picked
+    // image is staged for the next send and shown in a preview strip.
+    const chatAttach = this.shadowRoot.querySelector("#chat-attach");
+    const chatImageFile = this.shadowRoot.querySelector("#chat-image-file");
+    if (chatAttach && chatImageFile) {
+      chatAttach.addEventListener("click", () => chatImageFile.click());
+      chatImageFile.addEventListener("change", (e) => {
+        const f = e.target.files && e.target.files[0];
+        this._onChatImagePick(f);
+        e.target.value = "";   // allow re-picking the same file
+      });
+      this._renderPendingImage();
+    }
     const chatInput = this.shadowRoot.querySelector("#chat-input");
     if (chatInput) {
       chatInput.addEventListener("keydown", (e) => {
@@ -8410,6 +9614,23 @@ ${this._renderExcludedEntities(d)}
       this._renderPersonRoutines();
     }
 
+    // #717: shared vs per-person "People" memory topic.
+    const peopleShared = this.shadowRoot.getElementById("mem-people-shared");
+    if (peopleShared) {
+      peopleShared.addEventListener("change", async (e) => {
+        const next = !!e.currentTarget.checked;
+        try {
+          await this._hass.callWS({ type: "jarvis/update_config", key: "people_topic_shared", value: next });
+          this._setMemStatus(next
+            ? "The People topic is now shared across the household."
+            : "The People topic is now kept per-person.", "ok");
+        } catch (err) {
+          this._setMemStatus("Couldn’t change the People topic setting.", "err");
+          e.currentTarget.checked = !next;
+        }
+      });
+    }
+
     // Log filter buttons
     this.shadowRoot.querySelectorAll(".log-filter").forEach(btn => {
       btn.addEventListener("click", (e) => {
@@ -8461,18 +9682,14 @@ ${this._renderExcludedEntities(d)}
     this.shadowRoot.querySelectorAll(".view-btn").forEach(btn => {
       btn.addEventListener("click", (e) => {
         const t = e.currentTarget, scope = t.getAttribute("data-vscope"), theta = parseFloat(t.getAttribute("data-vtheta"));
+        if (this._viewLock && this._viewLock[scope]) return;   // #717: locked view ignores presets
         this._setView(scope, theta);
         t.parentElement.querySelectorAll(".view-btn").forEach(b => b.classList.remove("active"));
         t.classList.add("active");
       });
     });
     this._wireNav();
-    this.shadowRoot.querySelectorAll(".zoom-btn").forEach(btn => {
-      btn.addEventListener("click", (e) => {
-        const t = e.currentTarget, z = t.getAttribute("data-zoom");
-        this._zoomBy(t.getAttribute("data-zscope"), z === 'in' ? 1.25 : z === 'out' ? 0.8 : 0);
-      });
-    });
+    this._wireViewButtons();
     this._wireEditorPreviewDrag();
 
     this.shadowRoot.querySelectorAll(".floor-tab").forEach(btn => {
@@ -8901,6 +10118,8 @@ ${this._renderExcludedEntities(d)}
 
     this._wireConfigToggles(this.shadowRoot);
     this._wireAntigravityControls();
+
+    this._wireSip(this.shadowRoot);
 
     // Voice Confirmation: announce test (v7.94.0)
     // Manual "Analyze Now" — force a pattern-analysis pass (bypasses only the
@@ -9406,6 +10625,26 @@ ${this._renderExcludedEntities(d)}
       await this._saveConfig(key, obj);
       await this._fetchAndRender();
     };
+    // #717 follow-up: map editors keep in-progress rows in the DOM. A full
+    // re-render after every change wiped a half-filled row (pick the camera
+    // first, type the value second -> the row snapped away before it could be
+    // finished), so only re-render when nothing is half-filled; otherwise save
+    // the config silently and let the rows stand until they are complete.
+    const mapComplete = (cont) => {
+      let rows = 0, complete = 0;
+      cont.querySelectorAll('.jx-map-row').forEach(row => {
+        rows++;
+        const k = (row.querySelector('.jx-mk')?.value || '').trim();
+        const v = (row.querySelector('.jx-mv')?.value || '').trim();
+        if (k && v) complete++;
+      });
+      return rows === complete;
+    };
+    const saveMapDraft = async (key, obj, cont) => {
+      if (this._liveData && this._liveData.config) this._liveData.config[key] = obj;
+      await this._saveConfig(key, obj);
+      if (mapComplete(cont)) await this._fetchAndRender();
+    };
 
     // ── Entity multi-select: type-to-search add + removable chips ──
     sr.querySelectorAll('.jx-emulti').forEach(cont => {
@@ -9471,13 +10710,13 @@ ${this._renderExcludedEntities(d)}
         return out;
       };
       cont.addEventListener('change', (e) => {
-        if (e.target.closest && (e.target.closest('.jx-mk') || e.target.closest('.jx-mv'))) saveMap(key, collect());
+        if (e.target.closest && (e.target.closest('.jx-mk') || e.target.closest('.jx-mv'))) saveMapDraft(key, collect(), cont);
       });
       cont.addEventListener('click', (e) => {
         const t = e.target;
         if (t.closest && t.closest('.jx-mdel')) {
           const row = t.closest('.jx-map-row'); if (row) row.remove();
-          saveMap(key, collect()); return;
+          saveMapDraft(key, collect(), cont); return;
         }
         if (t.closest && t.closest('.jx-madd')) {
           const rowsWrap = cont.querySelector('.jx-map-rows');
@@ -9510,13 +10749,33 @@ ${this._renderExcludedEntities(d)}
         });
         return out;
       };
+      // #717 follow-up: same half-filled-row protection as the kv map editor.
+      const streamsComplete = () => {
+        let cams = 0, complete = 0;
+        cont.querySelectorAll('.jx-stream-cam').forEach(camEl => {
+          cams++;
+          const cam = (camEl.querySelector('.jx-stream-key')?.value || '').trim();
+          const subs = camEl.querySelectorAll('.jx-stream-sub');
+          let ok = 0;
+          subs.forEach(sub => {
+            if ((sub.querySelector('.jx-stream-src')?.value || '').trim()) ok++;
+          });
+          if (cam && (!subs.length || ok === subs.length)) complete++;
+        });
+        return cams === complete;
+      };
+      const saveStreamsDraft = async () => {
+        if (this._liveData && this._liveData.config) this._liveData.config[key] = collect();
+        await this._saveConfig(key, collect());
+        if (streamsComplete()) await this._fetchAndRender();
+      };
       cont.addEventListener('change', (e) => {
-        if (e.target.closest && (e.target.closest('.jx-stream-key') || e.target.closest('.jx-stream-src') || e.target.closest('.jx-stream-label'))) saveMap(key, collect());
+        if (e.target.closest && (e.target.closest('.jx-stream-key') || e.target.closest('.jx-stream-src') || e.target.closest('.jx-stream-label'))) saveStreamsDraft();
       });
       cont.addEventListener('click', (e) => {
         const t = e.target;
-        if (t.closest && t.closest('.jx-stream-del')) { const sub = t.closest('.jx-stream-sub'); if (sub) sub.remove(); saveMap(key, collect()); return; }
-        if (t.closest && t.closest('.jx-cam-del')) { const cam = t.closest('.jx-stream-cam'); if (cam) cam.remove(); saveMap(key, collect()); return; }
+        if (t.closest && t.closest('.jx-stream-del')) { const sub = t.closest('.jx-stream-sub'); if (sub) sub.remove(); saveStreamsDraft(); return; }
+        if (t.closest && t.closest('.jx-cam-del')) { const cam = t.closest('.jx-stream-cam'); if (cam) cam.remove(); saveStreamsDraft(); return; }
         if (t.closest && t.closest('.jx-stream-add')) {
           const camEl = t.closest('.jx-stream-cam'); const subs = camEl && camEl.querySelector('.jx-stream-subs');
           if (subs) { const div = document.createElement('div'); div.innerHTML = this._streamSubRow({}); if (div.firstChild) subs.appendChild(div.firstChild); }
@@ -9539,6 +10798,39 @@ ${this._renderExcludedEntities(d)}
     if (!edWrap) return;
     edWrap.innerHTML = this._renderFloorPlanEditor(this._data());
     this._wireFloorPlanControls();
+    // Grundriss r6: the rebuild also recreates the 3D preview + its nav/lock
+    // buttons — re-wire them, otherwise the 3D lock/drag stay dead until a
+    // full page reload (same class of bug as the 2D #fp-lock in r5).
+    this._wireEditorPreviewDrag();
+    this._wireViewButtons();
+  }
+  // Zoom/lock buttons (.zoom-btn, .nav-lock) — extracted from _wire() so the
+  // editor preview's lock survives _rerenderFloorEditor. Guarded per element.
+  _wireViewButtons() {
+    (this.shadowRoot ? this.shadowRoot.querySelectorAll(".zoom-btn, .nav-lock") : []).forEach(btn => {
+      if (btn._vbWired) return;
+      btn._vbWired = true;
+      if (btn.getAttribute('id') === 'fp-lock') return;  // r5: wired in _wireFloorPlanControls
+      btn.addEventListener("click", (e) => {
+        const t = e.currentTarget;
+        const sc = t.getAttribute("data-zscope");
+        if (t.getAttribute("data-lock")) {
+          if (!this._viewLock) this._viewLock = { residence: false, editor: false, editor3d: false };
+          this._viewLock[sc] = !this._viewLock[sc];
+          try { window.localStorage.setItem('jarvis_view_lock', JSON.stringify(this._viewLock)); } catch (_) {}
+          (this.shadowRoot ? this.shadowRoot.querySelectorAll('[data-lock]') : []).forEach(b => {
+            const bon = !!(this._viewLock && this._viewLock[b.getAttribute('data-zscope')]);
+            b.classList.toggle('on', bon);
+            b.textContent = bon ? '\uD83D\uDD12' : '\uD83D\uDD13';
+            b.title = bon ? 'View fixed \u2014 click to unlock (wheel/drag work again)' : 'Fix view \u2014 click to lock (wheel/drag zoom frozen)';
+          });
+          return;
+        }
+        if (this._viewLock && this._viewLock[sc]) return;
+        const z = t.getAttribute("data-zoom");
+        this._zoomBy(sc, z === 'in' ? 1.25 : z === 'out' ? 0.8 : 0);
+      });
+    });
   }
 
   _wireFloorPlanControls() {
@@ -9552,6 +10844,179 @@ ${this._renderExcludedEntities(d)}
     });
     const fpFit = this.shadowRoot.querySelector("#fp-zoom-fit");
     if (fpFit) fpFit.addEventListener("click", () => { this._editVB = null; this._rerenderFloorEditor(); });
+    // Grundriss r5: view-lock (scroll/zoom freeze) — wired HERE so it survives
+    // every _rerenderFloorEditor (the main _wire() only runs on full renders).
+    const fpLock = this.shadowRoot.querySelector("#fp-lock");
+    if (fpLock) fpLock.addEventListener("click", () => {
+      if (!this._viewLock) this._viewLock = { residence: false, editor: false, editor3d: false };
+      this._viewLock.editor = !this._viewLock.editor;
+      try { window.localStorage.setItem('jarvis_view_lock', JSON.stringify(this._viewLock)); } catch (_) {}
+      (this.shadowRoot ? this.shadowRoot.querySelectorAll('[data-lock]') : []).forEach(b => {
+        const bon = !!(this._viewLock && this._viewLock[b.getAttribute('data-zscope')]);
+        b.classList.toggle('on', bon);
+        b.textContent = bon ? '\uD83D\uDD12' : '\uD83D\uDD13';
+        b.title = bon ? 'View fixed \u2014 click to unlock (wheel/drag work again)' : 'Fix view \u2014 click to lock (wheel/drag zoom frozen)';
+      });
+      this._rerenderFloorEditor();
+    });
+    // Grundriss r4: hand-tool (pan) and object-lock toggles — persisted, re-rendered.
+    // Grundriss r5: ONE mode switch — Pan (navigate) vs Bearbeiten (edit).
+    const fpPan = this.shadowRoot.querySelector("#fp-pan-mode");
+    if (fpPan) fpPan.addEventListener("click", () => {
+      this._fpEditMode = !this._fpEditMode;
+      try { window.localStorage.setItem('jarvis_fp_edit_mode', this._fpEditMode ? '1' : '0'); } catch (_) {}
+      this._rerenderFloorEditor();
+      this._toast(this._fpEditMode ? 'Edit mode: drag moves objects' : 'Pan mode: drag pans the map, click selects', 'ok');
+    });
+    // Collapsible side sections persist their open state.
+    this.shadowRoot.querySelectorAll('.fp-side-sec').forEach(d => {
+      d.addEventListener('toggle', () => {
+        try { window.localStorage.setItem('jarvis_fp_side_' + d.getAttribute('data-sec'), d.open ? '1' : '0'); } catch (_) {}
+      });
+    });
+    // Imported-plan placement: numeric X/Y/W/H, fit, delete.
+    const fpBgFit = this.shadowRoot.querySelector("#fp-bg-fit");
+    if (fpBgFit) fpBgFit.addEventListener("click", async () => {
+      try { await this._saveBgTransform(this._editorFloor || '1f', null); this._rerenderFloorEditor(); this._toast('Imported plan fitted to the rooms', 'ok'); }
+      catch (err) { this._toast('\u2717 ' + err, 'err'); }
+    });
+    const fpBgDel = this.shadowRoot.querySelector("#fp-bg-del");
+    if (fpBgDel) fpBgDel.addEventListener("click", async () => {
+      const floor = this._editorFloor || '1f';
+      if (!confirm('Delete the imported plan for this floor? Rooms and settings stay.')) return;
+      try {
+        let bgs = {};
+        try { const raw = this._data().config?.floor_plan_bg; if (raw) bgs = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (_) {}
+        delete bgs[floor];
+        await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_bg', value: JSON.stringify(bgs) });
+        if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_bg = bgs;
+        await this._saveBgTransform(floor, null);
+        this._rerenderFloorEditor();
+        this._toast('Imported plan deleted', 'ok');
+      } catch (err) { this._toast('\u2717 Delete failed — ' + err, 'err'); }
+    });
+    const fpBgRot = this.shadowRoot.querySelector("#fp-bg-rot");
+    if (fpBgRot) {
+      const _rv = this.shadowRoot.querySelector("#fp-bg-rot-val");
+      fpBgRot.addEventListener('input', () => { if (_rv) _rv.textContent = Math.round(parseFloat(fpBgRot.value)) + '\u00b0'; });
+      fpBgRot.addEventListener('change', async () => {
+        const floor = this._editorFloor || '1f';
+        try { const cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: cur.x, y: cur.y, w: cur.w, h: cur.h, rot: ((parseFloat(fpBgRot.value) % 360) + 360) % 360 }); this._rerenderFloorEditor(); }
+        catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Could not save background transform')), 'err'); }
+      });
+    }
+    const _rotBgErr = (err) => { const m = err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err))); return '\u2717 ' + (m || 'Could not save background transform'); };
+    const _rotBg90 = async () => {
+      const floor = this._editorFloor || '1f';
+      try { const cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: cur.x, y: cur.y, w: cur.w, h: cur.h, rot: (((cur.rot || 0) + 90) % 360 + 360) % 360 }); this._rerenderFloorEditor(); }
+      catch (err) { this._toast(_rotBgErr(err), 'err'); }
+    };
+    const fpBgRotR = this.shadowRoot.querySelector("#fp-bg-rot-r"); if (fpBgRotR) fpBgRotR.addEventListener('click', _rotBg90);
+    this.shadowRoot.querySelectorAll('.fp-bg-coord').forEach(inp => {
+      inp.addEventListener('change', async () => {
+        const floor = this._editorFloor || '1f';
+        const vals = {};
+        let ok = true;
+        this.shadowRoot.querySelectorAll('.fp-bg-coord').forEach(el => {
+          const v = parseFloat(el.value);
+          if (!isFinite(v)) ok = false; else vals[el.getAttribute('data-bg')] = v;
+        });
+        if (!ok || !(vals.w > 0) || !(vals.h > 0)) { this._toast('Position/size must be numbers, W/H > 0', 'err'); return; }
+        try { const _cur = this._bgTransform(floor); await this._saveBgTransform(floor, { x: vals.x, y: vals.y, w: vals.w, h: vals.h, rot: _cur.rot || 0 }); this._rerenderFloorEditor(); }
+        catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Could not save coordinates')), 'err'); }
+      });
+    });
+
+    // Satellite background (Esri World Imagery) — display-only overlay.
+    const _satReadForm = () => {
+      const q = (id) => this.shadowRoot.querySelector('#' + id);
+      const _pf = (el) => { const n = el ? parseFloat(el.value) : NaN; return isFinite(n) ? n : null; };
+      const org = this._satOrigin(this._editorFloor || '1f');
+      return {
+        enabled: !!(q('fp-sat-on') && q('fp-sat-on').checked),
+        lat: _pf(q('fp-sat-lat')), lon: _pf(q('fp-sat-lon')),
+        rot: _pf(q('fp-sat-rot')) || 0,
+        zoom: parseInt(q('fp-sat-zoom') ? q('fp-sat-zoom').value : '17', 10) || 17,
+        opacity: _pf(q('fp-sat-op')) || 0.85,
+        mpu: _pf(q('fp-sat-mpu')) || 0.06096,
+        ox: org.x, oy: org.y,
+      };
+    };
+    const _satSave = async () => {
+      try { await this._saveSatSettings(_satReadForm()); this._rerenderFloorEditor(); }
+      catch (err) { this._toast('\u2717 ' + (err && (err.message || (typeof err === 'string' ? err : JSON.stringify(err)) || 'Could not save satellite settings')), 'err'); }
+    };
+    const _satOn = this.shadowRoot.querySelector('#fp-sat-on');
+    if (_satOn) _satOn.addEventListener('change', _satSave);
+    ['fp-sat-lat', 'fp-sat-lon', 'fp-sat-mpu'].forEach(id => {
+      const el = this.shadowRoot.querySelector('#' + id);
+      if (el) el.addEventListener('change', _satSave);
+    });
+    const _satRot = this.shadowRoot.querySelector('#fp-sat-rot');
+    if (_satRot) {
+      const _rv = this.shadowRoot.querySelector('#fp-sat-rot-val');
+      _satRot.addEventListener('input', () => { if (_rv) _rv.textContent = Math.round(parseFloat(_satRot.value)) + '\u00b0'; });
+      _satRot.addEventListener('change', _satSave);
+    }
+    const _satRotBtn = (id, apply) => { const el = this.shadowRoot.querySelector('#' + id); if (el) el.addEventListener('click', async () => { try { const s = _satReadForm(); apply(s); await _saveSatSettings(s); this._rerenderFloorEditor(); } catch (err) { this._toast('\u2717 Could not save rotation', 'err'); } }); };
+    _satRotBtn('fp-sat-rot-m15', s => { s.rot = ((s.rot - 15) % 360 + 360) % 360; });
+    _satRotBtn('fp-sat-rot-p15', s => { s.rot = ((s.rot + 15) % 360 + 360) % 360; });
+    _satRotBtn('fp-sat-rot-0', s => { s.rot = 0; });
+    const _satShift = this.shadowRoot.querySelector('#fp-sat-shift');
+    if (_satShift) _satShift.addEventListener('click', () => { this._satShiftMode = !this._satShiftMode; this._rerenderFloorEditor(); });
+    const _satCalibBtn = this.shadowRoot.querySelector('#fp-sat-calib');
+    if (_satCalibBtn) _satCalibBtn.addEventListener('click', () => {
+      const s = this._satSettings();
+      if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) { this._toast('Enable the satellite background and set lat/lon first', 'err'); return; }
+      this._satCalib = { step: 0, pA: null, gA: null, pB: null, gB: null };
+      this._rerenderFloorEditor();
+    });
+    const _satCalibApply = this.shadowRoot.querySelector('#fp-sat-calib-apply');
+    if (_satCalibApply) _satCalibApply.addEventListener('click', async () => {
+      const r = this._satCalibReview();
+      if (!r) { this._toast('Calibration could not be solved', 'err'); return; }
+      try {
+        const s = _satReadForm();   // keeps ox/oy, zoom, opacity, enabled
+        s.lat = r.lat; s.lon = r.lon; s.rot = r.rot; s.mpu = r.mpu;
+        await this._saveSatSettings(s);
+        this._satCalib = null;
+        this._rerenderFloorEditor();
+        this._toast('Satellite calibrated — map aligned to the house', 'ok');
+      } catch (err) { this._toast('\u2717 Could not save calibration', 'err'); }
+    });
+    const _satCalibCancel = this.shadowRoot.querySelector('#fp-sat-calib-cancel');
+    if (_satCalibCancel) _satCalibCancel.addEventListener('click', () => { this._satCalib = null; this._rerenderFloorEditor(); });
+    const _satZoom = this.shadowRoot.querySelector('#fp-sat-zoom');
+    if (_satZoom) _satZoom.addEventListener('change', _satSave);
+    const _satOp = this.shadowRoot.querySelector('#fp-sat-op');
+    if (_satOp) {
+      const _ov = this.shadowRoot.querySelector('#fp-sat-op-val');
+      _satOp.addEventListener('input', () => { if (_ov) _ov.textContent = Math.round(parseFloat(_satOp.value) * 100) + '%'; });
+      _satOp.addEventListener('change', _satSave);
+    }
+    const _satHome = this.shadowRoot.querySelector('#fp-sat-home');
+    if (_satHome) _satHome.addEventListener('click', async () => {
+      const hc = this._hass && this._hass.config;
+      if (!hc || !isFinite(hc.latitude) || !isFinite(hc.longitude)) { this._toast('HA has no home coordinates set', 'err'); return; }
+      const la = this.shadowRoot.querySelector('#fp-sat-lat'), lo = this.shadowRoot.querySelector('#fp-sat-lon');
+      if (la) la.value = Number(hc.latitude).toFixed(5);
+      if (lo) lo.value = Number(hc.longitude).toFixed(5);
+      await _satSave();
+    });
+    const _satCenter = this.shadowRoot.querySelector('#fp-sat-center');
+    if (_satCenter) _satCenter.addEventListener('click', async () => {
+      const floor = this._editorFloor || '1f';
+      const c = this._satHouseCentre(floor);
+      if (!c) { this._toast('No rooms on this floor yet', 'err'); return; }
+      try { const s = _satReadForm(); s.ox = c.x; s.oy = c.y; await this._saveSatSettings(s); this._rerenderFloorEditor(); }
+      catch (err) { this._toast('\u2717 Could not save satellite origin', 'err'); }
+    });
+    const _satMpuReset = this.shadowRoot.querySelector('#fp-sat-mpu-reset');
+    if (_satMpuReset) _satMpuReset.addEventListener('click', async () => {
+      const el = this.shadowRoot.querySelector('#fp-sat-mpu');
+      if (el) el.value = '0.06096';
+      await _satSave();
+    });
 
     // Save
     const fpSave = this.shadowRoot.querySelector("#fp-save");
@@ -9736,6 +11201,7 @@ ${this._renderExcludedEntities(d)}
           bgs[floor] = base64;
           try {
             await this._hass.callWS({ type: "jarvis/update_config", key: "floor_plan_bg", value: JSON.stringify(bgs) });
+            try { await this._saveBgTransform(floor, null); } catch (_) {}  // new image: default fit
             this._toast("\u2713 Background image set for " + floor, "ok");
             this._rerenderFloorEditor();
           } catch (err) { this._toast("\u2717 Image import failed \u2014 " + err, "err"); }
@@ -9779,6 +11245,7 @@ ${this._renderExcludedEntities(d)}
           await this._hass.callWS({ type: "jarvis/import_floorplan", entity_id, floor });
           this._toast("✓ Floor plan imported from " + entity_id + " for " + floor, "ok");
           await this._fetchAndRender();
+          try { await this._saveBgTransform(floor, null); } catch (_) {}  // new map: default fit
           this._rerenderFloorEditor();
         } catch (err) {
           this._toast("✗ Import failed — " + (err?.message || err), "err");
@@ -9881,7 +11348,7 @@ ${this._renderExcludedEntities(d)}
       if (!cam) return null;
       const k = f.getAttribute('data-cam');
       if (k === 'range') cam.range = this._fpFromReal(parseFloat(f.value) || 10);
-      else if (k === 'angle' || k === 'fov') cam[k] = parseFloat(f.value);
+      else if (k === 'angle' || k === 'fov') { cam[k] = parseFloat(f.value); if (k === 'fov') cam.fov_src = 'manual'; }
       else cam[k] = f.value;
       return cam;
     };
@@ -9902,6 +11369,68 @@ ${this._renderExcludedEntities(d)}
     this.shadowRoot.querySelectorAll('.cam-del').forEach(b => b.addEventListener('click', () => {
       this._camsFor(this._editorFloor || '1f').splice(parseInt(b.getAttribute('data-ci')), 1);
       this._rerenderFloorEditor();
+    }));
+    // FOV help (no manual needed): lens calculator, presets, diagonal
+    // converter, default. Values land in the existing cam.fov (slider
+    // range 20-170, step 5) + fov_src so the row shows a ~est badge.
+    const _fhCam = (ci) => this._camsFor(this._editorFloor || '1f')[parseInt(ci)];
+    const _fhPanel = (ci) => this.shadowRoot.querySelector('.cam-fovhelp[data-ci="' + ci + '"]');
+    const _fhSnap = (v) => Math.max(20, Math.min(170, Math.round(v / 5) * 5));
+    const _fhApply = (cam, h, src, extra) => {
+      if (!cam || !isFinite(h) || h == null) return;   // isFinite(null) is true — guard first
+      cam.fov = _fhSnap(h); cam.fov_src = src;
+      if (extra) Object.assign(cam, extra);
+      this._rerenderFloorEditor();
+    };
+    this.shadowRoot.querySelectorAll('.cam-fh-toggle').forEach(b => b.addEventListener('click', () => {
+      const ci = parseInt(b.getAttribute('data-ci'));
+      this._camFovHelpOpen = (this._camFovHelpOpen === ci) ? null : ci;
+      this._rerenderFloorEditor();
+    }));
+    // Live readouts while typing (no re-render — just the computed spans).
+    const _fhLensOut = (ci) => {
+      const panel = _fhPanel(ci); if (!panel) return;
+      const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor'), out = panel.querySelector('.cam-fh-out');
+      if (!lensEl || !senEl || !out) return;
+      const h = this._camFovFromLens(parseFloat(lensEl.value), parseFloat(senEl.value));
+      out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+    };
+    const _fhDiagOut = (ci) => {
+      const panel = _fhPanel(ci); if (!panel) return;
+      const dEl = panel.querySelector('.cam-fh-diag'), aEl = panel.querySelector('.cam-fh-aspect'), out = panel.querySelector('.cam-fh-diag-out');
+      if (!dEl || !aEl || !out) return;
+      const parts = aEl.value.split(':').map(Number);
+      const h = this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]);
+      out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+    };
+    this.shadowRoot.querySelectorAll('.cam-fh-lens, .cam-fh-sensor').forEach(el => el.addEventListener('input', () => _fhLensOut(el.getAttribute('data-ci'))));
+    this.shadowRoot.querySelectorAll('.cam-fh-diag, .cam-fh-aspect').forEach(el => el.addEventListener('input', () => _fhDiagOut(el.getAttribute('data-ci'))));
+    this.shadowRoot.querySelectorAll('.cam-fh-preset').forEach(b => b.addEventListener('click', () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor');
+      if (lensEl) lensEl.value = b.getAttribute('data-mm');
+      // Presets apply immediately (not just the lens input) — otherwise the
+      // FOV slider visibly "snaps back" to the old value.
+      _fhApply(_fhCam(ci), this._camFovFromLens(parseFloat(b.getAttribute('data-mm')), senEl ? parseFloat(senEl.value) : 5.6), 'lens', { fov_lens: parseFloat(b.getAttribute('data-mm')), fov_sensor: senEl ? parseFloat(senEl.value) : 5.6 });
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-apply-lens').forEach(b => b.addEventListener('click', () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor');
+      if (!lensEl || !senEl) return;
+      _fhApply(_fhCam(ci), this._camFovFromLens(parseFloat(lensEl.value), parseFloat(senEl.value)), 'lens', { fov_lens: parseFloat(lensEl.value), fov_sensor: parseFloat(senEl.value) });
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-apply-diag').forEach(b => b.addEventListener('click', () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const dEl = panel.querySelector('.cam-fh-diag'), aEl = panel.querySelector('.cam-fh-aspect');
+      if (!dEl || !aEl) return;
+      const parts = aEl.value.split(':').map(Number);
+      _fhApply(_fhCam(ci), this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]), 'diagonal');
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-default').forEach(b => b.addEventListener('click', () => {
+      _fhApply(_fhCam(b.getAttribute('data-ci')), 100, 'default');
     }));
 
     // Devices on plan: add / remove (positions saved with the plan) + bg opacity (saved immediately)
@@ -10008,6 +11537,7 @@ ${this._renderExcludedEntities(d)}
   _wireFloorPlanDrag() {
     const svgEl = this.shadowRoot.querySelector("#fp-editor-svg");
     if (!svgEl) return;
+    this._updateSatOverlay();   // initial scale-bar sizing for the fitted view
     const self = this;
     const plan = this._getEditingPlan(); // shared editing copy
     const floor = this._editorFloor || '1f';
@@ -10017,7 +11547,11 @@ ${this._renderExcludedEntities(d)}
     let dragging = null;
     let panning = null;
     let _infoIdx = -1;
-    const infoEl = this.shadowRoot.querySelector("#fp-selected-info");
+    // Grundriss r4: in Pan mode or with objects locked, object drags are
+    // disabled — the SVG pan handler (below) then pans instead. A plain
+    // click still selects (room/zone selection in the pan handler).
+    const _editMode = () => !!self._fpEditMode;
+        const infoEl = this.shadowRoot.querySelector("#fp-selected-info");
 
     function svgPoint(e) {
       const pt = svgEl.createSVGPoint();
@@ -10162,6 +11696,7 @@ ${this._renderExcludedEntities(d)}
 
       // Left click — drag
       rect.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4: pan / locked — let the SVG pan
         if (e.button !== 0) return;
         e.preventDefault();
         const idx = parseInt(g.getAttribute("data-idx"));
@@ -10176,6 +11711,7 @@ ${this._renderExcludedEntities(d)}
 
       // Right click — delete
       g.addEventListener("contextmenu", (e) => {
+        if (!_editMode()) { e.preventDefault(); return; }   // r7: in Pan mode right-click does nothing
         e.preventDefault();
         const idx = parseInt(g.getAttribute("data-idx"));
         const rm = rooms[idx];
@@ -10192,6 +11728,7 @@ ${this._renderExcludedEntities(d)}
     // Outdoor zone polygons: drag body (move), drag corner (reshape), add/remove corners
     svgEl.querySelectorAll(".fp-zone-path").forEach(pth => {
       pth.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const zi = parseInt(pth.getAttribute("data-zone-idx"));
@@ -10205,6 +11742,7 @@ ${this._renderExcludedEntities(d)}
     });
     svgEl.querySelectorAll(".fp-zone-vtx").forEach(v => {
       v.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const zi = parseInt(v.getAttribute("data-zone-idx")), vi = parseInt(v.getAttribute("data-vtx"));
@@ -10238,6 +11776,7 @@ ${this._renderExcludedEntities(d)}
     });
     svgEl.querySelectorAll(".fp-zone-mid").forEach(m => {
       m.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const zi = parseInt(m.getAttribute("data-zone-idx")), ei = parseInt(m.getAttribute("data-edge"));
@@ -10259,6 +11798,7 @@ ${this._renderExcludedEntities(d)}
     // Property boundary: drag a corner, add a corner (edge midpoint), remove (right-click)
     svgEl.querySelectorAll(".fp-prop-vtx").forEach(v => {
       v.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const pi = parseInt(v.getAttribute("data-prop-vtx"));
@@ -10277,6 +11817,7 @@ ${this._renderExcludedEntities(d)}
     });
     svgEl.querySelectorAll(".fp-prop-mid").forEach(m => {
       m.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const ei = parseInt(m.getAttribute("data-prop-edge"));
@@ -10292,6 +11833,7 @@ ${this._renderExcludedEntities(d)}
     svgEl.querySelectorAll(".fp-cam").forEach(g => {
       const dot = g.querySelector(".fp-cam-dot");
       if (dot) dot.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const ci = parseInt(g.getAttribute("data-cam-idx"));
@@ -10312,6 +11854,7 @@ ${this._renderExcludedEntities(d)}
     // the entity's controls; right-click removes it.
     svgEl.querySelectorAll(".fp-ent").forEach(g => {
       g.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const ei = parseInt(g.getAttribute("data-ent-idx"));
@@ -10332,6 +11875,7 @@ ${this._renderExcludedEntities(d)}
     // (incl. detached buildings); right-click removes the opening.
     svgEl.querySelectorAll(".fp-op").forEach(g => {
       g.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         const oi = parseInt(g.getAttribute("data-op-i"));
@@ -10346,9 +11890,29 @@ ${this._renderExcludedEntities(d)}
       });
     });
 
+    // Grundriss r4: imported-plan image — drag to move, corner handle to resize.
+    // Committed on mouseup via _saveBgTransform (plan-unit rectangle).
+    const _bgImg = svgEl.querySelector(".fp-bg-img");
+    if (_bgImg) _bgImg.addEventListener("mousedown", (e) => {
+      if (!_editMode()) return;   // r4
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const pt = svgPoint(e);
+      dragging = { bgMove: true, startX: pt.x, startY: pt.y, origX: parseFloat(_bgImg.getAttribute('x')) || 0, origY: parseFloat(_bgImg.getAttribute('y')) || 0, rot: self._bgTransform(floor).rot || 0 };
+    });
+    const _bgHandle = svgEl.querySelector(".fp-bg-handle");
+    if (_bgHandle) _bgHandle.addEventListener("mousedown", (e) => {
+      if (!_editMode()) return;   // r4
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const pt = svgPoint(e);
+      dragging = { bgResize: true, startX: pt.x, startY: pt.y, origX: parseFloat(_bgImg.getAttribute('x')) || 0, origY: parseFloat(_bgImg.getAttribute('y')) || 0, origW: parseFloat(_bgImg.getAttribute('width')) || 0, origH: parseFloat(_bgImg.getAttribute('height')) || 0, rot: self._bgTransform(floor).rot || 0 };
+    });
+
     // Resize handles
     svgEl.querySelectorAll(".fp-resize-handle").forEach(handle => {
       handle.addEventListener("mousedown", (e) => {
+        if (!_editMode()) return;   // r4
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
@@ -10362,6 +11926,50 @@ ${this._renderExcludedEntities(d)}
     });
 
     svgEl.addEventListener("mousemove", (e) => {
+      if (dragging && dragging.satShift) {
+        // Live preview: shift the origin, redraw the tiles from _liveData.
+        const pt = svgPoint(e);
+        if (self._liveData && self._liveData.config) {
+          const cur = (typeof self._liveData.config.floor_plan_sat === 'string') ? JSON.parse(self._liveData.config.floor_plan_sat || '{}') : Object.assign({}, self._liveData.config.floor_plan_sat);
+          cur.ox = dragging.origOx + (pt.x - dragging.startX);
+          cur.oy = dragging.origOy + (pt.y - dragging.startY);
+          self._liveData.config.floor_plan_sat = cur;
+        }
+        self._satTileKeyCache = null;
+        self._refreshSatTiles(svgEl);
+        return;
+      }
+      if (dragging && (dragging.bgMove || dragging.bgResize)) {
+        const pt = svgPoint(e);
+        const img = svgEl.querySelector('.fp-bg-img'), hd = svgEl.querySelector('.fp-bg-handle');
+        const grp = img && img.parentNode && img.parentNode.tagName && img.parentNode.tagName.toLowerCase() === 'g' ? img.parentNode : null;
+        const rot = dragging.rot || 0;
+        if (dragging.bgMove && img) {
+          const nx = Math.round(dragging.origX + (pt.x - dragging.startX));
+          const ny = Math.round(dragging.origY + (pt.y - dragging.startY));
+          const w = parseFloat(img.getAttribute('width')) || 0;
+          const h = parseFloat(img.getAttribute('height')) || 0;
+          img.setAttribute('x', nx); img.setAttribute('y', ny);
+          if (hd) { hd.setAttribute('x', nx + w - 6); hd.setAttribute('y', ny + h - 6); }
+          if (grp) grp.setAttribute('transform', 'rotate(' + rot + ' ' + (nx + w / 2) + ' ' + (ny + h / 2) + ')');
+        } else if (dragging.bgResize && img) {
+          const dx = pt.x - dragging.startX, dy = pt.y - dragging.startY;
+          const rad = -rot * Math.PI / 180;
+          const ldx = dx * Math.cos(rad) - dy * Math.sin(rad);
+          const ldy = dx * Math.sin(rad) + dy * Math.cos(rad);
+          const nw = Math.max(20, Math.round(dragging.origW + ldx));
+          const nh = Math.max(20, Math.round(dragging.origH + ldy));
+          const dw = nw - dragging.origW, dh = nh - dragging.origH;
+          const t = rot * Math.PI / 180;
+          const nx = Math.round(dragging.origX + (dw * Math.cos(t) - dh * Math.sin(t) - dw) / 2);
+          const ny = Math.round(dragging.origY + (dw * Math.sin(t) + dh * Math.cos(t) - dh) / 2);
+          img.setAttribute('x', nx); img.setAttribute('y', ny);
+          img.setAttribute('width', nw); img.setAttribute('height', nh);
+          if (hd) { hd.setAttribute('x', nx + nw - 6); hd.setAttribute('y', ny + nh - 6); }
+          if (grp) grp.setAttribute('transform', 'rotate(' + rot + ' ' + (nx + nw / 2) + ' ' + (ny + nh / 2) + ')');
+        }
+        return;
+      }
       if (panning) {
         const rect = svgEl.getBoundingClientRect();
         const sx = panning.w / rect.width, sy = panning.h / rect.height;
@@ -10458,6 +12066,10 @@ ${this._renderExcludedEntities(d)}
       }
       const rm = rooms[dragging.idx];
       if (!rm) return;
+      // r4: drag threshold — below ~3 plan units this is a click (select only),
+      // not a move, so a misclick never nudges a room.
+      if (!dragging._thr && Math.hypot(pt.x - dragging.startX, pt.y - dragging.startY) < 3) return;
+      dragging._thr = true;
 
       const _oc = _edgeCoords(dragging.idx);
       let _gx = null, _gy = null;
@@ -10494,6 +12106,25 @@ ${this._renderExcludedEntities(d)}
     const endDrag = () => {
       if (panning) { panning = null; return; }
       if (!dragging) return;
+      if (dragging.satShift) {
+        // Persist the shifted origin (the live preview already moved it).
+        try {
+          const s = self._satSettings();
+          self._saveSatSettings(s).then(() => self._rerenderFloorEditor()).catch(() => {});
+        } catch (_) {}
+        dragging = null;
+        return;
+      }
+      if (dragging.bgMove || dragging.bgResize) {
+        const img = svgEl.querySelector('.fp-bg-img');
+        if (img) {
+          const t = { x: parseFloat(img.getAttribute('x')) || 0, y: parseFloat(img.getAttribute('y')) || 0, w: parseFloat(img.getAttribute('width')) || 0, h: parseFloat(img.getAttribute('height')) || 0, rot: self._bgTransform(floor).rot || 0 };
+          self.shadowRoot.querySelectorAll('.fp-bg-coord').forEach(el => { const k = el.getAttribute('data-bg'); if (k in t) el.value = t[k]; });
+          self._saveBgTransform(floor, t).catch(() => {});
+        }
+        dragging = null;
+        return;
+      }
       if (dragging.zoneBody) {
         const rm = rooms[dragging.zi];
         if (rm && rm.points && (dragging.ddx || dragging.ddy)) rm.points.forEach(p => { p[0] += dragging.ddx; p[1] += dragging.ddy; });
@@ -10529,6 +12160,7 @@ ${this._renderExcludedEntities(d)}
     if (self._fpSelIdx != null && rooms[self._fpSelIdx]) updateInfo(rooms[self._fpSelIdx]);
     // Zoom (wheel, cursor-centered) + pan (middle-drag, or left-drag on empty space)
     svgEl.addEventListener("wheel", (e) => {
+      if (self._viewLock && self._viewLock.editor) return;   // #717: locked 2D view — let the page scroll
       e.preventDefault();
       const v = self._editVB || vbFromAttr();
       const p = svgPoint(e);
@@ -10538,10 +12170,53 @@ ${this._renderExcludedEntities(d)}
       self._editVB = { x: p.x - (p.x - v.x) * fx, y: p.y - (p.y - v.y) * fy, w: nw, h: nh };
       self._applyEditVB(svgEl);
     }, { passive: false });
+    // Two-point calibration (capture phase): while calibrating, every click
+    // is a control point, never a drag. Plan points (steps 0/2) are exact;
+    // image clicks (steps 1/3) are inverted through the CURRENT transform —
+    // the image was rendered with it, so its inverse recovers the true geo
+    // of the clicked feature no matter how rough the current alignment is.
     svgEl.addEventListener("mousedown", (e) => {
+      if (!self._satCalib || e.button !== 0) return;
+      const s = self._satSettings();
+      if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const pt = svgPoint(e);
+      const org = self._satOrigin(self._editorFloor || '1f');
+      const c = self._satCalib;
+      if (c.step === 0) { c.pA = { x: pt.x, y: pt.y }; c.step = 1; }
+      else if (c.step === 1) { c.gA = self._satPlanToLatLon(pt.x - org.x, pt.y - org.y, s); c.step = 2; }
+      else if (c.step === 2) { c.pB = { x: pt.x, y: pt.y }; c.step = 3; }
+      else if (c.step === 3) { c.gB = self._satPlanToLatLon(pt.x - org.x, pt.y - org.y, s); c.step = 4; }
+      self._rerenderFloorEditor();
+    }, true);
+    // Satellite shift mode (capture phase): the satellite map is the movable
+    // layer — the house drawing stays the fixed anchor, like the imported
+    // background. This fires BEFORE the room/camera/zone drag handlers on
+    // the elements themselves, so every left-drag shifts the satellite
+    // (origin) instead of moving plan objects or panning.
+    svgEl.addEventListener("mousedown", (e) => {
+      if (!self._satShiftMode || !self._satSettings().enabled || e.button !== 0) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const pt = svgPoint(e);
+      const org = self._satOrigin(self._editorFloor || '1f');
+      dragging = { satShift: true, startX: pt.x, startY: pt.y, origOx: org.x, origOy: org.y };
+    }, true);
+    svgEl.addEventListener("mousedown", (e) => {
+      if (self._viewLock && self._viewLock.editor) return;   // #717: locked 2D view ignores pan
       if (dragging) return;   // an object drag started first (its handler ran)
       const mid = e.button === 1;
-      const bg = e.button === 0 && !e.target.closest('.fp-drag-room, .fp-cam, .fp-zone, .fp-prop-vtx, .fp-prop-mid, .fp-zone-vtx, .fp-zone-mid, .fp-zone-path, .fp-resize-handle, .fp-op, .fp-ent');
+      const _isObj = e.target.closest && e.target.closest('.fp-drag-room, .fp-cam, .fp-zone, .fp-prop-vtx, .fp-prop-mid, .fp-zone-vtx, .fp-zone-mid, .fp-zone-path, .fp-resize-handle, .fp-op, .fp-ent, .fp-bg-img, .fp-bg-handle');
+      // r4: Pan mode / object lock → every left-drag pans, even on top of an
+      // object. A plain click on a room/zone still selects it (info bar).
+      if (!_editMode() && e.button === 0) {
+        const rg = e.target.closest && e.target.closest('.fp-drag-room');
+        if (rg) { const rm = rooms[parseInt(rg.getAttribute('data-idx'))]; if (rm) updateInfo(rm); }
+        const zg = e.target.closest && e.target.closest('.fp-zone-path');
+        if (zg) { const rm = rooms[parseInt(zg.getAttribute('data-zone-idx'))]; if (rm) updateInfo(rm); }
+      }
+      const bg = e.button === 0 && (!_editMode() || !_isObj);
       if (!mid && !bg) return;
       e.preventDefault();
       const v = self._editVB || vbFromAttr();
@@ -11018,11 +12693,12 @@ ${this._renderExcludedEntities(d)}
         : `<span class="diag-ok">ARMED</span>`;
     }
     const snap = s.last_snapshot;
+    const snapFname = this._intrusionSnapFilename(snap);
     let html = "";
-    if (snap && snap.url) {
+    if (snap && snapFname) {
       const when = snap.ts ? new Date(snap.ts * 1000).toLocaleString() : "";
       html += `<div class="intr-snap">
-        <img src="${this._esc(snap.url)}" alt="intrusion snapshot" class="intr-img" />
+        <img data-intr-snap="${this._esc(snapFname)}" alt="intrusion snapshot" class="intr-img" style="display:none" />
         <div class="intr-snap-meta">${this._esc((snap.camera || "").replace("camera.", "").replace(/_/g, " "))} · ${this._esc(when)}</div>
       </div>`;
     } else {
@@ -11055,6 +12731,7 @@ ${this._renderExcludedEntities(d)}
       <button class="cam-diag-btn intr-dismiss">✕ CALL OFF (FALSE ALARM)</button>
     </div>`;
     body.innerHTML = html;
+    this._loadIntrusionSnaps(body);
     // This card is rendered after the main wiring pass, so its on/off toggles
     // (vision-confirm, require-confinement) need wiring here or they do nothing
     // when clicked (issue #111).
@@ -11087,6 +12764,45 @@ ${this._renderExcludedEntities(d)}
     });
   }
 
+  _intrusionSnapFilename(snapOrEvent) {
+    if (!snapOrEvent) return "";
+    const direct = snapOrEvent.filename || snapOrEvent.snapshot_filename || "";
+    if (direct) return String(direct);
+    const url = snapOrEvent.url || snapOrEvent.snapshot_url || "";
+    if (!url) return "";
+    const clean = String(url).split("?", 1)[0];
+    const parts = clean.split("/");
+    return parts[parts.length - 1] || "";
+  }
+
+  _loadIntrusionSnaps(container) {
+    if (!container || !this._hass) return;
+    this._intrSnaps = this._intrSnaps || {};
+    container.querySelectorAll("img[data-intr-snap]").forEach(async (img) => {
+      const fname = img.getAttribute("data-intr-snap");
+      if (!fname) return;
+      const show = (dataUrl) => {
+        if (!dataUrl || !img.isConnected) return;
+        img.src = dataUrl;
+        img.style.display = "";
+      };
+      const cached = this._intrSnaps[fname];
+      if (cached === null) return;
+      if (typeof cached === "string") { show(cached); return; }
+      try {
+        const res = await this._hass.callWS({ type: "jarvis/intrusion_snapshot", filename: fname });
+        if (res?.image) {
+          this._intrSnaps[fname] = res.image;
+          show(res.image);
+        } else {
+          this._intrSnaps[fname] = null;
+        }
+      } catch (_) {
+        this._intrSnaps[fname] = null;
+      }
+    });
+  }
+
   // ── Intrusion Log + training (v7.94.0) ──
   async _wireIntrusionLog() {
     await this._fetchIntrusionLog();
@@ -11110,6 +12826,7 @@ ${this._renderExcludedEntities(d)}
       const L = res?.learning || {};
       if (side) side.textContent = `${L.labeled || 0}/${L.events || 0} LABELLED`;
       body.innerHTML = this._renderIntrusionLog(res);
+      this._loadIntrusionSnaps(body);
       this._wireIntrusionLabels();
     } catch (err) {
       body.innerHTML = `<div class="mmwave-empty">Could not load the log.</div>`;
@@ -11131,13 +12848,14 @@ ${this._renderExcludedEntities(d)}
       const kindCls = { confirmed: "ilog-confirmed", unresolved: "ilog-unresolved",
                         investigating: "ilog-investigating" }[e.kind] || "ilog-investigating";
       const label = e.label || "";
+      const evFname = this._intrusionSnapFilename(e);
       html += `<div class="ilog-item" data-ev="${this._esc(e.id)}">
         <div class="ilog-row">
           <span class="ilog-kind ${kindCls}">${this._esc((e.kind || "").toUpperCase())}</span>
           <span class="ilog-when">${this._esc(when)}</span>
         </div>
         <div class="ilog-what">${this._esc(e.breach || e.camera || "activity")}${e.reason ? " — " + this._esc(e.reason) : ""}</div>
-        ${e.snapshot_url ? `<img class="ilog-snap" src="${this._esc(e.snapshot_url)}" alt="snapshot">` : ""}
+        ${evFname ? `<img class="ilog-snap" data-intr-snap="${this._esc(evFname)}" alt="snapshot" style="display:none">` : ""}
         <div class="ilog-actions">
           <button class="ilog-btn ilog-real ${label === "real" ? "ilog-on" : ""}" data-label="real">REAL</button>
           <button class="ilog-btn ilog-false ${label === "false" ? "ilog-on" : ""}" data-label="false">FALSE ALARM</button>
@@ -11267,8 +12985,33 @@ ${this._renderExcludedEntities(d)}
         remove_resident: "✓ removed resident",
         set_guest: "✓ saved guest",
         remove_guest: "✓ removed guest",
+        remove_reference: "✓ removed photo",
       }[action] || "✓ done";
       this._toast(toast, "ok");
+      await this._fetchFaces();
+    } catch (err) {
+      this._toast(`✗ ${err?.message || err}`, "err");
+    }
+  }
+
+  // #717: move one person's stored reference photos onto the correct identity
+  // (sibling / false-match cleanup). Guards against a no-op / same-name request.
+  async _facesReassign(fromName, toName) {
+    if (!this._hass) return;
+    const from = (fromName || "").trim();
+    const to = (toName || "").trim();
+    if (!from || !to) {
+      this._toast("Enter both a wrong name and the correct person.", "warn");
+      return;
+    }
+    if (from.toLowerCase() === to.toLowerCase()) {
+      this._toast("Those are the same person.", "warn");
+      return;
+    }
+    try {
+      await this._hass.callWS({
+        type: "jarvis/faces", action: "reassign", from_name: from, to_name: to });
+      this._toast(`✓ moved ${from}'s photos to ${to}`, "ok");
       await this._fetchFaces();
     } catch (err) {
       this._toast(`✗ ${err?.message || err}`, "err");
@@ -11477,6 +13220,8 @@ ${this._renderExcludedEntities(d)}
     const refSet = new Set((Array.isArray(f.references) ? f.references : []).map(x => String(x).toLowerCase()));
     const autoRefSet = new Set((Array.isArray(f.auto_references) ? f.auto_references : []).map(x => String(x).toLowerCase()));
     const calib = (f.calibration && typeof f.calibration === "object") ? f.calibration : {};
+    // Per-person stored-photo counts (#717), keyed by display name as sent.
+    const refCounts = (f.reference_counts && typeof f.reference_counts === "object") ? f.reference_counts : {};
     const llmOn = !!f.llm_face_recognition;
     const countEl = this.shadowRoot?.getElementById("faces-count");
     if (countEl) countEl.textContent = `◉ ${residents.length} RESIDENT${residents.length === 1 ? "" : "S"}`;
@@ -11502,6 +13247,7 @@ ${this._renderExcludedEntities(d)}
           camera: seen?.camera,
           confidence: seen?.confidence,
           age_seconds: seen ? seen.age_seconds : null,
+          snapshot_key: seen?.snapshot_key,
           snapshot_url: seen?.snapshot_url,
           relation: "resident",
           source: seen?.source,
@@ -11514,6 +13260,8 @@ ${this._renderExcludedEntities(d)}
           can_capture: !!(seen && seen.camera_entity),
           // Best-effort-matcher training progress for this resident (#41 §9).
           training: calib[this._faceNorm(n)] || null,
+          // How many reference photos are stored for this resident (#717).
+          img_count: refCounts[n] || 0,
         });
       }).join("") + `</div>`;
     } else {
@@ -11533,9 +13281,24 @@ ${this._renderExcludedEntities(d)}
     if (guests.length) {
       html += `<div class="guests-list">` + guests.map(g => {
         const nm = g.name || "";
+        // #717: guests get reference photos too (same name-keyed store as
+        // residents), a thumbnail, and a count of what's stored — so a guest a
+        // camera keeps mis-naming can be given a photo, or cleaned up.
+        const gHas = refSet.has(this._faceNorm(nm));
+        const gN = Number(refCounts[nm] || 0);
+        const gInit = this._esc((nm || "?").trim().charAt(0).toUpperCase() || "?");
+        const gThumb = gHas
+          ? `<img class="faces-thumb-img guest-thumb" data-faces-refimg="${this._esc(nm)}" alt="${this._esc(nm)}" style="display:none"/><div class="faces-thumb-ph guest-thumb-ph">${gInit}</div>`
+          : `<div class="faces-thumb-ph guest-thumb-ph">${gInit}</div>`;
+        const gPhotoLbl = gHas ? "📷 Change" : "📷 Set photo";
+        const gCount = gN > 0 ? `<span class="guest-imgcount" title="reference photos stored">📷 ${gN}</span>` : "";
+        const gDelPhoto = gHas ? `<button class="guest-btn guest-refdel" data-guest-refdel="${this._esc(nm)}" title="Remove this guest's reference photo">✕ photo</button>` : "";
         return `<div class="guest-row">
-          <span class="guest-name">${this._esc(nm)}</span>
+          <div class="guest-thumb-wrap" title="${this._esc(nm)}">${gThumb}</div>
+          <span class="guest-name">${this._esc(nm)}${gCount}</span>
           <input class="guest-note cfg-text" type="text" data-guest-note="${this._esc(nm)}" value="${this._esc(g.note || "")}" placeholder="e.g. best friend; fine here alone; tell me when he arrives">
+          <label class="faces-ref guest-ref ${gHas ? "set" : ""}" title="Enroll a reference photo so best-effort recognition can match this guest">${gPhotoLbl}<input type="file" accept="image/*" data-faces-ref="${this._esc(nm)}" style="display:none"/></label>
+          ${gDelPhoto}
           <button class="guest-btn" data-guest-save="${this._esc(nm)}">Save</button>
           <button class="guest-btn guest-del" data-guest-remove="${this._esc(nm)}">Remove</button>
         </div>`;
@@ -11564,6 +13327,7 @@ ${this._renderExcludedEntities(d)}
         camera: r.camera,
         confidence: r.confidence,
         age_seconds: r.age_seconds,
+        snapshot_key: r.snapshot_key,
         snapshot_url: r.snapshot_url,
         relation: r.relationship || (r.is_unknown ? "unknown" : "guest"),
         low_conf: !!r.is_low_confidence,
@@ -11577,14 +13341,30 @@ ${this._renderExcludedEntities(d)}
     }
     html += `</div>`;
 
+    // ── Section 3: Fix a false match (#717) ──
+    // Frigate mislabels — a stored face can be enrolled under the wrong person
+    // (mixed-up siblings, an auto-inserted wrong name). Move one person's stored
+    // photos onto the right identity; the source is left clean.
+    html += `<div class="faces-section">
+      <div class="faces-section-head"><span>Fix a false match</span><span class="faces-section-sub">move a person's stored photos onto the right identity</span></div>
+      <div class="mem-sub">If a camera enrolled photos under the wrong name (e.g. mixed-up siblings, or an auto-inserted wrong name), move them to the right person. The source is left with no stored photos and its best-effort training is reset.</div>
+      <div class="faces-reassign-row">
+        <input id="faces-reassign-from" class="cfg-text" type="text" list="faces-names-dl" placeholder="From (the wrong name)">
+        <span class="faces-reassign-arrow">&rarr;</span>
+        <input id="faces-reassign-to" class="cfg-text" type="text" list="faces-names-dl" placeholder="To (the correct person)">
+        <button id="faces-reassign-btn" class="guest-btn" data-faces-reassign>Re-assign photos</button>
+      </div>
+    </div>`;
+
     if (f.recognition_source) {
       html += `<div class="faces-src">Reading identities from: <b>${this._esc(String(f.recognition_source))}</b> · each snapshot is the frame captured when JARVIS recognized the face (falls back to the live camera view until the next sighting).</div>`;
     }
 
-    // Shared suggestions for the "Name this face" fields: existing residents, so
-    // you can pick one quickly or type a brand-new name.
+    // Shared suggestions for the "Name this face" / re-assign fields: existing
+    // residents and curated guests, so you can pick one quickly or type a new name.
     html += `<datalist id="faces-names-dl">`
       + residents.map(n => `<option value="${this._esc(n)}"></option>`).join("")
+      + guests.map(g => `<option value="${this._esc(g.name || "")}"></option>`).join("")
       + `</datalist>`;
 
     body.innerHTML = html;
@@ -11601,6 +13381,18 @@ ${this._renderExcludedEntities(d)}
       }));
     body.querySelectorAll("[data-guest-remove]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("remove_guest", el.getAttribute("data-guest-remove"))));
+    // #717: remove just a guest's reference photo (keep the guest + note).
+    body.querySelectorAll("[data-guest-refdel]").forEach(el =>
+      el.addEventListener("click", () => this._facesAction("remove_reference", el.getAttribute("data-guest-refdel"))));
+    // #717: re-assign one person's stored photos onto the correct identity.
+    {
+      const rBtn = body.querySelector("[data-faces-reassign]");
+      rBtn?.addEventListener("click", () => {
+        const from = (body.querySelector("#faces-reassign-from")?.value || "").trim();
+        const to = (body.querySelector("#faces-reassign-to")?.value || "").trim();
+        this._facesReassign(from, to);
+      });
+    }
     {
       const gAddBtn = body.querySelector("#guest-add-btn");
       const gName = body.querySelector("#guest-add-name");
@@ -11629,6 +13421,11 @@ ${this._renderExcludedEntities(d)}
         this._toast(`✗ ${err?.message || err}`, "err");
       }
     });
+    // Load pinned recognition-time face snapshots over the authenticated
+    // jarvis/face_snapshot websocket as inline data URLs (#751).
+    this._facePinnedSnaps = {};
+    body.querySelectorAll("img[data-faces-snapkey]").forEach(img =>
+      this._loadFacePinnedSnap(img.getAttribute("data-faces-snapkey"), img));
     // Fill each card's snapshot from the camera that saw the subject.
     body.querySelectorAll("img[data-faces-cam]").forEach(img =>
       this._loadFaceSnap(img.getAttribute("data-faces-cam"), img));
@@ -11821,8 +13618,8 @@ ${this._renderExcludedEntities(d)}
 
   // One face card: snapshot (or an initial placeholder) with the name under it.
   _faceCard({ name, camera_entity, camera, confidence, age_seconds, relation, actions,
-              snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
-              labelable, can_capture, training }) {
+              snapshot_key, snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
+              labelable, can_capture, training, img_count }) {
     const safe = this._esc(name || "Unknown");
     const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
     let badge = relation === "resident" ? `<span class="faces-badge resident">RESIDENT</span>`
@@ -11834,24 +13631,31 @@ ${this._renderExcludedEntities(d)}
     // for an LLM guess (its badge already says so) or an unlabelled unknown.
     const srcLabel = low_conf ? "" : this._faceSourceLabel(source);
     const srcChip = srcLabel ? `<span class="faces-srcchip">${srcLabel}</span>` : "";
-    // Prefer the pinned recognition-time snapshot; else lazily pull a live frame
-    // from the camera that saw them; else an initial-letter avatar.
-    // Thumbnail priority: a pinned recognition-time sighting → the enrolled
+    // Thumbnail priority: a pinned recognition-time sighting (fetched over the
+    // authenticated jarvis/face_snapshot websocket, #751) → the enrolled
     // reference photo the user uploaded (#394: it must actually show up) → a
     // live frame from the camera that saw them → an initial-letter avatar.
-    const thumb = snapshot_url
-      ? `<img class="faces-thumb-img" src="${this._esc(snapshot_url)}" alt="${safe}"/>`
-      : (has_ref && ref_name)
-        ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(ref_name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
-        : camera_entity
-          ? `<img class="faces-thumb-img" data-faces-cam="${this._esc(camera_entity)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
-          : `<div class="faces-thumb-ph">${initial}</div>`;
+    const fbRef = (has_ref && ref_name) ? ` data-faces-fb-ref="${this._esc(ref_name)}"` : "";
+    const fbCam = camera_entity ? ` data-faces-fb-cam="${this._esc(camera_entity)}"` : "";
+    const thumb = snapshot_key
+      ? `<img class="faces-thumb-img" data-faces-snapkey="${this._esc(snapshot_key)}"${fbRef}${fbCam} alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+      : snapshot_url
+        ? `<img class="faces-thumb-img" src="${this._esc(snapshot_url)}" alt="${safe}"/>`
+        : (has_ref && ref_name)
+          ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(ref_name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+          : camera_entity
+            ? `<img class="faces-thumb-img" data-faces-cam="${this._esc(camera_entity)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+            : `<div class="faces-thumb-ph">${initial}</div>`;
     const meta = [];
     if (camera) meta.push(this._esc(String(camera).replace(/_/g, " ")));
     if (relation !== "unknown" && !low_conf && confidence) meta.push(`${Math.round(confidence)}%`);
     const age = this._facesAge(age_seconds);
     if (age) meta.push(age);
     else if (relation === "resident" && !camera_entity) meta.push("not seen recently");
+    // How many reference photos are stored for this person (#717) — so the
+    // household can see what's enrolled rather than guess.
+    const nImg = Number(img_count || 0);
+    if (ref_name && nImg > 0) meta.push(`📷 ${nImg} photo${nImg === 1 ? "" : "s"}`);
     const acts = (actions || []).map(a =>
       `<button class="btn faces-mark" data-faces-${a.kind === "remove" ? "remove" : "add"}="${this._esc(a.name)}">${this._esc(a.label)}</button>`
     ).join("");
@@ -11942,6 +13746,45 @@ ${this._renderExcludedEntities(d)}
     try {
       if (entity) window.localStorage.setItem("jarvis_faces_snap_cam", entity);
     } catch (_) { /* per-browser convenience; safe to ignore */ }
+  }
+
+  // Lazily pull a private recognition-time face snapshot over the authenticated
+  // websocket (NOT a public /local URL) and show it as the card thumbnail (#751).
+  // Falls back to enrolled reference or live camera frame if the file is missing.
+  async _loadFacePinnedSnap(key, img) {
+    if (!key || !img || !this._hass) return;
+    this._facePinnedSnaps = this._facePinnedSnaps || {};
+    const k = String(key);
+    const cached = this._facePinnedSnaps[k];
+    const show = (dataUrl) => {
+      if (!dataUrl || !img.isConnected) return;
+      img.src = dataUrl;
+      img.style.display = "";
+      const ph = img.parentElement?.querySelector(".faces-thumb-ph");
+      if (ph) ph.style.display = "none";
+    };
+    const fallback = () => {
+      if (!img.isConnected) return;
+      const fbRef = img.getAttribute("data-faces-fb-ref");
+      const fbCam = img.getAttribute("data-faces-fb-cam");
+      if (fbRef) this._loadFaceReference(fbRef, img);
+      else if (fbCam) this._loadFaceSnap(fbCam, img);
+    };
+    if (cached === null) { fallback(); return; }
+    if (typeof cached === "string") { show(cached); return; }
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/face_snapshot", key: k });
+      if (res?.image) {
+        this._facePinnedSnaps[k] = res.image;
+        show(res.image);
+      } else {
+        this._facePinnedSnaps[k] = null;
+        fallback();
+      }
+    } catch (_) {
+      this._facePinnedSnaps[k] = null;
+      fallback();
+    }
   }
 
   // Lazily pull an enrolled reference photo (served inline over the
@@ -12086,15 +13929,16 @@ ${this._renderExcludedEntities(d)}
     }
     const cls = (st) => ({ ok: "diag-ok", warn: "diag-warn", idle: "diag-idle", down: "diag-down", off: "diag-off" }[st] || "diag-off");
     const label = (st) => ({ ok: "OK", warn: "WARN", idle: "IDLE", down: "DOWN", off: "OFF" }[st] || "?");
-    const dot = (st) => `<span class="diag-dot ${cls(st)}">◉</span><span class="diag-st ${cls(st)}">${label(st)}</span>`;
     if (overallEl) {
       const ov = d.overall || "off";
       overallEl.innerHTML = `<span class="${cls(ov)}">${(d.summary || ov).toUpperCase()}</span>`;
     }
     const svcs = d.services || [];
     body.innerHTML = `<div class="diag-list">` + svcs.map(s =>
+      // #717 audit round 3: status dot leads the row (right at the start,
+      // next to the service name); the OK/WARN status stays on the right.
       `<div class="diag-row">
-         <div class="diag-row-head"><span class="diag-name">${this._esc(s.name)}</span>${dot(s.status)}</div>
+         <div class="diag-row-head"><span class="diag-dot ${cls(s.status)}">◉</span><span class="diag-name">${this._esc(s.name)}</span><span class="diag-st ${cls(s.status)}">${label(s.status)}</span></div>
          <div class="diag-detail">${this._esc(s.detail || "")}</div>
        </div>`
     ).join("") + `</div>` + this._renderCalibration();
@@ -12177,6 +14021,35 @@ ${this._renderExcludedEntities(d)}
         this._toast(`✗ Diagnostics download failed — ${err?.message || err}`, "err");
       } finally {
         dl.disabled = false; dl.textContent = orig;
+      }
+    });
+
+    // Export the MCU certification soak evidence — one metrics-only, PII-scrubbed
+    // JSON file for an M23 soak and the certification sign-off. Same browser-side
+    // build-and-download path as the diagnostics dump; the backend payload is
+    // already scrubbed and JSON-safe.
+    const soak = this.shadowRoot?.getElementById("soak-export");
+    soak?.addEventListener("click", async () => {
+      if (!this._hass) return;
+      soak.disabled = true;
+      const orig = soak.textContent;
+      soak.textContent = "⬇ BUILDING…";
+      try {
+        const data = await this._hass.callWS({ type: "jarvis/soak_export" });
+        const text = JSON.stringify(data, null, 2);
+        const blob = new Blob([text], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        a.href = url;
+        a.download = `jarvis-soak-evidence-${stamp}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        this._toast("✓ Soak evidence exported", "ok");
+      } catch (err) {
+        this._toast(`✗ Soak export failed — ${err?.message || err}`, "err");
+      } finally {
+        soak.disabled = false; soak.textContent = orig;
       }
     });
   }
@@ -13249,7 +15122,10 @@ ${this._renderExcludedEntities(d)}
   /* STATUS */
   .status-list { display: flex; flex-direction: column; gap: 10px; }
   .status-row {
-    display: grid; grid-template-columns: 1fr auto;
+    /* #717: minmax(0,1fr) so a long translated label (e.g. German
+       "BENACHRICHTIGUNG") can shrink/wrap instead of pushing the value
+       column out of the row; the value stays right and unbroken. */
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     padding: 10px 12px;
     background: var(--bg-elev);
@@ -13266,12 +15142,18 @@ ${this._renderExcludedEntities(d)}
     text-transform: uppercase;
     font-size: 11px;
     letter-spacing: 0.22em;
+    /* long German compounds have no break opportunities: allow wrapping
+       anywhere so the label stays inside its column in every language */
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .status-row .v {
     font-family: var(--font-mono);
     color: var(--text);
     font-size: 12px;
     letter-spacing: 0.1em;
+    white-space: nowrap;
+    text-align: right;
   }
   .status-row.live .v { color: var(--green); }
   .status-row.warn .v { color: var(--amber); }
@@ -14100,6 +15982,9 @@ ${this._renderExcludedEntities(d)}
   .op-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 2px 5px; font-family: var(--font-mono); font-size: 10px; }
   .fp-cameras { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
+  .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
+  .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px; margin: 4px 0 4px 56px; }
+  .cam-fovhelp .cam-fh-out, .cam-fovhelp .cam-fh-diag-out { font-family: var(--font-mono); font-size: 10px; color: var(--cyan); }
   .cam-tag { flex-shrink: 0; min-width: 52px; text-align: center; padding: 2px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; background: rgba(255,90,90,0.14); color: #ff8a8a; border: 1px solid rgba(255,90,90,0.4); }
   .cam-tag.out { background: rgba(255,170,60,0.14); color: #ffbb5c; border-color: rgba(255,170,60,0.4); }
   .cam-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 2px 5px; font-family: var(--font-mono); font-size: 10px; }
@@ -14384,7 +16269,9 @@ ${this._renderExcludedEntities(d)}
        miscalculates column balancing on desktop/WebKit and drops cards. Grid
        removes hidden items from flow cleanly, so sub-nav switching is reliable. */
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+    /* #717: min(400px,100%) so the grid can never force a 400px track on a
+       narrow viewport (Firefox does not clamp it -> cut-off cards). */
+    grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr));
     gap: 16px;
     align-items: start;
   }
@@ -14921,7 +16808,7 @@ ${this._renderExcludedEntities(d)}
   .faces-section-head > span:first-child { font-size: 13px; letter-spacing: .04em; color: var(--text, #cfe); }
   .faces-section-sub { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); font-family: var(--font-mono); }
   .faces-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
-  .faces-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
+  .faces-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; min-width: 0; }
   .faces-thumb { position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 10px; overflow: hidden; background: var(--panel-2, rgba(255,255,255,.04)); border: 1px solid var(--border, rgba(255,255,255,.1)); display: flex; align-items: center; justify-content: center; cursor: zoom-in; }
   .faces-thumb:hover { border-color: var(--cyan, #00f2fe); }
   .faces-thumb-img { width: 100%; height: 100%; object-fit: cover; }
@@ -14949,8 +16836,18 @@ ${this._renderExcludedEntities(d)}
   .faces-src-row select { min-width: 0; max-width: 100%; box-sizing: border-box; }
   .guests-list { margin: 6px 0; }
   .guest-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
-  .guest-row .guest-name { min-width: 90px; font-weight: 600; color: var(--text, #cfe); overflow: hidden; text-overflow: ellipsis; }
+  .guest-row .guest-name { min-width: 90px; font-weight: 600; color: var(--text, #cfe); overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
   .guest-row .guest-note { flex: 1; min-width: 0; }
+  /* #717: guest reference-photo controls, image-count badge, re-assign row */
+  .guest-thumb-wrap { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 6px; overflow: hidden; }
+  .guest-thumb-wrap .faces-thumb-img, .guest-thumb-wrap .guest-thumb-ph { width: 34px; height: 34px; object-fit: cover; border-radius: 6px; }
+  .guest-thumb-ph { display: flex; align-items: center; justify-content: center; background: var(--chip, rgba(255,255,255,.06)); color: var(--text-dim); font-weight: 700; font-size: 14px; }
+  .guest-imgcount { font-size: 10px; font-family: var(--font-mono); color: var(--text-dim); letter-spacing: .04em; }
+  .guest-ref { font-size: 11px; white-space: nowrap; cursor: pointer; }
+  .guest-refdel { color: var(--danger, #e06a6a); }
+  .faces-reassign-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
+  .faces-reassign-row input { flex: 1; min-width: 0; }
+  .faces-reassign-arrow { color: var(--text-dim); font-weight: 700; }
   .guest-add-row { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; }
   .guest-add-row #guest-add-name { width: 38%; }
   .guest-add-row #guest-add-note { flex: 1; min-width: 0; }
@@ -14980,8 +16877,14 @@ ${this._renderExcludedEntities(d)}
   .faces-ref-auto { margin-left: 6px; font-size: 8px; letter-spacing: .06em; padding: 1px 5px; border-radius: 6px; font-family: var(--font-mono); background: rgba(170,120,230,.18); color: var(--purple, #b488e6); vertical-align: middle; }
   /* On-the-fly labeling (#140) */
   .faces-cap { background: transparent; margin-left: 6px; font-family: inherit; }
-  .faces-card-snap { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .faces-card-snap { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
   .faces-snap-cam { max-width: 140px; }
+  /* The camera <select> carries both .faces-assign-sel and .faces-snap-cam; since
+     .faces-assign-sel's max-width:100% is declared later at equal specificity it
+     beat the 140px cap, so Firefox/Edge sized the control to its longest camera
+     name and it spilled out of the card (#717). Re-assert the cap with a higher-
+     specificity selector; min() keeps it inside very narrow mobile columns. */
+  .faces-card-snap select.faces-snap-cam { min-width: 0; max-width: min(140px, 100%); box-sizing: border-box; }
   .faces-snapnow { margin-left: 0; }
   .faces-assign-sel {
     font-size: 10px; font-family: var(--font-mono);
@@ -15134,8 +17037,69 @@ ${this._renderExcludedEntities(d)}
 
   /* FLOOR PLAN EDITOR */
   .fp-editor { display: flex; flex-direction: column; gap: 4px; }
-  .fp-editor-canvas { min-height: 400px; }
-  #fp-editor-svg { min-height: 380px; }
+  /* .fp-editor-canvas is itself a COLUMN flex container and the SVG grows
+     via flex: 1 1 0 — a plain height:100% on the SVG does NOT resolve against
+     a flex-grown parent (indefinite height), so the SVG used to stick at its
+     320px min-height while the canvas grew around it. Column direction is
+     essential: in a row container flex-grow only widens the SVG. */
+  .fp-editor-canvas { flex: 1 1 auto; min-height: 320px; display: flex; flex-direction: column; position: relative; }
+  /* Satellite compass + scale bar: fixed over the plan, never intercepts drags. */
+  .fp-sat-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  .fp-sat-compass { position: absolute; top: 10px; right: 12px; text-align: center; }
+  .fp-sat-compass-lbl { font-size: 9px; font-family: var(--font-mono); color: var(--cyan); margin-top: 2px; }
+  .fp-sat-scale { position: absolute; left: 12px; bottom: 12px; text-align: center; }
+  .fp-sat-scale-lbl { font-size: 10px; font-family: var(--font-mono); color: var(--cyan); margin-bottom: 3px; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
+  .fp-sat-scale-bar { display: flex; height: 6px; border: 1px solid var(--cyan); background: rgba(0,20,30,0.55); }
+  .fp-sat-seg { flex: 1 1 0; }
+  .fp-sat-seg.on { background: var(--cyan); }
+  /* max-height: none undoes .fp-svg's 240px cap (min-height then wins over
+     it, which is why the editor SVG used to stick at exactly 320px). */
+  #fp-editor-svg { flex: 1 1 0; min-height: 320px; max-height: none; }
+  /* Grundriss r4: map left, collapsible settings right (sticky, own scroll).
+     The workbench gets a definite viewport height so BOTH columns fill the
+     screen at any browser zoom: .fp-main (and its flex-grown canvas) and
+     .fp-side stretch to the row height instead of the row being sized by
+     content (3D preview + canvas minimum), which used to leave the map
+     stuck at its min-height while the sidebar ran past the viewport. */
+  .fp-workbench { display: flex; gap: 12px; align-items: stretch; height: calc(100vh - 56px); height: calc(100dvh - 56px); min-height: 480px; }
+  .fp-main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .fp-side { flex: 0 0 380px; min-width: 0; max-height: 100%; overflow-y: auto; overflow-x: hidden; position: sticky; top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255,255,255,0.02); }
+  /* Short viewports (browser zoom 125%+): drop the 3D preview so the map
+     gets the full height (it fits iff viewport >= ~673px). */
+  @media (max-height: 680px) { .fp-3d-preview { display: none; } }
+  .fp-side-sec { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; background: rgba(255, 255, 255, 0.02); }
+  .fp-side-sec > summary { cursor: pointer; padding: 8px 10px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em; color: var(--cyan); list-style: none; }
+  .fp-side-sec > summary::-webkit-details-marker { display: none; }
+  .fp-side-sec .fp-sec-body { padding: 0 10px 10px; }
+  .fp-side-sec .fp-openings, .fp-side-sec .fp-cameras { margin-top: 0; border-top: none; padding-top: 0; }
+  .fp-bg-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+  .fp-bg-coord-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
+  .fp-bg-coord-grid .cam-lbl { display: flex; align-items: center; gap: 6px; }
+  .fp-bg-coord-grid .cam-lbl input { flex: 1 1 auto; min-width: 0; }
+  .fp-bg-coord { width: 66px; }
+  /* Lat/Lon: identical geometry, no number spinners (the Firefox spinner
+     made one field look shifted/wider than the other). */
+  #fp-sat-lat, #fp-sat-lon { width: 100%; box-sizing: border-box; height: 22px; -moz-appearance: textfield; appearance: textfield; }
+  #fp-sat-lat::-webkit-outer-spin-button, #fp-sat-lat::-webkit-inner-spin-button,
+  #fp-sat-lon::-webkit-outer-spin-button, #fp-sat-lon::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  @media (max-width: 900px) {
+    .fp-workbench { flex-direction: column; height: auto; min-height: 0; }
+    .fp-main { flex: none; }
+    .fp-editor-canvas { min-height: 480px; }
+    #fp-editor-svg { min-height: 480px; }
+    .fp-side { flex: none; width: 100%; max-height: none; position: static; }
+  }
+  /* Grundriss r6: compact side lists — add buttons in a 2-col grid that never
+     overflow the 380px column, rows stay tight, coord inputs readable. */
+  .fp-side-sec:last-child { margin-bottom: 0; }
+  .op-add { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+  .op-add .ctrl { white-space: nowrap; text-align: center; padding: 5px 4px; font-size: 9px; }
+  .op-row { gap: 5px; padding: 4px 0; }
+  .cam-row { gap: 5px; padding: 4px 0; }
+  .cam-cov { margin-left: 0; }
+  .fp-bg-coord { width: 74px; text-align: center; }
+  .fp-bg-coord::-webkit-inner-spin-button, .fp-bg-coord::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  input[type="number"].fp-bg-coord { -moz-appearance: textfield; appearance: textfield; }
   .diag-row .label {
     font-size: 11px; color: var(--text-dim);
     letter-spacing: 0.15em; text-transform: uppercase;
@@ -15198,6 +17162,25 @@ ${this._renderExcludedEntities(d)}
   }
   .toast.err { border-color: var(--red); color: var(--red); box-shadow: 0 0 20px rgba(255,59,59,0.4); }
   .toast.out { opacity: 0; transform: translateX(20px); }
+
+  /* #717 audit round 3: the same squeeze happens inside NARROW SETTINGS CARDS
+     on wide viewports (the settings grid is container-sized, the media query
+     below is viewport-sized). Guarantee the label a usable minimum and let the
+     time pair shrink into whatever room is left — at every width. */
+  .cfg-row:has(input[type="time"]) { grid-template-columns: minmax(130px, 1fr) auto; }
+  .cfg-row:has(input[type="time"]) > span { min-width: 0; }
+  .cfg-row:has(input[type="time"]) > span > span { flex: 0 0 auto; }
+  .cfg-row:has(input[type="time"]) input[type="time"] { min-width: 0; flex: 1 1 0; }
+
+  /* #717: rows pairing a label with two time inputs overflow narrow phones
+     (.cfg-field carries min-width:140px). Stack them under 600px and let the
+     time fields share the row width instead. */
+  @media (max-width: 600px) {
+    .cfg-row:has(input[type="time"]) { grid-template-columns: 1fr; gap: 5px; }
+    .cfg-row:has(input[type="time"]) > label { grid-column: 1; }
+    .cfg-row:has(input[type="time"]) > span { grid-column: 1; }
+    .cfg-row:has(input[type="time"]) input[type="time"] { min-width: 0; flex: 1 1 0; }
+  }
 
   /* MOBILE */
   @media (max-width: 900px) {
@@ -15267,7 +17250,10 @@ ${this._renderExcludedEntities(d)}
     background: linear-gradient(rgba(0,0,0,0) 50%, rgba(0,0,0,0.22) 50%),
                 linear-gradient(90deg, rgba(255,0,0,0.05), rgba(0,255,0,0.02), rgba(0,0,255,0.05));
     background-size: 100% 3px, 7px 100%; }
-  .cam-tag { position: absolute; top: 8px; left: 10px; z-index: 6; font-family: var(--font-mono);
+  /* #717 audit round 3: scoped to the camera-feed overlay tag — unscoped it
+     also hit the "CAM n" chips in the editor's camera rows, which then flew
+     out of their row and stacked over the card heading. */
+  .cam-feed .cam-tag { position: absolute; top: 8px; left: 10px; z-index: 6; font-family: var(--font-mono);
     font-size: 9px; letter-spacing: 0.08em; color: rgba(0,242,254,0.7); }
   .cam-focus { position: absolute; top: 8px; right: 10px; z-index: 6; font-family: var(--font-mono);
     font-size: 9px; letter-spacing: 0.08em; color: var(--red); display: flex; align-items: center; gap: 5px;
@@ -15344,11 +17330,12 @@ ${this._renderExcludedEntities(d)}
   .doclib-hit-txt { font-size: 11px; color: var(--text); line-height: 1.5; }
   .diag-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
   .diag-row { padding: 7px 9px; border: 1px solid var(--line); border-radius: 5px; background: rgba(0,0,0,0.2); }
-  .diag-row-head { display: flex; justify-content: space-between; align-items: center; }
+  /* #717 audit round 3: dot leads, name follows, status pinned right */
+  .diag-row-head { display: flex; align-items: center; gap: 6px; }
   .diag-name { font-size: 11px; color: var(--text); font-family: var(--font-display); font-weight: 600; }
   .diag-detail { font-size: 9.5px; color: var(--text-dim); margin-top: 2px; line-height: 1.4; }
   .diag-dot { font-size: 9px; margin-right: 4px; }
-  .diag-st { font-size: 9px; font-family: var(--font-mono); letter-spacing: 0.06em; }
+  .diag-st { font-size: 9px; font-family: var(--font-mono); letter-spacing: 0.06em; margin-left: auto; }
   .ilog-learned { font-size: 10.5px; color: var(--green); margin-bottom: 10px; font-family: var(--font-mono); }
   .ilog-item { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: rgba(0,0,0,0.18); }
   .ilog-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -15451,8 +17438,12 @@ ${this._renderExcludedEntities(d)}
     /* masthead compact */
     .masthead { padding: 9px 10px; gap: 8px; }
     .ld-state { display: none; }
-    .brand { font-size: 13px; letter-spacing: 0.2em; }
-    .greeting { font-size: 10px; }
+    /* Let the brand row wrap and ellipsize instead of spilling the version badge
+       off the right edge on a phone (#717 "version doesn't fit the screen"). */
+    .brand { font-size: 13px; letter-spacing: 0.2em; gap: 8px; flex-wrap: wrap; row-gap: 2px; }
+    .brand > span:not(.status-badge) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .status-badge { margin-left: 0; padding: 2px 6px; font-size: 0.58rem; letter-spacing: 0.5px; }
+    .greeting { font-size: 10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .clock .time { font-size: 16px; }
     /* hide the search box on phones — too little room beside the clock/lockdown */
     .masthead-right { gap: 8px; }
@@ -15472,13 +17463,26 @@ ${this._renderExcludedEntities(d)}
        full without clipping or overlap. */
     .log-entry { grid-template-columns: 56px 1fr; gap: 4px 8px; }
     .log-msg { grid-column: 1 / -1; }
+  }
+
+  /* #717 audit: the rules below are generic component styles (mode bindings,
+     config pickers, 3D-view controls). They sat inside the @media
+     (max-width: 600px) block above because that block was never closed
+     (since 9.244.0) - on desktop every one of them was dead: map-editor
+     rows fell back to the fat base .ctrl buttons, Betriebsmodus rows lost
+     their spacing, the view-lock button was unstyled. Close the mobile
+     block here; the residence overlays further down get their own
+     @media (max-width: 600px) wrapper again. */
 
   .mode-auto-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0 10px; }
   .mode-auto-label { font-size: 10px; line-height: 1.4; color: var(--text-dim); letter-spacing: 0.02em; }
   .mode-bindings { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
   .mode-bind-head { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.1em; color: var(--cyan-dim); margin-bottom: 8px; }
-  .mode-bind-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
-  .mode-bind-row > label { font-size: 10px; color: var(--text-dim); min-width: 92px; }
+  /* #717 audit: Betriebsmodus/Film rows — the long entity selects used to
+     overflow the card edge; keep them inside the row with even spacing. */
+  .mode-bind-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; row-gap: 8px; }
+  .mode-bind-row > label { font-size: 10px; color: var(--text-dim); min-width: 92px; flex: 0 0 auto; }
+  .mode-bind-row select, .mode-bind-row input { min-width: 0; max-width: 100%; flex: 1 1 140px; box-sizing: border-box; }
   .mode-bind-sub { opacity: 0.55; }
   .mode-bind-empty { font-size: 10px; color: var(--text-dim); opacity: 0.6; }
   .area-chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
@@ -15487,26 +17491,45 @@ ${this._renderExcludedEntities(d)}
   /* Config pickers (9.244.0): entity/enum/map controls in the Settings tabs. */
   .jx-map, .jx-streams, .jx-emulti, .jx-enum { width: 100%; }
   .jx-map-rows, .jx-streams-rows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-  .jx-map-row { display: flex; align-items: center; gap: 6px; }
-  .jx-map-row .jx-mk, .jx-map-row .jx-mv { flex: 1; min-width: 0; }
+  /* #717 audit: map-editor rows — symmetric, slim controls; the delete
+     button sits beside the value field at the same height and turns red on
+     hover; add-buttons are slim inline pills instead of wide blocks. */
+  .jx-map-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; row-gap: 6px; }
+  .jx-map-row .jx-mk, .jx-map-row .jx-mv { flex: 1 1 130px; min-width: 0; max-width: 100%; box-sizing: border-box; height: 30px; }
   .jx-arrow { color: var(--text-dim); font-family: var(--font-mono); font-size: 11px; flex: 0 0 auto; }
-  .jx-mdel, .jx-cam-del, .jx-stream-del { flex: 0 0 auto; }
+  .jx-mdel, .jx-cam-del, .jx-stream-del { flex: 0 0 30px; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; box-sizing: border-box; }
+  .jx-mdel:hover, .jx-cam-del:hover, .jx-stream-del:hover { color: var(--red, #ff5a5a); border-color: var(--red, #ff5a5a); background: rgba(255, 90, 90, 0.08); }
+  /* slim inline pills for the add-buttons (NOT the del-buttons: a generic
+     .jx-map .ctrl would out-specify .jx-mdel and fatten it back up) */
+  .jx-madd, .jx-cam-add, .jx-stream-add { padding: 5px 12px; font-size: 9.5px; letter-spacing: 0.1em; border-radius: 6px; width: auto; flex: 0 0 auto; align-self: flex-start; }
+  .jx-stream-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; row-gap: 6px; }
+  .jx-stream-head .jx-stream-key { flex: 1 1 130px; min-width: 0; max-width: 100%; height: 30px; box-sizing: border-box; }
+  .jx-stream-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; row-gap: 6px; }
+  .jx-stream-sub .jx-stream-label { flex: 0 0 90px; min-width: 0; height: 30px; box-sizing: border-box; }
+  .jx-stream-sub .jx-stream-src { flex: 1 1 130px; min-width: 0; max-width: 100%; height: 30px; box-sizing: border-box; }
   .jx-map-empty { padding: 2px 0; }
   .jx-stream-cam { border: 1px solid var(--cyan-dim); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-  .jx-stream-head { display: flex; align-items: center; gap: 6px; }
-  .jx-stream-head .jx-stream-key { flex: 1; min-width: 0; }
+  /* #717 audit: the older duplicate head/sub/key/label/src rules that used to
+     sit here (which out-ranked and partially overrode the slim versions
+     above) are removed; only the subs container stays. */
   .jx-stream-subs { display: flex; flex-direction: column; gap: 5px; padding-left: 10px; }
-  .jx-stream-sub { display: flex; align-items: center; gap: 6px; }
-  .jx-stream-sub .jx-stream-label { flex: 0 0 90px; min-width: 0; }
-  .jx-stream-sub .jx-stream-src { flex: 1; min-width: 0; }
   .view-presets { display: flex; align-items: center; gap: 4px; margin: 0 0 8px; flex-wrap: wrap; }
   .view-btn { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em; padding: 3px 9px; background: rgba(0,242,254,0.06); border: 1px solid var(--cyan-dim); color: var(--text-dim); border-radius: 4px; cursor: pointer; }
   .zoom-btn { font-family: var(--font-mono); font-size: 10px; padding: 2px 8px; background: rgba(0,242,254,0.06); border: 1px solid var(--cyan-dim); color: var(--text-dim); border-radius: 4px; cursor: pointer; }
+  /* #717: lock toggle on the view preset bar — 🔒 = view frozen, 🔓 = zoomable */
+  .zoom-btn.lock-btn { font-size: 11px; padding: 2px 7px; line-height: 1; }
+  .zoom-btn.lock-btn.on { color: var(--green); border-color: var(--green); background: rgba(0, 245, 160, 0.10); }
+  /* #717: lock button inside the round 3D navbar (same toggle as above) */
+  .nav-lock { font-size: 13px; }
+  .nav-lock.on { color: var(--green); background: rgba(0, 245, 160, 0.12); }
   .zoom-btn:hover { color: var(--cyan); border-color: var(--cyan); }
   .view-btn:hover, .view-btn.active { color: var(--cyan); border-color: var(--cyan); background: rgba(0,242,254,0.14); }
   .view-hint { font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; color: var(--text-dim); opacity: 0.6; margin-left: 4px; }
   #fp-3d-preview { cursor: grab; }
   #fp-3d-preview.dragging { cursor: grabbing; }
+
+  /* residence overlays/controls stay compact on a narrow scene (mobile only) */
+  @media (max-width: 600px) {
     .house3d-scene, .res-wrap-big .house3d-scene { height: 340px; }
 
     /* residence overlays: compact, avoid banner/stat collision on a narrow scene */
@@ -15547,6 +17570,14 @@ ${this._renderExcludedEntities(d)}
     display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
     margin-bottom: 16px;
   }
+  .mem-people-toggle {
+    display: flex; gap: 8px; align-items: center; cursor: pointer;
+    margin: -8px 0 16px; font-size: 11px; color: var(--text-dim);
+    font-family: var(--font-mono); letter-spacing: 0.02em;
+  }
+  .mem-people-toggle input { flex: 0 0 auto; cursor: pointer; }
+  .mem-people-toggle b { color: var(--text); font-weight: 500; }
+  .mem-people-hint { opacity: 0.7; }
   .mem-input {
     flex: 1 1 160px; min-width: 0;
     padding: 9px 12px;
@@ -15715,6 +17746,34 @@ ${this._renderExcludedEntities(d)}
     background: var(--cyan); color: var(--bg); border-color: var(--cyan);
   }
   .chat-send:disabled { opacity: 0.5; cursor: default; }
+  .chat-attach-btn {
+    flex: 0 0 auto;
+    background: rgba(0, 0, 0, 0.4);
+    border: 1px solid var(--line-hot);
+    border-radius: var(--radius);
+    height: 40px; width: 40px; padding: 0;
+    font-size: 16px; cursor: pointer; transition: all 0.18s;
+  }
+  .chat-attach-btn:hover:not(:disabled) { border-color: var(--cyan); }
+  .chat-attach-btn:disabled { opacity: 0.5; cursor: default; }
+  .chat-attach-preview {
+    display: flex; align-items: center; gap: 8px;
+    margin-top: 8px; padding: 6px 8px;
+    background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .chat-attach-thumb { height: 40px; width: 40px; object-fit: cover; border-radius: 4px; }
+  .chat-attach-name { flex: 1 1 auto; font-size: 11px; color: var(--text-dim);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-attach-clear {
+    flex: 0 0 auto; background: none; border: none; color: var(--text-faint);
+    font-size: 16px; cursor: pointer; padding: 0 4px;
+  }
+  .chat-attach-clear:hover { color: var(--text); }
+  .chat-img {
+    display: block; max-width: 220px; max-height: 220px;
+    border-radius: 6px; margin: 4px 0;
+  }
   .chat-hint {
     margin-top: 8px; font-size: 10px; color: var(--text-dim);
     display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -15816,13 +17875,19 @@ ${this._renderExcludedEntities(d)}
     font-family: var(--font-mono, 'JetBrains Mono', monospace);
     font-size: 9.5px; font-weight: 500; letter-spacing: 0.12em; color: #00f2fe;
   }
+  /* #717 audit: annotation blocks read as one coherent card at every zoom
+     and width (faint full perimeter + left accent) instead of a stray
+     floating vertical line next to the text. */
   .settings-page .mem-sub,
   .settings-page .appliance-intro,
   .settings-page .dbt-intro,
   .settings-page .home-cfg-hint {
     font-size: 11.5px; line-height: 1.5; color: rgba(168,206,224,0.82);
-    background: rgba(0,20,34,0.45); border-left: 2px solid rgba(0,242,254,0.42);
-    padding: 7px 10px; border-radius: 0 4px 4px 0; margin-bottom: 12px;
+    background: rgba(0,20,34,0.45);
+    border: 1px solid rgba(0,242,254,0.10);
+    border-left: 2px solid rgba(0,242,254,0.42);
+    padding: 7px 10px; border-radius: 0 6px 6px 0; margin-bottom: 12px;
+    box-sizing: border-box;
   }
 
   /* Tactile pill switch (.toggle-btn) — one shape for every settings toggle */
@@ -15854,6 +17919,11 @@ ${this._renderExcludedEntities(d)}
     border-color: #ff9d2e; color: #ffe3be; box-shadow: 0 0 12px rgba(255,157,46,0.32);
   }
   .settings-page .toggle-btn[data-confirm].on::before { background: #ff9d2e; box-shadow: 0 0 8px #ff9d2e; }
+  /* #717 audit round 3: action buttons with longer labels ("Set PIN",
+     "Authenticate") must not wear the sliding switch knob — on them it
+     landed mid-word. no-knob = plain centred pill, no knob. */
+  .settings-page .toggle-btn.no-knob::before { content: none; }
+  .settings-page .toggle-btn.no-knob { justify-content: center; padding: 0 12px; }
 
   /* Rows: label (+ description) on the left, control on the right */
   .settings-page .toggle-list,

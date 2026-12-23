@@ -1271,20 +1271,33 @@ def resolve_camera_source(hass: HomeAssistant, entity_id: str) -> str:
     return entity_id
 
 
-async def _get_best_image(hass: HomeAssistant, entity_id: str) -> Optional[bytes]:
+async def _get_best_image(
+    hass: HomeAssistant,
+    entity_id: str,
+    *,
+    prefer_live: bool = False,
+) -> Optional[bytes]:
     """
     Try the best source for this camera type, fall back to standard snapshot.
     Returns raw JPEG bytes or None if nothing worked.
 
     Uses the camera_backends registry so new camera systems (UniFi, Reolink,
     Blue Iris, anything future) can be added without modifying this function.
+
+    When ``prefer_live=True`` (used by package monitoring, which inspects
+    current porch state and compares independent frames across a confirmation
+    beat), a live HA snapshot is tried BEFORE any cached backend event image so
+    a frozen Frigate/Nest event snapshot isn't re-read across checks. Idle
+    on-demand cameras (Nest WebRTC) still fall back to fresh event media if the
+    live snapshot is blank or unavailable.
     """
     # 0. Source override (v6.47.0) — restreamed twins take over frame duty.
     entity_id = resolve_camera_source(hass, entity_id)
 
-    # 1. Try the appropriate specialised backend (Frigate, Nest, etc.)
-    backend = find_backend(hass, entity_id)
-    if backend:
+    async def _try_backend() -> Optional[bytes]:
+        backend = find_backend(hass, entity_id)
+        if not backend:
+            return None
         try:
             data = await backend.fetch_best_image(hass, entity_id, _EVENT_CACHE)
             if data:
@@ -1302,6 +1315,14 @@ async def _get_best_image(hass: HomeAssistant, entity_id: str) -> Optional[bytes
                 "JARVIS: backend '%s' error: %s — falling back",
                 backend.name, exc,
             )
+        return None
+
+    # 1. Try the appropriate specialised backend (Frigate, Nest, etc.) unless
+    #    the caller specifically wants the current live frame first.
+    if not prefer_live:
+        data = await _try_backend()
+        if data:
+            return data
 
     # 2. Standard HA snapshot. On-demand streams (Nest WebRTC) return black when
     #    idle, so: grab → if blank/too-small, wake the stream and retry once.
@@ -1325,6 +1346,13 @@ async def _get_best_image(hass: HomeAssistant, entity_id: str) -> Optional[bytes
     if good:
         return good
     tiny_first = _usable(image) if image else None   # small-but-nonblank fallback
+
+    # When prefer_live missed (e.g. idle Nest WebRTC returning blank), give the
+    # fresh backend event media a chance before paying a stream-wake delay.
+    if prefer_live:
+        data = await _try_backend()
+        if data and not _looks_blank(data):
+            return data
 
     # Blank, empty, tiny, or errored — wake the on-demand stream, try once more.
     _LOGGER.info(
@@ -1802,7 +1830,7 @@ def _alert_level(hass: HomeAssistant) -> str:
 
 
 def _announce_decision(judgment: dict, analysis: str, *, gate_announce: bool,
-                       level: str) -> Optional[str]:
+                       level: str, narrate_whereabouts: bool = False) -> Optional[str]:
     """Pure decision: what (if anything) to say for a camera judgment. Returns the
     text to announce, or None to stay silent. Analysis/logging happen regardless —
     only the announcement is gated.
@@ -1812,13 +1840,26 @@ def _announce_decision(judgment: dict, analysis: str, *, gate_announce: bool,
       level. 'urgent' (default) speaks only for genuine threats; 'important' adds
       deliveries/notable people; 'all' narrates anything notable; 'off' is silent.
     A judgment with no/failed severity is treated as routine unless explicitly
-    notable, so a broken or empty analysis never speaks."""
+    notable, so a broken or empty analysis never speaks.
+
+    RESIDENT WHEREABOUTS (9.267.0): a recognised resident moving around their own
+    home is not a spoken alert. On auto-review, a ``known_resident`` scene stays
+    silent unless the owner has opted into location narration
+    (``narrate_whereabouts``). This stops false "Sam is in the kitchen" /
+    location recitals — the vision model occasionally over-rates a resident at
+    night, and without this that slips past even an 'urgent' alert level. A
+    genuine intrusion is a separate always-on path (unknown person / armed-away),
+    unaffected because it never classifies as ``known_resident``; manual "what do
+    you see" (gate_announce False) and 'all' mode are also unaffected."""
     speak = (judgment.get("speak") or "")
     speak = speak.strip() if isinstance(speak, str) else ""
     summary = str(judgment.get("summary") or "")
     if not gate_announce:
         return (speak or analysis) or None
     if level == "off":
+        return None
+    category = str(judgment.get("category", "") or "").strip().lower()
+    if category == "known_resident" and not narrate_whereabouts:
         return None
     severity = str(judgment.get("severity", "") or "").strip().lower()
     rank = _SEV_RANK.get(severity)
@@ -2424,9 +2465,18 @@ async def async_analyze_camera(
     # ── Announce — gated by notability + important-only for auto reviews ──────
     spoke = False
     if announce:
+        # A recognised resident in their own home is not a spoken alert unless the
+        # owner opted into location narration (9.267.0).
+        _narrate_wa = False
+        try:
+            from . import presence
+            _narrate_wa = presence.narrate_whereabouts_enabled()
+        except Exception:
+            _narrate_wa = False
         _say = _announce_decision(
             judgment, analysis,
             gate_announce=gate_announce, level=_alert_level(hass),
+            narrate_whereabouts=_narrate_wa,
         )
         if _say:
             await async_announce(hass, _say, tts_entity, speakers)

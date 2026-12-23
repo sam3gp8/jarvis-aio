@@ -43,7 +43,7 @@ Everything past this point — vision, doorbell analysis, the Iron Man HUD's liv
 
 **The Cognitive Core.** A reasoning loop that classifies every household event by urgency and decides whether it's worth your attention. It grounds decisions in your home's actual history ("the kitchen light at 7am is routine; the basement window has never opened before"), escalates security-relevant events when you're away, and proposes automations from patterns it observes.
 
-**The Local Mind.** When the cloud is unreachable, JARVIS doesn't go dumb — an offline reasoning brain replicates the full decision procedure (self-awareness, historical grounding, case-based memory, situational judgment, persona phrasing) so it keeps making sound, well-spoken calls with no internet at all.
+**The Local Mind.** When a cloud provider is unreachable, JARVIS falls back to a deterministic, heuristic event-triage and phrasing layer (`local_mind.py`) so routine alerts, safety monitoring, and basic event decisions keep working offline — without claiming parity with full cloud reasoning, multi-step planning, or open-ended research (see [Offline capability contract](#offline-capability-contract)).
 
 **Safety & security.** Proactive monitoring for freezing pipes, smoke/CO/water, unauthorized entry, and nighttime lockdown — occupancy-gated so enforcement only happens when it should.
 
@@ -101,7 +101,7 @@ Not at first. By default JARVIS offers, and you decide. Only after you've accept
 
 **How close is this to the JARVIS from the movies?**
 An honest answer, by part:
-- **The mind is the real work — but it isn't finished.** JARVIS isn't if-this-then-that; it runs an agentic loop over a decision kernel (world model → situations → authority → plan → verify). That architecture genuinely exists, but it isn't yet the whole operating system. By the project's own tracked metric, **68.8% of the kernel cells that *can* be wired are** — the headline, measured only over the paths a contract can actually apply to (the ~80% goal). Of those, about **56% are fully authoritative** and the rest are credited for running in shadow or parity; counted across the *full* grid, including the many cells that are N/A by design, it's roughly **two-fifths**. Most paths are still legacy-led — and note that *reference* adoption (a module importing a kernel primitive, tracked in [`KERNEL_ADOPTION.md`](KERNEL_ADOPTION.md)) reads higher than true behavioural coverage, which is what [`KERNEL_COVERAGE.md`](KERNEL_COVERAGE.md) measures with its exact denominators. And the ceiling is real — it's an LLM reasoning over *your home's* state, not something that invents new physics.
+- **The mind is the real work — but it isn't finished.** JARVIS isn't if-this-then-that; it runs an agentic loop over a decision kernel (world model → situations → authority → plan → verify). That architecture genuinely exists, but it isn't yet the whole operating system. By the project's own tracked metric, **72.0% of the 56 kernel cells that *can* be wired are** — the headline, measured only over the paths a contract can actually apply to (the ~80% goal). Of those 56 applicable cells, **58.9% (33) are fully authoritative**, **19.6% (11) are at parity**, and **0% are observe-only shadow** (shadow earns 0 credit in the honest headline); counted across the *full* **98-cell** grid (including the 42 cells that are N/A by design), it is **41.2%**. Note that *reference* adoption (a module importing a kernel primitive, tracked in [`KERNEL_ADOPTION.md`](KERNEL_ADOPTION.md)) reads higher than true behavioural coverage, and several `enforce`-declared seams still default OFF until owner-enabled — see [`KERNEL_COVERAGE.md`](KERNEL_COVERAGE.md) and [`docs/M0_BASELINE_REPORT.md`](docs/M0_BASELINE_REPORT.md) for the exact denominators, defaults, and live callers. And the ceiling is real — it's an LLM reasoning over *your home's* state, not something that invents new physics.
 - **The body is deliberately bounded.** JARVIS senses and acts entirely through Home Assistant, by design. It has "eyes" (cameras), "senses" (sensors) and "hands" (anything HA can control) — but no robotics and no ubiquity, and that's the point of being an integration rather than a platform.
 - **The persona is there; the reflexes aren't.** It has a voice, a personality, and banter. What's missing is sub-second, interrupt-me-mid-sentence fluidity — the response latency of today's LLMs. That's the genuine frontier, and it's partly an engineering problem the design chips at (tiered routing so the big model isn't in every loop, local-first, anticipating so it acts before you finish asking) and partly a safety boundary kept on purpose (consequential actions hold for a human — see *"Will it take actions on its own?"* above).
 
@@ -318,13 +318,13 @@ To add a language or refine an existing one, copy an existing file, translate th
 
 JARVIS is a **Home Assistant custom integration** (domain `jarvis`, ~90 top-level Python modules plus subpackages) installed via HACS into `custom_components/jarvis/`. It runs in-process: it registers the conversation agent and voice pipeline and serves the custom dashboard panel directly. State and learned behavior persist under `/config/jarvis/` (a SQLite `patterns.db`, the curated `knowledge.db`, the reasoning cache, the doorbell-training dataset, and lockdown state) so JARVIS keeps getting smarter across restarts.
 
-The reasoning pipeline is layered for resilience and cost: local templates → learned cache → (cloud, or soon a local model) → the **Local Mind** offline brain as the floor beneath everything. A connectivity breaker guards cloud calls, and every local decision logs its reasoning chain to the dashboard's log view.
+The reasoning pipeline is layered for resilience and cost: local templates → learned cache → configured cloud or local (Ollama) model → the **Local Mind** heuristic event-triage fallback as the offline floor for routine alerts and safety. A connectivity breaker guards cloud calls, and every local decision logs its reasoning chain to the dashboard's log view.
 
 ### The kernel — one coherent operating core (MCU)
 
 Under the features, JARVIS's subsystems converge on a single **kernel**: a set of
 small, pure decision primitives (world model, situations, authority, agency,
-beliefs, planning, the Epistemic Fabric, and more — ~47 in all) that the live
+beliefs, planning, the Epistemic Fabric, and more — 48 in all) that the live
 modules consume instead of each re-deciding on its own. The kernel was introduced
 as a **strangler-fig migration**, never a flag-day rewrite, so JARVIS stayed
 shippable throughout. Each primitive climbs a disciplined **shadow → parity →

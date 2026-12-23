@@ -467,6 +467,33 @@ async def async_briefing(
         if energy:
             context_lines.append(f"High power draw: {', '.join(energy)}.")
 
+    # Home upkeep (M15, gap 6): low batteries, long-offline devices, pending
+    # updates, stale backup. A pull, so a finding appears once per briefing, not
+    # on every state change. Read-only — JARVIS never installs or changes anything.
+    if call.data.get("include_upkeep", True):
+        try:
+            from . import upkeep
+            if upkeep.upkeep_watch_enabled(hass):
+                up = upkeep.briefing_line(hass)
+                if up:
+                    context_lines.append(up)
+        except Exception:
+            pass
+
+    # Network awareness (M18, gap 11): new device, unusual destination, or other
+    # findings from the owner's network monitor (Sentinel/AdGuard/router/IDS).
+    # A pull, surfaced once per finding. Read-only — JARVIS reports; the monitor
+    # acts.
+    if call.data.get("include_network", True):
+        try:
+            from . import network_watch
+            if network_watch.network_awareness_enabled(hass):
+                nw = network_watch.briefing_line(hass)
+                if nw:
+                    context_lines.append(nw)
+        except Exception:
+            pass
+
     # Active natural hazards near home (v6.78.0) — earthquakes, severe weather
     # warnings, wildfires. Read-only scan; silent when nothing is active.
     if call.data.get("include_hazards", True):

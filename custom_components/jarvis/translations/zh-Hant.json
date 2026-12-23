@@ -60,9 +60,9 @@
         }
       },
       "finish_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — 對話模型",
         "data": {
-          "model": "Conversation model"
+          "model": "對話模型"
         }
       }
     },
@@ -90,7 +90,7 @@
           "observer": "觀察者——主動感知（使用已設定的 LLM 提供商）",
           "identity": "身份——按人識別",
           "email": "電子郵件——只讀收件箱（密碼透過 secrets.yaml 提供）",
-          "agents": "Agents — specialised sub-agents (FRIDAY/HOMER), autonomy toggles",
+          "agents": "代理 — 專業子代理 (FRIDAY/HOMER)，自主權開關",
           "follow": "跟隨你 — 家居可使用哪些燈和喇叭"
         }
       },
@@ -151,16 +151,16 @@
           "honorific": "稱呼我為",
           "directive_preset": "指令預設",
           "directive": "自定義指令（可選，會覆蓋預設）",
-          "llm_provider": "Conversation model provider",
+          "llm_provider": "對話模型提供者",
           "use_hass_api": "啟用家居控制（燈光、空調、門鎖等）",
           "extra_llm_apis": "額外的 Home Assistant LLM API（例如 MCP Client、HACS 工具整合）",
           "web_research_llm_fallback": "當預設後端找不到結果時，允許網路調查升級為 LLM 自帶的網路搜尋"
         }
       },
       "core_model": {
-        "title": "JARVIS — Conversation Model",
+        "title": "JARVIS — 對話模型",
         "data": {
-          "model": "Conversation model"
+          "model": "對話模型"
         }
       },
       "routing": {
@@ -189,47 +189,47 @@
         }
       },
       "classifier": {
-        "title": "JARVIS — Classifier Provider",
+        "title": "JARVIS — 分類器提供者",
         "data": {
-          "classifier_provider": "Classifier model provider"
+          "classifier_provider": "分類器模型提供者"
         }
       },
       "classifier_model": {
-        "title": "JARVIS — Classifier Model",
+        "title": "JARVIS — 分類器模型",
         "data": {
-          "classifier_model": "Classifier model"
+          "classifier_model": "分類器模型"
         }
       },
       "reasoning": {
-        "title": "JARVIS — Reasoning Provider",
+        "title": "JARVIS — 推理提供者",
         "data": {
-          "reasoning_provider": "Reasoning model provider"
+          "reasoning_provider": "推理模型提供者"
         }
       },
       "reasoning_model": {
-        "title": "JARVIS — Reasoning Model",
+        "title": "JARVIS — 推理模型",
         "data": {
-          "reasoning_model": "Reasoning model"
+          "reasoning_model": "推理模型"
         }
       },
       "review": {
-        "title": "JARVIS — Review Provider",
+        "title": "JARVIS — 審核提供者",
         "data": {
-          "review_provider": "Review model provider"
+          "review_provider": "審核模型提供者"
         }
       },
       "review_model": {
-        "title": "JARVIS — Review Model",
+        "title": "JARVIS — 審核模型",
         "data": {
-          "review_model": "Review model"
+          "review_model": "審核模型"
         }
       },
       "observer_settings": {
-        "title": "JARVIS — Observer Settings",
+        "title": "JARVIS — 觀察者設定",
         "data": {
-          "observer_enabled": "Enable observer mode",
-          "observer_quiet_start": "Quiet hours start (HH:MM)",
-          "observer_quiet_end": "Quiet hours end (HH:MM)"
+          "observer_enabled": "啟用觀察者模式",
+          "observer_quiet_start": "靜音時段開始 (HH:MM)",
+          "observer_quiet_end": "靜音時段結束 (HH:MM)"
         }
       },
       "identity": {
@@ -262,25 +262,25 @@
         }
       },
       "agents": {
-        "title": "JARVIS — Agents",
-        "description": "Specialised sub-agents and autonomy.\n\n⚠️ FRIDAY (background automator) can CONTROL DEVICES, run scenes, and run scripts on its own — unlike every other sub-agent, which is read-only. Leave it OFF unless you understand that it can actuate your home autonomously. To enable it you must also tick the acknowledgement box.",
+        "title": "JARVIS — 代理人",
+        "description": "專業子代理人與自主性。\n\n⚠️ FRIDAY (背景自動化器) 可以自行控制設備、運行場景和運行腳本 — 與其他所有僅讀取子代理人不同。除非您了解它可以自主操作您的家庭，否則請保持關閉。若要啟用，您還必須勾選確認方塊。",
         "data": {
-          "friday_automator": "Enable FRIDAY automator (can control devices) — advanced",
-          "friday_confirm": "I understand FRIDAY can actuate my home; enable it",
-          "proximity_volume": "Dampen TTS volume when I'm close to the speaker (needs mmWave distance sensors)",
-          "host_telemetry": "Monitor host hardware (CPU temp, memory pressure, NVMe I/O)"
+          "friday_automator": "啟用 FRIDAY 自動化器 (可控制設備) — 進階",
+          "friday_confirm": "我了解 FRIDAY 可以操作我的家庭；啟用它",
+          "proximity_volume": "當我靠近揚聲器時降低 TTS 音量（需要 mmWave 距離感測器）",
+          "host_telemetry": "監控主機硬體（CPU 溫度、記憶體壓力、NVMe I/O）"
         }
       },
       "follow": {
         "title": "JARVIS — 跟隨你",
-        "description": "Choose which lights and speakers \"the house follows you\" may use. Leave a field empty to use every light / speaker in each room (the default). This governs turning a room's lights on as you enter, moving your media with you, turning a room's lights off once you leave it, and turning the lights off when everyone leaves home.",
+        "description": "選擇「房屋跟隨您」可使用的燈光和揚聲器。留空欄位則使用每個房間的所有燈光/揚聲器（預設）。這控制您進入時開啟房間燈光、媒體隨您移動、離開時關閉房間燈光，以及所有人都離開家時關閉燈光。",
         "data": {
-          "follow_lights": "Lights follow-you may control",
-          "follow_speakers": "Speakers follow-you may use"
+          "follow_lights": "跟隨您的燈光可控制",
+          "follow_speakers": "跟隨您的揚聲器可用"
         },
         "data_description": {
-          "follow_lights": "Empty = every light in the room. Otherwise only these are turned on/off.",
-          "follow_speakers": "Empty = every speaker in the room. Otherwise your media only moves to these."
+          "follow_lights": "空 = 房間所有燈光。否則僅開啟/關閉這些。",
+          "follow_speakers": "空 = 房間所有揚聲器。否則您的媒體僅移動到這些。"
         }
       }
     },
@@ -291,7 +291,7 @@
       "unknown": "無法驗證 LLM 連線。請檢查設定後重試。",
       "no_models": "此提供商沒有可用模型。請檢查端點後重試。",
       "no_providers": "尚未設定 LLM 提供商。請先在 LLM 區段新增 API 金鑰或端點。",
-      "friday_confirm_required": "You enabled FRIDAY but didn't tick the acknowledgement box. FRIDAY can actuate your home, so it stays off until you confirm."
+      "friday_confirm_required": "您已啟用 FRIDAY 但未勾選確認方塊。FRIDAY 可操作您的家，因此在您確認前將保持關閉。"
     }
   },
   "issues": {

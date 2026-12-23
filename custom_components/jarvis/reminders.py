@@ -201,15 +201,29 @@ class ReminderWatcher:
             if reminder.get("respect_quiet") and _in_quiet_hours():
                 _LOGGER.debug("JARVIS reminder '%s' deferred (quiet hours)", reminder["label"])
                 continue
-            # Skip if require_home and nobody's home
-            if reminder.get("require_home") and not presence.get("anyone_home"):
+            text = f"{honorific}, reminder: {reminder['label']}."
+            texted = await _text_owner(self.hass, text)
+            # Skip if require_home and nobody's home — unless it just went to the
+            # owner's phone as a text, which reaches them away from home.
+            if (reminder.get("require_home") and not presence.get("anyone_home")
+                    and not texted):
                 _LOGGER.debug("JARVIS reminder '%s' deferred (nobody home)", reminder["label"])
                 continue
 
-            text = f"{honorific}, reminder: {reminder['label']}."
-            await async_announce(self.hass, text, tts_entity, speakers)
+            if presence.get("anyone_home") or not reminder.get("require_home"):
+                await async_announce(self.hass, text, tts_entity, speakers)
             await self.hass.async_add_executor_job(mark_fired, reminder["id"])
             await self.hass.async_add_executor_job(_advance_repeating, reminder)
+
+
+async def _text_owner(hass, text: str) -> bool:
+    """Text a firing reminder to the owner when Google Voice texts are on
+    (sms_link; off by default). Never raises."""
+    try:
+        from . import sms_link
+        return await sms_link.async_text_owner(hass, text, kind="reminder")
+    except Exception:
+        return False
 
 
 # Service handlers

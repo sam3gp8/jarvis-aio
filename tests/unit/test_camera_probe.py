@@ -241,3 +241,84 @@ async def test_probe_reports_override(cam, fake_hass, load, monkeypatch):
     tiers = dict(out["tiers"])
     assert "camera.twin3" in tiers["override"]
     assert out["verdict"] == "frames available via standard snapshot"
+
+
+# ── stale event-cache expiry + prefer_live capture ───────────────────────────
+
+async def test_backends_ignore_stale_event_cache_entries(load, fake_hass):
+    from datetime import datetime, timedelta, timezone
+    cb = load("camera_backends")
+    stale_ts = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=600)
+
+    # FrigateBackend must not serve a 10-minute-old event snapshot.
+    fb = cb.FrigateBackend()
+    stale_frigate = {
+        "camera.front_doorbell_2": {
+            "source": "frigate", "event_id": "old-evt", "ts": stale_ts,
+        }
+    }
+    assert await fb.fetch_best_image(fake_hass, "camera.front_doorbell_2", stale_frigate) is None
+
+    # NestBackend must not serve a 10-minute-old event snapshot either.
+    nb = cb.NestBackend()
+    stale_nest = {
+        "camera.nest_door": {
+            "source": "nest", "device_id": "d1", "event_id": "old-evt", "ts": stale_ts,
+        }
+    }
+    assert await nb.fetch_best_image(fake_hass, "camera.nest_door", stale_nest) is None
+
+
+async def test_get_best_image_prefer_live_uses_live_snapshot_before_backend(
+    cam, fake_hass, monkeypatch
+):
+    event_img = b"\xff\xd8" + b"\x44" * 20_000
+    backend_calls = {"n": 0}
+
+    class FakeFrigate:
+        name = "frigate"
+
+        async def fetch_best_image(self, hass, eid, cache):
+            backend_calls["n"] += 1
+            return event_img
+
+    monkeypatch.setattr(cam, "find_backend", lambda h, e: FakeFrigate())
+    monkeypatch.setattr(cam, "_looks_blank", lambda b: False)
+
+    async def _get(hass, eid, timeout=10):
+        return _img(GOOD)
+    monkeypatch.setattr(cam, "camera_get_image", _get)
+
+    # prefer_live=True (package monitor) grabs the live frame without hitting
+    # the cached event snapshot.
+    out_live = await cam._get_best_image(fake_hass, "camera.front_doorbell_2", prefer_live=True)
+    assert out_live == GOOD
+    assert backend_calls["n"] == 0
+
+    # Default (prefer_live=False) still prefers the backend event snapshot.
+    out_default = await cam._get_best_image(fake_hass, "camera.front_doorbell_2")
+    assert out_default == event_img
+    assert backend_calls["n"] == 1
+
+
+async def test_get_best_image_prefer_live_falls_back_to_backend_when_live_blank(
+    cam, fake_hass, monkeypatch
+):
+    event_img = b"\xff\xd8" + b"\x55" * 20_000
+
+    class FakeNest:
+        name = "nest"
+
+        async def fetch_best_image(self, hass, eid, cache):
+            return event_img
+
+    monkeypatch.setattr(cam, "find_backend", lambda h, e: FakeNest())
+    monkeypatch.setattr(cam, "_looks_blank", lambda b: b[2:3] == b"\x00")
+
+    async def _blank_live(hass, eid, timeout=10):
+        return _img(b"\xff\xd8" + b"\x00" * 5000)
+    monkeypatch.setattr(cam, "camera_get_image", _blank_live)
+
+    out = await cam._get_best_image(fake_hass, "camera.nest_door", prefer_live=True)
+    assert out == event_img
+

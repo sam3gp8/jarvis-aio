@@ -169,6 +169,50 @@ _FILLER = {
 }
 
 
+# Unambiguous "stop / cancel / be quiet" tokens across the supported languages.
+# A command built from these is a barge-in: the user wants JARVIS, or whatever is
+# playing, to stop NOW. Deliberately narrow — only words that read as a stop/
+# cancel/silence intent on their own, never generic ones like German "aus" (off)
+# or Spanish "para" (also "for"), which appear in ordinary commands and ambient
+# speech. Used by :func:`_is_stop_command` as an any-position signal, bounded to a
+# short utterance so a long sentence that merely contains "stop" isn't force-passed.
+_STOP_TOKENS = {
+    # English
+    "stop", "cancel", "halt", "abort", "enough", "quiet", "silence", "shush",
+    # German
+    "stopp", "ruhe", "schluss", "abbrechen",
+    # French
+    "arrête", "arretez", "arrêtez", "chut", "assez",
+    # Spanish
+    "basta", "silencio", "cállate", "callate",
+    # Italian
+    "ferma", "fermati", "zitto", "silenzio",
+}
+
+
+def _is_stop_command(text: str) -> bool:
+    """A short utterance that reads as a stop / cancel / be-quiet barge-in.
+
+    "stop"/"halt" are already first-word command verbs, so the point of this is to
+    catch a stop token that is NOT the first word — "musik stop", "please stop",
+    "ok jarvis stop" — which the first-word check misses. During media playback the
+    relevance gate runs STRICT and drops anything carrying no positive signal, so
+    "MUSIK STOP!" shouted over a playing speaker was being binned as ambient (#717).
+    A stop command must always win over that gate.
+
+    Bounded to <=4 words so a long ambient/TV sentence that merely contains the
+    word "stop" ("…he just wouldn't stop talking…") is NOT force-passed; a genuine
+    barge-in is short. Returns True = treat as addressed to JARVIS."""
+    t = (text or "").strip().lower()
+    if not t:
+        return False
+    words = [w.strip(".,!?¡¿;:'\"") for w in t.split()]
+    words = [w for w in words if w]
+    if not words or len(words) > 4:
+        return False
+    return any(w in _STOP_TOKENS for w in words)
+
+
 def _is_addressed_to_jarvis(text: str, strict: bool = False) -> bool:
     """
     Relevance gate: does this utterance look like it's actually addressed to
@@ -194,6 +238,8 @@ def _is_addressed_to_jarvis(text: str, strict: bool = False) -> bool:
     # ── Positive signals — any one means: definitely process ──
     if "jarvis" in words:
         return True
+    if _is_stop_command(t):
+        return True          # barge-in: "stop"/"musik stop"/"be quiet" always wins
     if words[0].strip(".,!?") in _COMMAND_VERBS:
         return True          # imperative — also protects compound commands
     if words[0].strip(".,!?") in _QUESTION_STARTS:
@@ -687,6 +733,13 @@ class JarvisAgent(conversation.ConversationEntity):
             presence = presence_context_string(self.hass)
             if presence:
                 ctx_parts.append(f"Presence: {presence}")
+                # Presence is context, not something to narrate. Without this the
+                # model volunteered "you're in the <room>" location read-outs
+                # unprompted (9.256.0). A resident can still ask where someone is.
+                ctx_parts.append(
+                    "Do not volunteer where a resident is, that they moved rooms, "
+                    "or which way they are facing unless they explicitly ask."
+                )
         except Exception as exc:
             _LOGGER.debug("JARVIS: presence context error: %s", exc)
 
@@ -1082,6 +1135,26 @@ class JarvisAgent(conversation.ConversationEntity):
                 conversation_id=user_input.conversation_id or device_id or "default",
             )
 
+        # Interpreter mode (M16): while a two-language session is active, each
+        # turn is translated into the other language and read back, bypassing
+        # normal handling — until "stop interpreting", the stop tool, or a
+        # timeout. Runs after dedup, before the ambient gates, so both speakers
+        # are interpreted regardless of presence/relevance.
+        try:
+            from . import interpreter
+            if interpreter.is_active(self.hass):
+                spoken = await interpreter.async_handle_turn(self.hass, user_input.text)
+                if spoken is not None:
+                    ir = intent.IntentResponse(language=user_input.language)
+                    ir.async_set_speech(spoken)
+                    return conversation.ConversationResult(
+                        response=ir,
+                        conversation_id=(user_input.conversation_id
+                                         or device_id or "default"),
+                    )
+        except Exception as exc:
+            _LOGGER.debug("JARVIS interpreter hook skipped: %s", exc)
+
         # #554: a turn arriving over a VoIP/SIP call (HA's built-in `voip`
         # integration, or a configured call integration) is a caller speaking TO
         # JARVIS over an open, full-duplex line — not ambient room audio from an
@@ -1176,15 +1249,28 @@ class JarvisAgent(conversation.ConversationEntity):
         history.append({"role": "user", "content": user_input.text})
         save_message("user", user_input.text, device_id=cid)
 
-        # v9.235.0 (audit §5C): resolve the speaker's subject once so each turn is
-        # STORED under its owner AND RECALLED scoped to that owner — one resident's
-        # recall no longer surfaces another identified resident's transcripts.
+        # #M2/#M3: resolve the standardized requester once before memory &
+        # knowledge recall so unknown/contested speakers stay restricted to
+        # household scope (never defaulting to "primary"/owner).
+        _turn_requester = None
         _mem_subject = ""
         try:
             from . import identity as _identity
-            _mem_subject = _identity.subject_for(_identity.resolve(
-                self.hass, device_id=getattr(user_input, "device_id", None)))
+            _uid = getattr(getattr(user_input, "context", None), "user_id", None)
+            _dev = getattr(user_input, "device_id", None)
+            _area = self._caller_area_name(user_input)
+            _turn_requester = _identity.resolve_assertions(
+                self.hass, user_id=_uid, device_id=_dev, area_id=_area,
+            )
+            _mem_subject = _turn_requester.effective_subject or ""
+            if _identity.IDENTITY_FABRIC_SHADOW:
+                _legacy_id = _identity.resolve(self.hass, device_id=_dev, area_id=_area)
+                _identity.compare_pipeline_parity(
+                    self.hass, _legacy_id,
+                    device_id=_dev, area_id=_area, user_id=_uid,
+                )
         except Exception:
+            _turn_requester = None
             _mem_subject = ""
 
         # v5.6.1: Store user message in long-term memory
@@ -1205,23 +1291,16 @@ class JarvisAgent(conversation.ConversationEntity):
         except Exception as exc:
             _LOGGER.debug("Memory store/retrieve: %s", exc)
 
-        # v6.25.0: Inject curated knowledge — durable facts/preferences JARVIS
-        # knows (distinct from the transcript recall above), scored against the
-        # current message so the most relevant facts lead.
-        # v6.29.0: scope to *this* person + household so one resident's private
-        # facts don't leak into another's context.
+        # v6.25.0 / #M3: Inject curated knowledge scoped strictly to the
+        # established requester (or household-only when unknown/contested).
         try:
-            from . import knowledge, identity
-            ident = identity.resolve(
-                self.hass, device_id=getattr(user_input, "device_id", None))
-            subjects = [identity.subject_for(ident), "household"]
-            # Semantic-aware when embeddings are on (meaning, not just keywords);
-            # falls back to keyword recall internally otherwise. `requester` is the
-            # resolved speaker — the live audience the privacy policy is checked
-            # against (parity, observe-only; Tranche 1 foundation-trust).
+            from . import knowledge
+            subjects = [_mem_subject, "household"] if _mem_subject else ["household"]
+            if knowledge.is_shared_subject(knowledge.PEOPLE_SUBJECT):
+                subjects.append(knowledge.PEOPLE_SUBJECT)
             kn_block = await knowledge.prompt_block_async(
                 self.hass, user_input.text, subjects=subjects,
-                requester=subjects[0])
+                requester=(_mem_subject or None))
             if kn_block:
                 turn_extra.append(kn_block)
         except Exception as exc:
@@ -1237,6 +1316,7 @@ class JarvisAgent(conversation.ConversationEntity):
         hass_api = await self._get_hass_api(user_input) if self._use_hass_api() else None
 
         cast_routed = False  # tracks whether Cast speaker is handling TTS
+        streamed_to_chat_log = False  # M13: HA's chat log streamed the reply's TTS
         reopen_speaker: str | None = None   # separate speaker the reply played on
         reopen_device: str | None = None    # the wake/voice satellite's device_id
 
@@ -1341,6 +1421,41 @@ class JarvisAgent(conversation.ConversationEntity):
             ir = intent.IntentResponse(language=user_input.language)
             ir.async_set_speech("")  # silence — do not respond to ambient speech
             return conversation.ConversationResult(response=ir, conversation_id=cid)
+
+        # M13 barge-in: this utterance is addressed to JARVIS (it passed the
+        # relevance gate). If JARVIS is still speaking an announcement on this
+        # device's speaker, stop it so the user isn't talked over, and remember
+        # what was cut off so this turn can answer the correction in context. A
+        # grave/safety announcement is only cut by an explicit stop command.
+        # Default off (a capability switch), fail-closed.
+        try:
+            if bool(self._opt("barge_in", False)):
+                _bi_device = getattr(user_input, "device_id", None)
+                _bi_speakers = self._speakers(_bi_device) if _bi_device else []
+                if _bi_speakers:
+                    from . import tts_helper as _tts
+                    _force = _is_stop_command(user_input.text)
+                    _interrupted = await _tts.stop_announcement(
+                        self.hass, _bi_speakers, force=_force)
+                    if _interrupted:
+                        from . import continued_conversation as _cc
+                        _itext = (_interrupted.get("text", "") or "")[:400]
+                        _cc.note_interruption(
+                            _bi_device, _itext, _interrupted.get("context", ""))
+                        # Carry the cut-off answer into THIS turn so a correction
+                        # ("no, the other one") resolves against what JARVIS was
+                        # saying, not from cold.
+                        if _itext:
+                            turn_context = (turn_context + "\n\n"
+                                            + "The user interrupted you while you "
+                                            "were saying: \"" + _itext + "\". Treat "
+                                            "this new message as a correction or "
+                                            "follow-up to that, not a fresh topic.")
+                        jarvis_log("BARGE-IN", "stopped announcement "
+                                   f"({_interrupted.get('context') or 'reply'}) "
+                                   f"on {_bi_device}")
+        except Exception as _bi_exc:
+            _LOGGER.debug("barge-in check failed: %s", _bi_exc)
 
         try:
             # v5.7.00: Local engine is PRIMARY. Complexity scoring decides
@@ -1459,9 +1574,10 @@ class JarvisAgent(conversation.ConversationEntity):
                     except Exception:
                         pass
 
+                    # _turn_requester was resolved before memory/knowledge recall above (#M2/#M3).
+
                     try:
-                        response_text = await run_agent(
-                            self.hass,
+                        _agent_kwargs = dict(
                             messages=history,
                             persona=persona,
                             provider_name=provider_name,
@@ -1473,7 +1589,42 @@ class JarvisAgent(conversation.ConversationEntity):
                             temperature=0.7,
                             config=eff_config,
                             turn_context=turn_context,
+                            requester=_turn_requester,
                         )
+                        # M13 conversational reflex: when the owner has turned on
+                        # streaming_reply and this HA exposes the chat-log delta
+                        # API, stream the answer's tokens into the chat log so TTS
+                        # starts on the first sentence. Fail-closed: any problem,
+                        # or a provider that can't stream, leaves response_text set
+                        # by the normal whole-answer path and streamed stays False.
+                        _want_stream = False
+                        try:
+                            from . import reply_streaming as _rs
+                            _want_stream = _rs.wants_streaming(eff_config, chat_log)
+                        except Exception:
+                            _want_stream = False
+                        if _want_stream:
+                            try:
+                                _bridge = _rs.ReplyStreamBridge()
+                                _agent_id = (getattr(self, "entity_id", None)
+                                             or "conversation.jarvis")
+                                response_text = await _rs.run_streamed(
+                                    lambda: run_agent(
+                                        self.hass,
+                                        on_text_delta=_bridge.on_delta,
+                                        **_agent_kwargs),
+                                    _bridge, chat_log, _agent_id)
+                                streamed_to_chat_log = bool(_bridge.spoke)
+                            except Exception as _stream_exc:
+                                _LOGGER.warning(
+                                    "Streaming reply failed, using whole answer: %s",
+                                    _stream_exc)
+                                streamed_to_chat_log = False
+                                response_text = await run_agent(
+                                    self.hass, **_agent_kwargs)
+                        else:
+                            response_text = await run_agent(
+                                self.hass, **_agent_kwargs)
                         # Agent returns a connectivity sentinel string on total
                         # failure; treat that as a breaker failure + salvage.
                         if _is_connectivity_failure(response_text):
@@ -1540,7 +1691,10 @@ class JarvisAgent(conversation.ConversationEntity):
             # Settings determine which speaker each satellite uses.
             try:
                 device_id_route = getattr(user_input, 'device_id', None)
-                if device_id_route:
+                # M13: when the reply already streamed through HA's chat log, HA's
+                # own voice pipeline speaks it — do not also route it to a Cast
+                # speaker, or the answer would play twice.
+                if device_id_route and not streamed_to_chat_log:
                     from .audio_routing import reply_target
                     # Read satellite_pairings from runtime_config
                     sat_pairings = None
@@ -1689,8 +1843,10 @@ class JarvisAgent(conversation.ConversationEntity):
         # satellite speaker — only the Cast device should talk. If Cast
         # routing failed or wasn't attempted, let the pipeline play through
         # the satellite as fallback.
-        if cast_routed:
-            ir.async_set_speech("")  # silence satellite — Cast has it
+        if cast_routed or streamed_to_chat_log:
+            # Cast is speaking, or HA already streamed the reply through its chat
+            # log — either way, don't hand the pipeline the whole answer again.
+            ir.async_set_speech("")
         else:
             ir.async_set_speech(response_text)  # fallback: satellite speaks
         result = conversation.ConversationResult(response=ir, conversation_id=cid)

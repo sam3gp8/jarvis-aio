@@ -64,10 +64,11 @@ would otherwise allow the action. Derived (child) tokens never outlive their par
 > **Generated** from `scripts/kernel_adoption.py` (`_DECLARED`) by
 > `scripts/kernel_docs_sync.py`; CI (`--check`) fails if this block or the
 > `KERNEL_ADOPTION.md` matrix disagrees with the implementation. Do not hand-edit —
-> change the declared stage in code and run `--write`. A primitive at `enforce` is
-> authoritative on at least one live path; several (authority, the freeze/delivery
-> situations) are owner-approved and governed by the A2 max-restriction/fail-safe
-> rule, and intrusion deliberately remains at parity pending a real-traffic burn-in.
+> change the declared stage in code and run `--write`. A primitive at `enforce` has
+> an enforce seam wired on at least one live path (see `docs/M0_BASELINE_REPORT.md`
+> for which switches default ON vs opt-in OFF); authority, intrusion (R3b/R3c),
+> and freeze/delivery situations are owner-approved and governed by the A2
+> max-restriction/fail-safe rule.
 
 <!-- BEGIN kernel-stage-ledger (python3 scripts/kernel_docs_sync.py --write) -->
 | Primitive | Stage |

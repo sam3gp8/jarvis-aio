@@ -359,14 +359,22 @@ async def _announce(hass, text: str) -> bool:
 
 
 async def _push_owner(hass, text: str) -> bool:
-    """Push ``text`` to the owner via the configured notify service. Never raises."""
+    """Push ``text`` to the owner via the configured notify service, and text it
+    when the owner turned on Google Voice texts. True when either reached the
+    owner. Never raises."""
+    texted = False
+    try:
+        from . import sms_link
+        texted = await sms_link.async_text_owner(hass, text, kind="held_message")
+    except Exception:
+        texted = False
     try:
         from . import jarvis_config
         svc = str(jarvis_config.get("notify_service", "") or "").strip()
     except Exception:
         svc = ""
     if not svc or "." not in svc:
-        return False
+        return texted
     domain, name = svc.split(".", 1)
     try:
         await hass.services.async_call(
@@ -374,7 +382,7 @@ async def _push_owner(hass, text: str) -> bool:
         return True
     except Exception as exc:
         _LOGGER.debug("notify_queue push failed: %s", exc)
-        return False
+        return texted
 
 
 async def async_deliver_for(hass, target_display: str, trigger: str = "") -> int:

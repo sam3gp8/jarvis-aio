@@ -151,9 +151,11 @@ def _fresh(st, window: float = _RECENCY_WINDOW) -> bool:
         ts = getattr(st, "last_updated", None) or getattr(st, "last_changed", None)
         if ts is None:
             return True
+        if getattr(ts, "tzinfo", None) is None:
+            ts = ts.replace(tzinfo=timezone.utc)
         return (datetime.now(timezone.utc) - ts).total_seconds() <= window
     except Exception:
-        return True
+        return False
 
 
 def _person_from_entity(st, pattern: str) -> str:
@@ -185,13 +187,16 @@ def identify(hass: HomeAssistant, device_id: Optional[str] = None) -> dict:
         return identify_local(hass, device_id)
     conf = float(_cfg("voice_recognition_confidence", 0.85))
 
-    # Per-person sensors (ON while that person is speaking) — inherently current.
+    # Per-person sensors (ON while that person is speaking) — enforce freshness
+    # so a stuck "on" sensor cannot assert identity indefinitely (#M2).
     if any(ch in src for ch in "*?[") or src.endswith("_voice"):
         votes: dict = {}
         for st in hass.states.async_all("binary_sensor"):
             if not fnmatch.fnmatch(st.entity_id, src):
                 continue
             if str(st.state).lower() != "on":
+                continue
+            if not _fresh(st):
                 continue
             person = _person_from_entity(st, src)
             if person:

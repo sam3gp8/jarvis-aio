@@ -59,6 +59,9 @@ _SENSITIVITY: Dict[str, str] = {
     "mode": SENSITIVE,
     "lock.lock": SENSITIVE,
     "lock.unlock": SECURITY,
+    "lock.open": SECURITY,
+    "cover.open_cover": SECURITY,
+    "cover.open": SECURITY,
     "alarm_control_panel.alarm_disarm": SECURITY,
     "alarm.disarm": SECURITY,
     "lockdown.clear": SECURITY,
@@ -120,6 +123,19 @@ def assertion_tier(method: Optional[str]) -> str:
 def assertion_rank(tier: Optional[str]) -> int:
     """Numeric rank of an assertion tier for ``>=`` comparisons (unknown → 0)."""
     return _ASSERTION_ORDER.get(tier or ASSERTION_NONE, 0)
+
+
+_REQUIRED_ASSERTION_BY_RISK: Dict[str, str] = {
+    SAFE: ASSERTION_NONE,
+    SENSITIVE: ASSERTION_RECOGNITION,
+    SECURITY: ASSERTION_AUTHENTICATION,
+}
+
+
+def required_assertion_tier(capability: str) -> str:
+    """Minimum identity assertion tier required for ``capability`` by risk class (#M3):
+    SAFE → none, SENSITIVE → recognition, SECURITY → authentication."""
+    return _REQUIRED_ASSERTION_BY_RISK.get(sensitivity(capability), ASSERTION_RECOGNITION)
 
 
 @dataclass(frozen=True)

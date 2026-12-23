@@ -163,6 +163,22 @@ _INTENT_PATTERNS = [
      "unmute", "media_player"),
     (r"(?:skip|next)\s+(?:track|song)(?:\s+(?:in|on)\s+(?:the\s+)?(.+))?$",
      "media_next", "media_player"),
+    # Media barge-in / "stop" (#717). The existing media pause/stop pattern above
+    # is verb-FIRST and English ("stop the music"); a user shouting "MUSIK STOP!",
+    # "music stop" or a bare "stop"/"stopp"/"halt" over a playing speaker was not
+    # matched here and (worse) was dropped by the ambient gate. Map the noun-first,
+    # bare and German forms to media_pause — which resolves to the single ACTIVE
+    # player via _default_target, so it halts whatever is playing; with nothing
+    # playing the target is None and the command falls through to the agent.
+    (r"^(?:the\s+)?(?:music|media|playback|audio|song|tv)\s+(?:stop|pause|off)(?:\s+(?:in|on)\s+(?:the\s+)?(.+))?$",
+     "media_pause", "media_player"),
+    (r"^(?:stop|pause|halt|hush|quiet|shush)(?:\s+(?:it|that|playing|the\s+music|music|the\s+media|media|the\s+audio|audio|the\s+song|song|the\s+tv|tv))?(?:\s+(?:in|on)\s+(?:the\s+)?(.+))?$",
+     "media_pause", "media_player"),
+    # German barge-in: "Musik stopp/aus", "stopp", "halt", "anhalten", "sei still".
+    (r"^(?:die\s+)?(?:musik|medien|wiedergabe)\s+(?:stopp?|aus|pausieren?|anhalten|pause|abbrechen)(?:\s+(?:in|im)\s+(?:dem\s+)?(.+))?$",
+     "media_pause", "media_player"),
+    (r"^(?:stopp?|halt|anhalten|pausiere?|pause|ruhe|sei\s+(?:ruhig|still|leise))(?:\s+(?:in|im)\s+(?:dem\s+)?(.+))?$",
+     "media_pause", "media_player"),
     # Scenes/scripts
     (r"(?:activate|run|trigger|start|execute)\s+(?:the\s+)?(.+?)(?:\s+scene)?$",
      "scene", None),
@@ -929,6 +945,115 @@ def _output_lang(hass, lang=None):
         return "en"
 
 
+# ── M15: to-do / shopping lists, offline (works with the cloud down) ─────────
+# "add milk to the shopping list", "what's on the shopping list". Add + read are
+# the common spoken forms and run locally; tick-off / remove are left to the
+# agent online. Each requires the literal word "list" so ordinary commands and
+# queries ("read my email", "what's on tv") are never mis-caught; the list name
+# is optional (one list → that list). Matched on the normalized (lowercased) text.
+_LIST_ADD_RE = re.compile(
+    r"^(?:please\s+)?(?:add|put)\s+(.+?)\s+(?:to|onto|on)\s+(?:my\s+|the\s+)?(.*?)\s*list$")
+_LIST_READ_RE = re.compile(
+    r"^(?:(?:what(?:'?s| is)?)\s+on|read|show(?:\s+me)?)\s+(?:my\s+|the\s+)?(.*?)\s*list$")
+
+
+async def _try_list_command(hass, normalized, h="sir"):
+    """Handle an offline to-do list add/read, or return None to fall through."""
+    from . import lists as _lists
+    m = _LIST_ADD_RE.match(normalized)
+    if m:
+        res = await _lists.add_item(hass, m.group(1).strip(), (m.group(2).strip() or None))
+        if res.get("success"):
+            return LocalResult(text=f"Added {res['added']} to {res['list']}, {h}.", success=True)
+        return LocalResult(text=res.get("error", "I couldn't update the list."), success=False)
+    m = _LIST_READ_RE.match(normalized)
+    if m:
+        res = await _lists.read_list(hass, (m.group(1).strip() or None))
+        if res.get("success"):
+            items = res.get("items", [])
+            if not items:
+                return LocalResult(text=f"Your {res['list']} is empty, {h}.", success=True)
+            return LocalResult(text=f"On {res['list']}: {', '.join(items)}, {h}.", success=True)
+        return LocalResult(text=res.get("error", "I couldn't read the list."), success=False)
+    return None
+
+
+# ── M15: countdown timers, offline (works with the cloud down) ───────────────
+# "set a ten minute timer", "set a pasta timer for 15 minutes", "how long is left
+# on the pasta timer", "cancel the pasta timer". Creating, querying and cancelling
+# are all local (JARVIS's own persistent store), so they work with no LLM — and
+# the timer fires from the watcher regardless of connectivity. Each form requires
+# the literal word "timer", so ordinary commands are never mis-caught. The label
+# is optional (one timer → that timer). Matched on the normalized (lowercased) text.
+_TIMER_CANCEL_RE = re.compile(
+    r"^(?:please\s+)?(?:cancel|stop|clear|delete|remove|end|kill|scrap)\s+"
+    r"(?:the\s+|my\s+|a\s+|an\s+)?(.*?)\s*timers?$")
+_TIMER_QUERY_RE = re.compile(
+    r"^(?:please\s+)?(?:how\s+(?:long|much(?:\s+time|\s+longer)?)|"
+    r"what(?:'?s| is)?\s+left|time\s+left(?:\s+on)?|check|status\s+of)\b")
+# the word right before "timer" (its label), skipping filler words below.
+_TIMER_LABEL_RE = re.compile(r"\b([a-z0-9][a-z0-9'\-]*)\s+timers?\b")
+_TIMER_LABEL_FILLER = {"the", "my", "a", "an", "your", "long", "is", "left", "on",
+                       "much", "time", "of", "running", "set", "another"}
+
+
+def _timer_query_label(normalized: str) -> str:
+    m = _TIMER_LABEL_RE.search(normalized)
+    if not m:
+        return ""
+    word = m.group(1)
+    return "" if word in _TIMER_LABEL_FILLER else word
+
+
+async def _try_timer_command(hass, normalized, h="sir"):
+    """Handle an offline timer set/query/cancel, or return None to fall through.
+    Cancel and query are matched before set so "stop the timer" isn't read as a
+    new one."""
+    if "timer" not in normalized:
+        return None
+    from . import timers as _timers
+
+    m = _TIMER_CANCEL_RE.match(normalized)
+    if m:
+        label = (m.group(1) or "").strip()
+        # "all"/"every" cancels the lot; a filler word ("the") means no name.
+        if label in _TIMER_LABEL_FILLER:
+            label = ""
+        res = await _timers.cancel_timer(hass, label=(label or None))
+        if res.get("success"):
+            if res.get("all"):
+                n = res.get("cancelled", 0)
+                return LocalResult(text=f"Cancelled {n} timer{'s' if n != 1 else ''}, {h}.", success=True)
+            return LocalResult(text=f"Cancelled the {res.get('phrase', 'timer')}, {h}.", success=True)
+        return LocalResult(text=res.get("error", "I couldn't cancel that."), success=False)
+
+    if _TIMER_QUERY_RE.match(normalized):
+        label = _timer_query_label(normalized)
+        res = await _timers.query_timers(hass, label=(label or None))
+        tl = res.get("timers", [])
+        if not tl:
+            if res.get("any_running"):
+                return LocalResult(text=f"You have no {label} timer running, {h}.", success=True)
+            return LocalResult(text=f"No timers are running, {h}.", success=True)
+        if len(tl) == 1:
+            t = tl[0]
+            return LocalResult(text=f"{t['remaining']} left on the {t['phrase']}, {h}.", success=True)
+        parts = [f"{t['remaining']} on the {t['phrase']}" for t in tl]
+        return LocalResult(text=f"{'; '.join(parts)}, {h}.", success=True)
+
+    # Otherwise treat as a set if a duration is present.
+    secs, label = _timers.parse_timer_phrase(normalized)
+    if secs is None:
+        return None  # "set a timer" with no duration → let the agent ask online
+    res = await _timers.start_timer(hass, seconds=secs, label=(label or None))
+    if res.get("success"):
+        phrase = res["phrase"]
+        phrase = phrase[:1].upper() + phrase[1:]
+        return LocalResult(
+            text=f"{phrase} set for {res['duration']}, {h}.", success=True)
+    return LocalResult(text=res.get("error", "I couldn't start the timer."), success=False)
+
+
 async def try_local(hass, text, honorific="sir", force=False, lang=None, device_id=None):
     """
     PRIMARY handler. Returns LocalResult if handled, None for LLM fallback.
@@ -961,6 +1086,30 @@ async def try_local(hass, text, honorific="sir", force=False, lang=None, device_
         _LOGGER.debug("Local: '%s' names a button.* entity — deferring to "
                       "press_button (#709)", text[:60])
         return None
+
+    # M15: to-do / shopping lists run locally (cloud down), before the complexity
+    # gate so a list command is never shunted to the LLM. Gated by lists_enabled.
+    try:
+        from . import lists as _lists
+        if _lists.lists_enabled(hass):
+            _lr = await _try_list_command(hass, normalized, honorific)
+            if _lr is not None:
+                _LOGGER.info("Local list command handled")
+                return _lr
+    except Exception:
+        pass
+
+    # M15: countdown timers run locally too (set/query/cancel need no cloud, and
+    # the watcher fires them regardless of connectivity). Gated by timers_enabled.
+    try:
+        from . import timers as _timers
+        if _timers.timers_enabled(hass):
+            _tr = await _try_timer_command(hass, normalized, honorific)
+            if _tr is not None:
+                _LOGGER.info("Local timer command handled")
+                return _tr
+    except Exception:
+        pass
 
     complexity = score_complexity(text)
 

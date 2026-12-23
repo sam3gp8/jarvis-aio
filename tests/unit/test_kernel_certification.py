@@ -1,6 +1,6 @@
 """Phase AE — the MCU certification suite as a pure kernel record.
 
-kernel.certification enumerates the ten canonical scenario classes and derives a
+kernel.certification enumerates the fourteen canonical scenario classes and derives a
 CertificationReport: coverage (classes exercised / total), closed-loop rate (of
 those exercised, how many closed), and is_certified (every class exercised AND
 closed). Pure, deterministic, no HA import. These tests pin the derivations and
@@ -14,14 +14,21 @@ def C(load):
     return load("kernel.certification")
 
 
-def test_classes_are_the_ten_canonical(C):
+def test_classes_are_the_fourteen_canonical(C):
     assert C.CLASSES == (
         C.CONVERSATIONAL, C.PROACTIVE, C.LONG_HORIZON, C.DELEGATION, C.FAILURE,
         C.SECURITY, C.CONFLICTING_PRIORITIES, C.PROVIDER_FAILURE,
         C.COGNITIVE_ERROR, C.RESTART,
+        C.PRIVACY, C.MULTIMODAL_HANDOFF, C.HAZARD, C.OPTIMIZATION,
     )
-    assert len(C.CLASSES) == 10
-    assert len(set(C.CLASSES)) == 10  # no duplicates
+    assert len(C.CLASSES) == 14
+    assert len(set(C.CLASSES)) == 14  # no duplicates
+    # the ten wired classes keep their canonical ranks; the four M12 classes append
+    assert C.CLASSES[:10] == (
+        C.CONVERSATIONAL, C.PROACTIVE, C.LONG_HORIZON, C.DELEGATION, C.FAILURE,
+        C.SECURITY, C.CONFLICTING_PRIORITIES, C.PROVIDER_FAILURE,
+        C.COGNITIVE_ERROR, C.RESTART,
+    )
 
 
 def test_empty_report_is_uncertified(C):
@@ -51,7 +58,7 @@ def test_coverage_counts_exercised_not_closed(C):
     ])
     assert rep.exercised_classes == (C.CONVERSATIONAL, C.PROACTIVE)
     assert rep.closed_classes == (C.CONVERSATIONAL,)
-    assert abs(rep.coverage - 2 / 10) < 1e-9
+    assert abs(rep.coverage - 2 / 14) < 1e-9
     assert abs(rep.closed_loop_rate - 1 / 2) < 1e-9
     assert rep.is_certified is False
 
@@ -122,14 +129,14 @@ def test_from_map_only_lists_given_classes(C):
     rep = C.from_map({C.CONVERSATIONAL: True})
     assert rep.exercised_classes == (C.CONVERSATIONAL,)
     # every other class is missing (absent → not exercised)
-    assert len(rep.missing_classes) == 9
+    assert len(rep.missing_classes) == 13
 
 
 def test_to_dict_is_json_shaped(C):
     rep = C.from_map({C.CONVERSATIONAL: True, C.PROACTIVE: False})
     d = rep.to_dict()
     assert d["is_certified"] is False
-    assert d["coverage"] == round(2 / 10, 4)
+    assert d["coverage"] == round(2 / 14, 4)
     assert d["exercised"] == [C.CONVERSATIONAL, C.PROACTIVE]
     assert d["closed"] == [C.CONVERSATIONAL]
     assert C.PROACTIVE in d["missing"] and C.CONVERSATIONAL not in d["missing"]
@@ -151,9 +158,11 @@ def test_report_is_defensive_on_junk(C):
 
 
 def test_summary_names_missing_classes(C):
-    rep = C.from_map({c: True for c in C.CLASSES[:8]})  # 8 closed, 2 missing
+    rep = C.from_map({c: True for c in C.CLASSES[:8]})  # 8 closed, 6 missing
     s = rep.summary()
     assert "incomplete" in s
+    # summary names the first four missing in canonical order: cognitive_error,
+    # restart, then the M12 open classes
     assert C.COGNITIVE_ERROR in s and C.RESTART in s
 
 
@@ -201,7 +210,7 @@ def test_ledger_tracks_multiple_classes(C):
     rep = led.report()
     assert set(rep.closed_classes) == {C.PROACTIVE, C.CONVERSATIONAL}
     assert C.FAILURE in rep.exercised_classes and C.FAILURE not in rep.closed_classes
-    assert rep.is_certified is False  # only 3 of 10 touched
+    assert rep.is_certified is False  # only 3 of 14 touched
 
 
 def test_ledger_ignores_non_canonical(C):
@@ -234,4 +243,4 @@ def test_ledger_full_window_certifies(C):
     for c in C.CLASSES:
         led.observe(c, closed_loop=True)
     assert led.report().is_certified is True
-    assert led.observations == 10
+    assert led.observations == 14

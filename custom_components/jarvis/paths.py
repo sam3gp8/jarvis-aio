@@ -109,3 +109,60 @@ def config_path(*parts: str, hass: Any | None = None) -> Path:
 def config_path_str(*parts: str, hass: Any | None = None) -> str:
     """String form for libraries that do not accept pathlib.Path."""
     return str(config_path(*parts, hass=hass))
+
+
+def atomic_write_bytes(path: str, data: bytes) -> None:
+    """Write ``data`` to ``path`` atomically via a unique temp file in the same
+    directory (thread-safe, O_EXCL via NamedTemporaryFile, never follows a
+    pre-existing symlink at ``path``, cleans up on error)."""
+    import tempfile
+
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=parent, prefix=".jarvis_", suffix=".tmp", delete=False
+        ) as f:
+            tmp_path = f.name
+            f.write(data)
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def safe_move_file(src: str, dst: str) -> None:
+    """Move ``src`` to ``dst`` atomically, with thread-safe EXDEV fallback."""
+    import errno
+    import shutil
+    import tempfile
+
+    try:
+        os.replace(src, dst)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    parent = os.path.dirname(dst) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=parent, prefix=".jarvis_mv_", suffix=".tmp", delete=False
+        ) as f:
+            tmp_path = f.name
+        shutil.copy2(src, tmp_path)
+        os.replace(tmp_path, dst)
+        tmp_path = None
+        os.remove(src)
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass

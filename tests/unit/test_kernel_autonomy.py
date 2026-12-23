@@ -67,7 +67,7 @@ def test_sensitive_earns_act_on_a_strong_record(autonomy, outcome):
 
 def test_sensitive_with_enough_samples_but_poor_rate_stays_low(autonomy, outcome):
     # 25 samples but only 0.5 success → below RATE_CONFIRM → floor.
-    g = autonomy.grant("cover.open_cover", _stats(outcome, 25, 12))
+    g = autonomy.grant("climate.set_temperature", _stats(outcome, 25, 12))
     assert g.level == autonomy.SUGGEST
 
 
