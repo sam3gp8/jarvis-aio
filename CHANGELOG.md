@@ -1,3 +1,13 @@
+## [9.326.0] — Fix: the integration (and the panel) failed to load after updating (#835)
+
+Updating to a recent release could leave JARVIS with no panel and the integration failing to set up. Two setup-time bugs, both fixed.
+
+- **Fatal: a wrong import took the whole integration down.** The new AI Task platform (`ai_task.py`, M21) imported `DeviceInfo` from `homeassistant.helpers.device_info` — a module that doesn't exist in Home Assistant — so the platform failed to import, `async_forward_entry_setups` raised, and setup aborted (`ModuleNotFoundError: No module named 'homeassistant.helpers.device_info'`). The entity shells can only be imported with real HA present, so the sandbox test suite never exercised this path. Fixed to import `DeviceInfo` from `homeassistant.helpers.device_registry` (the rest of the integration's convention), and added a static test that scans every module for imports from non-existent HA paths — catching this class of bug without needing HA installed.
+- **Blocking call on the event loop during setup.** Reading `db_storage_path` at setup lazily triggered `jarvis_config.load()`, which does a blocking `open()` of `config.json` on the event loop (HA's loop-blocking guard logged it). The config is now primed in the executor before the first read, so setup never blocks the loop and every later read is a non-blocking cache hit.
+
+No config or behaviour change — this is purely a setup-reliability fix. Update to v9.326.0 to restore the panel.
+
+
 ## [9.323.0] — Let JARVIS reorganise the home by voice: the admin write tier, shipped off (`MCU-GCR-002` M22, gap 20)
 
 Second slice of M22, and the one with the widest blast radius: JARVIS can now **change the Home Assistant setup itself** — but only when you turn it on. The switch ships **off**, under **Settings → Safety**, and enabling it is deliberately your decision, not something JARVIS can learn to do.
