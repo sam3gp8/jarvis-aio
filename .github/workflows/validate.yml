@@ -29,7 +29,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Hassfest validation
-        # pinned to a commit (was floating @master); bump when updating
         uses: home-assistant/actions/hassfest@a7c616ce81ccda50150bf1595786c71b1883fabb
 
   hacs:
@@ -40,7 +39,6 @@ jobs:
         with:
           persist-credentials: false
       - name: HACS validation
-        # pinned to v22.5.0 (was floating @main)
         uses: hacs/action@d556e736723344f83838d08488c983a15381059a
         with:
           category: integration
@@ -60,9 +58,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
-        # numpy + pillow are Home Assistant core runtime deps; the room-shape
-        # detection (#405) uses them, and its unit tests need them to run (they
-        # skip gracefully otherwise).
         run: python -m pip install --upgrade pip pytest pytest-asyncio pyflakes pyyaml voluptuous numpy pillow
       - name: Audit (compile + imports + names)
         run: python scripts/audit.py
@@ -109,19 +104,18 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14"
+          # Match Home Assistant 2026.10.4 and its supported Python runtime.
+          # PHACC currently exposes a stale Bluetooth fixture on Python 3.14.
+          python-version: "3.13"
       - name: Install integration-test dependencies
-        # PHACC provides the real `hass` fixture (and pulls in homeassistant +
-        # pytest-asyncio). home-assistant-frontend supplies the `hass_frontend`
-        # module that the frontend/panel_custom hard dependencies need during
-        # setup. The conversation backend (hassil/intents/gazetteer_matcher) is
-        # NOT needed: the smoke test mocks the platform forward.
+        # Pin PHACC because its newest release's mock_bluetooth_adapters fixture
+        # patches habluetooth.util.recover_adapter, removed from the current
+        # habluetooth API. 0.13.375 also pulls HA 2026.10.4, matching the
+        # integration's deployed compatibility target.
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest-homeassistant-custom-component home-assistant-frontend
+          python -m pip install pytest-homeassistant-custom-component==0.13.375 home-assistant-frontend
       - name: Integration smoke tests
-        # Invoked via `python -m pytest` so the repo root is on sys.path (the
-        # conftest merges custom_components into PHACC's package __path__).
         run: python -m pytest tests/integration/ -q
 
   frontend:
