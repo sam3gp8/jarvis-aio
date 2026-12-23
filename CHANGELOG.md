@@ -1,3 +1,13 @@
+## [9.315.0] — Settings panel: everything fits again
+
+A pile of feature settings had become unreadable — cards squeezed into narrow columns, switches sitting on top of their labels, fields cut off at the card's right edge.
+
+- **Root cause.** Over several milestones, whole feature areas (Conversation, Calls & Door, Household, Awareness, Devices) were appended to `_fastChatRows` and rendered as **direct children of the AI-models `.model-row` grid** (`110px / 135px / 1fr`). Every toggle, field and entity picker was forced into one of those narrow fixed tracks and then clipped by the card's `overflow: hidden` — hence the cramped, overlapping, cut-off panel.
+- **Fix.** Those areas now render as their **own full-width Settings panels**, grouped by theme: **Conversation** (streaming replies, barge-in, show-on-screen, interpreter), **Calls & Door** (call announcer, visitor dialogue), **Household** (to-do lists, timers, upkeep watch), **Awareness** (photo input, camera-event awareness, network awareness) and **Devices** (robot-fleet guard, 3D-printer/workshop alerts, car). Each row gets its full card width, so labels, toggles, inputs and entity pickers line up and read cleanly from desktop down to phone width.
+- **No behaviour change.** Pure relocation of existing markup: identical `data-cfg-key`s and the same delegated save wiring — every option keeps its value and its control, only in a card where it fits. The genuinely fast-chat controls (enable, complexity threshold, status, test-model) stay in the AI-models row where they belong. Each new panel is mapped into the Settings sub-navigation (Conversation/Calls → Voice, Household/Devices → Home, Awareness → Cameras).
+- **Verification.** `scripts/smoke_panel.js` (522 checks) and the panel section/parity/audit unit tests pass; the panels were rendered in a real browser at 1440 / 960 / 430 px with zero horizontal overflow.
+
+
 ## [9.314.0] — JARVIS keeps an eye on the car (`MCU-GCR-002` M19, gap 12)
 
 Third slice of M19: the car. JARVIS reads your vehicle's status on request, and — only ever as an offer — can pre-condition the cabin before you head out.
