@@ -516,6 +516,10 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # read-only: JARVIS reports what the monitor found; it commands no device,
     # changes no home or network state, and blocks/isolates nothing.
     "network_status",
+    # car_status reads a connected vehicle's status (charge/fuel, range, lock,
+    # charging, open doors/windows, location — M19, gap 12). Strictly read-only:
+    # it reports; it never locks/unlocks, starts the climate, or changes the car.
+    "car_status",
     # talk_to_visitor speaks to / listens to someone at a camera-doorbell and can
     # take a message (M16, gap 4). A communication action over the camera
     # backchannel, like camera_speak / listen_to_camera — it commands no device

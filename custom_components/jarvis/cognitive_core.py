@@ -3893,6 +3893,11 @@ async def _tick_body(cycle_id: str):
                          + await cognition.async_predict_routine_start(hass, now_t))
                 preds += await cognition.predict_departure(hass, now_t)
                 preds += await cognition.async_predict_commute(hass, now_t)
+                try:
+                    from . import car as _car
+                    preds += await _car.precondition_suggestion(hass, now_t)
+                except Exception:
+                    pass
                 for pred in preds:
                     actions.append(pred)
                     from .websocket import jarvis_log

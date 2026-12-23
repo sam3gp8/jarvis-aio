@@ -1360,6 +1360,31 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "car_status",
+            "description": (
+                "Report the car's status: charge or fuel level, driving range, "
+                "lock state, whether it's plugged in / charging, any door or "
+                "window left open, and where it is. Use when the owner asks about "
+                "the car, its battery or fuel, its range, whether it's locked, or "
+                "where it is. Read-only — it reports; it never locks, unlocks, "
+                "starts the climate, or changes the car. Optional 'name' picks one "
+                "car when more than one is set up. Says so plainly when no car is "
+                "connected."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Optional: which car, when more than one is set up.",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "talk_to_visitor",
             "description": (
                 "Talk to someone at a camera/doorbell: either a bounded "
@@ -3833,6 +3858,23 @@ async def _exec_network_status(hass: HomeAssistant, args: dict) -> str:
         return json.dumps({"error": str(exc)})
 
 
+async def _exec_car_status(hass: HomeAssistant, args: dict) -> str:
+    """Report the car's status — charge/fuel, range, lock, charging, open doors or
+    windows, location (M19, gap 12). Read-only: it reports, never actuates the car.
+    Says so cleanly when no car is connected. Never raises."""
+    try:
+        from . import car
+        if not car.car_status_enabled(hass):
+            return json.dumps({"enabled": False})
+        name = str(args.get("name", "") or "").strip() or None
+        rep = car.status_report(hass, name)
+        if not rep.get("cars"):
+            rep["note"] = "No car is connected."
+        return json.dumps(rep)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 async def _exec_talk_to_visitor(hass: HomeAssistant, args: dict) -> str:
     """Talk to a visitor at a camera/doorbell (M16, gap 4). A visitor is the
     restricted audience — no occupancy, names or schedule is disclosed; JARVIS
@@ -4663,6 +4705,7 @@ _TOOL_MAP = {
     "manage_timer":         _exec_manage_timer,
     "upkeep_report":        _exec_upkeep_report,
     "network_status":       _exec_network_status,
+    "car_status":           _exec_car_status,
     "talk_to_visitor":      _exec_talk_to_visitor,
     "start_interpreter":    _exec_start_interpreter,
     "stop_interpreter":     _exec_stop_interpreter,
