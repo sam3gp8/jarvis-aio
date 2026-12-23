@@ -383,7 +383,9 @@ a confirm for anything consequential.
 
 **Definition of done** - Photo input, network awareness, and the rich
 button/camera-event inputs ship. - Gesture has a written go/no-go from
-the spike.
+the spike: see `docs/MCU_GAP18_GESTURE_GO_NO_GO.md` (verdict NO-GO on a
+camera-pose engine; the only near-zero-false-trigger surface — near-field
+touchless sensors — is already covered by the shipped `event.*` plumbing).
 
 ### M19 --- Machines beyond the house core
 
