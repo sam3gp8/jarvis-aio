@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import importlib.util
 import sys
 import tempfile
 from pathlib import Path
 
 from google import antigravity
+
+policy = importlib.import_module("google.antigravity.hooks.policy")
 
 # Load the standalone adapter module directly. Importing it through
 # custom_components.jarvis would execute the integration __init__.py and pull
@@ -36,7 +39,8 @@ async def main() -> None:
             antigravity.BuiltinTools.all_tools()
         )
         assert config.capabilities.agent_behavior == antigravity.AgentBehavior.INTERACTIVE
-        assert config.policies == [antigravity.policy.allow_all()]
+        assert len(config.policies) == 1
+        assert config.policies[0].tool == policy.allow_all().tool
         assert not getattr(config, "tools", None)
         assert config.workspaces == [str(Path(root).resolve())]
         # Entering the real Agent context starts localharness and completes its
