@@ -9,6 +9,14 @@ Second M20 slice — the what-if now covers **moving a load to a different time*
 - **Rides existing config, kernel-safe.** Reuses the whole-home meter and appliance profiles from Settings → Energy and the single what-if toggle in Settings → Household — no new switch. Deterministic and offline; no new `services.async_call` — the bypass ledger stays 52 and `what_if` is still classified read-only.
 - **Tests.** `tests/unit/test_m20_whatif.py` grows to cover the hour parser, the pure load-shift estimator (peak-overlap, the draw-drop range, the data gate, the no-appliance-power gate, claim typing), and the read-only entry point (offers never schedules; needs a target time; disabled) with an injected meter-history seam.
 
+## [9.318.0] — Streamed replies no longer come back blank
+
+With **streaming replies** turned on, a chat request (and any voice turn whose pipeline doesn't synthesise the streamed tokens itself) could come back completely empty — no text, no speech — even though the model had answered.
+
+- **Root cause.** When a reply streamed into Home Assistant's chat log for early TTS, JARVIS then set the turn's canonical `IntentResponse` speech to an empty string, to avoid the answer playing twice. But that response text is exactly what the Assist text chat, the logbook, and any pipeline that doesn't consume the delta stream for TTS display and speak. Blanking it left those surfaces with nothing — so a typed request looked like it was ignored.
+- **Fix.** A streamed reply now carries its **full text** as the canonical response, matching Home Assistant's own streaming conversation agents: the voice pipeline plays the stream once, and every other surface reads the full answer. Only JARVIS's own Cast-announce path — which speaks the whole reply on a separate speaker itself — still suppresses the pipeline speech, so nothing plays twice.
+- **Scope.** One-line condition change in `conversation.py`; no change to the streaming bridge, barge-in, or the Cast-routing path. Does not affect installs with streaming replies off.
+- **Tests.** `tests/unit/test_conversation_dispatch.py`: a streamed turn now asserts its deltas reach the chat log **and** the result's speech is the whole answer, not an empty string.
 
 ## [9.317.0] — "What if I drop the heat 3 degrees tonight?" (`MCU-GCR-002` M20, gap 15)
 
@@ -20,7 +28,6 @@ First slice of M20 — household what-if. JARVIS can already tell you what the h
 - **It never touches the thermostat.** `what_if` only estimates and *offers* the change — "want me to lower it to 18°C for tonight? I'll change it only if you tell me to." Applying it is a separate, confirmed thermostat command, exactly as before.
 - **Portable, offline, kernel-safe.** No entity id baked in — the thermostat and the outdoor source auto-detect (or you can point them in Settings → Household, where a toggle and the minimum-history control also live). The estimate is a plain deterministic read over recorded temperatures, so it works with every LLM provider down; no new `services.async_call` and no new actuator path — the bypass ledger stays 52, and `what_if` is classified read-only.
 - **Tests.** `tests/unit/test_m20_whatif.py`: the pure estimator (range ordering, reheat discount, the data-gate that yields "not enough data", the warm-outside and raise-the-heat edges, claim typing), the natural-language setback parser, and the read-only entry point (offers, never applies; auto-detect; thin-history) with an injected recorder seam.
-
 
 ## [9.316.0] — The robots get alerts, and the workshop gets a voice (`MCU-GCR-002` M19, gaps 12 & 14)
 
