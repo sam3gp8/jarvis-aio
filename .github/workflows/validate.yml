@@ -1,4 +1,5 @@
 name: Validate
+# Keep validation aligned with the Python 3.14 Home Assistant test runtime.
 
 on:
   push:
