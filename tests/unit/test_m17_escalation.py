@@ -272,3 +272,24 @@ def test_parse_alert_key(esc):
     assert esc.parse_alert_key("hazard:smoke:sensor.kitchen_1") == (
         "hazard", "smoke", "sensor.kitchen_1")
     assert esc.parse_alert_key("intrusion") == ("intrusion", "", "")
+
+# ── Home Assistant callback thread-safety ─────────────────────────────────────
+
+async def test_escalation_watcher_tick_is_marked_as_ha_callback(esc):
+    h = _hass()
+    captured = {}
+
+    def tracker(cb):
+        captured["callback"] = cb
+        return lambda: None
+
+    watcher = esc.EscalationWatcher(h, tracker=tracker)
+    await watcher.async_start()
+
+    tick = captured["callback"]
+    assert getattr(tick, "_hass_callback", False) is True
+
+    tick(None)
+    assert len(h._tasks) == 1
+    h.close_pending()
+
