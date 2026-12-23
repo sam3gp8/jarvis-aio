@@ -1,10 +1,7 @@
-"""Validate the adapter against the pinned real Google Antigravity SDK API.
-
-This is an offline contract check: it constructs the real SDK config and Agent
-object but does not launch localharness or make a model/API request.
-"""
+"""Validate the pinned SDK API and launch its native runtime without a model call."""
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
 import tempfile
@@ -27,7 +24,7 @@ AntigravityAdapter = ADAPTER_MODULE.AntigravityAdapter
 AntigravityAdapterConfig = ADAPTER_MODULE.AntigravityAdapterConfig
 
 
-def main() -> None:
+async def main() -> None:
     with tempfile.TemporaryDirectory(prefix="jarvis-antigravity-contract-") as root:
         adapter = AntigravityAdapter(AntigravityAdapterConfig(
             workspaces=(root,),
@@ -43,12 +40,13 @@ def main() -> None:
             "*", "list_workspace", "read_workspace_file", "search_workspace"
         }
         assert config.workspaces == [str(Path(root).resolve())]
-        # Constructing the real Agent validates the SDK's public constructor
-        # contract without starting its native subprocess or requiring API use.
-        agent = antigravity.Agent(config)
-        assert agent is not None
-    print("Antigravity SDK 0.1.24 contract check passed (offline; no native launch).")
+        # Entering the real Agent context starts localharness and completes its
+        # local startup handshake. No chat turn is sent, so this validates the
+        # packaged native runtime without consuming API quota.
+        async with antigravity.Agent(config):
+            pass
+    print("Antigravity SDK 0.1.24 API and native runtime startup check passed (no model request).")
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
