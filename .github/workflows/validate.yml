@@ -10,6 +10,12 @@ on:
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
+    inputs:
+      run_python_313:
+        description: "Also run the full validation suite on Python 3.13"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.13", "3.14"]
+        python-version: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.run_python_313 && '["3.14", "3.13"]' || '["3.14"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -80,7 +86,7 @@ jobs:
         run: python -m pytest tests/ -q
 
   antigravity-sdk:
-    name: Antigravity SDK contract (py 3.13)
+    name: Antigravity SDK contract (py 3.14)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -88,7 +94,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - name: Install pinned official SDK
         run: python -m pip install --upgrade pip google-antigravity==0.1.24
       - name: Validate adapter against real SDK API
@@ -103,7 +109,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - name: Install integration-test dependencies
         # PHACC provides the real `hass` fixture (and pulls in homeassistant +
         # pytest-asyncio). home-assistant-frontend supplies the `hass_frontend`
