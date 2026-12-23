@@ -3215,6 +3215,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <div class="head"><span>Calls &amp; Door</span><span class="side">CALLS</span></div>
         <div class="toggle-list">
           ${this._callAnnouncerRows(c)}
+          ${this._proactiveCommsRow(c)}
           ${this._visitorRows(c)}
         </div>
       </div>
@@ -3636,6 +3637,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <span title="Optional: the sensor attribute that holds the caller's name or number, if your setup exposes one.">Caller-id attribute (optional)</span>
         <input class="cfg-field" type="text" data-cfg-key="call_announce_caller_attribute"
                value="${(cfg && cfg.call_announce_caller_attribute) || ''}" placeholder="e.g. caller">
+      </div>`;
+  }
+
+  // Proactive calls & texts (M16): let JARVIS place a call or send a text on its
+  // own when a situation clearly calls for reaching someone — not only when you
+  // ask. Off by default (it's outbound contact that leaves the house). It never
+  // widens WHO can be reached: place_call / send_text still only reach a saved
+  // contact, the owner, or a number you've given, and never emergency numbers.
+  // The safety escalation ladder is a separate switch.
+  _proactiveCommsRow(cfg) {
+    const on = !!(cfg && cfg.proactive_comms);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS place a call or send a text on its own when a situation clearly calls for reaching someone, instead of only when you ask. It still only reaches a saved contact, you, or a number you've given it — never a number you haven't, and never emergency/short-code numbers. Off by default. (Emergency auto-reach is the separate escalation ladder.)">Proactive calls &amp; texts (acts on its own)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="proactive_comms" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
       </div>`;
   }
 
@@ -7265,6 +7281,58 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }).join('');
     return '<option value="">All announcement speakers (broadcast)</option>' + opts;
   }
+
+  // Chat-tab "Call & Text" box: place a call or send a text right from the Chat
+  // tab, using the same sip_call / sms_link backends the agent tools use (M16).
+  // Shows only the halves that are set up: calling needs sip_enabled, texting
+  // needs the Google Voice send service (sms_transport_ready). When neither is
+  // on, a one-line hint points at Settings. Nothing here changes config — the
+  // buttons fire jarvis/place_call and jarvis/send_text one-shot.
+  _callTextPanel(cfg) {
+    cfg = cfg || {};
+    const canCall = !!cfg.sip_enabled;
+    const canText = !!cfg.sms_transport_ready;
+    if (!canCall && !canText) {
+      return `
+    <div class="panel chat-comms-panel" style="margin-top:14px;">
+      <div class="head"><span>Call &amp; Text</span><span class="side">REACH OUT</span></div>
+      <div class="comms-hint">Set up calling or texting in <button class="link-btn" data-goto-section="voice">Settings → Voice</button> to place a call or send a text from here.</div>
+    </div>`;
+    }
+    const contacts = (cfg.sip_contacts && typeof cfg.sip_contacts === 'object') ? cfg.sip_contacts : {};
+    const names = Object.keys(contacts);
+    const contactOpts = names.map(n => `<option value="${this._esc(n)}">${this._esc(n)}</option>`).join('');
+    const contactDatalist = names.map(n => `<option value="${this._esc(n)}"></option>`).join('');
+    const callBlock = canCall ? `
+      <div class="comms-block">
+        <label>Place a call <span class="mode-bind-sub">ring a saved contact, or type a number</span></label>
+        <div class="comms-row">
+          <select class="cfg-field" id="call-contact">
+            <option value="">— saved contact —</option>${contactOpts}
+          </select>
+          <input class="cfg-field cfg-text" id="call-number" type="tel" inputmode="tel" placeholder="or a number" autocomplete="off">
+        </div>
+        <input class="cfg-field cfg-text" id="call-message" type="text" placeholder="(optional) a line to speak when it connects" autocomplete="off">
+        <div class="announce-send-row"><button class="btn" id="call-send">Call</button></div>
+      </div>` : '';
+    const textBlock = canText ? `
+      <div class="comms-block">
+        <label>Send a text <span class="mode-bind-sub">a saved contact, or a number you've added</span></label>
+        <input class="cfg-field cfg-text" id="text-to" type="text" list="comms-contacts" placeholder="contact or number" autocomplete="off">
+        <datalist id="comms-contacts">${contactDatalist}</datalist>
+        <textarea class="cfg-field cfg-text" id="text-message" rows="2" placeholder="Type a text message&hellip;"></textarea>
+        <div class="announce-send-row"><button class="btn" id="text-send">Send</button></div>
+      </div>` : '';
+    return `
+    <div class="panel chat-comms-panel" style="margin-top:14px;">
+      <div class="head"><span>Call &amp; Text</span><span class="side">REACH OUT</span></div>
+      <div class="rule-list">
+        ${callBlock}
+        ${textBlock}
+      </div>
+    </div>`;
+  }
+
   _renderModeBindings(d) {
     const areas = d.areasGrid || [];
     const labAreas = Array.isArray(d.config?.lab_areas) ? d.config.lab_areas : [];
@@ -9152,6 +9220,8 @@ ${this._renderExcludedEntities(d)}
         <div class="announce-send-row"><button class="btn" id="announce-send">Speak</button></div>
       </div>
     </div>
+
+    ${this._callTextPanel(d.config || {})}
   </div>
   ` : ''}
 
@@ -10756,6 +10826,60 @@ ${this._renderExcludedEntities(d)}
         this._toast(`✗ ${err?.message || err}`, "err");
       } finally {
         _annSendBtn.disabled = false;
+      }
+    });
+
+    // Chat-tab "Call & Text" (M16): place a call / send a text from the Chat tab
+    // via the same sip_call / sms_link backends the agent tools use. One-shot ws
+    // commands; nothing here changes config. The "set it up" hint jumps to the
+    // Voice settings where calling/texting live.
+    this.shadowRoot.querySelectorAll("[data-goto-section]").forEach(b =>
+      b.addEventListener("click", () =>
+        this._navigateTo("settings", b.getAttribute("data-goto-section"))));
+
+    const _callBtn = this.shadowRoot.getElementById("call-send");
+    if (_callBtn) _callBtn.addEventListener("click", async () => {
+      if (!this._hass) return;
+      const contactEl = this.shadowRoot.getElementById("call-contact");
+      const numEl = this.shadowRoot.getElementById("call-number");
+      const msgEl = this.shadowRoot.getElementById("call-message");
+      const to = ((contactEl && contactEl.value) || (numEl && numEl.value) || "").trim();
+      if (!to) { this._toast("Pick a contact or type a number", "err"); return; }
+      _callBtn.disabled = true;
+      try {
+        const payload = { type: "jarvis/place_call", to };
+        const message = (msgEl && msgEl.value || "").trim();
+        if (message) payload.message = message;
+        await this._hass.callWS(payload);
+        this._toast("✓ calling", "ok");
+        if (numEl) numEl.value = "";
+        if (msgEl) msgEl.value = "";
+        if (contactEl) contactEl.value = "";
+      } catch (err) {
+        this._toast(`✗ ${err?.message || err}`, "err");
+      } finally {
+        _callBtn.disabled = false;
+      }
+    });
+
+    const _textBtn = this.shadowRoot.getElementById("text-send");
+    if (_textBtn) _textBtn.addEventListener("click", async () => {
+      if (!this._hass) return;
+      const toEl = this.shadowRoot.getElementById("text-to");
+      const msgEl = this.shadowRoot.getElementById("text-message");
+      const to = (toEl && toEl.value || "").trim();
+      const message = (msgEl && msgEl.value || "").trim();
+      if (!to) { this._toast("Who should I text?", "err"); return; }
+      if (!message) { this._toast("Type a message first", "err"); return; }
+      _textBtn.disabled = true;
+      try {
+        await this._hass.callWS({ type: "jarvis/send_text", to, message });
+        this._toast("✓ sent", "ok");
+        if (msgEl) msgEl.value = "";
+      } catch (err) {
+        this._toast(`✗ ${err?.message || err}`, "err");
+      } finally {
+        _textBtn.disabled = false;
       }
     });
 
@@ -17029,6 +17153,14 @@ ${this._renderExcludedEntities(d)}
   .announce-send-row { margin-top: 8px; display: flex; justify-content: flex-end; }
   #announce-msg { width: 100%; box-sizing: border-box; margin-top: 8px; }
   #announce-to { width: 100%; box-sizing: border-box; }
+  /* Chat-tab Call & Text (M16): one block per channel, call inputs on a row */
+  .chat-comms-panel .comms-block { display: flex; flex-direction: column; gap: 6px; }
+  .chat-comms-panel .comms-block + .comms-block { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color, rgba(255,255,255,0.08)); }
+  .chat-comms-panel .comms-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chat-comms-panel .comms-row > * { flex: 1; min-width: 120px; box-sizing: border-box; }
+  .chat-comms-panel #call-message, .chat-comms-panel #text-to, .chat-comms-panel #text-message { width: 100%; box-sizing: border-box; }
+  .chat-comms-panel .comms-hint { opacity: 0.7; font-size: 0.9em; line-height: 1.4; }
+  .chat-comms-panel .link-btn { background: none; border: none; padding: 0; color: var(--primary-color, #7cc1ff); cursor: pointer; font: inherit; text-decoration: underline; }
   /* Phase 3: best-effort LLM recognition controls */
   .faces-llm-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 2px; }
   .faces-llm-row label { font-size: 12px; color: var(--text, #cfe); display: flex; align-items: center; gap: 6px; }
