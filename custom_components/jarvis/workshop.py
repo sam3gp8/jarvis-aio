@@ -510,6 +510,32 @@ def _match_progress(state_eid: str, friendly_name: str, progress: list) -> Optio
     return None
 
 
+def status_report(hass) -> dict:
+    """The workshop_status tool payload: every detected printer with its phase and
+    progress %. Read-only; never raises."""
+    printers: list[dict] = []
+    try:
+        progress = []
+        for st in progress_entities(hass):
+            fn = getattr(st, "attributes", {}).get("friendly_name", "")
+            unit = getattr(st, "attributes", {}).get("unit_of_measurement", "")
+            progress.append((st.entity_id, fn, progress_pct(st.state, unit)))
+        for st in state_entities(hass):
+            fn = getattr(st, "attributes", {}).get("friendly_name", "")
+            phase = classify_state(st.state)
+            printers.append({
+                "printer": printer_name(st.entity_id, fn),
+                "entity_id": st.entity_id,
+                "state": st.state,
+                "phase": phase,
+                "pct": _match_progress(st.entity_id, fn, progress),
+            })
+    except Exception:
+        pass
+    return {"enabled": workshop_alerts_enabled(hass), "printers": printers,
+            "count": len(printers)}
+
+
 def briefing_line(hass) -> Optional[str]:
     """One line for the briefing when a print is running, else None. A pull, so it
     appears once per briefing rather than on every progress tick."""

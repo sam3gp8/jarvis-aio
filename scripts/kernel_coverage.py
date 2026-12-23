@@ -516,6 +516,9 @@ _NON_ACTUATOR_TOOLS: frozenset[str] = frozenset({
     # read-only: JARVIS reports what the monitor found; it commands no device,
     # changes no home or network state, and blocks/isolates nothing.
     "network_status",
+    # workshop_status reads a 3D printer's state and progress (M19, gap 14).
+    # Strictly read-only: it reports; it never starts, pauses, or changes a print.
+    "workshop_status",
     # car_status reads a connected vehicle's status (charge/fuel, range, lock,
     # charging, open doors/windows, location — M19, gap 12). Strictly read-only:
     # it reports; it never locks/unlocks, starts the climate, or changes the car.

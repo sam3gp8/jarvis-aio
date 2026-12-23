@@ -3898,6 +3898,11 @@ async def _tick_body(cycle_id: str):
                     preds += await _car.precondition_suggestion(hass, now_t)
                 except Exception:
                     pass
+                try:
+                    from . import robots as _robots
+                    preds += _robots.clean_when_away_suggestion(hass, now_t)
+                except Exception:
+                    pass
                 for pred in preds:
                     actions.append(pred)
                     from .websocket import jarvis_log

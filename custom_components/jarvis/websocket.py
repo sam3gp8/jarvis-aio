@@ -1070,6 +1070,8 @@ async def ws_get_panel_data(
                 "camera_event_entities": _runtime_opt(hass, entry, "camera_event_entities", []),
                 "camera_event_dedup_seconds": _runtime_opt(hass, entry, "camera_event_dedup_seconds", 120),
                 "robot_area_guard_enabled": _as_bool(_runtime_opt(hass, entry, "robot_area_guard_enabled", True)),
+                "robot_alerts_enabled": _as_bool(_runtime_opt(hass, entry, "robot_alerts_enabled", False)),
+                "robot_clean_when_away": _as_bool(_runtime_opt(hass, entry, "robot_clean_when_away", False)),
                 "workshop_alerts_enabled": _as_bool(_runtime_opt(hass, entry, "workshop_alerts_enabled", False)),
                 "workshop_camera_check": _as_bool(_runtime_opt(hass, entry, "workshop_camera_check", True)),
                 "workshop_printer_entities": _runtime_opt(hass, entry, "workshop_printer_entities", []),
@@ -2043,6 +2045,8 @@ PANEL_WRITABLE_KEYS = {
     "camera_event_entities",        # list (M18 gap 21): explicit camera event.* entities to read
     "camera_event_dedup_seconds",   # int  (M18 gap 21): vision-dedup window / per-detection debounce
     "robot_area_guard_enabled",     # bool (M19 gap 12): occupancy + no-overlap guard on robot dispatch (default on)
+    "robot_alerts_enabled",         # bool (M19 gap 12): speak up on robot error/stuck/bin-full (default off)
+    "robot_clean_when_away",        # bool (M19 gap 12): offer to run the vacuum when everyone leaves (default off)
     "workshop_alerts_enabled",      # bool (M19 gap 12): 3D-printer finish/failure/pause alerts (default off)
     "workshop_camera_check",        # bool (M19 gap 12): look at the print-bed camera on a failure (default on)
     "workshop_printer_entities",    # list (M19 gap 12): explicit printer state/progress entities (else auto-detect)

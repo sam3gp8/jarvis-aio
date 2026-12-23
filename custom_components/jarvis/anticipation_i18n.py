@@ -180,6 +180,19 @@ MESSAGES: dict[str, dict[str, str]] = {
         "uk": "Ви виїжджаєте на {event} приблизно через {minutes} хв — запустити клімат-контроль {car}, щоб було комфортно?",
         "pl": "Wyjazd na {event} za około {minutes} minut — uruchomić klimatyzację {car}, aby było komfortowo?",
     },
+    # Suggestion-first "clean while the house is empty". An offer, never an action.
+    "robot_clean_away": {
+        "en": "Everyone's out — shall I run {robot} while the house is empty?",
+        "fr": "Tout le monde est parti — dois-je lancer {robot} pendant que la maison est vide ?",
+        "de": "Alle sind aus dem Haus – soll ich {robot} laufen lassen, solange niemand da ist?",
+        "es": "No hay nadie en casa; ¿pongo a funcionar {robot} mientras está vacía?",
+        "it": "Non c'è nessuno in casa; faccio partire {robot} mentre è vuota?",
+        "nl": "Iedereen is weg — zal ik {robot} laten lopen nu het huis leeg is?",
+        "pt": "Não há ninguém em casa — quer que eu ponha {robot} a funcionar enquanto está vazia?",
+        "ru": "Дома никого нет — запустить {robot}, пока в доме пусто?",
+        "uk": "Удома нікого немає — запустити {robot}, поки в домі порожньо?",
+        "pl": "Nikogo nie ma w domu — uruchomić {robot}, póki jest pusto?",
+    },
     # A person is on the way home.
     "arriving": {
         "en": "{name} is heading home — about {distance} km out.",

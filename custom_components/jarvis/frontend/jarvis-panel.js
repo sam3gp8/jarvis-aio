@@ -3264,10 +3264,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // anyway" for one dispatch. Turning this off removes both guards.
   _robotsRows(cfg) {
     const on = !(cfg && cfg.robot_area_guard_enabled === false);
+    const alerts = !!(cfg && cfg.robot_alerts_enabled);
+    const away = !!(cfg && cfg.robot_clean_when_away);
     return `
       <div class="model-hint model-thinking-row">
         <span title="When on (default), JARVIS won't start a robot vacuum or mower in a room that looks occupied, or send a second robot to a room it just dispatched one to. You can always override a single run by saying 'send it anyway'. Turn off to remove both guards.">Robot fleet safety guard (occupancy + no-overlap)</span>
         <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="robot_area_guard_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row">
+        <span title="When on, JARVIS speaks up once when a vacuum or mower needs you — an error, stuck, or a full bin. Off by default.">Robot alerts (stuck / bin-full / error)</span>
+        <button class="toggle-btn ${alerts ? 'on' : 'off'}" data-cfg-key="robot_alerts_enabled" data-cfg-val="${alerts ? 'false' : 'true'}">${alerts ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row">
+        <span title="When on, JARVIS offers to run the vacuum once everyone has left the house. It only asks — it never starts a robot on its own. Off by default.">Offer to clean when everyone leaves</span>
+        <button class="toggle-btn ${away ? 'on' : 'off'}" data-cfg-key="robot_clean_when_away" data-cfg-val="${away ? 'false' : 'true'}">${away ? 'ON' : 'OFF'}</button>
       </div>`;
   }
 

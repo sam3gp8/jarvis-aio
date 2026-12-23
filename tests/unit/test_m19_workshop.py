@@ -316,6 +316,19 @@ def test_briefing_line_reports_active_print(ws):
     assert line == "X1C Print is 60% through a print."
 
 
+def test_status_report_payload(ws):
+    states = [
+        _State("sensor.x1c_print_status", "X1C Print Status", state="Printing"),
+        _State("sensor.x1c_print_progress", "X1C Print Progress", state="60", unit_of_measurement="%"),
+    ]
+    rep = ws.status_report(_Hass(states=states, config=_enabled()))
+    assert rep["count"] == 1
+    p = rep["printers"][0]
+    assert p["printer"] == "X1C Print"
+    assert p["phase"] == "printing"
+    assert p["pct"] == 60.0
+
+
 def test_briefing_line_none_when_idle_or_disabled(ws):
     states = [_State("sensor.x1c_print_status", "X1C Print Status", state="Operational")]
     # idle → no line even when enabled
