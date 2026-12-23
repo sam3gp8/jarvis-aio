@@ -14,7 +14,8 @@
     "recorder",
     "logbook",
     "media_source",
-    "ffmpeg"
+    "ffmpeg",
+    "ai_task"
   ],
   "codeowners": [
     "@sam3gp8"
