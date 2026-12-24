@@ -152,8 +152,13 @@ def test_reopen_uses_should_reopen_and_grace():
         "reopen must use should_reopen, not only should_continue"
     assert "_ccg.consume_followup(device_id)" in src, \
         "the strict gate must consult the follow-up grace window"
-    assert "_cc.note_followup_expected(reopen_device)" in src, \
-        "the satellite-plays branch must grace the follow-up"
+    # The satellite-plays branch must grace the follow-up on the TURN's own
+    # device: reopen_device is None when the reply streamed or the satellite spoke
+    # it itself, and note_followup_expected(None) is a silent no-op.
+    assert "_reopen_dev = reopen_device or device_id" in src, \
+        "the satellite-plays branch must fall back to the turn device, not None"
+    assert "_cc.note_followup_expected(_reopen_dev)" in src, \
+        "the satellite-plays branch must grace the follow-up on the real device"
 
 
 def test_stop_command_bargein_passes_strict_gate():
@@ -1060,6 +1065,71 @@ def test_streamed_reply_still_carries_full_text_as_speech(monkeypatch):
     assert result.response.speech == full
     assert result.response.speech != ""
     assert result.conversation_id == "chat"
+
+
+def test_streamed_voice_followup_grace_uses_the_turn_device(monkeypatch):
+    """Regression: when a VOICE reply streams into the chat log (streaming_reply
+    on) — or the satellite simply speaks the reply itself — the Cast-routing
+    block is skipped, so ``reopen_device`` stays None. The continued-conversation
+    follow-up grace must still be recorded for THIS turn's own satellite device,
+    not None. ``note_followup_expected(None)`` is a silent no-op, so the grace was
+    never recorded: JARVIS asked a follow-up question, reopened the mic, and then
+    the owner's answer was dropped by the strict quiet-hours/media gate — the "no
+    response in conversation" the owner saw with streaming_reply on."""
+    import asyncio
+    import sys
+
+    mod = _load_conversation_module(monkeypatch)
+    agent = _make_dispatch_agent(mod)
+    # barge_in off (default); relevance_gate on; it is quiet hours, so the gate is
+    # STRICT — exactly the condition under which a missing grace drops the answer.
+    agent._opt = lambda key, default=None: {
+        "barge_in": False, "relevance_gate": True}.get(key, default)
+    agent._in_quiet_hours = lambda: True
+    # The continue block's media check passes an ``exclude`` kwarg.
+    agent._media_playing_near = lambda device_id, exclude=None: False
+    # Owner has streaming_reply on (so the Cast block is skipped → reopen_device None).
+    agent.hass.data = {"jarvis": {"entry-1": {
+        "runtime_config": {"streaming_reply": True}}}}
+
+    local_engine = sys.modules[f"{mod.__package__}.local_engine"]
+    async def unhandled_local(*args, **kwargs):
+        return types.SimpleNamespace(handled=False, text="")
+    local_engine.try_local = unhandled_local
+
+    cc = sys.modules[f"{mod.__package__}.continued_conversation"]
+    noted = []
+    cc.enabled = lambda: True
+    cc.should_reopen = lambda text: text.strip().endswith("?")
+    cc.consume_followup = lambda device_id: False
+    cc.note_followup_expected = lambda device_id, ttl=12.0: noted.append(device_id)
+
+    class _ChatLog:
+        async def async_add_delta_content_stream(self, agent_id, stream):
+            async for _ in stream:
+                pass
+
+    agent_mod = sys.modules[f"{mod.__package__}.agent"]
+    full = "Of course, sir. Shall I ring that number now?"
+    async def streaming_agent(hass, **kwargs):
+        on_delta = kwargs.get("on_text_delta")
+        if on_delta is not None:
+            on_delta(full)
+        return full
+    agent_mod.run_agent = streaming_agent
+
+    # A VOICE turn (device_id present) that passes the strict gate ("are" is a
+    # question-start) and whose reply invites a follow-up (ends with "?").
+    user_input = types.SimpleNamespace(
+        text="are you able to place calls?", device_id="sat-dev-kitchen",
+        conversation_id="voice", language="en", context={})
+
+    result = asyncio.run(agent._handle_message_impl(user_input, _ChatLog()))
+
+    # The grace is filed under the REAL satellite device so the owner's immediate
+    # answer survives the strict gate — never None (which silently records nothing).
+    assert noted == ["sat-dev-kitchen"], noted
+    assert result.continue_conversation is True
 
 
 def test_handle_message_salvages_when_agent_raises(monkeypatch):
