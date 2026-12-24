@@ -13,6 +13,7 @@ stays inert (``backend_available() → False``) and voice control is unaffected.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 
@@ -24,14 +25,20 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 _LOGGER = logging.getLogger(__name__)
 
 # The converted model is hosted as release assets on the integration's own repo
-# (the .onnx is Apache-2.0; the frozen export is redistributed under the same
-# license — see docs/voice-recognition.md). Keep the tag in step with any model
-# swap so an old cache is replaced on the next provision.
+# (WeSpeaker Apache-2.0 / VoxCeleb CC-BY-4.0 — see docs/voice-recognition.md).
+# IMPORTANT for whoever publishes it: create the release as a **pre-release** with
+# **make_latest=false** and a NON-semver tag, so HACS never offers it to users as
+# a Jarvis update. Each file is verified against a pinned SHA-256 after download,
+# so a corrupt/tampered asset is rejected rather than loaded. Bump the tag (and
+# these hashes) in step with any model swap.
 MODEL_TAG = "speaker-model-wespeaker-v1"
 _BASE = f"https://github.com/sam3gp8/jarvis-aio/releases/download/{MODEL_TAG}"
+# name -> (sha256, min_bytes)
 _ASSETS = {
-    "speaker_graph.json": 100,          # min bytes (a few KB in practice)
-    "speaker_weights.npz": 1_000_000,   # min bytes (~12 MB in practice)
+    "speaker_graph.json": (
+        "935dbfaaedc6fb21e221ee2642d8ed39ed6e04d5014af71c9da9b2840f8b867f", 100),
+    "speaker_weights.npz": (
+        "22d738f6cfed438d34ec660b3fa4caaee0c9f0cee7bd37894ce8bf8c4d965f9e", 1_000_000),
 }
 _TIMEOUT = aiohttp.ClientTimeout(total=300)
 
@@ -54,7 +61,8 @@ def _cfg(key, default):
         return default
 
 
-async def _download_one(hass: HomeAssistant, url: str, dest: str, min_bytes: int) -> bool:
+async def _download_one(hass: HomeAssistant, url: str, dest: str,
+                        sha256: str, min_bytes: int) -> bool:
     session = async_get_clientsession(hass)
     tmp = dest + ".part"
     try:
@@ -65,6 +73,11 @@ async def _download_one(hass: HomeAssistant, url: str, dest: str, min_bytes: int
             data = await resp.read()
         if len(data) < min_bytes:
             _LOGGER.warning("speaker model: %s too small (%d bytes)", url, len(data))
+            return False
+        got = hashlib.sha256(data).hexdigest()
+        if got != sha256:
+            _LOGGER.warning("speaker model: %s checksum mismatch (got %s) — rejected",
+                            url, got)
             return False
         await hass.async_add_executor_job(_write_atomic, tmp, dest, data)
         return True
@@ -110,8 +123,9 @@ async def async_ensure_model(hass: HomeAssistant, *, force: bool = False) -> dic
         status["error"] = f"mkdir_failed: {exc}"
         return status
     ok = True
-    for name, min_bytes in _ASSETS.items():
-        if not await _download_one(hass, f"{_BASE}/{name}", os.path.join(md, name), min_bytes):
+    for name, (sha256, min_bytes) in _ASSETS.items():
+        if not await _download_one(hass, f"{_BASE}/{name}",
+                                   os.path.join(md, name), sha256, min_bytes):
             ok = False
             break
     if ok:

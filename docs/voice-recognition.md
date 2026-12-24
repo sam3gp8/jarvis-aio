@@ -206,10 +206,16 @@ The in-process engine runs a speaker-embedding model from the **WeSpeaker**
 project (`wenet-e2e/wespeaker`, Apache-2.0), trained on **VoxCeleb**
 (CC-BY-4.0). JARVIS ships only a *frozen export* of that model (a numpy graph +
 weights) and fetches it at runtime from the integration's GitHub release — the
-weights are not committed to this repo. Redistribution is under those licenses,
-with attribution to WeSpeaker and VoxCeleb. The numpy engine is validated
-bit-for-bit against the reference `sherpa-onnx` extractor, so identification
-quality matches that production engine exactly.
+weights are not committed to this repo. Each file is verified against a pinned
+SHA-256 after download, so a corrupt or tampered asset is rejected rather than
+loaded. Redistribution is under those licenses, with attribution to WeSpeaker and
+VoxCeleb. The numpy engine is validated bit-for-bit against the reference
+`sherpa-onnx` extractor, so identification quality matches that production engine
+exactly.
+
+> Maintainer note: host the model as a **pre-release** with **`make_latest=false`**
+> and a non-version tag, so HACS never offers the model release to users as a
+> Jarvis update.
 
 ## Config reference
 
