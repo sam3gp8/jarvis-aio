@@ -113,17 +113,17 @@ Operational requirements:
 - [x] HAOS sandbox: delegate creates and modifies a file; HAOS independently verifies contents.
 - [x] HAOS sandbox: delegate executes a shell command; HAOS independently verifies the command-created file.
 - [x] SDK contract check on run 51484690008 passed and recorded all 15 built-in tool names.
-- [ ] Confirm model switching with a second model and verify the selected model is actually used.
-- [ ] Validate timeout, cancellation and shutdown in the HAOS sandbox.
+- [x] HAOS sandbox: select a second model and verify the selected model is actually used.
+- [x] HAOS sandbox: timeout handling, cancellation and shutdown behavior tested.
 - [ ] Validate the packaged SDK runtime on each supported HAOS architecture/base image before claiming broad platform compatibility.
 - [ ] Run CI again on the final candidate head.
 - [ ] Review final branch diff and create/refresh the promotion PR only after remaining checks are complete.
 
 ## 6. Branch integrity and promotion
 
-The working branch is `antigravity-adapter-pre-main-merge`. The previously recorded comparison showed it 92 commits ahead and 0 behind `main`. The `main` branch was restored to `dd8a9e76ac0b173cef2b69629166038c1b1f0390` and must not be changed without explicit authorization.
+The working branch is `antigravity-adapter-pre-main-merge`. The latest branch comparison during review showed it 105 commits ahead and 0 behind `main`. The `main` branch was restored to `dd8a9e76ac0b173cef2b69629166038c1b1f0390` and must not be changed without explicit authorization.
 
-**Promotion decision:** The full-capability design is accepted and the manual file-write/command-execution checks now pass. Promotion remains subject to the SDK tool inventory, model-switching, lifecycle, supported-platform, final-CI, and final-diff checks. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.
+**Promotion decision:** The full-capability design is accepted and the manual file-write/command-execution checks now pass. Promotion remains subject to supported-platform validation, final-candidate CI, and final branch-diff review. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.
 
 ## 7. CI path filtering
 
