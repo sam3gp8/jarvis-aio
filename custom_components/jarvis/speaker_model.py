@@ -1,0 +1,127 @@
+"""
+JARVIS — speaker-model provisioning (vocal biometrics, Path B; #397).
+
+The in-process speaker engine (``speaker_nn``) needs a frozen model on disk: a
+small graph ``speaker_graph.json`` plus a weights ``speaker_weights.npz``,
+exported from an Apache-2.0 WeSpeaker VoxCeleb model. This module fetches that
+pair into ``<config>/jarvis/models/`` the first time local voice recognition is
+turned on — the voice analog of the Piper-voice download in ``bootstrap.py`` —
+so the user never has to install a runtime or hand-drop a model.
+
+Best-effort and offline-safe: if the download can't complete, the engine simply
+stays inert (``backend_available() → False``) and voice control is unaffected.
+"""
+from __future__ import annotations
+
+import logging
+import os
+
+import aiohttp
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+_LOGGER = logging.getLogger(__name__)
+
+# The converted model is hosted as release assets on the integration's own repo
+# (the .onnx is Apache-2.0; the frozen export is redistributed under the same
+# license — see docs/voice-recognition.md). Keep the tag in step with any model
+# swap so an old cache is replaced on the next provision.
+MODEL_TAG = "speaker-model-wespeaker-v1"
+_BASE = f"https://github.com/sam3gp8/jarvis-aio/releases/download/{MODEL_TAG}"
+_ASSETS = {
+    "speaker_graph.json": 100,          # min bytes (a few KB in practice)
+    "speaker_weights.npz": 1_000_000,   # min bytes (~12 MB in practice)
+}
+_TIMEOUT = aiohttp.ClientTimeout(total=300)
+
+
+def _as_bool(v, default=False):
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    if isinstance(v, (int, float)):
+        return bool(v)
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _cfg(key, default):
+    try:
+        from . import jarvis_config
+        return jarvis_config.get(key, default)
+    except Exception:
+        return default
+
+
+async def _download_one(hass: HomeAssistant, url: str, dest: str, min_bytes: int) -> bool:
+    session = async_get_clientsession(hass)
+    tmp = dest + ".part"
+    try:
+        async with session.get(url, timeout=_TIMEOUT) as resp:
+            if resp.status != 200:
+                _LOGGER.warning("speaker model: %s -> HTTP %s", url, resp.status)
+                return False
+            data = await resp.read()
+        if len(data) < min_bytes:
+            _LOGGER.warning("speaker model: %s too small (%d bytes)", url, len(data))
+            return False
+        await hass.async_add_executor_job(_write_atomic, tmp, dest, data)
+        return True
+    except Exception as exc:
+        _LOGGER.warning("speaker model: download %s failed: %s", url, exc)
+        await hass.async_add_executor_job(_unlink, tmp)
+        return False
+
+
+def _write_atomic(tmp: str, dest: str, data: bytes) -> None:
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, dest)
+
+
+def _unlink(path: str) -> None:
+    try:
+        os.unlink(path)
+    except Exception:
+        pass
+
+
+async def async_ensure_model(hass: HomeAssistant, *, force: bool = False) -> dict:
+    """Ensure the frozen speaker model is on disk. Downloads it when local voice
+    recognition is enabled (or ``force``) and it is missing. Returns a status
+    dict; never raises. Sets ``downloaded`` True only when files were just
+    fetched (so the caller can reload the entry to register the STT tee)."""
+    from . import speaker_id, speaker_nn
+    md = speaker_id.model_dir()
+    status = {"dir": md, "present": False, "downloaded": False, "error": None}
+    if not md:
+        status["error"] = "no_model_dir"
+        return status
+    status["present"] = speaker_nn.model_present(md)
+    if status["present"] and not force:
+        return status
+    if not force and not _as_bool(_cfg("voice_recognition_local", False)):
+        status["error"] = "disabled"
+        return status
+    try:
+        await hass.async_add_executor_job(lambda: os.makedirs(md, exist_ok=True))
+    except Exception as exc:
+        status["error"] = f"mkdir_failed: {exc}"
+        return status
+    ok = True
+    for name, min_bytes in _ASSETS.items():
+        if not await _download_one(hass, f"{_BASE}/{name}", os.path.join(md, name), min_bytes):
+            ok = False
+            break
+    if ok:
+        speaker_nn.reset_cache()
+        status["downloaded"] = True
+        status["present"] = speaker_nn.model_present(md)
+        _LOGGER.info("speaker model provisioned into %s", md)
+    else:
+        status["error"] = (
+            "download_failed — the in-process voice engine stays inert. Manual: "
+            f"place speaker_graph.json + speaker_weights.npz from {_BASE} into {md}/")
+        _LOGGER.warning(status["error"])
+    return status

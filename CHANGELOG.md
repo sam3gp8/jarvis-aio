@@ -1,3 +1,15 @@
+## [9.330.0] — Built-in voice recognition that actually runs on Home Assistant
+
+JARVIS's in-process speaker ID ("know who's talking" without a separate service) never worked on a real Home Assistant install, for two reasons: it needed an ONNX runtime that **cannot be installed on HA's Alpine/musl container** (there is no musl wheel on PyPI or in HA's own wheel index), and its front-end fed the model a raw waveform while every real speaker model wants mel features — so even a hand-dropped model produced nonsense. This replaces the dead path with an engine that runs on **numpy alone**, so it works on HAOS / Container / Supervised with nothing to install.
+
+- **Pure-numpy speaker engine.** A tiny frozen-graph runner plus a Kaldi `povey` log-mel front-end (`speaker_nn.py`) execute an Apache-2.0 **WeSpeaker VoxCeleb** model with numpy and nothing else — no `onnxruntime`, no `sherpa-onnx`, no native wheel. It is validated **bit-for-bit identical** to the reference `sherpa-onnx` extractor (cosine 1.000000 on the same audio), so recognition quality is that of a production speaker engine. Embedding runs in the background after transcription (~0.2–1s), never on the voice critical path.
+- **Turnkey model provisioning.** Enabling *Identify speakers in-process* in the Voices card now fetches the ~12 MB model into `<config>/jarvis/models/` automatically (or via a one-click **Download model** button), mirroring the Piper-voice bootstrap. Offline-safe: if the fetch can't complete the engine simply stays inert and voice control is unaffected. A fresh download reloads the entry so the speaker-ID STT registers on its own.
+- **Honest status in the panel.** The Voices card reports *model not installed* / *engine ready (local · numpy)* and offers the download, instead of the old "add onnxruntime + a model" instructions that could never succeed on HAOS.
+- **Off by default, safety gate unchanged.** Nothing captures audio or loads a model until you turn it on. Voiceprints are stored as embeddings, never audio; a match only identifies a resident above a confidence threshold, and a weaker *guess* still can never stand a security/intrusion alert down.
+- **Model & license.** The frozen model is fetched at runtime from the integration's GitHub release (not committed); credit to WeSpeaker (Apache-2.0) and VoxCeleb (CC-BY-4.0).
+- **Kernel-safe.** Pure compute: no new `services.async_call` site, so the bypass ledger is unchanged; speaker ID grants no authorization on its own.
+- **Tests.** `tests/unit/test_speaker_nn.py` covers the frozen-graph executor ops (Conv/Relu/Add/Gemm, strided conv), the mel front-end (shape, global CMN, determinism), and the provision/embed path (absent → inert; present → L2-normalized embedding). Existing voice tests unchanged.
+
 ## [9.328.0] — Call & Text from the chat tab, and tools JARVIS reaches for
 
 JARVIS could already place a SIP call and send a text, but only as agent tools buried behind a voice turn — there was no place to do it by hand, and the model rarely reached for them. This adds a **Call & Text** panel to the chat tab and wires the tools in so JARVIS uses them when the moment calls for it.
