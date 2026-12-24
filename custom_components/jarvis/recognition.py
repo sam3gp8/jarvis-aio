@@ -945,6 +945,12 @@ _AUTO_REF_MIN_CONFIDENCE = 85.0   # higher bar than the 60% stand-down threshold
 # identical frames from one walk-by (#41 §6A).
 _MAX_AUTO_REFS = 4
 _AUTO_REF_MIN_SPACING = 1800.0    # ≥30 min between auto frames of the same camera+bucket
+# User-uploaded ("manual") training photos a resident may accumulate. The first
+# upload is the sticky primary reference (<norm>.jpg); further uploads build a
+# multi-photo, lighting-diverse set in the gallery so a household can TRAIN the
+# best-effort matcher with no face backend at all (#140 Phase 3 training). Manual
+# frames are sticky — the auto path never evicts them — and capped here (FIFO).
+_MAX_MANUAL_REFS = 6
 
 
 def _auto_ref_marker_path(name: str) -> Optional[str]:
@@ -1014,38 +1020,55 @@ def _legacy_auto_reference(name: str) -> Optional[str]:
     return p if (p and is_auto_reference(name)) else None
 
 
-def _parse_auto_frame(fname: str) -> Optional[dict]:
-    """`auto-<ts>-<bucket>-<cam>.jpg` → {ts, bucket, camera}; None if it doesn't fit."""
-    if not fname.startswith("auto-") or not fname.endswith(".jpg"):
-        return None
-    core = fname[len("auto-"):-len(".jpg")]
-    parts = core.split("-", 2)   # ts, bucket, cam (cam may be empty)
-    if len(parts) < 2:
-        return None
-    try:
-        ts = float(parts[0])
-    except (TypeError, ValueError):
-        return None
-    bucket = parts[1] if parts[1] in ("day", "night") else "day"
-    camera = parts[2] if len(parts) > 2 else ""
-    return {"ts": ts, "bucket": bucket, "camera": camera}
+def _parse_gallery_frame(fname: str) -> Optional[dict]:
+    """`<src>-<ts>-<bucket>-<cam>.jpg` → {ts, bucket, camera, source}, where ``src``
+    is 'auto' (captured from a confident backend recognition) or 'manual' (a photo
+    the user uploaded). None if it doesn't fit."""
+    for src in ("auto", "manual"):
+        prefix = src + "-"
+        if fname.startswith(prefix) and fname.endswith(".jpg"):
+            core = fname[len(prefix):-len(".jpg")]
+            parts = core.split("-", 2)   # ts, bucket, cam (cam may be empty)
+            if len(parts) < 2:
+                return None
+            try:
+                ts = float(parts[0])
+            except (TypeError, ValueError):
+                return None
+            bucket = parts[1] if parts[1] in ("day", "night") else "day"
+            camera = parts[2] if len(parts) > 2 else ""
+            return {"ts": ts, "bucket": bucket, "camera": camera, "source": src}
+    return None
 
 
-def _gallery_auto_frames(name: str) -> list[dict]:
-    """Auto frames in the per-resident gallery dir, each {path, ts, bucket, camera},
-    oldest first. Excludes the legacy single-file reference. Never raises."""
+def _gallery_frames(name: str) -> list[dict]:
+    """Every gallery frame (auto + manual) for ``name``, each {path, ts, bucket,
+    camera, source}, oldest first. Excludes the legacy single-file reference.
+    Never raises."""
     gdir = _gallery_dir(name)
     out: list[dict] = []
     try:
         if gdir and os.path.isdir(gdir):
             for f in os.listdir(gdir):
-                meta = _parse_auto_frame(f)
+                meta = _parse_gallery_frame(f)
                 if meta is not None:
                     out.append({**meta, "path": os.path.join(gdir, f)})
     except Exception:
         return []
     out.sort(key=lambda m: m["ts"])
     return out
+
+
+def _gallery_auto_frames(name: str) -> list[dict]:
+    """Auto gallery frames only (captured from a confident backend recognition),
+    oldest first. Diversity-spacing, FIFO eviction and the legacy-auto logic
+    operate on these; a user's manual uploads are sticky and excluded here."""
+    return [f for f in _gallery_frames(name) if f.get("source") == "auto"]
+
+
+def _gallery_manual_frames(name: str) -> list[dict]:
+    """Manual gallery frames only (user-uploaded training photos), oldest first."""
+    return [f for f in _gallery_frames(name) if f.get("source") == "manual"]
 
 
 def _last_auto_meta(name: str) -> Optional[dict]:
@@ -1070,7 +1093,7 @@ def _reference_count(name: str) -> int:
     canonical resident so split spellings count as one. Used by graduation (§6B)."""
     name = _canonical_name(name) or name
     base = 1 if face_reference_path(name) else 0
-    return base + len(_gallery_auto_frames(name))
+    return base + len(_gallery_frames(name))
 
 
 def face_reference_paths(name: str, *, prefer_night: Optional[bool] = None,
@@ -1086,7 +1109,7 @@ def face_reference_paths(name: str, *, prefer_night: Optional[bool] = None,
         base = face_reference_path(name)
         if base:
             paths.append(base)
-        frames = _gallery_auto_frames(name)
+        frames = _gallery_frames(name)
         if prefer_night is not None:
             want = "night" if prefer_night else "day"
             frames.sort(key=lambda m: (0 if m["bucket"] == want else 1, -m["ts"]))
@@ -1238,6 +1261,106 @@ def reference_counts(names) -> dict:
     return out
 
 
+def add_manual_reference_sync(name: str, jpeg: bytes) -> bool:
+    """Add a user-uploaded reference photo to ``name``'s training set.
+
+    The first upload becomes the sticky primary reference (``<norm>.jpg``);
+    every further upload ACCUMULATES in the per-resident gallery as a
+    ``manual-<ts>-day-<uid>.jpg`` frame — instead of overwriting the single file,
+    which capped everyone at one reference and stalled graduation. This lets a
+    household build a multi-photo, lighting-diverse training set with NO face
+    backend (#140 Phase 3 training). Manual frames are sticky (the auto path never
+    evicts them) and capped at ``_MAX_MANUAL_REFS`` with FIFO eviction of the
+    oldest MANUAL frame. Executor / sync (file I/O). Never raises."""
+    try:
+        name = _canonical_name(name) or name
+        key = _face_norm(name)
+        if not key or not jpeg:
+            return False
+        # First manual reference → the sticky primary slot (clears any auto marker
+        # so a user upload is never treated as auto-enrolled).
+        if not _has_manual_reference(name):
+            return set_face_reference(name, jpeg)
+        gdir = _gallery_dir(name)
+        if not gdir:
+            return False
+        os.makedirs(gdir, exist_ok=True)
+        # Cap the manual gallery, evicting the oldest manual frame (FIFO). Auto
+        # frames are never touched here — the two kinds share the gallery dir but
+        # each has its own cap/lifecycle.
+        manual = _gallery_manual_frames(name)
+        while len(manual) >= _MAX_MANUAL_REFS and manual:
+            try:
+                os.remove(manual[0]["path"])
+            except Exception:
+                pass
+            manual = _gallery_manual_frames(name)
+        # A uid in the camera slot keeps uploads in the same second distinct (two
+        # can land in the same millisecond); the ts stays whole seconds so manual
+        # and auto frames sort together. Loop until the filename is free.
+        ts_sec = int(_time.time())
+        n = 0
+        while True:
+            uid = f"{int(_time.time() * 1000) % 100000:05d}{n:02d}"
+            fname = f"manual-{ts_sec}-day-{uid}.jpg"
+            path = os.path.join(gdir, fname)
+            if not os.path.exists(path):
+                break
+            n += 1
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(jpeg)
+        os.replace(tmp, path)
+        _LOGGER.info("JARVIS: added a manual LLM reference for %s (Phase 3 training)", name)
+        return True
+    except Exception as exc:
+        _LOGGER.debug("add_manual_reference_sync failed for %s: %s", name, exc)
+        return False
+
+
+def reference_paths_by_resident(*, limit: int = 2,
+                                prefer_night: Optional[bool] = None) -> dict:
+    """``{display_name: [reference_photo_path, ...]}`` (up to ``limit`` each) for
+    every enrolled resident. Captured BEFORE a new frame is stored so it can serve
+    as a hold-out comparison set for backend-free enrollment calibration (the probe
+    is absent, and the other residents are present as distractors). Executor / sync
+    (file I/O). Never raises."""
+    out: dict = {}
+    try:
+        from . import face_roster
+        for name in face_roster.residents():
+            try:
+                paths = face_reference_paths(name, prefer_night=prefer_night,
+                                             limit=limit)
+            except Exception:
+                paths = []
+            if paths:
+                out[name] = paths
+    except Exception:
+        return out
+    return out
+
+
+def clear_all_references(name: str) -> bool:
+    """Remove EVERY stored reference photo for ``name`` — the sticky primary slot,
+    the whole per-resident gallery (manual + auto frames) and the auto marker — and
+    reset its calibration window. Returns True if anything was removed. Executor /
+    sync (file I/O). Never raises."""
+    import shutil
+    removed = False
+    try:
+        if remove_face_reference(name):
+            removed = True
+        gdir = _gallery_dir(name)
+        if gdir and os.path.isdir(gdir):
+            shutil.rmtree(gdir, ignore_errors=True)
+            removed = True
+        _forget_calibration(name)
+    except Exception:
+        pass
+    return removed
+
+
 def _forget_calibration(name: str) -> None:
     """Drop a name's shadow-calibration window — used on a re-assign, because its
     samples were accrued against the wrong identity. Never raises."""
@@ -1279,12 +1402,12 @@ def reassign_references(from_name: str, to_name: str) -> dict:
 
         src_manual = _has_manual_reference(src)
         src_single = face_reference_path(src)          # <src>.jpg (manual or auto)
-        src_frames = _gallery_auto_frames(src)
+        src_frames = _gallery_frames(src)              # every gallery frame (auto + manual)
         if not src_single and not src_frames:
             return {"moved": 0, "mode": "none"}
 
         os.makedirs(FACE_REF_DIR, exist_ok=True)
-        target_has_ref = bool(face_reference_path(dst)) or bool(_gallery_auto_frames(dst))
+        target_has_ref = bool(face_reference_path(dst)) or bool(_gallery_frames(dst))
         moved = 0
 
         if not target_has_ref:
@@ -1386,7 +1509,11 @@ def reassign_references(from_name: str, to_name: str) -> dict:
 CALIBRATION_PATH = config_path_str("jarvis", "faces_ref", "calibration.json")
 _CALIBRATION_WINDOW = 30
 _GRAD_MIN_REFS = 3
-_GRAD_MIN_SAMPLES = 15
+# Lowered 15→10 (v9.329.0): with measurement no longer gated on a backend
+# (shadow calibration runs under llm_face_recognition, and each enrolled photo is
+# cross-checked as a sample), 10 samples at ≥90% agreement is a reachable yet
+# still-meaningful bar, so the training panel actually progresses (#140 Phase 3).
+_GRAD_MIN_SAMPLES = 10
 _GRAD_MIN_AGREEMENT = 0.90
 _GRAD_MAX_WRONG = 1
 _CALIBRATION_OUTCOMES = ("agreed", "wrong_person", "abstained")
@@ -1500,7 +1627,7 @@ def _calibration_counts(records) -> dict:
 def is_llm_graduated(name) -> bool:
     """Whether the best-effort LLM matcher is trustworthy enough for ``name`` to
     ASSIST camera narration / chat context (Tier 2) — evaluated LIVE over the
-    rolling window, so drift auto-demotes. Requires ≥3 enrolled refs, ≥15 shadow
+    rolling window, so drift auto-demotes. Requires ≥3 enrolled refs, ≥10 shadow
     comparisons, ≥90% agreement and ≤1 wrong-person error in the window. It never
     stands intrusion monitoring down (that stays strictly Tier-1). Never raises."""
     try:
