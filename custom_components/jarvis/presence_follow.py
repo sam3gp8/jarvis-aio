@@ -94,6 +94,13 @@ _HOME_OCCUPIED: dict = {"v": None}
 _HOME_OFF_RESWEEP_S = 60.0
 _HOME_OFF_LAST: dict = {"ts": 0.0}
 
+# Anti-fight set: lights the leave-home all-off has already turned off during the
+# CURRENT away period. The re-sweep skips a light that is back on but is in here —
+# something (an away-mode/holiday schedule, another automation, a JARVIS alert)
+# re-enabled it on purpose, so we yield rather than override it every minute.
+# Cleared when the house is occupied again (a fresh away period starts empty).
+_HOME_OFF_DONE: set = set()
+
 # Whole-home vacancy edge tracker: the set of rooms an occupancy/presence sensor
 # reported OCCUPIED as of the LAST tick (keyed by lowercased area name). A room
 # that was occupied and now AFFIRMATIVELY reads clear is seeded for the vacate
@@ -425,17 +432,67 @@ def _all_lights_on(hass) -> list:
     return on
 
 
+def _away_sweep_enabled() -> bool:
+    """Owner opt-in (``presence_follow_away_sweep``, default OFF): while the house
+    is empty, keep re-checking and turn off interior lights that come on after
+    everyone left. OFF (default, fleet-safe) = the leave-home all-off fires once,
+    on departure, as it always has. Never raises."""
+    try:
+        from . import jarvis_config
+        return bool(jarvis_config.get("presence_follow_away_sweep", False))
+    except Exception:   # pragma: no cover - defensive
+        return False
+
+
+def _home_off_targets(hass) -> list:
+    """The lights the leave-home all-off may turn off: every ON light from
+    :func:`_all_lights_on` MINUS two protections that keep the all-off safe for any
+    home —
+
+      * OUTDOOR lights (porch, security, landscape, driveway) are left ON — you
+        generally want the exterior lit when you are away, not auto-darkened.
+      * a light in a room a presence/occupancy sensor still reads OCCUPIED is left
+        ON — a guest or pet-sitter nobody tracks keeps their room lit even though
+        no tracked resident is home.
+
+    Honours the owner's ``follow_lights`` allowlist and ``excluded_entities``
+    (inherited from ``_all_lights_on``). Never raises."""
+    try:
+        on = _all_lights_on(hass)
+    except Exception:   # pragma: no cover - defensive
+        return []
+    if not on:
+        return []
+    try:   # exterior lighting stays on when the house empties
+        from . import outdoor
+        on = [e for e in on if not outdoor.is_outdoor(hass, e, None)]
+    except Exception:   # pragma: no cover - defensive
+        pass
+    try:   # a room a sensor still sees someone in stays lit (untracked guest/sitter)
+        from . import presence, audio_routing
+        occupied = set((presence.get_presence_summary(hass).get("rooms") or {}))
+        if occupied:
+            on = [e for e in on
+                  if presence._area_room_name(
+                      hass, audio_routing.entity_area(hass, e)) not in occupied]
+    except Exception:   # pragma: no cover - defensive
+        pass
+    return on
+
+
 def home_off_plan(hass) -> Optional[dict]:
     """The leave-the-residence step: while the home is empty (everyone confidently
-    away), every ``light.*`` still ON across the house — so the lights go out
-    behind you when you leave, and STAY out. Fires immediately on the home→empty
-    edge (:data:`_HOME_OCCUPIED`), then RE-SWEEPS while the house stays empty, at
-    most once per :data:`_HOME_OFF_RESWEEP_S`, so a light that comes on AFTER
-    everyone has left (a schedule, another automation, a stray actuation, a restart
-    while out) is still turned off rather than left on until someone returns — this
-    is the only off-path for a room with a motion-only sensor or none. Returns
-    ``{targets}`` or ``None`` (someone home, presence uncertain, re-swept recently,
-    or all lights already off). Never raises."""
+    away), the interior ``light.*`` still ON — so the lights go out behind you when
+    you leave. Fires once on the home→empty edge (:data:`_HOME_OCCUPIED`). When the
+    owner opts into :func:`_away_sweep_enabled` it then RE-SWEEPS while the house
+    stays empty, at most once per :data:`_HOME_OFF_RESWEEP_S`, so a light that comes
+    on AFTER everyone left (a schedule, another automation, a restart while out) is
+    turned off rather than left on until someone returns — the only off-path for a
+    room with a motion-only sensor or none. The targets are filtered by
+    :func:`_home_off_targets` (exterior lights and sensor-occupied rooms left on),
+    and the re-sweep yields to a light something re-enabled (:data:`_HOME_OFF_DONE`)
+    so it never fights an away-mode / holiday / alert light. Returns ``{targets}``
+    or ``None``. Never raises."""
     try:
         from . import presence
         away = presence.everyone_confidently_away(hass)
@@ -444,16 +501,25 @@ def home_off_plan(hass) -> Optional[dict]:
     prev = _HOME_OCCUPIED.get("v")
     _HOME_OCCUPIED["v"] = (not away)           # record this tick's occupancy
     if not away:
-        return None                            # someone home (or presence unsure)
+        _HOME_OFF_DONE.clear()                 # someone home → fresh next away period
+        return None                            # (or presence unsure — never darken)
     now = time.time()
     edge = prev is not False                   # first tick the house reads empty
-    if not edge and (now - _HOME_OFF_LAST.get("ts", 0.0)) < _HOME_OFF_RESWEEP_S:
-        return None                            # darkened recently — bounded re-sweep
-    on = _all_lights_on(hass)
-    if not on:
+    if not edge:
+        if not _away_sweep_enabled():
+            return None                        # fire-once default: no repeat sweep
+        if (now - _HOME_OFF_LAST.get("ts", 0.0)) < _HOME_OFF_RESWEEP_S:
+            return None                        # bounded re-sweep cadence
+    targets = _home_off_targets(hass)
+    if not edge:
+        # Yield to whatever turned a light we already darkened back on, rather than
+        # override it every minute (away-mode schedule, holiday lights, an alert).
+        targets = [e for e in targets if e not in _HOME_OFF_DONE]
+    if not targets:
         return None                            # house already dark; nothing to do
     _HOME_OFF_LAST["ts"] = now
-    return {"targets": on}
+    _HOME_OFF_DONE.update(targets)
+    return {"targets": targets}
 
 
 async def _shadow_or_execute(hass, *, capability, entity_id, domain, service,

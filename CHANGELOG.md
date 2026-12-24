@@ -1,11 +1,17 @@
-## [9.338.0] — Leave-home all-off keeps the house dark, not just at the door
+## [9.338.0] — Leave-home all-off: safer, and can keep the house dark
 
-Follow-up to v9.337.0. The "everyone's away → turn every light off" step fired **once**, on the moment the house went empty, and never again while it stayed empty. So a light that came on *after* everyone left — a schedule, another automation, a stray actuation, or Home Assistant restarting while the house was out — was left on until someone came home. This is the only off-path for a room that has only a motion sensor or none (the per-room vacancy sweep needs an occupancy/presence sensor), so those rooms were the ones left lit.
+Follow-up to v9.337.0. The "everyone's away → turn every light off" step fired **once**, the moment the house went empty, and never again — so a light that came on *after* everyone left (a schedule, another automation, or a restart while out) was left on until someone came home. That whole-house all-off is also the only off-path for a room with only a motion sensor or none. This release makes the all-off safe for any home and adds an opt-in to keep it sweeping.
 
-- **The all-off now re-sweeps while the house is empty.** It still fires immediately when everyone leaves, then re-checks on a bounded cadence (at most once a minute) for as long as the house reads empty, turning off any light that has since come on. It only acts when a light is actually on, so a dark house costs nothing, and the once-a-minute bound means a light an automation keeps switching back on can't make JARVIS spam `turn_off`.
-- **Same gate, no new setting.** Still gated on *everyone confidently away* (unchanged — presence uncertainty never darkens the house) and the existing presence-follow enforce flip.
+**Two protections now apply to the all-off every time it runs (no setting, on for everyone):**
+- **Outdoor lights stay on.** Porch, security, landscape and driveway lights are no longer turned off when the house empties — you generally want the exterior lit while away.
+- **A room a sensor still sees someone in stays lit.** If a presence/occupancy sensor reads a room occupied, its lights are left on even when no *tracked* resident is home — so an untracked guest or pet-sitter keeps their room lit.
 
-- **Tests.** `tests/unit/test_presence_follow.py` — a light that turns on after the house has gone empty is darkened on the next re-sweep, not left until someone returns; the immediate-next-tick hold and the someone-home reset still hold.
+**New opt-in — "Keep lights off while away" (Settings, default OFF):**
+- With it on, once everyone is away the all-off re-checks on a bounded cadence (at most once a minute) and turns off any interior light that has since come on, instead of only firing once at the door. It only acts when a light is actually on.
+- **It yields, it doesn't fight.** A light it already turned off that something switches back on — an away-mode "look occupied" schedule, holiday lights, a JARVIS alert — is left alone rather than overridden every minute.
+- **Default OFF** because continuously darkening a house that's away is the aggressive choice and not every home wants it; the long-standing fire-once-on-departure behaviour (now with the two protections above) stays the default. Still gated on *everyone confidently away* (presence uncertainty never darkens the house) and the existing presence-follow enforce flip.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — `_home_off_targets` leaves outdoor lights and sensor-occupied rooms lit; the re-sweep is gated by the toggle (off = fire once), darkens a light that comes on later when on, and yields to a re-enabled light.
 
 ## [9.337.0] — Lights: no reboot flare-up, off when a room empties, found by area
 
