@@ -75,7 +75,7 @@ class AntigravityAdapter:
             self._sdk = importlib.import_module("google.antigravity")
         except ImportError:
             raise AntigravityUnavailableError(
-                "The google-antigravity SDK is missing. Home Assistant should have installed it from the JARVIS manifest requirements; check the integration setup logs."
+                "The optional google-antigravity SDK is not installed. Enable Antigravity in JARVIS Settings to install it, then retry."
             ) from None
         return self._sdk
 
