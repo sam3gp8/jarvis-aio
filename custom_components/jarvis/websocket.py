@@ -2634,6 +2634,23 @@ async def ws_update_config(
             connection.send_error(msg["id"], "antigravity_key_required", "Save a Gemini Developer API key first.")
             return
 
+        # Install the SDK only when an administrator explicitly enables the
+        # Antigravity backend. It is intentionally absent from manifest.json so
+        # installations that never opt in incur no dependency or compatibility cost.
+        if not _runtime_opt(hass, entry_for_check, "antigravity_enabled", False):
+            try:
+                from homeassistant.requirements import async_process_requirements
+                await async_process_requirements(
+                    hass, DOMAIN, ["google-antigravity==0.1.24"]
+                )
+            except Exception:
+                _LOGGER.exception("Could not install the optional Antigravity SDK")
+                connection.send_error(
+                    msg["id"], "antigravity_dependency_failed",
+                    "Could not install the Antigravity SDK. Check Home Assistant logs and try again.",
+                )
+                return
+
     if key == "antigravity_workspace":
         from pathlib import Path
         if value and (not isinstance(value, str) or len(value) > 1024):
