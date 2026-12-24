@@ -3330,7 +3330,7 @@ async def _fetch_models(hass, provider: str, api_key: str, base_url: str) -> lis
     normalise to a list of strings.
     """
     provider = (provider or "").lower()
-    if provider == "gemini":
+    if provider in ("gemini", "antigravity"):
         return await hass.async_add_executor_job(_fetch_gemini_models, api_key)
 
     from homeassistant.helpers import aiohttp_client
@@ -3419,7 +3419,10 @@ async def ws_list_models(hass: HomeAssistant, connection, msg) -> None:
     provider = (msg.get("provider") or "").lower()
     entry = _get_entry(hass)
     from . import ha_secrets
-    api_key = await ha_secrets.async_get_provider_key(hass, provider)
+    if provider == "antigravity":
+        api_key = await ha_secrets.async_get_secret(hass, "jarvis_antigravity_api_key")
+    else:
+        api_key = await ha_secrets.async_get_provider_key(hass, provider)
     from .const import PROVIDER_BASE_URL_FIELDS
     endpoint_field = PROVIDER_BASE_URL_FIELDS.get(provider)
     base_url = msg.get("base_url") or str(
