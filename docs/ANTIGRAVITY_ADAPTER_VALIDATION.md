@@ -108,4 +108,51 @@ At the time of this review:
 
 ## 6. Promotion decision
 
+**Current decision: full-capability design accepted; promotion remains subject to the other release checks.** The previous policy discrepancy is closed because the owner selected full access. Before promotion, record the pinned SDK tool inventory and complete the remaining model-switching, lifecycle, and supported-platform checks. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.## 3. Full-capability tool policy — intentional design
+
+The adapter intentionally calls:
+
+- `sdk.BuiltinTools.all_tools()`
+- `policy.allow_all()`
+
+The owner has explicitly selected full SDK built-in tool access as the intended design. Delegated tasks may use the complete built-in tool surface exposed by the pinned SDK, potentially including workspace modification, command execution, and external interactions depending on SDK version and configuration.
+
+The explicit workspace path is configuration context, not proof of a hard security boundary around every built-in tool. The adapter does not inject JARVIS's HA entity/action tools or authority bridge. Do not claim that Antigravity can directly control Home Assistant unless a separate, explicit tool integration provides that access.
+
+The current unit and SDK contract tests assert the all-tools/allow-all configuration. CI passed on the reviewed code head. The manual sandbox tests demonstrate successful delegation and workspace reading, but did not individually exercise file-write, terminal, or external-action tools. Those are accepted capabilities by design, not denied capabilities.
+
+**Operational requirements for full-capability mode:**
+
+1. Use a dedicated workspace and avoid placing unrelated secrets or production credentials within its reach.
+2. Treat delegated instructions and results as untrusted; do not let task text override JARVIS policy or owner approval.
+3. Require explicit JARVIS-side authorization before delegating tasks that could affect production systems or physical devices.
+4. Record the built-in tool inventory exposed by the pinned SDK and review it whenever the SDK is upgraded.
+5. Keep timeouts, cancellation, response bounds, credential redaction, and task attribution in place.
+
+## 4. Remaining validation / release checklist
+
+- [x] CI validation run 51472268158: all six jobs passed.
+- [x] HAOS sandbox: integration loads after restart.
+- [x] HAOS sandbox: model dropdown appears and populates.
+- [x] HAOS sandbox: Antigravity delegation returns a successful result.
+- [x] HAOS sandbox: delegate reads a workspace file and returns requested lines.
+- [ ] Resolve SDK allow-all policy / read-only permission mismatch.
+- [ ] Add negative tests for prohibited tool capabilities.
+- [ ] Confirm model switching with a second model and verify the selected model is actually used.
+- [ ] Validate timeout, cancellation and shutdown in the HAOS sandbox.
+- [ ] Validate the packaged SDK runtime on each supported HAOS architecture/base image before claiming broad platform compatibility.
+- [ ] Run CI again on the final candidate head.
+- [ ] Review final branch diff and create/refresh the promotion PR only after the blockers are closed.
+
+## 5. Branch integrity
+
+At the time of this review:
+
+- `antigravity-adapter-pre-main-merge` points to `703d9de9621fc2411632f7a37132527cc6f13b05`.
+- `main` remains at `dd8a9e76ac0b173cef2b69629166038c1b1f0390`.
+- GitHub compare reports the working branch as 92 commits ahead and 0 behind `main`.
+- No changes were made to `main` as part of this validation report.
+
+## 6. Promotion decision
+
 **Current decision: full-capability design accepted; promotion remains subject to the other release checks.** The previous policy discrepancy is closed because the owner selected full access. Before promotion, record the pinned SDK tool inventory and complete the remaining model-switching, lifecycle, and supported-platform checks. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.
