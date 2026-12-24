@@ -1125,7 +1125,7 @@ JARVIS_TOOLS = [
                     "backend": {
                         "type": "string",
                         "enum": ["jarvis", "antigravity"],
-                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity only when enabled and configured in JARVIS Settings. For Antigravity, omit profile; capability is optional metadata only and does not grant JARVIS or Home Assistant tools. Antigravity can inspect only the configured workspace.",
+                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity only when enabled and configured in JARVIS Settings. For Antigravity, omit profile; the SDK runs with all built-in tools enabled and an allow-all policy. It can read and modify files, execute commands, use web/network tools, run workflows, invoke subagents, and generate images. The configured workspace is working context, NOT a security sandbox; treat this as privileged code execution on the Home Assistant host. It does not receive JARVIS-native Home Assistant entity/service tools.",
                     },
                 },
                 "required": ["objective"],
