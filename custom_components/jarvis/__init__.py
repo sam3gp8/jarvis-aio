@@ -1513,6 +1513,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as exc:
         _LOGGER.warning("JARVIS voice recognition registration failed (non-fatal): %s", exc)
 
+    # ── In-process speaker-model provisioning (#397) ───────────────────────
+    # When local voice recognition is on and the frozen numpy speaker model is
+    # not yet on disk, fetch it in the background (offline-safe; no ONNX runtime,
+    # runs on numpy alone). A fresh download reloads the entry so the speaker-ID
+    # STT tee can register. No-op when the feature is off or the model is present.
+    try:
+        from . import speaker_model
+
+        async def _provision_speaker_model() -> None:
+            try:
+                st = await speaker_model.async_ensure_model(hass)
+                if st.get("downloaded"):
+                    await hass.config_entries.async_reload(entry.entry_id)
+            except Exception as exc:
+                _LOGGER.debug("speaker-model provisioning skipped: %s", exc)
+
+        hass.async_create_background_task(
+            _provision_speaker_model(), name="jarvis_speaker_model_provision")
+    except Exception as exc:
+        _LOGGER.warning("JARVIS speaker-model provisioning scheduling failed (non-fatal): %s", exc)
+
     # ── Faces panel restart persistence (issue #331) & private snapshot setup (#751)
     # Restore the recognition + pinned-snapshot caches from the previous run so the
     # Faces tab isn't empty after an HA/JARVIS restart, migrate any legacy
