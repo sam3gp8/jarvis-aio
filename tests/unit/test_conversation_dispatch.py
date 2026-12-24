@@ -1516,3 +1516,83 @@ def test_voip_call_turn_bypasses_ambient_gate_and_stays_full_duplex(monkeypatch)
     call_result = asyncio.run(agent._handle_message_impl(call))
     assert seen == [ambient], "call turn must bypass the ambient gate and be heard"
     assert call_result.continue_conversation is True, "call stays full-duplex"
+
+
+def _confirm_agent(monkeypatch, reply):
+    """A dispatch agent whose model proposes a change and answers ``reply``."""
+    import sys
+
+    mod = _load_conversation_module(monkeypatch)
+    agent = _make_dispatch_agent(mod)
+
+    async def unhandled_local(*args, **kwargs):
+        return types.SimpleNamespace(handled=False, text="")
+    sys.modules[f"{mod.__package__}.local_engine"].try_local = unhandled_local
+    ran, turns, problems = [], [], []
+
+    async def propose(hass, **kwargs):
+        turns.append(kwargs["user_input"].text)
+        from importlib import import_module
+        oc = import_module(f"{mod.__package__}.owner_confirm")
+
+        async def run():
+            ran.append(1)
+            return True, "Done. Renamed the area to 'Studio'."
+        problems.append(oc.propose(
+            "Rename the area 'Playroom' to 'Studio'. Shall I go ahead?", "rename", run))
+        if kwargs.get("on_text_delta"):
+            kwargs["on_text_delta"](reply)
+        return reply
+    agent_mod = sys.modules[f"{mod.__package__}.agent"]
+    agent_mod.run_agent = propose
+    import contextlib
+    agent_mod.requester_scope = lambda who: contextlib.nullcontext()
+
+    def say(text, user="u1", **kw):
+        import asyncio
+        return asyncio.run(agent._handle_message_impl(types.SimpleNamespace(
+            text=text, device_id=None, conversation_id="confirm", language="en",
+            context=types.SimpleNamespace(user_id=user)), **kw)).response.speech
+    say.agent, say.problems = agent, problems
+    return say, ran, turns
+
+
+def test_the_users_yes_runs_the_change_without_the_model(monkeypatch):
+    say, ran, turns = _confirm_agent(monkeypatch, "Certainly, sir.")
+    # The model never asked, so the question is added for it.
+    assert "'Playroom' to 'Studio'. Shall I go ahead?" in say("rename the playroom")
+    assert ran == []
+    assert say("yes") == "Done. Renamed the area to 'Studio'."
+    assert ran == [1] and turns == ["rename the playroom"]
+
+
+def test_any_other_reply_drops_the_change(monkeypatch):
+    say, ran, turns = _confirm_agent(monkeypatch, "Playroom to Studio, shall I?")
+    say("rename the playroom")
+    say("actually what is the history of the Roman empire")
+    assert ran == [] and len(turns) == 2
+
+
+def test_an_automation_cannot_leave_an_action_waiting(monkeypatch):
+    say, ran, _ = _confirm_agent(monkeypatch, "Shall I?")
+    assert "Playroom" not in say("rename the playroom", user=None)
+    assert "nobody" in say.problems[0]
+    say("yes")
+    assert ran == []
+
+
+def test_a_streamed_reply_speaks_the_question_too(monkeypatch):
+    say, ran, _ = _confirm_agent(monkeypatch, "Certainly, sir.")
+    say.agent.hass.data = {"jarvis": {"entry-1": {
+        "runtime_config": {"streaming_reply": True}}}}
+    spoken = []
+
+    class _ChatLog:
+        async def async_add_delta_content_stream(self, agent_id, stream):
+            async for delta in stream:
+                spoken.append(delta.get("content") or "")
+    say("rename the playroom", chat_log=_ChatLog())
+    assert "".join(spoken) == ("Certainly, sir. Rename the area 'Playroom' to "
+                               "'Studio'. Shall I go ahead?")
+    say("yes")
+    assert ran == [1]

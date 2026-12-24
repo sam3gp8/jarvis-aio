@@ -41,6 +41,9 @@ from .const import CONF_MODEL, DEFAULT_MODEL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
+# Drawing takes far longer than text.
+_IMAGE_TIMEOUT_S = 180
+
 _FEATURE_BY_NAME = {
     "GENERATE_DATA": AITaskEntityFeature.GENERATE_DATA,
     "SUPPORT_ATTACHMENTS": AITaskEntityFeature.SUPPORT_ATTACHMENTS,
@@ -76,10 +79,15 @@ class JarvisAITaskEntity(AITaskEntity):
             manufacturer="Stark Industries",
             model="JARVIS AI Assistant",
         )
-        features = 0
-        for name in core.supported_feature_names(hass):
-            features |= _FEATURE_BY_NAME.get(name, 0)
-        self._attr_supported_features = features
+
+    @property
+    def supported_features(self):
+        """Read live, so setting an image provider in the panel takes effect
+        without a restart."""
+        features = AITaskEntityFeature(0)
+        for name in core.supported_feature_names(self.hass):
+            features |= _FEATURE_BY_NAME[name]
+        return features
 
     # ── helpers ───────────────────────────────────────────────────────────────
 
@@ -203,17 +211,56 @@ class JarvisAITaskEntity(AITaskEntity):
         )
 
     async def _async_generate_image(self, task, chat_log):
+        import aiohttp
+        from homeassistant.components.ai_task import GenImageTaskResult
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        from . import ha_secrets
+
+        if not core.enabled(self.hass):
+            raise HomeAssistantError(
+                "JARVIS AI Task is turned off. Turn it on in Settings → Conversation.")
         available, reason = core.image_generation_available(self.hass)
         if not available:
             raise HomeAssistantError(reason)
-        client = self._client()
-        gen = getattr(client, "generate_image", None)
-        if not callable(gen):
+        if getattr(task, "attachments", None):
+            # Never send someone's picture out for a job that would ignore it.
             raise HomeAssistantError(
-                "The configured image provider doesn't support image generation here.")
-        raise HomeAssistantError(
-            "Image generation isn't wired to a backend yet; set a supported cloud "
-            "image provider.")
+                "JARVIS can draw from a description but can't edit an attached image.")
+        provider, model = core.image_target(self.hass)
+        api_key = await ha_secrets.async_get_provider_key(self.hass, provider)
+        if not api_key:
+            raise HomeAssistantError(
+                f"There's no {provider} API key. Add one in Settings → LLM.")
+        req = core.image_request(provider, model, task.instructions, api_key)
+        try:
+            async with async_get_clientsession(self.hass).post(
+                req["url"], headers=req["headers"], json=req["json"],
+                timeout=aiohttp.ClientTimeout(total=_IMAGE_TIMEOUT_S),
+            ) as resp:
+                body = await resp.json(content_type=None)
+                status = resp.status
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise HomeAssistantError(
+                f"JARVIS couldn't reach {provider} to draw that: "
+                f"{type(err).__name__}") from err
+        if status >= 400:
+            detail = body.get("error") if isinstance(body, dict) else None
+            detail = detail.get("message") if isinstance(detail, dict) else detail
+            raise HomeAssistantError(
+                f"{provider} refused the image request ({status}): "
+                f"{str(detail or 'no reason given')[:300]}")
+        try:
+            data, mime, revised = core.parse_image_response(provider, body)
+        except ValueError as err:
+            raise HomeAssistantError(f"JARVIS couldn't draw that: {err}") from err
+        return GenImageTaskResult(
+            image_data=data,
+            conversation_id=chat_log.conversation_id,
+            mime_type=mime,
+            model=model,
+            revised_prompt=revised,
+        )
 
 
 def _camera_entity_from_mcid(media_content_id: str) -> Optional[str]:
