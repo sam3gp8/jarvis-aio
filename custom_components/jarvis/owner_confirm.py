@@ -9,19 +9,17 @@ approve its own action.
 
 Here the model can only PROPOSE. The sequence is:
 
-1. ``propose`` — a tool, during a live conversation turn, stores the exact action
-   and the question to ask. Nothing runs.
-2. ``arm`` — when that turn's reply is ready, the conversation handler checks the
-   user is actually being told the details (the number, the names). If the model
-   left them out, the question is added; if the reply was already spoken, the
-   proposal is dropped. A proposal that was never put to the user can't be used.
-3. ``take_reply`` — the user's NEXT message in the same conversation. A plain yes
-   returns the stored action to run as it was described; anything else drops it.
+1. ``begin_turn`` — the conversation handler marks a live turn, and only for a
+   signed-in user or a voice device. Automations and scheduled work have neither.
+2. ``propose`` — a tool stores the exact action and the question. Nothing runs.
+3. ``ask`` — when the reply is ready, the stored question is made the last thing
+   said, word for word, whatever the model wrote. A proposal whose question was
+   never asked can't be approved.
+4. ``take_reply`` — the next message from the same user or device in the same
+   conversation. A plain yes returns the stored action; anything else drops it.
 
-The model is not consulted in step 3 and cannot supply the yes. Work with no user
-present (scheduled follow-ups, answered texts, automations) never opens a turn,
-so it can't propose at all. Proposals are held in memory only, one per
-conversation, and expire. Pure and HA-free.
+The model is not consulted in step 4 and cannot supply the yes. Proposals are held
+in memory only, one per conversation, and expire. Pure and HA-free.
 """
 from __future__ import annotations
 
@@ -29,31 +27,56 @@ import contextvars
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Optional, Sequence
+from typing import Any, Awaitable, Callable, Optional
 
 # Long enough to hear the question and think; short enough that a stray "yes"
 # later in the day can't land on it.
 TTL_S = 120.0
 
+NOBODY_TO_ASK = ("this needs the user's own yes, and nobody is in this "
+                 "conversation to give it. Tell them to ask for it directly.")
+ONE_AT_A_TIME = ("another action is already waiting for the user's yes. Only one "
+                 "can wait at a time: ask for this one after they've answered.")
+
+
+@dataclass(frozen=True)
+class Speaker:
+    """Who is talking, as far as Home Assistant knows for certain: a signed-in
+    user, a voice device, or neither."""
+    conversation: str
+    user_id: str = ""
+    device_id: str = ""
+
+    @classmethod
+    def of(cls, conversation: str, user_input: Any) -> "Speaker":
+        ctx = getattr(user_input, "context", None)
+        return cls(str(conversation or ""),
+                   str(getattr(ctx, "user_id", None) or ""),
+                   str(getattr(user_input, "device_id", None) or ""))
+
+    @property
+    def present(self) -> bool:
+        return bool(self.user_id or self.device_id)
+
 
 @dataclass
-class _Turn:
-    key: str
-    requester: str = ""
+class Turn:
+    speaker: Speaker
+    subject: str = ""      # the resolved person, "" when unidentified
 
 
 @dataclass
 class Proposal:
     question: str
-    details: tuple
-    run: Callable[[], Awaitable[str]]
-    turn: _Turn
-    armed_at: Optional[float] = None
+    label: str             # for the log: no full phone numbers
+    run: Callable[[], Awaitable[tuple]]    # → (succeeded, what to tell the user)
+    turn: Turn
+    asked_at: Optional[float] = None
 
 
-_TURN: "contextvars.ContextVar[Optional[_Turn]]" = contextvars.ContextVar(
+_TURN: "contextvars.ContextVar[Optional[Turn]]" = contextvars.ContextVar(
     "jarvis_owner_confirm_turn", default=None)
-_PENDING: dict[str, Proposal] = {}
+_PENDING: dict[Speaker, Proposal] = {}
 
 # Whole-message answers only. "yes" plus a new instruction is a new request, and
 # goes to the agent, which has to propose again.
@@ -90,71 +113,65 @@ def is_yes(text: str) -> bool:
     return _norm(text) in _YES
 
 
-def requester_key(requester: Any) -> str:
+def subject_of(requester: Any) -> str:
     return str(getattr(requester, "effective_subject", "") or "")
 
 
-def begin_turn(key: str, requester: Any = None) -> _Turn:
-    """Mark the current task as a live conversation turn, which is what allows a
-    tool to propose. Hand the result to :func:`arm` with the reply."""
-    current = _Turn(str(key or ""), requester_key(requester))
-    _TURN.set(current)
-    return current
+def begin_turn(speaker: Speaker, requester: Any = None) -> Optional[Turn]:
+    """Allow tools in the current task to propose, when someone is there to ask.
+    Clears whatever this speaker was asked before."""
+    _PENDING.pop(speaker, None)
+    turn = Turn(speaker, subject_of(requester)) if speaker.present else None
+    _TURN.set(turn)
+    return turn
 
 
-def propose(question: str, details: Sequence[Any],
-            run: Callable[[], Awaitable[str]]) -> bool:
-    """Hold ``run`` until the user agrees. False when no user is in the
-    conversation to ask. ``details`` are what the user must be told; a tuple
-    among them lists alternatives (an entity id or its friendly name)."""
-    current = _TURN.get()
-    if current is None or not current.key:
-        return False
-    _PENDING[current.key] = Proposal(
-        question, tuple(details), run, current)
-    return True
+def propose(question: str, label: str,
+            run: Callable[[], Awaitable[tuple]]) -> str:
+    """Hold ``run`` until the user agrees. Returns "" when held, else the reason it
+    can't be, worded for the model."""
+    turn = _TURN.get()
+    if turn is None:
+        return NOBODY_TO_ASK
+    held = _PENDING.get(turn.speaker)
+    if held is not None and held.turn is turn and held.question != question:
+        return ONE_AT_A_TIME
+    _PENDING[turn.speaker] = Proposal(question, label, run, turn)
+    return ""
 
 
-def _mentions(text: str, detail: Any) -> bool:
-    if isinstance(detail, tuple):
-        return any(_mentions(text, d) for d in detail if d)
-    detail = str(detail or "")
-    digits = re.sub(r"\D", "", detail)
-    if len(digits) >= 3 and not re.search(r"[^\W\d_]", detail):
-        # A phone number: every digit of the local part, however it's spaced.
-        return digits[-7:] in re.sub(r"\D", "", text)
-    return detail.casefold() in text.casefold()
-
-
-def arm(current: _Turn, reply: str, *, already_spoken: bool = False) -> str:
-    """Make this turn's proposal answerable, once the user has been told what it
-    is. Returns the reply to give, with the question added if it was missing."""
-    held = _PENDING.get(current.key)
-    if held is None or held.turn is not current:
+def ask(turn: Optional[Turn], reply: str) -> str:
+    """The reply to give, ending with this turn's question if there is one. Checking
+    the model's own wording isn't enough: it can name the right things and ask
+    something else, and the yes would then approve what the user never heard."""
+    held = _PENDING.get(turn.speaker) if turn is not None else None
+    if held is None or held.turn is not turn:
         return reply
-    text = str(reply or "")
-    if not all(_mentions(text, d) for d in held.details):
-        if already_spoken:
-            _PENDING.pop(current.key, None)
-            return reply
-        text = f"{text.rstrip()} {held.question}".strip()
-    held.armed_at = time.monotonic()
+    text = str(reply or "").rstrip()
+    if not text.endswith(held.question):
+        text = f"{text} {held.question}".strip()
+    held.asked_at = time.monotonic()
     return text
 
 
-def discard(key: str) -> None:
-    _PENDING.pop(str(key or ""), None)
+def discard(speaker: Speaker) -> None:
+    _PENDING.pop(speaker, None)
 
 
-def take_reply(key: str, text: str, requester: Any = None) -> Optional[Proposal]:
-    """The user's next message. Returns the proposal to run on a plain yes, else
+def discard_user(user_id: str) -> None:
+    """Drop everything a user was asked, when they've moved on somewhere else."""
+    for speaker in [s for s in _PENDING if user_id and s.user_id == user_id]:
+        _PENDING.pop(speaker, None)
+
+
+def take_reply(speaker: Speaker, text: str, requester: Any = None) -> Optional[Proposal]:
+    """The speaker's next message. Returns the proposal to run on a plain yes, else
     None. Either way it is used up."""
-    held = _PENDING.pop(str(key or ""), None)
-    if held is None or held.armed_at is None:
+    held = _PENDING.pop(speaker, None)
+    if held is None or held.asked_at is None:
         return None
-    if time.monotonic() - held.armed_at > TTL_S:
+    if time.monotonic() - held.asked_at > TTL_S:
         return None
-    who = requester_key(requester)
-    if who and held.turn.requester and who != held.turn.requester:
-        return None          # someone else answered
+    if subject_of(requester) != held.turn.subject:
+        return None          # someone else, or no longer sure who
     return held if is_yes(text) else None

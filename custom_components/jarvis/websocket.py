@@ -4687,7 +4687,10 @@ async def ws_vision_chat(
     turn — never stored, cached or logged — so there is nothing for another
     resident to retrieve later. Off switch: photo_chat_enabled."""
     try:
-        from . import vision_chat
+        from . import owner_confirm, vision_chat
+        # They've moved on: a later "yes" is about the photo, not an older question.
+        owner_confirm.discard_user(str(getattr(
+            getattr(connection, "user", None), "id", "") or ""))
         honorific = str(_runtime_opt(hass, None, "honorific", "") or "").strip()
         res = await vision_chat.ask(
             hass,

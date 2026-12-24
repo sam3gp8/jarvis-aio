@@ -2467,10 +2467,6 @@ async def _exec_admin_report(hass: HomeAssistant, args: dict) -> str:
     return json.dumps(res)
 
 
-NEEDS_USER_PRESENT = ("this needs the user's own yes, and nobody is in this "
-                      "conversation to give it. Tell them to ask for it directly.")
-
-
 async def _exec_administer_home(hass: HomeAssistant, args: dict, *,
                                 confirmed: bool = False) -> str:
     """M22 WRITE tier — change the HA setup itself (owner-gated, default OFF,
@@ -2516,22 +2512,19 @@ async def _exec_administer_home(hass: HomeAssistant, args: dict, *,
     if not confirmed:
         from . import owner_confirm
         summary = home_admin.dry_run_summary(op, params)
-        st = hass.states.get(target) if "." in target else None
-        friendly = (st.attributes or {}).get("friendly_name", "") if st else ""
 
-        async def _apply() -> str:
+        async def _apply() -> tuple:
             res = json.loads(await _exec_administer_home(
                 hass, args, confirmed=True))
             if res.get("success"):
-                return f"Done. {res.get('detail') or summary}"
-            return "I couldn't do that: " + str(
+                return True, f"Done. {res.get('detail') or summary}"
+            return False, "I couldn't do that: " + str(
                 res.get("error") or res.get("detail") or "it didn't go through")
 
         question = f"{summary} Shall I go ahead?"
-        if not owner_confirm.propose(
-                question, home_admin.confirm_details(op, params, friendly),
-                _apply):
-            return json.dumps({"refused": True, "error": NEEDS_USER_PRESENT})
+        problem = owner_confirm.propose(question, summary, _apply)
+        if problem:
+            return json.dumps({"refused": True, "error": problem})
         return json.dumps({
             "needs_confirmation": True,
             "ask_user": question,
@@ -3951,19 +3944,20 @@ async def _exec_place_call(hass: HomeAssistant, args: dict) -> str:
         from . import owner_confirm
         dest, _granted = sip_call.resolve_destination(hass, to)
 
-        async def _dial() -> str:
+        async def _dial() -> tuple:
             res = await sip_call.place_call(
                 hass, to=str(dest), message=message, confirm=True)
             if res.get("success"):
-                return f"Calling {dest} now."
-            return "I couldn't place that call: " + str(
+                return True, f"Calling {dest} now."
+            return False, "I couldn't place that call: " + str(
                 res.get("error") or "it didn't go through")
 
         question = f"{dest} isn't a saved contact. Shall I call it" + (
             f' and say "{message}"?' if message else "?")
-        told = [str(dest)] + ([message] if message else [])
-        if not owner_confirm.propose(question, told, _dial):
-            return json.dumps({"error": NEEDS_USER_PRESENT})
+        problem = owner_confirm.propose(
+            question, f"call {sip_call._mask(str(dest))}", _dial)
+        if problem:
+            return json.dumps({"error": problem})
         result = {**result, "ask_user": question}
     return json.dumps(result)
 

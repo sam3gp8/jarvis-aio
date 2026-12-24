@@ -176,18 +176,6 @@ def dry_run_summary(op: str, params: dict) -> str:
     return "Apply '%s' (%s)." % (o, rev)
 
 
-def confirm_details(op: str, params: dict, friendly: str = "") -> list:
-    """What the user has to be told before their yes counts: every name the
-    change touches. An entity may be called by its id or its friendly name."""
-    o = str(op or "").strip().lower()
-    p = params or {}
-    if o in ("hide_entity", "unhide_entity"):
-        return [(p.get("target", ""), friendly)]
-    if o in ("rename_area", "rename_floor"):
-        return [p.get("target", ""), p.get("new_name") or p.get("name", "")]
-    return [p.get("name", "")]
-
-
 def area_line(name: str, *, floor: Optional[str] = None, labels=None,
               n_devices: int = 0, n_entities: int = 0) -> dict:
     out = {"name": name, "devices": int(n_devices), "entities": int(n_entities)}

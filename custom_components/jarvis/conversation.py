@@ -1322,10 +1322,15 @@ class JarvisAgent(conversation.ConversationEntity):
 
         # v5.9.07: Proactive offer yes/no — resolved before main pipeline.
         offer_reply = None
+        from . import owner_confirm
+        _speaker = owner_confirm.Speaker.of(cid, user_input)
         try:
             from . import cognitive_core
             pending = cognitive_core.get_pending_offer()
             if pending:
+                # This message answers the offer, the newer question, so it can't
+                # also answer an action JARVIS asked about earlier.
+                owner_confirm.discard(_speaker)
                 low = user_input.text.strip().lower()
                 affirm = low in ("yes", "yes please", "yeah", "yep", "sure",
                                  "do it", "go ahead", "please do", "okay", "ok",
@@ -1362,10 +1367,6 @@ class JarvisAgent(conversation.ConversationEntity):
             _LOGGER.debug("Offer handling skipped: %s", exc)
 
         if offer_reply is not None:
-            # That yes/no answered the offer, so it can't also answer an action
-            # JARVIS asked about earlier (owner_confirm).
-            from . import owner_confirm
-            owner_confirm.discard(cid)
             # Short-circuit: deliver the offer response directly.
             offer_reply = offer_reply.replace("{honorific}", honorific)
             try:
@@ -1484,9 +1485,8 @@ class JarvisAgent(conversation.ConversationEntity):
             # The user's answer to "shall I go ahead?" from the previous turn. A
             # plain yes runs the action exactly as it was described; the model has
             # no part in it. Any other message drops it.
-            from . import owner_confirm
-            _live = None
-            _agreed = owner_confirm.take_reply(cid, user_input.text, _turn_requester)
+            _agreed = owner_confirm.take_reply(
+                _speaker, user_input.text, _turn_requester)
             local_result = None if (_direct or _agreed) else await try_local(
                 self.hass, user_input.text, honorific, lang=_req_lang,
                 device_id=getattr(user_input, "device_id", None))
@@ -1494,8 +1494,10 @@ class JarvisAgent(conversation.ConversationEntity):
             if _agreed:
                 from .agent import requester_scope
                 with requester_scope(_turn_requester):
-                    response_text = await _agreed.run()
-                jarvis_log("CONFIRM", f"agreed: {_agreed.question[:80]}")
+                    _ok, response_text = await _agreed.run()
+                jarvis_log("CONFIRM", "%s agreed to: %s (%s)" % (
+                    _agreed.turn.subject or "unidentified speaker",
+                    _agreed.label[:80], "done" if _ok else "failed"))
             elif local_result and local_result.handled:
                 response_text = local_result.text
                 _LOGGER.info("JARVIS local: %s", response_text[:100])
@@ -1591,8 +1593,20 @@ class JarvisAgent(conversation.ConversationEntity):
 
                     # _turn_requester was resolved before memory/knowledge recall above (#M2/#M3).
 
-                    # Only a live turn like this one lets a tool ask for a yes.
-                    _live = owner_confirm.begin_turn(cid, _turn_requester)
+                    async def _answer(bridge=None):
+                        """One agent run. Only a live turn like this lets a tool
+                        ask for a yes, and its question always gets asked."""
+                        turn = owner_confirm.begin_turn(_speaker, _turn_requester)
+                        kw = {"on_text_delta": bridge.on_delta} if bridge else {}
+                        reply = await run_agent(self.hass, **kw, **_agent_kwargs)
+                        if _is_connectivity_failure(reply):
+                            return reply
+                        asked = owner_confirm.ask(turn, reply)
+                        if bridge and bridge.received and asked != reply:
+                            # The reply is already being spoken: add the question.
+                            bridge.on_delta(asked[len(str(reply or "").rstrip()):])
+                        return asked
+
                     try:
                         _agent_kwargs = dict(
                             messages=history,
@@ -1626,10 +1640,7 @@ class JarvisAgent(conversation.ConversationEntity):
                                 _agent_id = (getattr(self, "entity_id", None)
                                              or "conversation.jarvis")
                                 response_text = await _rs.run_streamed(
-                                    lambda: run_agent(
-                                        self.hass,
-                                        on_text_delta=_bridge.on_delta,
-                                        **_agent_kwargs),
+                                    lambda: _answer(_bridge),
                                     _bridge, chat_log, _agent_id)
                                 streamed_to_chat_log = bool(_bridge.spoke)
                             except Exception as _stream_exc:
@@ -1637,11 +1648,9 @@ class JarvisAgent(conversation.ConversationEntity):
                                     "Streaming reply failed, using whole answer: %s",
                                     _stream_exc)
                                 streamed_to_chat_log = False
-                                response_text = await run_agent(
-                                    self.hass, **_agent_kwargs)
+                                response_text = await _answer()
                         else:
-                            response_text = await run_agent(
-                                self.hass, **_agent_kwargs)
+                            response_text = await _answer()
                         # Agent returns a connectivity sentinel string on total
                         # failure; treat that as a breaker failure + salvage.
                         if _is_connectivity_failure(response_text):
@@ -1676,12 +1685,6 @@ class JarvisAgent(conversation.ConversationEntity):
                 response_text = tidy_address(response_text)
             except Exception:
                 pass
-
-            # An action waiting for the user's yes only counts once this reply has
-            # told them what it is.
-            if _live is not None:
-                response_text = owner_confirm.arm(
-                    _live, response_text, already_spoken=streamed_to_chat_log)
 
             # v5.7.01: Record the winning response so duplicate pipelines
             # arriving slightly later will get caught by dedup
