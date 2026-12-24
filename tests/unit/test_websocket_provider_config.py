@@ -2660,10 +2660,13 @@ def _install_voice_stubs(monkeypatch, *, enrolled, enroll_ok=True, backend=False
         backend_available=lambda: backend,
         embed_wav=lambda raw: [0.1] * 32,
         identify=lambda emb: {"name": "Sam", "score": 90.0, "trusted": True},
+        model_dir=lambda: "/config/jarvis/models",
     )
+    snn = types.SimpleNamespace(model_present=lambda md: bool(backend))
     vrec = types.SimpleNamespace(current_local_speaker=lambda: None)
     _install_jc_module(monkeypatch, "voice_roster", vr)
     _install_jc_module(monkeypatch, "speaker_id", sid)
+    _install_jc_module(monkeypatch, "speaker_nn", snn)
     _install_jc_module(monkeypatch, "voice_recognition", vrec)
     return enroll_calls
 

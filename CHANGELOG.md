@@ -1,4 +1,4 @@
-## [9.330.0] — Your yes, automation traces and image generation actually work
+## [9.333.0] — Your yes, automation traces and image generation actually work
 
 Three abilities shipped earlier didn't do what they said. This fixes them.
 
@@ -7,6 +7,39 @@ Three abilities shipped earlier didn't do what they said. This fixes them.
 - **Automation traces can be read.** The lookup called a Home Assistant function that doesn't exist, so asking why an automation didn't run always failed. It now returns the last three runs, oldest first.
 - **Image generation works.** AI Task offered it, then always failed with "isn't wired to a backend yet". Set the image provider to `openai` or `gemini` (or `openai:model-name` to choose a model) and it draws using that provider's saved key. The setting takes effect without a restart. It can't edit an attached image, and says so instead of sending the picture out.
 - **Tests.** `tests/unit/test_owner_confirm.py` and new cases in `test_conversation_dispatch.py` cover the yes. `tests/integration/test_setup_admin_and_images.py` checks traces and the image path against real Home Assistant with the providers' replies faked.
+## [9.332.0] — JARVIS stops ignoring your answer to its own follow-up question (#850)
+
+With continued conversation on, JARVIS keeps the mic open after it asks you something ("…shall I ring that number now?") so you can answer without the wake word. But when the reply **streamed** (streaming replies on) or the satellite simply spoke the reply itself — the common case — the one-turn "grace" that lets a short, signal-less answer ("yes", "the warm one", "a bit lower") through the quiet-hours / nearby-media relevance gate was recorded against *nothing*. So during quiet hours or with media playing, JARVIS asked, reopened the mic, then dropped your answer: no response.
+
+- **The follow-up grace now targets the satellite you're actually talking to.** It was keyed to a value that is only set when the reply is routed to a *separate* Cast speaker; on a streamed reply, or a satellite that speaks its own reply, that value is empty and `note_followup_expected()` became a silent no-op. It now falls back to the turn's own device, so your immediate answer survives the strict gate exactly as the feature intends.
+- **Strict mode only.** The grace only ever mattered when the gate tightens (quiet hours, or media playing nearby); it stays single-shot and short-lived, so it never turns into answering ambient speech on a later turn.
+- **No new setting, nothing else changed.** Reply routing, barge-in, and the separate-speaker reopen timing are untouched.
+- **Tests.** `tests/unit/test_conversation_dispatch.py` gains a regression that drives a streamed voice turn whose reply invites a follow-up and asserts the grace is recorded for the real satellite device, not `None`.
+
+## [9.331.0] — Floor-plan cameras get mounting height, tilt and per-room ceilings (#779)
+
+Next slice of the map-editor work: cameras placed on the floor plan now carry a real mounting height and down-tilt, and any room can be given its own ceiling height — the data model and editor groundwork for the 3D coverage cones.
+
+- **Camera height & tilt.** Each camera stores a mounting height above the floor and a down-tilt in degrees (clamped −60…30°), edited right in the camera row and saved with the rest of the layout.
+- **Per-room ceiling.** Any room can carry its own ceiling height (relative to its floor); empty means the storey default. The 3D model honours it consistently across the interior and whole-house views.
+- **FOV cone correctness.** Lens/sensor now drive the cone live, with a 1° snap instead of the old 5° step, so the cone no longer disagrees with the displayed field-of-view after a reload. Clearer APPLY toast and a compact FOV-help panel.
+- **Editor polish.** Sidebar scroll position is preserved across re-renders (no more snapping back to the top after every tweak), number fields match the settings-panel styling, and coverage lines wrap long room names instead of clipping.
+- **New manual:** `docs/FLOOR_PLAN_CAMERAS.md` covers placing and binding cameras, the fields, the FOV helper, coverage and the save flow.
+
+Contributed by @illuminaticaxt-glitch. Frontend-only; display-only, with no change to device control or the safety kernel.
+
+
+## [9.330.0] — Built-in voice recognition that actually runs on Home Assistant
+
+JARVIS's in-process speaker ID ("know who's talking" without a separate service) never worked on a real Home Assistant install, for two reasons: it needed an ONNX runtime that **cannot be installed on HA's Alpine/musl container** (there is no musl wheel on PyPI or in HA's own wheel index), and its front-end fed the model a raw waveform while every real speaker model wants mel features — so even a hand-dropped model produced nonsense. This replaces the dead path with an engine that runs on **numpy alone**, so it works on HAOS / Container / Supervised with nothing to install.
+
+- **Pure-numpy speaker engine.** A tiny frozen-graph runner plus a Kaldi `povey` log-mel front-end (`speaker_nn.py`) execute an Apache-2.0 **WeSpeaker VoxCeleb** model with numpy and nothing else — no `onnxruntime`, no `sherpa-onnx`, no native wheel. It is validated **bit-for-bit identical** to the reference `sherpa-onnx` extractor (cosine 1.000000 on the same audio), so recognition quality is that of a production speaker engine. Embedding runs in the background after transcription (~0.2–1s), never on the voice critical path.
+- **Turnkey model provisioning.** Enabling *Identify speakers in-process* in the Voices card now fetches the ~12 MB model into `<config>/jarvis/models/` automatically (or via a one-click **Download model** button), mirroring the Piper-voice bootstrap. Offline-safe: if the fetch can't complete the engine simply stays inert and voice control is unaffected. A fresh download reloads the entry so the speaker-ID STT registers on its own.
+- **Honest status in the panel.** The Voices card reports *model not installed* / *engine ready (local · numpy)* and offers the download, instead of the old "add onnxruntime + a model" instructions that could never succeed on HAOS.
+- **Off by default, safety gate unchanged.** Nothing captures audio or loads a model until you turn it on. Voiceprints are stored as embeddings, never audio; a match only identifies a resident above a confidence threshold, and a weaker *guess* still can never stand a security/intrusion alert down.
+- **Model & license.** The frozen model is fetched at runtime from a pinned commit over `raw.githubusercontent.com` and kept out of the integration tree, so HACS never ships it or offers it as an update; each file is checked against a pinned SHA-256. Credit to WeSpeaker (Apache-2.0) and VoxCeleb (CC-BY-4.0).
+- **Kernel-safe.** Pure compute: no new `services.async_call` site, so the bypass ledger is unchanged; speaker ID grants no authorization on its own.
+- **Tests.** `tests/unit/test_speaker_nn.py` covers the frozen-graph executor ops (Conv/Relu/Add/Gemm, strided conv), the mel front-end (shape, global CMN, determinism), and the provision/embed path (absent → inert; present → L2-normalized embedding). Existing voice tests unchanged.
 ## [9.329.0] — Trainable LLM face recognition: enrolling photos finally helps
 
 The best-effort LLM face matcher's "training" did nothing visible, and the cause was three gates — not the model. Enrolling photos couldn't improve it, and the one counter that unlocks its guesses could never move without a dedicated face backend. This makes training actually pay off, with no backend required, while keeping every safety guarantee intact.
