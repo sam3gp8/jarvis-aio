@@ -549,6 +549,9 @@ const JARVIS3D = (function () {
   // ---------- data-driven build: geometry from the editor's rooms (feet) (v7.94.0) ----------
   var DEFAULT_CENTER = [(XG0 + XHE) / 2, RY, WALL * 0.5];
   function _planZ(fk) { var A = { bsmt: 'b', basement: 'b' }; return FLOOR_Z[fk] || FLOOR_Z[A[fk]] || FLOOR_Z['1f']; }
+  // Per-room ceiling top (absolute Z in feet): explicit z1_ft wins, then a
+  // relative height_ft above this floor, then the storey's default ceiling.
+  function _roomTop(r, z) { return r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? z[0] + r.height_ft : z[1]); }
   function _planFloorKey(plan, floor) { if (plan[floor]) return floor; var A = { b: 'bsmt', bsmt: 'b' }; return plan[A[floor]] ? A[floor] : floor; }
   function extWalls(L, x0, y0, x1, y1, z0, z1) {
     F(L, [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]], C.wallF,  C.wallS,   0.7); // front  (y=y0)
@@ -1362,9 +1365,9 @@ const JARVIS3D = (function () {
       (plan[fk] || []).forEach(function (r) {
         if (r.type === 'void') voidPrism(L, LBL, _roomCorners(r), z[0], z[1], r.label || r.name);
         else if (_underRoof(plan, fk, r, z)) atticPrism(L, LBL, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
-        else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(L, GL, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1], opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
+        else if (r.points && r.points.length >= 3) roomPrism(L, LBL, r.points, z[0], _roomTop(r, z), r.label || r.name, stOf(r.name));
+        else roomBox(L, LBL, r.x, r.y, r.w, r.d, z[0], _roomTop(r, z), r.label || r.name, stOf(r.name));
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(L, GL, _roomCorners(r), z[0], _roomTop(r, z), opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
       });
     };
     if (floor !== 'all') {
@@ -1485,9 +1488,9 @@ const JARVIS3D = (function () {
       (plan[fk] || []).forEach(function (r) {
         if (r.type === 'void') voidPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], r.label || r.name);
         else if (_underRoof(plan, fk, r, z)) atticPrism(ext.faces, _noLbl, _roomCorners(r), z[0], z[1], plan.roof, r.label || r.name, stOf(r.name));
-        else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], r.z1_ft != null ? r.z1_ft : z[1], r.label || r.name, stOf(r.name));
-        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(ext.faces, ext.glow, _roomCorners(r), z[0], r.z1_ft != null ? r.z1_ft : z[1], opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
+        else if (r.points && r.points.length >= 3) roomPrism(ext.faces, _noLbl, r.points, z[0], _roomTop(r, z), r.label || r.name, stOf(r.name));
+        else roomBox(ext.faces, _noLbl, r.x, r.y, r.w, r.d, z[0], _roomTop(r, z), r.label || r.name, stOf(r.name));
+        if (r.type !== 'void' && (opts.lights || {})[String(r.name).toLowerCase()]) lightMark(ext.faces, ext.glow, _roomCorners(r), z[0], _roomTop(r, z), opts.lights[String(r.name).toLowerCase()], String(r.name).toLowerCase());
       });
     });
     return ext;
@@ -5443,6 +5446,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         chimneys: Array.isArray(r.chimneys) ? r.chimneys.map(c => [c[0] * FT, c[1] * FT]) : undefined,
         door_span: Array.isArray(r.door_span) ? r.door_span.map(v => v * FT) : undefined,
         z1_ft: r.z1_ft != null ? Number(r.z1_ft) : undefined,
+        height_ft: r.height_ft != null ? Number(r.height_ft) : undefined,
         points: (Array.isArray(r.points) && r.points.length >= 3) ? r.points.map(p => [p[0] * FT, p[1] * FT]) : undefined,
       }));
     });
@@ -6636,10 +6640,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + '<span class="cam-tag ' + (c.indoor === false ? 'out' : 'in') + '">CAM ' + (i + 1) + '</span>'
         + ' <select class="cam-field" data-cam="entity" data-ci="' + i + '" title="camera entity">' + this._cameraEntityOptions(c.entity || '') + '</select>'
         + ' <label class="cam-lbl">aim <input class="cam-field" data-cam="angle" data-ci="' + i + '" type="range" min="0" max="359" step="1" value="' + (c.angle != null ? c.angle : 270) + '" title="facing direction"></label>'
-        + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="20" max="170" step="5" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
+        + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="5" max="170" step="1" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
         + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
         + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
-        + ' <label class="cam-lbl">range <input class="cam-field cam-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
+        + ' <label class="cam-lbl">range <input class="cam-field cam-num fp-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
+        + ' <label class="cam-lbl">height <input class="cam-field cam-num fp-num" data-cam="height" data-ci="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(c.height != null ? c.height : 43) + '" title="mounting height above this floor (3D cone)"> ' + uL + '</label>'
+        + ' <label class="cam-lbl">tilt <input class="cam-field cam-num fp-num" data-cam="tilt" data-ci="' + i + '" type="number" min="-60" max="30" step="1" value="' + (c.tilt != null ? c.tilt : 0) + '" title="down-tilt in degrees (negative = looking down)">°</label>'
         + ' <button class="cam-io ' + (c.indoor === false ? 'out' : 'in') + '" data-ci="' + i + '" title="indoor = bounded by walls, outdoor = by range">' + (c.indoor === false ? 'OUTDOOR' : 'INDOOR') + '</button>'
         + ' <button class="op-del cam-del" data-ci="' + i + '" title="Remove">\u00d7</button>'
         + '</div>';
@@ -6667,19 +6673,19 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       { k: '7.7', label: '1/1.8\u2033 \u00b7 7.7 mm' },
     ];
     const lens = (c.fov_lens != null && isFinite(c.fov_lens)) ? c.fov_lens : 2.8;
-    const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '5.6';
+    const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '7.7';
     const hLens = this._camFovFromLens(lens, parseFloat(sensor));
     const hDiag = this._camFovDiagToHorizontal(110, 16, 9);
     return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
       + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
-      + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens fp-num" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
       + '<label class="cam-lbl">Sensor <select class="cam-fh-sensor" data-ci="' + i + '">' + sensors.map(s => '<option value="' + s.k + '"' + (s.k === sensor ? ' selected' : '') + '>' + s.label + '</option>').join('') + '</select></label>'
       + '<span class="cam-fh-out">\u2192 <b>' + (hLens != null ? Math.round(hLens * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
       + '<button class="ctrl cam-fh-apply-lens" data-ci="' + i + '">Apply</button></div>'
       + '<div class="fp-bg-row"><button class="ctrl cam-fh-preset" data-mm="2.8" data-ci="' + i + '">Wide 2.8mm</button>'
       + '<button class="ctrl cam-fh-preset" data-mm="3.6" data-ci="' + i + '">Standard 3.6mm</button>'
       + '<button class="ctrl cam-fh-preset" data-mm="6" data-ci="' + i + '">Tele 6mm</button></div>'
-      + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal <input class="cam-fh-diag" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">\u00b0</label>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal <input class="cam-fh-diag fp-num" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">\u00b0</label>'
       + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9">16:9</option><option value="4:3">4:3</option></select></label>'
       + '<span class="cam-fh-diag-out">\u2192 <b>' + (hDiag != null ? Math.round(hDiag * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
       + '<button class="ctrl cam-fh-apply-diag" data-ci="' + i + '">Apply</button></div>'
@@ -7436,7 +7442,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + '<span class="op-type op-' + (isD ? 'dormer' : e.type) + kc + '">' + t + '</span>'
         + place
         + ' <input class="op-field op-pos" data-op="pos" data-i="' + i + '" type="range" min="0" max="1" step="0.02" value="' + (e.pos != null ? e.pos : 0.5) + '" title="position along the wall">'
-        + (isD ? '' : ' <input class="op-field" data-op="w" data-i="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(e.w || 20) + '" style="width:46px"> ' + uL)
+        + (isD ? '' : ' <input class="op-field fp-num" data-op="w" data-i="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(e.w || 20) + '" style="width:72px"> ' + uL)
         + (e.kind === 'cased' ? ' <span class="op-cased-tag">open passage \u00b7 no sensor</span>' : ' <select class="op-field op-ent" data-op="entity" data-i="' + i + '" title="open/closed sensor">' + this._doorEntityOptions(e.entity || '') + '</select>')
         + ' <button class="op-del" data-i="' + i + '" title="Remove">\u00d7</button>'
         + '</div>';
@@ -11094,6 +11100,11 @@ ${this._renderExcludedEntities(d)}
   _rerenderFloorEditor() {
     const edWrap = this.shadowRoot.querySelector("#fp-editor-wrap");
     if (!edWrap) return;
+    // Preserve the sidebar scroll position across the rebuild — the innerHTML
+    // swap destroys .fp-side, so without this every FOV/aim tweak snapped the
+    // camera list back to the top and the user had to scroll again.
+    const side = edWrap.querySelector('.fp-side');
+    const sideScroll = side ? side.scrollTop : 0;
     edWrap.innerHTML = this._renderFloorPlanEditor(this._data());
     this._wireFloorPlanControls();
     // Grundriss r6: the rebuild also recreates the 3D preview + its nav/lock
@@ -11101,6 +11112,8 @@ ${this._renderExcludedEntities(d)}
     // full page reload (same class of bug as the 2D #fp-lock in r5).
     this._wireEditorPreviewDrag();
     this._wireViewButtons();
+    const newSide = edWrap.querySelector('.fp-side');
+    if (newSide && sideScroll) newSide.scrollTop = sideScroll;
   }
   // Zoom/lock buttons (.zoom-btn, .nav-lock) — extracted from _wire() so the
   // editor preview's lock survives _rerenderFloorEditor. Guarded per element.
@@ -11638,7 +11651,7 @@ ${this._renderExcludedEntities(d)}
       const rms2 = ((this._getEditingPlan()[fl] || {}).rooms) || [];
       let ccx = 100, ccy = 80;
       if (rms2.length) { let mnx=1e9,mny=1e9,mxx=-1e9,mxy=-1e9; rms2.forEach(r=>{mnx=Math.min(mnx,r.x);mny=Math.min(mny,r.y);mxx=Math.max(mxx,r.x+r.w);mxy=Math.max(mxy,r.y+r.h);}); ccx=Math.round((mnx+mxx)/2); ccy=Math.round((mny+mxy)/2); }
-      this._camsFor(fl).push({ id: 'c' + Date.now().toString(36), x: ccx, y: ccy, angle: 270, fov: 90, range: 55, entity: '', indoor: true });
+      this._camsFor(fl).push({ id: 'c' + Date.now().toString(36), x: ccx, y: ccy, angle: 270, fov: 90, range: 55, height: 43, tilt: 0, entity: '', indoor: true });
       this._rerenderFloorEditor();
     });
     const _setCamField = (f) => {
@@ -11646,6 +11659,8 @@ ${this._renderExcludedEntities(d)}
       if (!cam) return null;
       const k = f.getAttribute('data-cam');
       if (k === 'range') cam.range = this._fpFromReal(parseFloat(f.value) || 10);
+      else if (k === 'height') cam.height = this._fpFromReal(parseFloat(f.value) || 8.5);
+      else if (k === 'tilt') cam.tilt = Math.max(-60, Math.min(30, parseFloat(f.value) || 0));
       else if (k === 'angle' || k === 'fov') { cam[k] = parseFloat(f.value); if (k === 'fov') cam.fov_src = 'manual'; }
       else cam[k] = f.value;
       return cam;
@@ -11670,14 +11685,15 @@ ${this._renderExcludedEntities(d)}
     }));
     // FOV help (no manual needed): lens calculator, presets, diagonal
     // converter, default. Values land in the existing cam.fov (slider
-    // range 20-170, step 5) + fov_src so the row shows a ~est badge.
+    // range 5-170, step 1) + fov_src so the row shows a ~est badge.
     const _fhCam = (ci) => this._camsFor(this._editorFloor || '1f')[parseInt(ci)];
     const _fhPanel = (ci) => this.shadowRoot.querySelector('.cam-fovhelp[data-ci="' + ci + '"]');
-    const _fhSnap = (v) => Math.max(20, Math.min(170, Math.round(v / 5) * 5));
+    const _fhSnap = (v) => Math.max(5, Math.min(170, Math.round(v)));
     const _fhApply = (cam, h, src, extra) => {
       if (!cam || !isFinite(h) || h == null) return;   // isFinite(null) is true — guard first
       cam.fov = _fhSnap(h); cam.fov_src = src;
       if (extra) Object.assign(cam, extra);
+      this._toast('\u2713 FOV applied: ' + cam.fov + '\u00b0 (' + src + ')', 'ok');
       this._rerenderFloorEditor();
     };
     this.shadowRoot.querySelectorAll('.cam-fh-toggle').forEach(b => b.addEventListener('click', () => {
@@ -11686,12 +11702,27 @@ ${this._renderExcludedEntities(d)}
       this._rerenderFloorEditor();
     }));
     // Live readouts while typing (no re-render — just the computed spans).
+    // The computed FOV also drives the cone immediately: lens/sensor are the
+    // source of truth, so cam.fov + fov_lens/fov_sensor land in the editing
+    // copy on every keystroke (persisted on Save Layout) and the cone can
+    // never disagree with the readout. APPLY just confirms (re-render + toast).
+    const _fhLive = (ci, h, src, extra) => {
+      const cam = _fhCam(ci);
+      if (!cam || !isFinite(h) || h == null) return;
+      cam.fov = _fhSnap(h); cam.fov_src = src;
+      if (extra) Object.assign(cam, extra);
+      const sl = this.shadowRoot.querySelector('.cam-field[data-cam="fov"][data-ci="' + ci + '"]');
+      if (sl) sl.value = cam.fov;
+      const g = this.shadowRoot.querySelector('.fp-cam[data-cam-idx="' + ci + '"]');
+      if (g) { const cone = g.querySelector('.fp-cam-cone'); if (cone) cone.setAttribute('d', this._clippedCone(cam, this._planGeometry(this._editorFloor || '1f'))); }
+    };
     const _fhLensOut = (ci) => {
       const panel = _fhPanel(ci); if (!panel) return;
       const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor'), out = panel.querySelector('.cam-fh-out');
       if (!lensEl || !senEl || !out) return;
       const h = this._camFovFromLens(parseFloat(lensEl.value), parseFloat(senEl.value));
       out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+      _fhLive(ci, h, 'lens', { fov_lens: parseFloat(lensEl.value), fov_sensor: parseFloat(senEl.value) });
     };
     const _fhDiagOut = (ci) => {
       const panel = _fhPanel(ci); if (!panel) return;
@@ -11700,6 +11731,7 @@ ${this._renderExcludedEntities(d)}
       const parts = aEl.value.split(':').map(Number);
       const h = this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]);
       out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+      _fhLive(ci, h, 'diagonal');
     };
     this.shadowRoot.querySelectorAll('.cam-fh-lens, .cam-fh-sensor').forEach(el => el.addEventListener('input', () => _fhLensOut(el.getAttribute('data-ci'))));
     this.shadowRoot.querySelectorAll('.cam-fh-diag, .cam-fh-aspect').forEach(el => el.addEventListener('input', () => _fhDiagOut(el.getAttribute('data-ci'))));
@@ -11912,19 +11944,19 @@ ${this._renderExcludedEntities(d)}
     function updateInfo(rm) {
       if (!infoEl || !rm) return;
       const idx = rooms.indexOf(rm), uL = self._fpUnitLabel();
-      const ist = 'width:54px;background:var(--bg);border:1px solid var(--line);color:var(--cyan);border-radius:4px;padding:2px 4px;font-family:var(--font-mono);font-size:11px;';
+      const ist = 'width:72px;background:rgba(3,9,15,0.92);border:1px solid rgba(0,242,254,0.26);color:#daf8ff;border-radius:4px;padding:6px 10px;font-family:var(--font-mono);font-size:11.5px;text-align:right;box-sizing:border-box;';
       if (idx !== _infoIdx) {
         _infoIdx = idx;
         const isPoly = !!(rm.points && rm.points.length >= 3);
         infoEl.innerHTML = '<b>' + rm.name.toUpperCase() + '</b> \u00b7 ' + rm.type + ' \u00b7 '
           + (isPoly
             ? rm.points.length + ' corners \u00b7 '
-              + 'W <input class="fp-dim-in" data-dim="w" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
-              + ' \u00d7 L <input class="fp-dim-in" data-dim="h" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
+              + 'W <input class="fp-dim-in fp-num" data-dim="w" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
+              + ' \u00d7 L <input class="fp-dim-in fp-num" data-dim="h" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
               + ' \u00b7 drag corners to reshape'
               + ' <button class="ctrl fp-unshape-btn" style="padding:2px 8px;font-size:9px;margin-left:8px;">\u25ad Make rectangular</button>'
-            : 'W <input class="fp-dim-in" data-dim="w" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
-              + ' \u00d7 L <input class="fp-dim-in" data-dim="h" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
+            : 'W <input class="fp-dim-in fp-num" data-dim="w" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
+              + ' \u00d7 L <input class="fp-dim-in fp-num" data-dim="h" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
               + (rm.type !== 'outdoor' ? ' <button class="ctrl fp-reshape-btn" style="padding:2px 8px;font-size:9px;margin-left:8px;">\u25c7 Reshape</button>' : ''));
         const rshBtn = infoEl.querySelector('.fp-reshape-btn');
         if (rshBtn) rshBtn.addEventListener('click', () => {
@@ -11952,6 +11984,19 @@ ${this._renderExcludedEntities(d)}
             self._refreshEditorPreview();
           });
         }
+        // Optional per-room ceiling height (power users with a measured home):
+        // relative to this floor; empty = storey default.
+        if (rm.type !== 'outdoor' && rm.type !== 'stairs' && rm.type !== 'door') {
+          infoEl.insertAdjacentHTML('beforeend', ' \u00b7 ceiling <input class="fp-room-ceiling fp-num" type="number" step="0.1" min="1" placeholder="storey default" title="Optional ceiling height above this floor \u2014 empty = storey default" style="' + ist + '"> ' + uL);
+          const ceilInp = infoEl.querySelector('.fp-room-ceiling');
+          if (ceilInp) ceilInp.addEventListener('change', (ev) => {
+            const r = rooms[_infoIdx]; if (!r) return;
+            const v = parseFloat(ev.target.value);
+            if (!(v > 0)) { delete r.height_ft; self._refreshEditorPreview(); return; }
+            r.height_ft = self._fpUnits() === 'metric' ? Math.round(v / 0.3048 * 10) / 10 : Math.round(v * 10) / 10;
+            self._refreshEditorPreview();
+          });
+        }
         infoEl.querySelectorAll('.fp-dim-in').forEach(inp => {
           inp.addEventListener('change', () => {
             const r = rooms[_infoIdx]; if (!r) return;
@@ -11976,6 +12021,8 @@ ${this._renderExcludedEntities(d)}
       const act = self.shadowRoot.activeElement;
       if (wIn && act !== wIn) wIn.value = self._fpToReal(rm.w);
       if (hIn && act !== hIn) hIn.value = self._fpToReal(rm.h);
+      const ceilIn = infoEl.querySelector('.fp-room-ceiling');
+      if (ceilIn && act !== ceilIn) ceilIn.value = (rm.height_ft != null) ? (self._fpUnits() === 'metric' ? Math.round(rm.height_ft * 0.3048 * 10) / 10 : Math.round(rm.height_ft * 10) / 10) : '';
     }
 
     function redraw() {
@@ -16312,22 +16359,50 @@ ${this._renderExcludedEntities(d)}
   .fp-cameras { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
   .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
-  .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px; margin: 4px 0 4px 56px; }
+  .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px 10px; margin: 4px 0; font-size: 10px; }
+  .ctrl.cam-fh-toggle { padding: 3px 8px; font-size: 9px; letter-spacing: 0.08em; }
+  .cam-fovhelp select { font-size: 11.5px; box-sizing: border-box; padding: 6px 10px; min-width: 0; max-width: 160px; }
+  .cam-fh-lens, .cam-fh-diag { width: 72px; }
+  .cam-fh-sensor { max-width: 150px; }
+  .cam-fovhelp .op-hint { font-size: 10px; }
+  .cam-fovhelp .fp-bg-row { margin: 4px 0; }
+  /* Number inputs: hide the spinner arrows (they overflowed the border). */
+  /* Number fields: same as the settings panel (.settings-page .cfg-num) —
+     right-aligned, native browser up/down spinner left visible. */
+  /* Number fields: same look as the settings panel (.settings-page .cfg-field
+     + .cfg-num) — dark field, light-cyan text, right-aligned, native
+     browser up/down spinner. */
+  input.fp-num, .cam-fovhelp input.fp-num {
+    background: rgba(3,9,15,0.92);
+    border: 1px solid rgba(0,242,254,0.26);
+    border-radius: 4px;
+    color: #daf8ff;
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 11.5px;
+    padding: 6px 10px;
+    text-align: right;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  input.fp-num:focus, .cam-fovhelp input.fp-num:focus {
+    border-color: #00f2fe;
+    box-shadow: 0 0 10px rgba(0,242,254,0.26);
+  }
   .cam-fovhelp .cam-fh-out, .cam-fovhelp .cam-fh-diag-out { font-family: var(--font-mono); font-size: 10px; color: var(--cyan); }
   .cam-tag { flex-shrink: 0; min-width: 52px; text-align: center; padding: 2px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; background: rgba(255,90,90,0.14); color: #ff8a8a; border: 1px solid rgba(255,90,90,0.4); }
   .cam-tag.out { background: rgba(255,170,60,0.14); color: #ffbb5c; border-color: rgba(255,170,60,0.4); }
-  .cam-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 2px 5px; font-family: var(--font-mono); font-size: 10px; }
-  .cam-num { width: 46px; }
+  .cam-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 3px 6px; font-family: var(--font-mono); font-size: 10px; }
+  .cam-num { width: 72px; }
   .cam-lbl { font-size: 9px; color: var(--text-dim); display: inline-flex; align-items: center; gap: 4px; }
   .cam-io { font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; padding: 3px 8px; border-radius: 4px; cursor: pointer; background: rgba(255,90,90,0.1); color: #ff8a8a; border: 1px solid rgba(255,90,90,0.35); }
   .cam-io.out { background: rgba(255,170,60,0.1); color: #ffbb5c; border-color: rgba(255,170,60,0.35); }
   .cam-item { margin: 5px 0; }
-  .cam-cov { font-size: 9px; color: var(--text-dim); margin: 2px 0 0 56px; letter-spacing: 0.02em; }
+  .cam-cov { font-size: 9px; color: var(--text-dim); margin: 2px 0 0; letter-spacing: 0.02em; overflow-wrap: break-word; min-width: 0; }
   .cam-cov-room { color: var(--text-faint); }
   .cam-cov-room.full { color: var(--cyan); }
   .cam-cov-room.zone { color: #00f5a0; }
   .cam-cov-none { color: #b06a6a; opacity: 0.8; font-style: italic; }
-  .cam-cov-llm { font-size: 9px; margin: 2px 0 0 56px; line-height: 1.45; }
+  .cam-cov-llm { font-size: 9px; margin: 2px 0 0; line-height: 1.45; overflow-wrap: break-word; min-width: 0; }
   .cam-cov-conf { color: #34d399; font-family: var(--font-mono); letter-spacing: 0.04em; }
   .cam-cov-reason { color: var(--text-dim); font-style: italic; }
   .op-pos { padding: 0; }
@@ -17401,6 +17476,8 @@ ${this._renderExcludedEntities(d)}
   .fp-workbench { display: flex; gap: 12px; align-items: stretch; height: calc(100vh - 56px); height: calc(100dvh - 56px); min-height: 480px; }
   .fp-main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .fp-side { flex: 0 0 380px; min-width: 0; max-height: 100%; overflow-y: auto; overflow-x: hidden; position: sticky; top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255,255,255,0.02); }
+  /* FOV help buttons: compact, not the full-size .ctrl treatment. */
+  .cam-fh-apply-lens, .cam-fh-apply-diag, .cam-fh-preset, .cam-fh-default { padding: 3px 8px; font-size: 9px; letter-spacing: 0.06em; }
   /* Short viewports (browser zoom 125%+): drop the 3D preview so the map
      gets the full height (it fits iff viewport >= ~673px). */
   @media (max-height: 680px) { .fp-3d-preview { display: none; } }
