@@ -1457,6 +1457,34 @@ class JarvisAgent(conversation.ConversationEntity):
         except Exception as _bi_exc:
             _LOGGER.debug("barge-in check failed: %s", _bi_exc)
 
+        # ── Answer-the-phone safety ───────────────────────────────────────
+        # A VoIP/SIP call turn (#554) is a caller whose identity is NOT
+        # verified — anyone who dials the household's number reaches JARVIS.
+        # Gate what such a caller may do from the owner's switches (all default
+        # OFF, see call_policy): decline unless answering is enabled, then
+        # withhold household context AND tools unless the owner has opted a
+        # caller into hearing status / controlling devices. All of this is
+        # scoped to _is_call, so a normal in-home turn is byte-for-byte
+        # unchanged (the flags below stay at their no-op defaults).
+        _call_tools = None       # None = unrestricted (control / non-call)
+        _call_minimal = False    # True = withhold household context from the prompt
+        _call_skip_local = False # True = don't run the local engine on this turn
+        _call_directive = None   # extra agent directive for the call tier
+        if _is_call:
+            from . import call_policy
+            _cp = call_policy.resolve(self.hass)
+            if _cp.mode == "off":
+                jarvis_log("CALL", "answer_calls is off — declining the call turn")
+                ir = intent.IntentResponse(language=user_input.language)
+                ir.async_set_speech(call_policy.DECLINE_TEXT)
+                return conversation.ConversationResult(
+                    response=ir, conversation_id=cid)
+            _call_tools = _cp.allowed_tools
+            _call_minimal = _cp.minimal_context
+            _call_skip_local = _cp.skip_local
+            _call_directive = _cp.persona_note or None
+            jarvis_log("CALL", f"answering a call in '{_cp.mode}' mode")
+
         try:
             # v5.7.00: Local engine is PRIMARY. Complexity scoring decides
             # whether to escalate to LLM. Handles 95%+ of requests at zero
@@ -1477,7 +1505,10 @@ class JarvisAgent(conversation.ConversationEntity):
             # language resolution, so a German command is confirmed in German even
             # when JARVIS's output_language is Auto and the system is English.
             _req_lang = getattr(user_input, "language", None)
-            local_result = None if _direct else await try_local(
+            # A restricted call (safe/info) never runs the local engine: it can
+            # actuate a deterministic command or answer a household query, both
+            # off-limits to an unverified caller.
+            local_result = None if (_direct or _call_skip_local) else await try_local(
                 self.hass, user_input.text, honorific, lang=_req_lang,
                 device_id=getattr(user_input, "device_id", None))
 
@@ -1493,13 +1524,20 @@ class JarvisAgent(conversation.ConversationEntity):
                 from . import connectivity
                 if not connectivity.allow_request():
                     jarvis_log("OFFLINE", f"LLM down — local salvage: {user_input.text[:60]}")
-                    salvage = await try_local(
+                    salvage = None if _call_skip_local else await try_local(
                         self.hass, user_input.text, honorific, force=True,
                         lang=_req_lang
                     )
                     if salvage and salvage.handled:
                         response_text = salvage.text
                         _LOGGER.info("JARVIS offline-salvage: %s", response_text[:100])
+                    elif _call_skip_local:
+                        # A restricted caller must not be offered local control
+                        # even during an outage.
+                        response_text = (
+                            "I'm sorry, I can't help with that over the phone "
+                            "right now."
+                        )
                     else:
                         response_text = (
                             f"I'm offline at the moment, {honorific}, so I can't "
@@ -1590,6 +1628,12 @@ class JarvisAgent(conversation.ConversationEntity):
                             config=eff_config,
                             turn_context=turn_context,
                             requester=_turn_requester,
+                            # Answer-the-phone tiers (no-op for non-call turns):
+                            # restrict tools, and for a safe call withhold all
+                            # household context from the prompt.
+                            allowed_tools=_call_tools,
+                            minimal_context=_call_minimal,
+                            extra_directive=_call_directive,
                         )
                         # M13 conversational reflex: when the owner has turned on
                         # streaming_reply and this HA exposes the chat-log delta
@@ -1629,7 +1673,7 @@ class JarvisAgent(conversation.ConversationEntity):
                         # failure; treat that as a breaker failure + salvage.
                         if _is_connectivity_failure(response_text):
                             connectivity.record_failure()
-                            salvage = await try_local(
+                            salvage = None if _call_skip_local else await try_local(
                                 self.hass, user_input.text, honorific, force=True,
                                 lang=_req_lang
                             )
@@ -1640,12 +1684,17 @@ class JarvisAgent(conversation.ConversationEntity):
                     except Exception as agent_exc:  # pylint: disable=broad-except
                         _LOGGER.warning("Agent call raised: %s", agent_exc)
                         connectivity.record_failure()
-                        salvage = await try_local(
+                        salvage = None if _call_skip_local else await try_local(
                             self.hass, user_input.text, honorific, force=True,
                             lang=_req_lang
                         )
                         if salvage and salvage.handled:
                             response_text = salvage.text
+                        elif _call_skip_local:
+                            response_text = (
+                                "I'm sorry, I can't help with that over the "
+                                "phone right now."
+                            )
                         else:
                             response_text = (
                                 f"I've lost connection to my reasoning systems, "

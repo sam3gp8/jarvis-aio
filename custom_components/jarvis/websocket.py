@@ -1020,6 +1020,9 @@ async def ws_get_panel_data(
                 "sms_allowed_numbers": _runtime_opt(hass, entry, "sms_allowed_numbers", "") or "",
                 "sms_transport_ready": _sms_transport_ready(hass),
                 "proactive_comms": _as_bool(_runtime_opt(hass, entry, "proactive_comms", False)),
+                "answer_calls_enabled": _as_bool(_runtime_opt(hass, entry, "answer_calls_enabled", False)),
+                "answer_calls_allow_info": _as_bool(_runtime_opt(hass, entry, "answer_calls_allow_info", False)),
+                "answer_calls_allow_control": _as_bool(_runtime_opt(hass, entry, "answer_calls_allow_control", False)),
                 "sip_enabled": _as_bool(_runtime_opt(hass, entry, "sip_enabled", False)),
                 "sip_call_service": str(_runtime_opt(hass, entry, "sip_call_service", "") or ""),
                 "sip_server": str(_runtime_opt(hass, entry, "sip_server", "") or ""),
@@ -2033,6 +2036,9 @@ PANEL_WRITABLE_KEYS = {
     "call_announce_sensors",        # list (M16): phone-state sensors to watch (empty → auto-detect)
     "call_announce_urgent",         # list (M16): callers that announce even in sleep/quiet
     "call_announce_caller_attribute",  # str (M16): sensor attribute holding the caller id
+    "answer_calls_enabled",         # bool (M16): JARVIS answers inbound VoIP/SIP calls as the Assist agent (default off)
+    "answer_calls_allow_info",      # bool (M16): a phone caller may hear household status — who's home, locks, calendar (default off)
+    "answer_calls_allow_control",   # bool (M16): a phone caller may control devices — lights, locks, scenes (default off)
     "visitor_dialogue_enabled",     # bool (M16): talk to a visitor at the door (default off)
     "interpreter_enabled",          # bool (M16): two-language interpreter mode (default off)
     "interpreter_timeout_s",        # int  (M16): interpreter inactivity timeout, seconds (default 180)
