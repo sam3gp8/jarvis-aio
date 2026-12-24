@@ -60,11 +60,13 @@ class ReplyStreamBridge:
     def __init__(self) -> None:
         self._queue: asyncio.Queue = asyncio.Queue()
         self.spoke = False      # did any text delta actually reach HA?
+        self.received = False   # did the agent stream anything at all?
         self._role_sent = False
 
     # ── producer side (called from the agent, same event loop, never blocks) ──
     def on_delta(self, chunk: str) -> None:
         if chunk:
+            self.received = True
             self._queue.put_nowait(chunk)
 
     def finish(self) -> None:

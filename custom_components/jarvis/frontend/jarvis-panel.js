@@ -3447,7 +3447,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="ai_task_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
       </div>
       <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
-        <label>Image generation provider <span class="cfg-sub">leave blank for data-only (local). Set a cloud image provider to offer generate_image.</span></label>
+        <label>Image generation provider <span class="cfg-sub">leave blank for data-only (local). Type openai or gemini to offer generate_image with that provider's key, or openai:model-name to pick the model.</span></label>
         <input class="cfg-field" type="text" data-cfg-key="ai_task_image_provider" value="${this._esc(img)}" placeholder="(none — data only)">
       </div>`;
   }

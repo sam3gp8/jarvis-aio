@@ -97,6 +97,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install pytest-homeassistant-custom-component home-assistant-frontend
+          # The conversation and AI Task platforms only import with these, at the
+          # versions this Home Assistant pins.
+          python -m pip install $(python -c "import json, pathlib, homeassistant.components as c; print(*(r for n in ('conversation', 'camera') for r in json.loads((pathlib.Path(c.__path__[0]) / n / 'manifest.json').read_text())['requirements']))")
       - name: Integration smoke tests
         # Invoked via `python -m pytest` so the repo root is on sys.path (the
         # conftest merges custom_components into PHACC's package __path__).

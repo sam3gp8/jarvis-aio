@@ -19,6 +19,7 @@ dead-simple commands (complexity < 40). Everything else comes here.
 from __future__ import annotations
 
 import asyncio
+import contextlib as _contextlib
 import contextvars as _contextvars
 import inspect
 import json
@@ -914,8 +915,9 @@ JARVIS_TOOLS = [
                 "give a short 'message' to speak when the call connects. Only "
                 "works when SIP calling is enabled in Settings → SIP. You may call "
                 "a saved contact or the owner's own number directly; for any other "
-                "number, first confirm with the owner that they want you to call "
-                "it, then set 'confirm' true. Never invent a number or call "
+                "number it returns a question instead of calling: ask it word for "
+                "word, then stop. Their yes is handled outside this tool, so don't "
+                "call it again to confirm. Never invent a number or call "
                 "someone the owner didn't ask you to. You CANNOT place emergency "
                 "or special-service calls (911, 988, …) — never imply you can; "
                 "tell the owner to dial those themselves. If it returns an error, "
@@ -933,11 +935,6 @@ JARVIS_TOOLS = [
                         "type": "string",
                         "description": "Optional short message to speak when the "
                         "call connects.",
-                    },
-                    "confirm": {
-                        "type": "boolean",
-                        "description": "Set true only after the owner confirms "
-                        "calling a number that is not a saved contact.",
                     },
                 },
                 "required": ["to"],
@@ -1433,9 +1430,11 @@ JARVIS_TOOLS = [
                 "hide/un-hide an entity. This is NOT for controlling devices — use "
                 "control_device for that. It only runs when the owner has enabled "
                 "the write tier (Settings → Governance); otherwise it reports that "
-                "it's off. Every change is confirmed first: call once WITHOUT "
-                "confirm to get a dry-run summary, then again WITH confirm:true to "
-                "apply it. It never deletes anything, never changes a credential, "
+                "it's off. This only PROPOSES the change: it returns a question, "
+                "which you ask word for word, then stop. The user's yes is handled "
+                "outside this tool, so never call it again to confirm and never "
+                "say the change is done. "
+                "It never deletes anything, never changes a credential, "
                 "never hides or disables a safety device (lock, alarm panel, hazard "
                 "sensor), and never changes JARVIS's own configuration."
             ),
@@ -1456,9 +1455,6 @@ JARVIS_TOOLS = [
                     "target": {"type": "string",
                                "description": "The area/floor name or the entity id "
                                               "to act on."},
-                    "confirm": {"type": "boolean",
-                                "description": "false (default) → dry-run only; "
-                                               "true → apply the change."},
                 },
                 "required": ["op"],
             },
@@ -2471,7 +2467,8 @@ async def _exec_admin_report(hass: HomeAssistant, args: dict) -> str:
     return json.dumps(res)
 
 
-async def _exec_administer_home(hass: HomeAssistant, args: dict) -> str:
+async def _exec_administer_home(hass: HomeAssistant, args: dict, *,
+                                confirmed: bool = False) -> str:
     """M22 WRITE tier — change the HA setup itself (owner-gated, default OFF,
     confirmed, journalled, through the authority gate). Hard exclusions hold even
     with the switch on: no delete, no credentials, no safety entity, no self-modify.
@@ -2487,7 +2484,6 @@ async def _exec_administer_home(hass: HomeAssistant, args: dict) -> str:
     target = (args.get("target") or "").strip()
     name = (args.get("name") or "").strip()
     new_name = (args.get("new_name") or "").strip()
-    confirm = bool(args.get("confirm"))
 
     # Owner-gate: the write tier ships OFF and only the owner turns it on.
     if not home_admin.write_enabled(hass):
@@ -2511,11 +2507,28 @@ async def _exec_administer_home(hass: HomeAssistant, args: dict) -> str:
 
     params = {"name": name, "new_name": new_name, "target": target}
 
-    # Confirmation: a dry-run summary first; nothing changes without confirm:true.
-    if not confirm:
+    # Confirmation: nothing changes here without the user's own yes, which only
+    # the conversation handler can supply (owner_confirm). The model proposes.
+    if not confirmed:
+        from . import owner_confirm
+        summary = home_admin.dry_run_summary(op, params)
+
+        async def _apply() -> tuple:
+            res = json.loads(await _exec_administer_home(
+                hass, args, confirmed=True))
+            if res.get("success"):
+                return True, f"Done. {res.get('detail') or summary}"
+            return False, "I couldn't do that: " + str(
+                res.get("error") or res.get("detail") or "it didn't go through")
+
+        question = f"{summary} Shall I go ahead?"
+        problem = owner_confirm.propose(question, summary, _apply)
+        if problem:
+            return json.dumps({"refused": True, "error": problem})
         return json.dumps({
             "needs_confirmation": True,
-            "dry_run": home_admin.dry_run_summary(op, params),
+            "ask_user": question,
+            "dry_run": summary,
             "reversible": home_admin.op_is_reversible(op),
         })
 
@@ -3923,11 +3936,29 @@ async def _exec_place_call(hass: HomeAssistant, args: dict) -> str:
         from . import sip_call
     except Exception:
         return json.dumps({"error": "SIP calling is unavailable"})
-    result = await sip_call.place_call(
-        hass, to=to,
-        message=(args.get("message") or None),
-        confirm=bool(args.get("confirm")),
-    )
+    message = args.get("message") or None
+    result = await sip_call.place_call(hass, to=to, message=message)
+    if result.get("needs_confirmation"):
+        # Not a saved contact: hold the call for the user's own yes, which the
+        # model can't supply (owner_confirm).
+        from . import owner_confirm
+        dest, _granted = sip_call.resolve_destination(hass, to)
+
+        async def _dial() -> tuple:
+            res = await sip_call.place_call(
+                hass, to=str(dest), message=message, confirm=True)
+            if res.get("success"):
+                return True, f"Calling {dest} now."
+            return False, "I couldn't place that call: " + str(
+                res.get("error") or "it didn't go through")
+
+        question = f"{dest} isn't a saved contact. Shall I call it" + (
+            f' and say "{message}"?' if message else "?")
+        problem = owner_confirm.propose(
+            question, f"call {sip_call._mask(str(dest))}", _dial)
+        if problem:
+            return json.dumps({"error": problem})
+        result = {**result, "ask_user": question}
     return json.dumps(result)
 
 
@@ -6621,6 +6652,17 @@ _CURRENT_REQUESTER: _contextvars.ContextVar[Optional[Any]] = _contextvars.Contex
 def current_requester() -> Optional[Any]:
     """Return the requester identity bound to the current agent turn (#M2)."""
     return _CURRENT_REQUESTER.get()
+
+
+@_contextlib.contextmanager
+def requester_scope(requester: Optional[Any]):
+    """Bind the requester for work done for them outside a model turn, such as an
+    action they just agreed to, so authority checks see who asked."""
+    token = _CURRENT_REQUESTER.set(requester)
+    try:
+        yield
+    finally:
+        _CURRENT_REQUESTER.reset(token)
 
 
 async def run_agent(
