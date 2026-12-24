@@ -278,12 +278,12 @@ degrades what JARVIS sees.
 - **`identity_enabled`** — recognise who's home + recent camera face recognition.
   No special hardware.
 - **`recognition_source`** — `frigate | doubletake | both` for face recognition.
-- **`llm_face_recognition`** — best‑effort resident recognition via the local
-  vision model (opt‑in); **`llm_face_autotrain`** auto‑enrols reference photos
+- **`llm_face_recognition`** — best‑effort recognition of residents and known
+  guests via your vision provider, which receives their photos (opt‑in); **`llm_face_autotrain`** auto‑enrols reference photos
   from confident recognitions.
 - **Managing the roster (Faces tab).** Residents *and* curated **guests** can be
-  added, removed, and given a **reference photo** (upload, change, or grab from a
-  camera); each person shows **how many photos are stored** for them. When a
+  added, removed, and given a **training photos** (upload, or grab from a
+  camera; each one adds to the set); each person shows **how many photos are stored** for them. When a
   camera mislabels a face — e.g. mixed‑up siblings, or a wrong name auto‑inserted
   — use **Fix a false match** to move one person's stored photos onto the correct
   identity; the source is left clean and its best‑effort training is reset.

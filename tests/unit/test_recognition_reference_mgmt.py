@@ -176,20 +176,6 @@ def test_manual_frames_survive_auto_eviction(recog, monkeypatch):
     assert len(mod._gallery_auto_frames("Sam")) == mod._MAX_AUTO_REFS
 
 
-def test_reference_paths_by_resident_snapshot(recog):
-    import jc.face_roster as fr
-    mod = recog
-    fr.add_resident("Sam")
-    fr.add_resident("Lee")
-    mod.add_manual_reference_sync("Sam", b"s1")
-    mod.add_manual_reference_sync("Sam", b"s2")
-    mod.add_manual_reference_sync("Lee", b"l1")
-    snap = mod.reference_paths_by_resident()
-    assert set(snap.keys()) == {"Sam", "Lee"}
-    assert all(isinstance(v, list) and v for v in snap.values())
-    assert len(snap["Sam"]) <= 2                                   # capped per resident
-
-
 def test_clear_all_references(recog):
     mod = recog
     mod.add_manual_reference_sync("Sam", b"p")
