@@ -1,3 +1,12 @@
+## [9.332.0] — JARVIS stops ignoring your answer to its own follow-up question
+
+With continued conversation on, JARVIS keeps the mic open after it asks you something ("…shall I ring that number now?") so you can answer without the wake word. But when the reply **streamed** (streaming replies on) or the satellite simply spoke the reply itself — the common case — the one-turn "grace" that lets a short, signal-less answer ("yes", "the warm one", "a bit lower") through the quiet-hours / nearby-media relevance gate was recorded against *nothing*. So during quiet hours or with media playing, JARVIS asked, reopened the mic, then dropped your answer: no response.
+
+- **The follow-up grace now targets the satellite you're actually talking to.** It was keyed to a value that is only set when the reply is routed to a *separate* Cast speaker; on a streamed reply, or a satellite that speaks its own reply, that value is empty and `note_followup_expected()` became a silent no-op. It now falls back to the turn's own device, so your immediate answer survives the strict gate exactly as the feature intends.
+- **Strict mode only.** The grace only ever mattered when the gate tightens (quiet hours, or media playing nearby); it stays single-shot and short-lived, so it never turns into answering ambient speech on a later turn.
+- **No new setting, nothing else changed.** Reply routing, barge-in, and the separate-speaker reopen timing are untouched.
+- **Tests.** `tests/unit/test_conversation_dispatch.py` gains a regression that drives a streamed voice turn whose reply invites a follow-up and asserts the grace is recorded for the real satellite device, not `None`.
+
 ## [9.331.0] — Floor-plan cameras get mounting height, tilt and per-room ceilings (#779)
 
 Next slice of the map-editor work: cameras placed on the floor plan now carry a real mounting height and down-tilt, and any room can be given its own ceiling height — the data model and editor groundwork for the 3D coverage cones.
