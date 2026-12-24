@@ -4,9 +4,9 @@
 **Working branch:** `antigravity-adapter-pre-main-merge`  
 **Reviewed head:** `703d9de9621fc2411632f7a37132527cc6f13b05`  
 **Current `main`:** `dd8a9e76ac0b173cef2b69629166038c1b1f0390`  
-**Status:** Functional in the HAOS sandbox; CI green; **not yet approved for promotion** pending the tool-permission discrepancy described below.
+**Status:** Full-capability delegated backend is intentional; CI green; HAOS sandbox functional checks passed. Remaining release checks are listed below.
 
-This document records the implementation and the tests actually performed. It supersedes earlier statements in the project plan that described the currently implemented SDK policy as read-only.
+This document records the implementation and the tests actually performed. The owner has explicitly selected full SDK built-in tool access as the intended design. Earlier read-only descriptions are obsolete and must not be used.
 
 ## 1. Implementation delivered
 
@@ -59,7 +59,7 @@ Observed results:
 
 These checks demonstrate that the panel, backend selection, SDK invocation, workspace access, and result return path work in the tested sandbox configuration. The camera-backend explanation was not independently verified against the file in this test, so it is recorded as a successful response test, not as a source-code correctness audit.
 
-## 3. Promotion blocker — actual SDK tool permissions
+## 3. Full-capability tool policy — intentional design
 
 The current adapter implementation calls:
 
@@ -108,4 +108,4 @@ At the time of this review:
 
 ## 6. Promotion decision
 
-**Current decision: hold promotion.** The functional integration and CI are green, but the actual SDK tool policy does not meet the documented least-privilege/read-only design. Resolve that discrepancy and complete the remaining release checks before merging to `main`.
+**Current decision: full-capability design accepted; promotion remains subject to the other release checks.** The previous policy discrepancy is closed because the owner selected full access. Before promotion, record the pinned SDK tool inventory and complete the remaining model-switching, lifecycle, and supported-platform checks. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.
