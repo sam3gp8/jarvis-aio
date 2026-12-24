@@ -1922,9 +1922,18 @@ class JarvisAgent(conversation.ConversationEntity):
                         # Satellite plays the reply itself (or no separate
                         # speaker) — HA's built-in reopen timing is correct here.
                         # Grace the follow-up so the strict gate won't drop it.
-                        _cc.note_followup_expected(reopen_device)
+                        # ``reopen_device`` is only set when a SEPARATE Cast speaker
+                        # handled the reply; it stays None when the reply streamed
+                        # (streaming_reply on) or the satellite spoke it itself —
+                        # the common case — so fall back to THIS turn's own
+                        # satellite device. Gracing None is a silent no-op, which
+                        # left the owner's answer to JARVIS's own follow-up question
+                        # dropped by the strict quiet-hours/media gate: JARVIS asked,
+                        # reopened the mic, then ignored the reply (no response).
+                        _reopen_dev = reopen_device or device_id
+                        _cc.note_followup_expected(_reopen_dev)
                         jarvis_log("CONT", "continue_conversation=True "
-                                   f"(sat plays; device={reopen_device})")
+                                   f"(sat plays; device={_reopen_dev})")
                         result.continue_conversation = True
             elif _cc.enabled():
                 jarvis_log("CONT", "no reopen: reply did not invite a follow-up "

@@ -6,11 +6,13 @@ conversation. This is the setup guide.
 
 ## How it's put together
 
-JARVIS does **not** run a speaker-embedding model inside Home Assistant — that's
-heavy, dependency-laden, and needs the raw utterance audio. Instead a dedicated
-speaker-recognition service does the embedding + enrollment and publishes *who is
-speaking* to Home Assistant; JARVIS **consumes** that signal and feeds it into
-its identity resolver's voice tier (the strongest tier).
+The simplest, most robust setup does **not** run a speaker-embedding model inside
+Home Assistant at all. Instead a dedicated speaker-recognition service does the
+embedding + enrollment and publishes *who is speaking* to Home Assistant; JARVIS
+**consumes** that signal and feeds it into its identity resolver's voice tier (the
+strongest tier). (If you'd rather keep everything in-process, JARVIS can also do
+the embedding itself on numpy alone — see *Alternative: JARVIS's own in-process
+speaker ID* below.)
 
 ```
   Voice satellite / Assist audio
@@ -104,84 +106,55 @@ For `speaker-recognition`, call its `/train` with the pending sample tagged with
 Auto-flagging is rate-limited (once per person per 5 minutes) and can be turned
 off with **Auto-flag voices to enroll** (`voice_recognition_auto_enroll`).
 
-## Alternative: JARVIS's own in-process speaker ID (experimental, no external service)
+## Alternative: JARVIS's own in-process speaker ID (no external service)
 
 If you don't want to run a separate speaker-recognition service, JARVIS can do
-the biometrics **itself** — the voice analog of the experimental LLM face
-matcher. It's **opt-in, off by default, and fail-open**: nothing captures audio,
-loads a model, or changes identity until you enable it, and if anything is
-missing the whole path simply stays inert. Voiceprints are stored as
-**embeddings, never audio**.
+the biometrics **itself**, entirely inside Home Assistant. It's **opt-in, off by
+default, and fail-open**: nothing captures audio, loads a model, or changes
+identity until you enable it, and if anything is missing the whole path simply
+stays inert. Voiceprints are stored as **embeddings, never audio**.
 
-> This path is more involved than the external service above and needs a model
-> you supply. If you want the easiest reliable route, use Step 1–3. Use this when
-> you'd rather keep everything inside Home Assistant.
+**Runs on any Home Assistant install, with nothing to install.** The embedding
+model runs on **numpy alone** — no ONNX runtime, no native wheel. (Home
+Assistant's container is Alpine/musl and has no ONNX-runtime wheel, so a true
+ONNX engine can't be installed on HAOS/Container/Supervised at all; the numpy
+engine sidesteps that.) The model itself is a small frozen graph exported from an
+Apache-2.0 **WeSpeaker VoxCeleb** model, and the engine is validated **bit-for-bit
+identical** to the reference `sherpa-onnx` extractor — so recognition quality is
+that of a production speaker engine, just running in HA's own Python.
 
 **How it works:** JARVIS registers an optional **STT "tee"**. When you select it
 as your Assist pipeline's speech-to-text, it passes the audio straight through to
 a *delegate* STT (Whisper/cloud) for the real transcription — adding no latency —
-and keeps a copy to turn into a voiceprint in the background. The result only
-identifies a resident above a confidence bar; a weaker match is shown as a *guess*
-and **never** stands a security/intrusion alert down.
+and keeps a copy to turn into a voiceprint in a background task (~0.2–1s, off the
+critical path). The result only identifies a resident above a confidence bar; a
+weaker match is shown as a *guess* and **never** stands a security/intrusion alert
+down.
 
-### Step A — Install the embedding runtime
-
-Add `onnxruntime` to the Python environment Home Assistant runs in (it is **not**
-bundled, to keep default installs light). For HAOS/Supervised this means a custom
-build or a venv that includes it; for a Core/venv install:
-
-```bash
-pip install onnxruntime
-```
-
-Restart Home Assistant afterwards.
-
-### Step B — Supply a speaker-embedding model
-
-Drop an ONNX speaker-embedding model at:
-
-```
-<config>/jarvis/models/speaker.onnx
-```
-
-(or set a different path in the Voices card — see Step D). **Model contract:** the
-default front-end feeds the model **16 kHz mono waveform** and reads back one
-embedding vector, which matches *raw-waveform* speaker models (e.g. several
-WeSpeaker / 3D-Speaker / ECAPA exports and Resemblyzer-style encoders). A
-**feature-based** model that expects pre-computed fbank/MFCC features will not
-work with the built-in front-end — those need a model-specific preprocessor,
-which is left as a seam in `speaker_id.py`. Pick a raw-waveform export and you're
-fine.
-
-JARVIS enrolls and matches with the **same** model, so whatever you choose is
-internally consistent even if its absolute scores differ from another model's.
-
-### Step C — Choose a delegate STT
-
-The tee still needs something to actually transcribe. Note the entity id of your
-existing speech-to-text (e.g. `stt.faster_whisper`) from **Developer Tools →
-States** — you'll point JARVIS at it in the next step.
-
-### Step D — Turn it on (JARVIS panel → Faces → Voices)
+### Step A — Turn it on (JARVIS panel → Faces → Voices)
 
 Open the JARVIS panel, go to the **Faces** tab, and find the **Voices** card:
 
 1. Toggle **Identify speakers in-process** on.
-2. Set **Delegate STT entity** to the id from Step C (e.g. `stt.faster_whisper`).
-3. Leave **Model path** blank to use the default, or set your own.
+2. The card shows **○ speaker model not installed** with a **⬇ Download model
+   (~12 MB)** button — click it. JARVIS fetches the frozen model into
+   `<config>/jarvis/models/` once (it also auto-downloads on the next restart if
+   you skip the button). When it reads **● speaker-ID engine ready (local ·
+   numpy)**, you're set. Offline? The engine stays inert and voice control is
+   unaffected; retry the download when you're back online.
+3. Set **Delegate STT entity** to your existing speech-to-text (e.g.
+   `stt.faster_whisper`) — the tee hands transcription to it unchanged.
+4. Leave **Model folder** blank for the default, or point it at your own.
 
-The card shows **● speaker-ID backend ready** once `onnxruntime` + the model are
-both found. If it shows **○ backend not installed**, re-check Steps A–B.
-
-### Step E — Select the tee in your Assist pipeline
+### Step B — Select the tee in your Assist pipeline
 
 In **Settings → Voice assistants → (your pipeline) → Speech-to-text**, choose
-**JARVIS Speaker-ID**. It delegates transcription to the STT you set in Step C,
-so your words are transcribed exactly as before — JARVIS just also listens for
-*who* said them. (This entity only appears once Step D is on, a delegate is set,
-and the backend is ready.)
+**JARVIS Speaker-ID**. It delegates transcription to the STT from Step A, so your
+words are transcribed exactly as before — JARVIS just also listens for *who* said
+them. (This entity only appears once local voice ID is on, a delegate is set, and
+the model is installed.)
 
-### Step F — Enroll voices
+### Step C — Enroll voices
 
 In the **Voices** card, type a resident's name, click **🎤 Record & enroll**, and
 speak for a few seconds. Repeat a couple of times per person (≥2 samples is the
@@ -206,24 +179,47 @@ the in-process result.
 |---|---|---|
 | `voice_recognition_local` | `false` | Master enable for in-process speaker ID |
 | `voice_recognition_delegate_stt` | — | STT entity the tee delegates transcription to (required) |
-| `voice_embedding_model_path` | `<config>/jarvis/models/speaker.onnx` | ONNX speaker model (raw-waveform) |
+| `voice_embedding_model_path` | `<config>/jarvis/models` | Folder holding the frozen model (`speaker_graph.json` + `speaker_weights.npz`); blank = default |
 | `voice_local_trust_threshold` | `0.75` | Cosine ≥ this (with enough samples) = trusted |
 | `voice_local_guess_threshold` | `0.55` | Cosine ≥ this = panel-only guess |
 | `voice_local_min_samples` | `2` | Enrolled samples required before a match can be trusted |
 
 ### Troubleshooting
 
-- **Backend shows "not installed"** — `onnxruntime` isn't importable, or no model
-  at the path. Install the runtime (Step A), confirm the file exists (Step B),
-  restart HA.
+- **"speaker model not installed"** — click **⬇ Download model**, or check the HA
+  log for `speaker model` lines if the download failed (it retries on restart). To
+  install it by hand, drop `speaker_graph.json` + `speaker_weights.npz` into
+  `<config>/jarvis/models/`.
+- **"model on disk, engine not active yet"** — reload the JARVIS integration (or
+  restart HA) so the speaker-ID STT registers.
 - **"JARVIS Speaker-ID" isn't in the STT list** — it only registers when local
-  voice ID is on, a delegate STT is set, and the backend is ready (Steps A–D).
+  voice ID is on, a delegate STT is set, and the model is installed.
 - **Never a confident match** — enroll more samples per person, or lower
   `voice_local_trust_threshold` slightly; very short commands ("yes") carry too
   little voice to identify, so the clip needs ~1s+ of speech.
 - **It transcribes but never identifies** — the embed runs in the background after
-  transcription; check the HA log for `speaker` lines. A `unavailable`/missing
-  model logs a one-time warning and stays inert (your voice control is unaffected).
+  transcription; check the HA log for `speaker` lines.
+
+### Model & license
+
+The in-process engine runs a speaker-embedding model from the **WeSpeaker**
+project (`wenet-e2e/wespeaker`, Apache-2.0), trained on **VoxCeleb**
+(CC-BY-4.0). JARVIS ships only a *frozen export* of that model (a numpy graph +
+weights) and fetches it at runtime over `raw.githubusercontent.com`, pinned to a
+fixed commit (`MODEL_REF` in `speaker_model.py`). The model is **not** kept in
+the integration's own tree, so HACS never downloads it as part of the integration
+or offers it as an update. Each file is verified against a pinned SHA-256 after
+download, so a corrupt or tampered copy is rejected rather than loaded.
+Redistribution is under those licenses, with attribution to WeSpeaker and
+VoxCeleb. The numpy engine is validated bit-for-bit against the reference
+`sherpa-onnx` extractor, so identification quality matches that production engine
+exactly.
+
+> Maintainer note — to swap the model: commit the new `speaker_graph.json` +
+> `speaker_weights.npz` (any path; they do not need to stay in the repo tree, the
+> pinned commit keeps serving them), then update `MODEL_REF` and the two SHA-256
+> pins in `speaker_model.py` together. Keep the files out of `custom_components/`
+> so the HACS download stays lean.
 
 ## Config reference
 
