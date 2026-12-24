@@ -1431,12 +1431,19 @@ setTimeout(async () => {
   let _assignCall = null;
   const _origCallWS = el._hass.callWS.bind(el._hass);
   el._hass.callWS = async (m) => {
-    if (m && m.type === "jarvis/faces" && m.action === "set_reference") _assignCall = m;
+    if (m && m.type === "jarvis/faces" && m.action === "add_reference") _assignCall = m;
     return _origCallWS(m);
   };
   // Quentin's card shows a live camera frame (a data: URL), so labeling it as a
-  // resident should enroll that exact frame via set_reference.
+  // resident should add that exact frame to Sam's photos.
   await el._labelFaceAs(_quentinCard, "Sam");
+  // Correcting a best-effort guess says who was guessed, so the matcher learns.
+  const _leeCard = _cardByName("Lee");
+  const _leeYes = _leeCard?.querySelector('button[data-faces-right="Lee"]');
+  const _quentinAssign = _assignCall;
+  if (_leeCard) await el._labelFaceAs(_leeCard, "Sam");
+  const _leeAssign = _assignCall;
+  _assignCall = _quentinAssign;
   el._hass.callWS = _origCallWS;
   checks.push(
     ["recently-seen card offers a free-text 'Name this face' field (not a residents-only dropdown)",
@@ -1445,6 +1452,9 @@ setTimeout(async () => {
       /<option value="Sam"/.test(_namesDatalist?.innerHTML || "")],
     ["resident card can enroll a reference from the last sighting",
       !!_samCapBtn],
+    ["an LLM guess can be confirmed, and a correction names the guess",
+      !!_leeYes && _leeAssign?.guessed === "Lee" && _leeAssign.name === "Sam"
+      && _leeAssign.camera_entity === "camera.back" && !_quentinAssign?.guessed],
     ["labeling a sighting enrolls that frame as the typed name's reference",
       !!_assignCall && _assignCall.name === "Sam"
       && /^data:image\//.test(String(_assignCall.image || ""))],
@@ -1467,7 +1477,7 @@ setTimeout(async () => {
   let _snapGrab = null, _snapEnroll = null;
   el._hass.callWS = async (m) => {
     if (m && m.type === "jarvis/camera_snapshot") _snapGrab = m;
-    if (m && m.type === "jarvis/faces" && m.action === "set_reference") _snapEnroll = m;
+    if (m && m.type === "jarvis/faces" && m.action === "add_reference") _snapEnroll = m;
     return _origCallWS(m);
   };
   await el._snapshotReferenceNow("Sam", "camera.back");

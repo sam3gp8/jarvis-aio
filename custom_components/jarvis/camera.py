@@ -932,6 +932,8 @@ async def _fetch_frigate_image(
         base_url = "http://127.0.0.1:8123"
 
     camera = _frigate_camera_name(entity_id)
+    if crop and (_EVENT_CACHE.get(entity_id) or {}).get("label", "person") != "person":
+        return None   # the last event was a car or a pet, not the person wanted
 
     async def _grab(url: str) -> Optional[bytes]:
         try:
@@ -2265,20 +2267,26 @@ async def async_analyze_camera(
                         _frig_person = bool(frigate_dets.get("person"))
                 except Exception:
                     _frig_person = None
+                # A whole frame, not the clip's contact sheet: tiles shrink faces.
+                _face_b64 = (base64.b64encode(frame_bytes[len(frame_bytes) // 2]).decode()
+                             if is_clip else images_b64[0])
                 _run_inline = (not _has_tier1) and (
                     _rec2.has_graduated_llm_residents()
                     or _rec2.frigate_person_recent(hass, entity_id, live_hint=_frig_person))
                 if _run_inline:
                     try:
+                        # Shielded: a local model often needs longer than this
+                        # reply can wait, and its guess is still worth keeping.
                         _tier2_match = await asyncio.wait_for(
-                            llm_recognition.identify_and_store(
-                                hass, images_b64[0], entity_id),
+                            asyncio.shield(hass.async_create_task(
+                                llm_recognition.identify_and_store(
+                                    hass, _face_b64, entity_id))),
                             timeout=4.0)
                     except Exception:
                         _tier2_match = None   # fail open — never stall analysis
                 elif not _has_tier1:
                     hass.async_create_task(
-                        llm_recognition.identify_and_store(hass, images_b64[0], entity_id))
+                        llm_recognition.identify_and_store(hass, _face_b64, entity_id))
         except Exception:
             pass
     except Exception as exc:
@@ -2338,7 +2346,9 @@ async def async_analyze_camera(
                 and _mentions_person(analysis)):
             from . import recognition as _rec_unknown
             hass.async_create_task(
-                _rec_unknown.capture_unknown_snapshot(hass, entity_id, images_b64[0]))
+                _rec_unknown.capture_unknown_snapshot(
+                    hass, entity_id,
+                    base64.b64encode(frame_bytes[len(frame_bytes) // 2]).decode()))
     except Exception:
         pass
     rsn_provider = _cfg_opt(hass, "camera_reasoning_provider", "groq") or "groq"
@@ -2372,7 +2382,8 @@ async def async_analyze_camera(
     try:
         from . import recognition as _rec3
         _soft = None
-        if _tier2_match:
+        from . import face_roster as _roster3
+        if _tier2_match and _roster3.is_resident(_tier2_match.get("name", "")):
             _mc = float(_tier2_match.get("confidence", 0) or 0)
             if _mc >= 75.0 and _rec3.is_llm_graduated(_tier2_match.get("name", "")):
                 _soft = (f"LLM face matcher (graduated) identifies household resident "
@@ -2613,6 +2624,7 @@ def _handle_frigate_event(hass: HomeAssistant, event: Event) -> None:
 
             _EVENT_CACHE[entity_id] = {
                 "event_id": event_id,
+                "label": str(after.get("label") or ""),
                 "device_id": camera_name,
                 "ts": datetime.now(timezone.utc).replace(tzinfo=None),
                 "source": "frigate",

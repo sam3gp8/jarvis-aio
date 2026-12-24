@@ -26,16 +26,23 @@ from typing import Optional
 
 _LOGGER = logging.getLogger(__name__)
 
-# Keep the matcher cheap: cap how many reference photos we send in one prompt,
-# and how many per resident (lighting-matched) so one resident can't crowd out
-# the others (#41 §7A).
-_MAX_REFERENCES = 8
-_MAX_REFS_PER_RESIDENT = 2
+# The matcher always sends two images: one sheet holding everyone's reference
+# photos, and the current frame. Sending each photo separately grew with the
+# household and with training, and vision models limit images per request.
+_MAX_PEOPLE = 12
+_SHEET_COLS = 5          # photos per person
+_SHEET_CELL = 240        # px per photo
+_FAILURE_LOG_EVERY = 1800.0
+_last_failure_log = 0.0
 
 # Shadow calibration: at most one comparison per resident per this interval, so a
 # busy camera doesn't spend vision tokens on the same person over and over (§7B).
 _SHADOW_CAL_THROTTLE = 900.0   # 15 min
 _last_shadow_cal: dict[str, float] = {}
+
+
+class MatchError(Exception):
+    """The comparison couldn't be made. That isn't the same as "not recognised"."""
 
 
 def _enabled() -> bool:
@@ -89,75 +96,102 @@ def _parse_result(raw: str, allowed: dict) -> Optional[dict]:
         return None
 
 
+def _known_people() -> list[str]:
+    """Residents, then known guests. Guests matter too: without their photos a
+    regular visitor can only be mistaken for whoever they look most like."""
+    from . import face_roster, guest_roster
+    out = list(face_roster.residents())
+    seen = {n.lower() for n in out}
+    for g in guest_roster.guests():
+        # A guest entry that is really a resident's alias shares their photos.
+        key = (face_roster.canonical_name(g["name"]) or g["name"]).lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(g["name"])
+    return out
+
+
+def _reference_sheet(people: list) -> tuple:
+    """(JPEG bytes, names shown): one labelled row of photos per person. ``people``
+    is [(name, [path, …]), …]. Photos that can't be opened are left out; someone
+    with none left isn't shown. (None, []) when nothing is usable."""
+    import io
+    from PIL import Image, ImageDraw, ImageOps
+    rows = []
+    for name, paths in people:
+        cells = []
+        for path in paths[:_SHEET_COLS]:
+            try:
+                with Image.open(path) as im:
+                    # Phones store portraits sideways with a rotation tag.
+                    im = ImageOps.exif_transpose(im).convert("RGB")
+                    cells.append(ImageOps.contain(im, (_SHEET_CELL, _SHEET_CELL)))
+            except Exception:
+                _LOGGER.debug("unreadable reference photo for %s: %s", name, path)
+        if cells:
+            rows.append((name, cells))
+    if not rows:
+        return None, []
+    label_h, pad = 26, 6
+    row_h = _SHEET_CELL + label_h + pad
+    width = max(len(c) for _, c in rows) * (_SHEET_CELL + pad) + pad
+    sheet = Image.new("RGB", (width, row_h * len(rows) + pad), (24, 24, 28))
+    draw = ImageDraw.Draw(sheet)
+    for r, (_name, cells) in enumerate(rows):
+        y = pad + r * row_h
+        # Numbers only: the built-in font can't draw every name, so the prompt
+        # says whose row is whose.
+        draw.text((pad, y), f"Row {r + 1}", fill=(255, 255, 255), font_size=20)
+        for c, im in enumerate(cells):
+            sheet.paste(im, (pad + c * (_SHEET_CELL + pad), y + label_h))
+    out = io.BytesIO()
+    sheet.save(out, format="JPEG", quality=88)
+    return out.getvalue(), [name for name, _ in rows]
+
+
 def _match_sync(client, model: str, image_b64: str, *,
                 prefer_night: Optional[bool] = None) -> Optional[dict]:
-    """Read resident references, prompt the vision model, parse a best-effort
-    match. Runs on the executor (file I/O + a blocking chat call). Sends up to
-    ``_MAX_REFS_PER_RESIDENT`` lighting-matched references per resident, capped at
-    ``_MAX_REFERENCES`` images total (#41 §7A)."""
+    """Compare a frame with everyone's reference photos. Returns {name, confidence},
+    or None when the model doesn't recognise anyone or nobody has photos. Raises
+    :class:`MatchError` when the comparison itself failed. Runs on the executor."""
+    import base64
+    from . import recognition
+    people = []
+    for name in _known_people():
+        paths = recognition.face_reference_paths(
+            name, prefer_night=prefer_night, limit=_SHEET_COLS)
+        if paths:
+            people.append((name, paths))
+    if not people:
+        return None
     try:
-        import base64
-        from . import face_roster, recognition
-        residents = face_roster.residents()
-        if not residents:
-            return None
-        # Only residents that actually have a reference photo enrolled; prefer
-        # lighting-matched frames from their gallery.
-        refs = []
-        allowed = {}
-        for name in residents:
-            if len(refs) >= _MAX_REFERENCES:
-                break
-            try:
-                paths = recognition.face_reference_paths(
-                    name, prefer_night=prefer_night, limit=_MAX_REFS_PER_RESIDENT)
-            except TypeError:
-                # Minimal stub without the multi-sample API → single reference.
-                p = recognition.face_reference_path(name)
-                paths = [p] if p else []
-            got = False
-            for path in paths:
-                if len(refs) >= _MAX_REFERENCES:
-                    break
-                try:
-                    with open(path, "rb") as f:
-                        refs.append((name, base64.b64encode(f.read()).decode()))
-                    got = True
-                except Exception:
-                    continue
-            if got:
-                allowed[name.lower()] = name
-        if not refs:
-            return None
+        sheet, shown = _reference_sheet(people[:_MAX_PEOPLE])
+    except Exception as exc:
+        raise MatchError(f"couldn't prepare the reference photos: {exc}") from exc
+    if not sheet:
+        raise MatchError("none of the stored reference photos could be opened")
 
-        content = [{
-            "type": "text",
-            "text": ("You are a face-matching assistant. Below are labelled "
-                     "reference photos of known household residents, then a "
-                     "current camera frame. Decide if the person in the current "
-                     "frame is one of the residents."),
-        }]
-        for name, b64 in refs:
-            content.append({"type": "text", "text": f"Reference photo of {name}:"})
-            content.append({"type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-        content.append({"type": "text", "text": "Current camera frame:"})
-        content.append({"type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}})
-        # Unique resident names for the allowed-values list (a resident may have
-        # several reference frames above).
-        _seen, uniq = set(), []
-        for n, _ in refs:
-            if n.lower() not in _seen:
-                _seen.add(n.lower())
-                uniq.append(n)
-        names = ", ".join(uniq)
-        content.append({"type": "text", "text": (
-            f'Reply with ONLY a compact JSON object: {{"name": "<one of: {names} '
-            f'| unknown>", "confidence": <integer 0-100>}}. Name a resident only '
-            f'if their face clearly matches a reference photo. If there is no '
-            f'clear face, or no confident match, use "unknown". Do not guess.')})
-
+    listing = "; ".join(f"row {i + 1} = {n}" for i, n in enumerate(shown))
+    names = " | ".join(shown)
+    content = [
+        {"type": "text", "text": (
+            "Image 1 is a sheet of reference photos of people this household knows, "
+            f"one person per row: {listing}. Every photo in a row is the same person, "
+            "in different light and from different cameras.")},
+        {"type": "image_url", "image_url": {
+            "url": "data:image/jpeg;base64," + base64.b64encode(sheet).decode()}},
+        {"type": "text", "text": "Image 2 is the current camera frame:"},
+        {"type": "image_url",
+         "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+        {"type": "text", "text": (
+            "Is the person in image 2 one of them? Compare the face with every row: "
+            "face shape, hairline, eyes, nose, facial hair, glasses. Clothing, "
+            "background and lighting are not evidence. If two rows fit about equally "
+            'well, or the face can\'t be seen clearly, answer "unknown". Reply with '
+            f'ONLY JSON: {{"name": "<{names} | unknown>", '
+            '"confidence": <integer 0-100>}')},
+    ]
+    try:
         result = _chat(
             client,
             messages=[
@@ -165,22 +199,44 @@ def _match_sync(client, model: str, image_b64: str, *,
                  "content": "Respond with JSON only. Be conservative; prefer 'unknown'."},
                 {"role": "user", "content": content},
             ],
-            max_tokens=120,
+            max_tokens=300,
+            temperature=0.0,
             model_override=model or None,
         )
-        return _parse_result((result.get("text") or ""), allowed)
     except Exception as exc:
-        _LOGGER.debug("llm face match failed: %s", exc)
-        return None
+        raise MatchError(f"{type(exc).__name__}: {str(exc)[:200]}") from exc
+    text = (result or {}).get("text") or ""
+    if not text.strip():
+        raise MatchError("the vision model returned an empty reply")
+    return _parse_result(text, {n.lower(): n for n in shown})
+
+
+def _note_failure(model: str, exc: Exception) -> None:
+    """Say so when matching can't run, at most twice an hour. It used to fail
+    silently, which looks the same as never recognising anyone."""
+    global _last_failure_log
+    now = _time.time()
+    if now - _last_failure_log < _FAILURE_LOG_EVERY:
+        return
+    _last_failure_log = now
+    _LOGGER.warning("JARVIS: best-effort face matching failed (%s): %s", model, exc)
+    try:
+        from .websocket import jarvis_log
+        jarvis_log("CAMERA", f"face matching failed ({model}): {exc}")
+    except Exception:
+        pass
 
 
 async def identify(hass, image_b64: str, camera_entity: str, *,
-                   prefer_night: Optional[bool] = None) -> Optional[dict]:
-    """Best-effort: is the person in ``image_b64`` an enrolled resident?
-    Returns {name, confidence} or None. Opt-in and never raises. ``prefer_night``
-    selects lighting-matched references; when unset it's derived from the sun."""
+                   prefer_night: Optional[bool] = None,
+                   strict: bool = False) -> Optional[dict]:
+    """Best-effort: is the person in ``image_b64`` someone with reference photos?
+    Returns {name, confidence} or None. Opt-in. ``prefer_night`` selects
+    lighting-matched references; when unset it's derived from the sun. Never raises,
+    unless ``strict`` asks for :class:`MatchError` when no comparison was made."""
     if not image_b64 or not _enabled():
         return None
+    model = ""
     try:
         from . import camera, jarvis_config, recognition
         if prefer_night is None:
@@ -192,12 +248,14 @@ async def identify(hass, image_b64: str, camera_entity: str, *,
         model = jarvis_config.get("vision_model", camera.VISION_MODEL) or camera.VISION_MODEL
         client = await camera.async_make_client(hass, provider, model, None)
         if client is None:
-            return None
+            raise MatchError(f"no client for vision provider '{provider}'")
         return await hass.async_add_executor_job(
             functools.partial(_match_sync, client, model, image_b64,
                               prefer_night=prefer_night))
     except Exception as exc:
-        _LOGGER.debug("llm identify failed: %s", exc)
+        _note_failure(model, exc)
+        if strict:
+            raise MatchError(str(exc)) from exc
         return None
 
 
@@ -220,19 +278,54 @@ def _tier1_has_fresh_match(hass, camera_entity: str) -> bool:
         return False
 
 
+# Older than this, Frigate's last event may not be the person in this frame.
+_CROP_MAX_AGE = 30.0
+
+
+async def _best_face_frame(hass, camera_entity: str, image_b64: str) -> str:
+    """Frigate's crop of the person if it saw one just now, else the frame given.
+    In a whole-room shot a face is a few pixels wide, too small to compare."""
+    try:
+        import base64
+        from datetime import datetime, timezone
+        from .camera import _EVENT_CACHE, _downscale_jpeg, _fetch_frigate_image
+        event = _EVENT_CACHE.get(camera_entity) or {}
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if (event.get("label") != "person"
+                or (now - event["ts"]).total_seconds() > _CROP_MAX_AGE):
+            return image_b64
+        crop = await _fetch_frigate_image(hass, camera_entity, crop=True)
+        if crop:
+            small = await hass.async_add_executor_job(_downscale_jpeg, crop, 1024)
+            return base64.b64encode(small).decode()
+    except Exception:
+        pass
+    return image_b64
+
+
 async def identify_and_store(hass, image_b64: str, camera_entity: str) -> Optional[dict]:
     """Run :func:`identify` and, on a match, record it as a low-confidence LLM
     guess (separate cache; never feeds intrusion). Returns the match or None.
     Short-circuits with no vision call when Tier 1 already named this camera."""
-    if _tier1_has_fresh_match(hass, camera_entity):
+    if not _enabled() or _tier1_has_fresh_match(hass, camera_entity):
         return None
+    from datetime import datetime, timezone
+    seen_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    image_b64 = await _best_face_frame(hass, camera_entity, image_b64)
     match = await identify(hass, image_b64, camera_entity)
     if not match:
         return None
     try:
+        import base64
         from . import recognition
         cam = (camera_entity or "").split(".", 1)[-1]
-        recognition.remember_llm_guess(cam, match["name"], match["confidence"])
+        newer = recognition._LLM_GUESS_CACHE.get(camera_entity)
+        if newer and newer["ts"] > seen_at:
+            return match   # a quicker reply about a later frame is already in
+        key = await recognition.store_guess_snapshot(
+            hass, camera_entity, base64.b64decode(image_b64))
+        recognition.remember_llm_guess(cam, match["name"], match["confidence"],
+                                       snapshot_key=key, seen_at=seen_at)
         _LOGGER.info("JARVIS: best-effort LLM face guess — %s on %s (~%.0f%%)",
                      match["name"], camera_entity, match["confidence"])
     except Exception:
@@ -265,7 +358,14 @@ async def shadow_calibrate(hass, camera_entity: str, expected_name: str,
 
         import base64
         b64 = base64.b64encode(image_bytes).decode()
-        match = await identify(hass, b64, camera_entity)
+        if not await hass.async_add_executor_job(
+                recognition.reference_count, canon):
+            return   # no photos of them yet, so there's nothing to test
+        try:
+            match = await identify(hass, b64, camera_entity, strict=True)
+        except MatchError:
+            _last_shadow_cal.pop(gkey, None)
+            return   # a failed request says nothing about accuracy
         if match is None:
             outcome, llm_conf = "abstained", 0.0
         else:
