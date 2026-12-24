@@ -15754,7 +15754,7 @@ ${this._renderExcludedEntities(d)}
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
   .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
   .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 6px; margin: 4px 0; font-size: 10px; }
-  .cam-fh-toggle { padding: 4px 10px; font-size: 9px; letter-spacing: 0.08em; }
+  .ctrl.cam-fh-toggle { padding: 3px 8px; font-size: 9px; letter-spacing: 0.08em; }
   .cam-fovhelp input[type="number"], .cam-fovhelp select { height: 20px; font-size: 10px; box-sizing: border-box; padding: 1px 4px; }
   .cam-fh-lens, .cam-fh-diag { width: 56px; }
   .cam-fh-sensor { max-width: 140px; }
