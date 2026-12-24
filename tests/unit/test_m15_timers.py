@@ -260,3 +260,26 @@ async def test_manage_dispatch(timers):
     assert (await timers.manage(h, action="query"))["count"] == 1
     assert (await timers.manage(h, action="cancel", label="pasta"))["success"]
     assert (await timers.manage(h, action="bogus"))["success"] is False
+
+# ── Home Assistant callback thread-safety ─────────────────────────────────────
+
+async def test_timer_watcher_tick_is_marked_as_ha_callback(timers):
+    h = _hass()
+    captured = {}
+
+    def tracker(cb):
+        captured["callback"] = cb
+        return lambda: None
+
+    watcher = timers.TimerWatcher(
+        h, lambda: "sir", lambda: None, lambda: [], tracker=tracker
+    )
+    await watcher.async_start()
+
+    tick = captured["callback"]
+    assert getattr(tick, "_hass_callback", False) is True
+
+    tick(None)
+    assert len(h._tasks) == 1
+    h.close_pending()
+
