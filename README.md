@@ -153,7 +153,7 @@ tools the agent invokes on its own; most also have a panel control.
 <a id="home-administration-by-conversation"></a>
 **Home administration by conversation**
 - **Ask about the setup** (`admin_report`) — areas with their floors, labels and device counts, and installed integrations with their state. Always read-only, and it never exposes a credential.
-- **Change the setup** (`administer_home`) — create or rename an area or floor, create a label, hide or un-hide an entity. **Off by default, and only a Home Assistant administrator can enable it**; nothing JARVIS learns can switch it on or widen it. JARVIS is instructed to read each change back and wait for your yes, and completed changes are logged. That yes is relayed by the model rather than checked separately, so leave this off if you want a hard guarantee.
+- **Change the setup** (`administer_home`) — create or rename an area or floor, create a label, hide or un-hide an entity. **Off by default, and only a Home Assistant administrator can enable it**; nothing JARVIS learns can switch it on or widen it. JARVIS asks before each change and only your own "yes" as the next message carries it out; the model can't approve it for you. Completed changes are logged.
 - **Never, even when it's on:** delete an entity, device, area or floor; touch an integration's credentials; hide a lock, alarm panel, or smoke/CO/gas/leak sensor; or change JARVIS's own configuration.
 
 **Household & upkeep**
@@ -211,7 +211,7 @@ tools the agent invokes on its own; most also have a panel control.
 - Mute a noisy entity from awareness, or force it back in (`ignore_entity`, `unignore_entity`); read opt-in wearable/wellbeing context (`wellbeing_context`).
 
 **For your own automations**
-- **AI Task entity** — use JARVIS from `ai_task.generate_data` for structured output or a question about text or a camera snapshot. It can't control devices, and it refuses snapshots of private rooms. It doesn't generate images yet. Off by default.
+- **AI Task entity** — use JARVIS from `ai_task.generate_data` for structured output or a question about text or a camera snapshot. It can't control devices, and it refuses snapshots of private rooms. It can also generate images with an OpenAI or Gemini key, once you set an image provider. Off by default.
 
 **Resilience & privacy**
 - The **Local Mind** keeps JARVIS useful with no internet — common intents, home-state queries, device/scene/mode control, and event decisions + phrasing all run locally. It is **not** a full offline brain: complex conversation, general reasoning, multi-step planning, camera scene-analysis and web research still escalate to the providers you configure and are degraded or unavailable when those are down. See the [offline capability contract](#offline-capability-contract).

@@ -1,3 +1,12 @@
+## [9.333.0] — Your yes, automation traces and image generation actually work
+
+Three abilities shipped earlier didn't do what they said. This fixes them.
+
+- **Only you can approve a setup change or a call to an unsaved number.** Both were guarded by a `confirm` value that the model filled in itself, so a model that skipped the question could approve its own action. The model can now only propose. JARVIS always ends that reply with its own question, word for word, whatever the model wrote, and a plain "yes" as your next message runs exactly that action without going back to the model. Any other reply drops it, as does two minutes passing, or a yes from another account or voice device. Saved contacts, your own number and the panel's Call button work as before.
+  - **Caveats.** Only one action can wait at a time. If JARVIS recognised your voice when it asked but not when you answered, it asks again. Scheduled work and automations firing by themselves can't do these two things, because nobody is there to say yes. Something that acts with your own login counts as you.
+- **Automation traces can be read.** The lookup called a Home Assistant function that doesn't exist, so asking why an automation didn't run always failed. It now returns the last three runs, oldest first.
+- **Image generation works.** AI Task offered it, then always failed with "isn't wired to a backend yet". Set the image provider to `openai` or `gemini` (or `openai:model-name` to choose a model) and it draws using that provider's saved key. The setting takes effect without a restart. It can't edit an attached image, and says so instead of sending the picture out.
+- **Tests.** `tests/unit/test_owner_confirm.py` and new cases in `test_conversation_dispatch.py` cover the yes. `tests/integration/test_setup_admin_and_images.py` checks traces and the image path against real Home Assistant with the providers' replies faked.
 ## [9.332.0] — JARVIS stops ignoring your answer to its own follow-up question (#850)
 
 With continued conversation on, JARVIS keeps the mic open after it asks you something ("…shall I ring that number now?") so you can answer without the wake word. But when the reply **streamed** (streaming replies on) or the satellite simply spoke the reply itself — the common case — the one-turn "grace" that lets a short, signal-less answer ("yes", "the warm one", "a bit lower") through the quiet-hours / nearby-media relevance gate was recorded against *nothing*. So during quiet hours or with media playing, JARVIS asked, reopened the mic, then dropped your answer: no response.
@@ -41,7 +50,6 @@ The best-effort LLM face matcher's "training" did nothing visible, and the cause
 - **Reachable graduation.** The per-resident shadow throttle drops 15 min → 5 min and the sample floor 15 → 10, so the training panel actually advances in a usable time rather than over days.
 - **Every guardrail unchanged.** A guess still **never** stands down an intrusion alert (`resident_present` never reads the guess cache) and grants **no** authorization; graduation still needs ≥3 references, ≥10 samples at ≥90% agreement and ≤1 wrong-person error; and a wrong-person correction from a real sighting still demotes a resident immediately.
 - **Tests.** `tests/unit/test_recognition_reference_mgmt.py` (uploads accumulate and reach ≥3 refs, manual gallery cap/FIFO, manual frames survive auto-eviction, the hold-out snapshot, clear-all) and `tests/unit/test_llm_recognition.py` (measurement runs without autotrain and is off when recognition is off; the explicit-reference matcher; enrollment calibration agreed/wrong-person/abstained, and that it skips with no held-out reference). Panel `node --check` + smoke clean; audit + kernel gates clean.
-
 ## [9.328.0] — Call & Text from the chat tab, and tools JARVIS reaches for
 
 JARVIS could already place a SIP call and send a text, but only as agent tools buried behind a voice turn — there was no place to do it by hand, and the model rarely reached for them. This adds a **Call & Text** panel to the chat tab and wires the tools in so JARVIS uses them when the moment calls for it.
