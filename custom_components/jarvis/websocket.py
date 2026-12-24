@@ -4415,7 +4415,7 @@ async def ws_intrusion_snapshot(
 
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/voices",
-    vol.Optional("action"): vol.In(["list", "enroll", "identify", "forget"]),
+    vol.Optional("action"): vol.In(["list", "enroll", "identify", "forget", "download"]),
     vol.Optional("name"): str,
     vol.Optional("audio"): str,   # base64 WAV clip for enroll/identify (Path B)
 })
@@ -4431,9 +4431,24 @@ async def ws_voices(
     on the executor (model inference) and only the embedding is kept — never the
     clip."""
     try:
-        from . import voice_roster, speaker_id, voice_recognition
+        from . import voice_roster, speaker_id, voice_recognition, speaker_nn
         action = msg.get("action", "list")
-        if action in ("enroll", "forget") and _deny_non_admin(connection, msg):
+        if action in ("enroll", "forget", "download") and _deny_non_admin(connection, msg):
+            return
+
+        if action == "download":
+            # Fetch (or re-fetch) the frozen numpy speaker model on demand. A
+            # fresh download reloads the entry (after we reply) so the speaker-ID
+            # STT tee registers.
+            from . import speaker_model
+            st = await speaker_model.async_ensure_model(hass, force=True)
+            connection.send_result(msg["id"], {"provision": st})
+            if st.get("downloaded"):
+                entry0 = _get_entry(hass)
+                if entry0 is not None:
+                    hass.async_create_background_task(
+                        hass.config_entries.async_reload(entry0.entry_id),
+                        name="jarvis_reload_after_speaker_model")
             return
 
         if action == "enroll" and msg.get("name") and msg.get("audio"):
@@ -4473,13 +4488,18 @@ async def ws_voices(
 
         entry = _get_entry(hass)
         profiles = await hass.async_add_executor_job(_voice_profiles_summary)
+        md = await hass.async_add_executor_job(speaker_id.model_dir)
         backend = await hass.async_add_executor_job(speaker_id.backend_available)
+        model_present = await hass.async_add_executor_job(speaker_nn.model_present, md)
         connection.send_result(msg["id"], {
             "profiles": profiles,
             "current": voice_recognition.current_local_speaker(),
             "local_enabled": _as_bool(_runtime_opt(hass, entry, "voice_recognition_local", False)),
             "delegate_stt": str(_runtime_opt(hass, entry, "voice_recognition_delegate_stt", "") or ""),
             "model_path": str(_runtime_opt(hass, entry, "voice_embedding_model_path", "") or ""),
+            "model_dir": md,
+            "model_present": bool(model_present),
+            "engine": "numpy",
             "backend_available": bool(backend),
         })
     except Exception as exc:

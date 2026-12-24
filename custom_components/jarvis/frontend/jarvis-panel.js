@@ -13346,9 +13346,12 @@ ${this._renderExcludedEntities(d)}
     const profiles = Array.isArray(v.profiles) ? v.profiles : [];
     const cur = v.current;
     const backend = !!v.backend_available;
+    const present = !!v.model_present;
     const statusLine = backend
-      ? `<span class="voices-ok">● speaker-ID backend ready</span>`
-      : `<span class="voices-off">○ backend not installed — add onnxruntime + a model to enable</span>`;
+      ? `<span class="voices-ok">● speaker-ID engine ready (local · numpy)</span>`
+      : present
+        ? `<span class="voices-off">○ model on disk, engine not active yet — reload JARVIS</span>`
+        : `<span class="voices-off">○ speaker model not installed</span>`;
     const curLine = cur && cur.name
       ? `Speaking now: <b>${esc(cur.name)}</b> ${cur.trusted ? "" : "<span class='voices-guess'>(guess)</span>"} · ${esc(Math.round(cur.score || 0))}%`
       : "Speaking now: —";
@@ -13369,7 +13372,8 @@ ${this._renderExcludedEntities(d)}
         </div>
         ${localOn ? `<div class="voices-cfg">
           <input class="cfg-field voices-delegate" type="text" placeholder="Delegate STT entity (e.g. stt.whisper)" value="${esc(v.delegate_stt || '')}"/>
-          <input class="cfg-field voices-model" type="text" placeholder="Model path (…/jarvis/models/speaker.onnx)" value="${esc(v.model_path || '')}"/>
+          <input class="cfg-field voices-model" type="text" placeholder="Model folder (default: …/jarvis/models)" value="${esc(v.model_path || '')}"/>
+          ${backend ? '' : `<button class="btn voices-download" data-voice-download="1" title="Download the speaker model (~12 MB, one time)">⬇ Download model (~12 MB)</button>`}
         </div>` : ''}
         <div class="voices-status">${statusLine} · ${curLine}</div>
         <div class="voices-list">${rows}</div>
@@ -13378,7 +13382,7 @@ ${this._renderExcludedEntities(d)}
           <button class="btn voices-rec" data-voice-rec="enroll" ${backend ? "" : "disabled"} title="Record ~4s and enroll">🎤 Record &amp; enroll</button>
           <button class="btn voices-rec" data-voice-rec="identify" ${backend ? "" : "disabled"} title="Record ~4s and identify">🎤 Identify</button>
         </div>
-        <div class="mem-sub">Voiceprints are stored as embeddings, never audio. A match only identifies a resident above a confidence threshold; weaker matches are shown as a guess and never stand security alerts down.</div>
+        <div class="mem-sub">Runs entirely inside Home Assistant on numpy — no ONNX runtime to install. Voiceprints are stored as embeddings, never audio. A match only identifies a resident above a confidence threshold; weaker matches are shown as a guess and never stand security alerts down.</div>
       </div>`;
     body.querySelectorAll("[data-voice-forget]").forEach(el =>
       el.addEventListener("click", () => this._voicesForget(el.getAttribute("data-voice-forget"))));
@@ -13402,6 +13406,20 @@ ${this._renderExcludedEntities(d)}
     };
     saveField(".voices-delegate", "voice_recognition_delegate_stt");
     saveField(".voices-model", "voice_embedding_model_path");
+    const dl = body.querySelector("[data-voice-download]");
+    if (dl) dl.addEventListener("click", () => this._voicesDownload());
+  }
+
+  async _voicesDownload() {
+    if (!this._hass) return;
+    this._toast("Downloading speaker model…", "ok");
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/voices", action: "download" });
+      const p = (res && res.provision) || {};
+      if (p.present) this._toast("✓ model installed — activating speaker-ID", "ok");
+      else this._toast(`✗ ${p.error || "download failed"}`, "err");
+      await this._fetchVoices();
+    } catch (err) { this._toast(`✗ ${err?.message || err}`, "err"); }
   }
 
   async _voicesSetCfg(key, value) {
