@@ -124,3 +124,7 @@ Operational requirements:
 The working branch is `antigravity-adapter-pre-main-merge`. The previously recorded comparison showed it 92 commits ahead and 0 behind `main`. The `main` branch was restored to `dd8a9e76ac0b173cef2b69629166038c1b1f0390` and must not be changed without explicit authorization.
 
 **Promotion decision:** The full-capability design is accepted and the manual file-write/command-execution checks now pass. Promotion remains subject to the SDK tool inventory, model-switching, lifecycle, supported-platform, final-CI, and final-diff checks. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.
+
+## 7. CI path filtering
+
+The `Validate` workflow uses a change-detection job before starting validation. Documentation-only pushes and pull-request updates skip the validation jobs. Changes to source code, frontend code, runtime configuration, dependency/build files, or workflow definitions trigger the full validation suite. Scheduled and manually dispatched runs always execute the full suite. This keeps documentation edits inexpensive while ensuring changes to the validation workflow itself are tested.
