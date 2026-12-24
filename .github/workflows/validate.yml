@@ -23,6 +23,33 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Detect Python, test, and validation-input changes
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            code:
+              - '**/*.py'
+              - 'pyproject.toml'
+              - 'requirements*.txt'
+              - 'setup.cfg'
+              - 'tox.ini'
+              - 'pytest.ini'
+              - '.github/workflows/validate.yml'
+
   hassfest:
     name: Hassfest (integration manifest)
     runs-on: ubuntu-latest
@@ -47,6 +74,12 @@ jobs:
 
   tests:
     name: Audit + tests (py ${{ matrix.python-version }})
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
