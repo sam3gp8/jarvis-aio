@@ -6210,7 +6210,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + '<span class="cam-tag ' + (c.indoor === false ? 'out' : 'in') + '">CAM ' + (i + 1) + '</span>'
         + ' <select class="cam-field" data-cam="entity" data-ci="' + i + '" title="camera entity">' + this._cameraEntityOptions(c.entity || '') + '</select>'
         + ' <label class="cam-lbl">aim <input class="cam-field" data-cam="angle" data-ci="' + i + '" type="range" min="0" max="359" step="1" value="' + (c.angle != null ? c.angle : 270) + '" title="facing direction"></label>'
-        + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="20" max="170" step="5" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
+        + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="5" max="170" step="1" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
         + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
         + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
         + ' <label class="cam-lbl">range <input class="cam-field cam-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
@@ -11110,10 +11110,10 @@ ${this._renderExcludedEntities(d)}
     }));
     // FOV help (no manual needed): lens calculator, presets, diagonal
     // converter, default. Values land in the existing cam.fov (slider
-    // range 20-170, step 5) + fov_src so the row shows a ~est badge.
+    // range 5-170, step 1) + fov_src so the row shows a ~est badge.
     const _fhCam = (ci) => this._camsFor(this._editorFloor || '1f')[parseInt(ci)];
     const _fhPanel = (ci) => this.shadowRoot.querySelector('.cam-fovhelp[data-ci="' + ci + '"]');
-    const _fhSnap = (v) => Math.max(20, Math.min(170, Math.round(v / 5) * 5));
+    const _fhSnap = (v) => Math.max(5, Math.min(170, Math.round(v)));
     const _fhApply = (cam, h, src, extra) => {
       if (!cam || !isFinite(h) || h == null) return;   // isFinite(null) is true — guard first
       cam.fov = _fhSnap(h); cam.fov_src = src;
@@ -11127,12 +11127,27 @@ ${this._renderExcludedEntities(d)}
       this._rerenderFloorEditor();
     }));
     // Live readouts while typing (no re-render — just the computed spans).
+    // The computed FOV also drives the cone immediately: lens/sensor are the
+    // source of truth, so cam.fov + fov_lens/fov_sensor land in the editing
+    // copy on every keystroke (persisted on Save Layout) and the cone can
+    // never disagree with the readout. APPLY just confirms (re-render + toast).
+    const _fhLive = (ci, h, src, extra) => {
+      const cam = _fhCam(ci);
+      if (!cam || !isFinite(h) || h == null) return;
+      cam.fov = _fhSnap(h); cam.fov_src = src;
+      if (extra) Object.assign(cam, extra);
+      const sl = this.shadowRoot.querySelector('.cam-field[data-cam="fov"][data-ci="' + ci + '"]');
+      if (sl) sl.value = cam.fov;
+      const g = this.shadowRoot.querySelector('.fp-cam[data-cam-idx="' + ci + '"]');
+      if (g) { const cone = g.querySelector('.fp-cam-cone'); if (cone) cone.setAttribute('d', this._clippedCone(cam, this._planGeometry(this._editorFloor || '1f'))); }
+    };
     const _fhLensOut = (ci) => {
       const panel = _fhPanel(ci); if (!panel) return;
       const lensEl = panel.querySelector('.cam-fh-lens'), senEl = panel.querySelector('.cam-fh-sensor'), out = panel.querySelector('.cam-fh-out');
       if (!lensEl || !senEl || !out) return;
       const h = this._camFovFromLens(parseFloat(lensEl.value), parseFloat(senEl.value));
       out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+      _fhLive(ci, h, 'lens', { fov_lens: parseFloat(lensEl.value), fov_sensor: parseFloat(senEl.value) });
     };
     const _fhDiagOut = (ci) => {
       const panel = _fhPanel(ci); if (!panel) return;
@@ -11141,6 +11156,7 @@ ${this._renderExcludedEntities(d)}
       const parts = aEl.value.split(':').map(Number);
       const h = this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]);
       out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
+      _fhLive(ci, h, 'diagonal');
     };
     this.shadowRoot.querySelectorAll('.cam-fh-lens, .cam-fh-sensor').forEach(el => el.addEventListener('input', () => _fhLensOut(el.getAttribute('data-ci'))));
     this.shadowRoot.querySelectorAll('.cam-fh-diag, .cam-fh-aspect').forEach(el => el.addEventListener('input', () => _fhDiagOut(el.getAttribute('data-ci'))));
