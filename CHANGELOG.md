@@ -1,3 +1,16 @@
+## [9.331.0] — Floor-plan cameras get mounting height, tilt and per-room ceilings (#779)
+
+Next slice of the map-editor work: cameras placed on the floor plan now carry a real mounting height and down-tilt, and any room can be given its own ceiling height — the data model and editor groundwork for the 3D coverage cones.
+
+- **Camera height & tilt.** Each camera stores a mounting height above the floor and a down-tilt in degrees (clamped −60…30°), edited right in the camera row and saved with the rest of the layout.
+- **Per-room ceiling.** Any room can carry its own ceiling height (relative to its floor); empty means the storey default. The 3D model honours it consistently across the interior and whole-house views.
+- **FOV cone correctness.** Lens/sensor now drive the cone live, with a 1° snap instead of the old 5° step, so the cone no longer disagrees with the displayed field-of-view after a reload. Clearer APPLY toast and a compact FOV-help panel.
+- **Editor polish.** Sidebar scroll position is preserved across re-renders (no more snapping back to the top after every tweak), number fields match the settings-panel styling, and coverage lines wrap long room names instead of clipping.
+- **New manual:** `docs/FLOOR_PLAN_CAMERAS.md` covers placing and binding cameras, the fields, the FOV helper, coverage and the save flow.
+
+Contributed by @illuminaticaxt-glitch. Frontend-only; display-only, with no change to device control or the safety kernel.
+
+
 ## [9.330.0] — Built-in voice recognition that actually runs on Home Assistant
 
 JARVIS's in-process speaker ID ("know who's talking" without a separate service) never worked on a real Home Assistant install, for two reasons: it needed an ONNX runtime that **cannot be installed on HA's Alpine/musl container** (there is no musl wheel on PyPI or in HA's own wheel index), and its front-end fed the model a raw waveform while every real speaker model wants mel features — so even a hand-dropped model produced nonsense. This replaces the dead path with an engine that runs on **numpy alone**, so it works on HAOS / Container / Supervised with nothing to install.
