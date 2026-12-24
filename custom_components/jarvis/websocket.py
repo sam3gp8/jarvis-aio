@@ -4147,8 +4147,8 @@ async def ws_faces(
         from . import recognition, face_roster, guest_roster
         action = msg.get("action", "list")
         if action in ("add_resident", "remove_resident", "set_reference",
-                      "remove_reference", "set_guest", "remove_guest",
-                      "correct_llm_guess", "add_alias", "reassign") \
+                      "remove_reference", "clear_references", "set_guest",
+                      "remove_guest", "correct_llm_guess", "add_alias", "reassign") \
                 and _deny_non_admin(connection, msg):
             return
         # Roster file I/O happens on the executor; the read below then runs on the
@@ -4158,8 +4158,8 @@ async def ws_faces(
             jarvis_log("CAMERA", f"Household resident added: {msg['name']}")
         elif action == "remove_resident" and msg.get("name"):
             await hass.async_add_executor_job(face_roster.remove_resident, msg["name"])
-            # Drop the enrollment reference photo too, so it can't linger.
-            await hass.async_add_executor_job(recognition.remove_face_reference, msg["name"])
+            # Drop the whole training set (slot + gallery) too, so nothing lingers.
+            await hass.async_add_executor_job(recognition.clear_all_references, msg["name"])
             jarvis_log("CAMERA", f"Household resident removed: {msg['name']}")
         elif action == "set_reference" and msg.get("name") and msg.get("image"):
             import base64
@@ -4167,16 +4167,42 @@ async def ws_faces(
                 raw = base64.b64decode(str(msg["image"]).split(",", 1)[-1])
             except Exception:
                 raw = b""
+            # Snapshot the current references BEFORE storing the new frame, so a
+            # backend-free training sample can score it against the OTHER references
+            # with the probe held out (llm_recognition.calibrate_enrollment).
+            prior_count = await hass.async_add_executor_job(
+                recognition.reference_count, msg["name"])
+            snapshot = None
+            if prior_count >= 1:
+                snapshot = await hass.async_add_executor_job(
+                    recognition.reference_paths_by_resident)
+            # Accumulate rather than overwrite: the first upload is the primary
+            # reference, further uploads build a multi-photo training set (#140).
             ok = await hass.async_add_executor_job(
-                recognition.set_face_reference, msg["name"], raw)
+                recognition.add_manual_reference_sync, msg["name"], raw)
             if not ok:
                 connection.send_error(msg["id"], "reference_failed",
                                       "could not store the reference photo")
                 return
-            jarvis_log("CAMERA", f"Resident reference photo set: {msg['name']}")
+            jarvis_log("CAMERA", f"Resident training photo added: {msg['name']}")
+            # Fire-and-forget: measure the matcher against the user's own training
+            # set so the training panel progresses with no face backend (#140).
+            if snapshot and raw:
+                try:
+                    from . import llm_recognition
+                    _probe_b64 = base64.b64encode(raw).decode()
+                    hass.async_create_task(
+                        llm_recognition.calibrate_enrollment(
+                            hass, msg["name"], _probe_b64, snapshot))
+                except Exception:
+                    pass
         elif action == "remove_reference" and msg.get("name"):
             await hass.async_add_executor_job(recognition.remove_face_reference, msg["name"])
             jarvis_log("CAMERA", f"Resident reference photo removed: {msg['name']}")
+        elif action == "clear_references" and msg.get("name"):
+            # Remove a resident's entire training set (primary slot + gallery).
+            await hass.async_add_executor_job(recognition.clear_all_references, msg["name"])
+            jarvis_log("CAMERA", f"Resident training photos cleared: {msg['name']}")
         elif action == "set_guest" and msg.get("name"):
             # Curate a known guest/friend + note JARVIS keeps in mind (#549).
             await hass.async_add_executor_job(
