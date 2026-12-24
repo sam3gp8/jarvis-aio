@@ -6243,7 +6243,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       { k: '7.7', label: '1/1.8\u2033 \u00b7 7.7 mm' },
     ];
     const lens = (c.fov_lens != null && isFinite(c.fov_lens)) ? c.fov_lens : 2.8;
-    const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '5.6';
+    const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '7.7';
     const hLens = this._camFovFromLens(lens, parseFloat(sensor));
     const hDiag = this._camFovDiagToHorizontal(110, 16, 9);
     return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
@@ -15753,7 +15753,11 @@ ${this._renderExcludedEntities(d)}
   .fp-cameras { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
   .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
-  .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 6px; margin: 4px 0 4px 40px; font-size: 10px; }
+  .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 6px; margin: 4px 0; font-size: 10px; }
+  .cam-fh-toggle { padding: 4px 10px; font-size: 9px; letter-spacing: 0.08em; }
+  .cam-fovhelp input[type="number"], .cam-fovhelp select { height: 20px; font-size: 10px; box-sizing: border-box; padding: 1px 4px; }
+  .cam-fh-lens, .cam-fh-diag { width: 56px; }
+  .cam-fh-sensor { max-width: 140px; }
   .cam-fovhelp .op-hint { font-size: 10px; }
   .cam-fovhelp .fp-bg-row { margin: 4px 0; }
   /* Number inputs: hide the spinner arrows (they overflowed the border). */
