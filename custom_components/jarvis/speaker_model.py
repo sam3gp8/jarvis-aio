@@ -24,15 +24,17 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 _LOGGER = logging.getLogger(__name__)
 
-# The converted model is hosted as release assets on the integration's own repo
-# (WeSpeaker Apache-2.0 / VoxCeleb CC-BY-4.0 — see docs/voice-recognition.md).
-# IMPORTANT for whoever publishes it: create the release as a **pre-release** with
-# **make_latest=false** and a NON-semver tag, so HACS never offers it to users as
-# a Jarvis update. Each file is verified against a pinned SHA-256 after download,
-# so a corrupt/tampered asset is rejected rather than loaded. Bump the tag (and
-# these hashes) in step with any model swap.
-MODEL_TAG = "speaker-model-wespeaker-v1"
-_BASE = f"https://github.com/sam3gp8/jarvis-aio/releases/download/{MODEL_TAG}"
+# The converted model (WeSpeaker Apache-2.0 / VoxCeleb CC-BY-4.0 — see
+# docs/voice-recognition.md) is fetched at runtime from a PINNED COMMIT in this
+# repo via raw.githubusercontent.com. The two files live at that historical
+# commit only — they are deliberately NOT kept in the integration's own tree, so
+# HACS never ships them in the download or offers them as an update. The commit
+# ref is immutable, so the URL keeps resolving even after the blobs are removed
+# from the branch HEAD. Each file is verified against a pinned SHA-256 after
+# download, so a corrupt/tampered copy is rejected rather than loaded. To swap
+# the model: commit the new pair, then bump MODEL_REF and these hashes together.
+MODEL_REF = "83aa0a8ef3c3cc2476b1e707701a42dcfaf0267c"
+_BASE = f"https://raw.githubusercontent.com/sam3gp8/jarvis-aio/{MODEL_REF}"
 # name -> (sha256, min_bytes)
 _ASSETS = {
     "speaker_graph.json": (
@@ -136,6 +138,7 @@ async def async_ensure_model(hass: HomeAssistant, *, force: bool = False) -> dic
     else:
         status["error"] = (
             "download_failed — the in-process voice engine stays inert. Manual: "
-            f"place speaker_graph.json + speaker_weights.npz from {_BASE} into {md}/")
+            f"download {_BASE}/speaker_graph.json and {_BASE}/speaker_weights.npz "
+            f"into {md}/")
         _LOGGER.warning(status["error"])
     return status
