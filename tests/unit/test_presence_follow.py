@@ -566,3 +566,90 @@ async def test_pending_vacate_ages_out(pf, pres, monkeypatch):
     assert await pf.run(_Hass()) == 0
     assert "garage" not in pf._PENDING_VACATE   # gave up after the TTL
     assert calls["exec"] == []
+
+
+# ── Reboot / first placement: do NOT light a room on the first sighting ──────
+
+async def test_run_light_follow_skips_first_placement(pf, pres, monkeypatch):
+    """The arrive-half turns a room's dark lights on only for a genuine room→room
+    MOVE. A first placement after a restart reports from=None (an 'arrival from
+    nowhere') — treating it as an arrival is what lit the room at every reboot."""
+    calls = _fakes(monkeypatch, pres, residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda *a: None)                 # no media
+    monkeypatch.setattr(pf, "home_off_plan", lambda hass: None)
+    monkeypatch.setattr(pf, "vacate_plan", lambda hass, loc, room: None)
+    monkeypatch.setattr(pf, "_seed_vacancy_from_sensors", lambda hass: None)
+    monkeypatch.setattr(pf, "light_follow_plan",
+                        lambda hass, room: {"room": room, "targets": ["light.kitchen"]})
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+
+    # First placement: from is None (reboot) → NO light-on actuation.
+    monkeypatch.setattr(pres, "room_transitions",
+                        lambda loc, store=None: [{"person": "Sam", "from": None, "to": "kitchen"}])
+    assert await pf.run(_Hass()) == 0
+    assert calls["exec"] == []
+
+    # Genuine move with a known from-room → lights the room just entered.
+    monkeypatch.setattr(pres, "room_transitions",
+                        lambda loc, store=None: [{"person": "Sam", "from": "office", "to": "kitchen"}])
+    assert await pf.run(_Hass()) == 1
+    assert len(calls["exec"]) == 1 and calls["exec"][0]["service"] == "turn_on"
+
+
+# ── Whole-home vacancy sweep: seed on a confirmed occupied→clear transition ───
+
+def test_seed_vacancy_occupied_then_clear(pf, pres, monkeypatch):
+    pf._PENDING_VACATE.clear()
+    pf._OCCUPIED_ROOMS_PREV.clear()
+    status = {"v": {}}
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: dict(status["v"]))
+
+    # Tick 1: kitchen + office occupied — nothing seeded (no prior tick to diff).
+    status["v"] = {"kitchen": "occupied", "office": "occupied"}
+    pf._seed_vacancy_from_sensors(_Hass())
+    assert pf._PENDING_VACATE == {}
+
+    # Tick 2: kitchen now reads affirmatively CLEAR → seeded; office still occupied.
+    status["v"] = {"kitchen": "clear", "office": "occupied"}
+    pf._seed_vacancy_from_sensors(_Hass())
+    assert "kitchen" in pf._PENDING_VACATE and "office" not in pf._PENDING_VACATE
+
+
+def test_seed_vacancy_ignores_lost_sensor(pf, pres, monkeypatch):
+    """A room that drops out because its sensor went unavailable / just restarted
+    (presence_room_status omits it, it is neither occupied nor clear) is NOT proof
+    the room is empty — it must not be seeded for darkening."""
+    pf._PENDING_VACATE.clear()
+    pf._OCCUPIED_ROOMS_PREV.clear()
+    status = {"v": {}}
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: dict(status["v"]))
+
+    status["v"] = {"kitchen": "occupied"}
+    pf._seed_vacancy_from_sensors(_Hass())
+    status["v"] = {}                     # sensor unavailable → room omitted entirely
+    pf._seed_vacancy_from_sensors(_Hass())
+    assert "kitchen" not in pf._PENDING_VACATE
+
+
+async def test_run_whole_home_vacancy_darkens_emptied_room(pf, pres, monkeypatch):
+    """A room no resident was identified leaving still darkens once its occupancy
+    sensor clears — the widen-to-all-of-HA behaviour, driven through run()."""
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda *a: None)
+    monkeypatch.setattr(pf, "light_follow_plan", lambda hass, room: None)
+    monkeypatch.setattr(pf, "home_off_plan", lambda hass: None)
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.den"]})
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    pf._OCCUPIED_ROOMS_PREV.clear()
+    status = {"v": {"den": "occupied"}}
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: dict(status["v"]))
+
+    # Tick 1: den occupied, no transitions → nothing darkened.
+    assert await pf.run(_Hass()) == 0 and calls["exec"] == []
+    # Tick 2: den's sensor clears → seeded and darkened by the sweep in one tick.
+    status["v"] = {"den": "clear"}
+    assert await pf.run(_Hass()) == 1
+    assert len(calls["exec"]) == 1
+    assert calls["exec"][0]["service"] == "turn_off"
+    assert calls["exec"][0]["data"]["entity_id"] == ["light.den"]
