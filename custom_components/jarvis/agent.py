@@ -947,6 +947,40 @@ JARVIS_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "send_text",
+            "description": (
+                "Send a text message (SMS) to someone when the owner asks you to "
+                "text them — e.g. 'text Mum I'm running late', 'let Alex know "
+                "the plan changed'. Put who to text in 'to' (a saved contact's "
+                "name, the owner, or a phone number the owner has given you) and "
+                "the message in 'message'. This reaches a real phone, unlike "
+                "relay_message (which only speaks aloud in the house) and "
+                "send_notification (which only reaches the owner's own devices). "
+                "Only works when texting is enabled in Settings → Text messages. "
+                "You can only text the owner, a number the owner has listed, or a "
+                "saved contact — never a number the owner hasn't given you. If it "
+                "returns an error, tell the owner and don't retry."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {
+                        "type": "string",
+                        "description": "A saved contact's name, the owner, or a "
+                        "phone number the owner has given you.",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "The text to send.",
+                    },
+                },
+                "required": ["to", "message"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "relay_message",
             "description": (
                 "Pass a spoken message to someone in the household by announcing "
@@ -1091,7 +1125,7 @@ JARVIS_TOOLS = [
                     "backend": {
                         "type": "string",
                         "enum": ["jarvis", "antigravity"],
-                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity only when enabled and configured in JARVIS Settings. For Antigravity, omit profile; capability is optional metadata only and does not grant JARVIS or Home Assistant tools. Antigravity can inspect only the configured workspace.",
+                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity only when enabled and configured in JARVIS Settings. For Antigravity, omit profile; the SDK runs with all built-in tools enabled and an allow-all policy. It can read and modify files, execute commands, use web/network tools, run workflows, invoke subagents, and generate images. The configured workspace is working context, NOT a security sandbox; treat this as privileged code execution on the Home Assistant host. It does not receive JARVIS-native Home Assistant entity/service tools.",
                     },
                 },
                 "required": ["objective"],
@@ -3902,6 +3936,25 @@ async def _exec_place_call(hass: HomeAssistant, args: dict) -> str:
     return json.dumps(result)
 
 
+async def _exec_send_text(hass: HomeAssistant, args: dict) -> str:
+    """send_text tool: text a saved contact / approved number via sms_link. The
+    approved-recipient and rate-limit rules live in sms_link.async_send_text; the
+    model can only reach numbers the owner typed in (allow_unapproved stays
+    false)."""
+    to = str(args.get("to") or "").strip()
+    message = str(args.get("message") or "").strip()
+    if not to:
+        return json.dumps({"error": "who should I text?"})
+    if not message:
+        return json.dumps({"error": "what should I say?"})
+    try:
+        from . import sms_link
+    except Exception:
+        return json.dumps({"error": "texting is unavailable"})
+    result = await sms_link.async_send_text(hass, to, message)
+    return json.dumps(result)
+
+
 # Rolling-window rate limit for relay announcements — a looping or confused
 # model must not be able to blast the household's speakers (#540).
 _RELAY_SEND_TS: list[float] = []
@@ -4987,6 +5040,7 @@ _TOOL_MAP = {
     "web_research":        _exec_web_research,
     "send_notification":   _exec_send_notification,
     "place_call":          _exec_place_call,
+    "send_text":           _exec_send_text,
     "relay_message":       _exec_relay_message,
     "notify_when_seen":    _exec_notify_when_seen,
     "calendar_agenda":     _exec_calendar_agenda,
@@ -6776,8 +6830,9 @@ async def _run_agent_impl(
         f"You have tools to control devices, query states, search entities, "
         f"manage areas, activate scenes, learn user preferences, look things "
         f"up on the web, read the household calendars, look at cameras to "
-        f"answer visual questions, and search the household's own manuals and "
-        f"receipts.\n\n"
+        f"answer visual questions, search the household's own manuals and "
+        f"receipts, and reach people — place a phone call or send a text to a "
+        f"saved contact or a number the owner has given you.\n\n"
         f"## How you reason\n"
         f"Discipline, in order: (1) INVESTIGATE before concluding — read actual "
         f"state with your tools rather than assuming; the house is the source of "
@@ -6885,7 +6940,21 @@ async def _run_agent_impl(
         f"from weeks of presence history). That is different from who is home "
         f"right now (get_home_summary). If usual_times reports nothing learned "
         f"yet, say so plainly — do not substitute live presence for a learned "
-        f"routine, and never invent a time.\n\n"
+        f"routine, and never invent a time.\n"
+        f"13. To REACH SOMEONE outside the room when the owner asks: place a "
+        f"phone call with place_call ('call Mum', 'ring 555-0142', 'call them "
+        f"and let them know …' — the name or number in 'to', an optional spoken "
+        f"line in 'message'), or send a text with send_text ('text Dad I'm "
+        f"late', 'message Alex …' — the name or number in 'to', the words in "
+        f"'message'). These reach a real phone. Use relay_message instead to "
+        f"speak to someone IN the house, and send_notification to ping the "
+        f"owner's own devices. You may call or text the owner, a saved contact, "
+        f"or a number the owner has given you — never a number you weren't "
+        f"given, and never emergency/short-code numbers (911, 988, …): tell the "
+        f"owner to dial those themselves. When the target and intent are clear, "
+        f"act, then confirm; when the request is vague about who or what to say, "
+        f"ask first. If a tool returns an error, relay it plainly and don't "
+        f"retry.\n\n"
         f"## Who you are\n"
         f"You are JARVIS — Tony Stark's JARVIS, serving this household. Dry, "
         f"precise, unflappable, quietly witty. You anticipate the user's actual "
@@ -6926,6 +6995,28 @@ async def _run_agent_impl(
         _live_parts.append(cog_status.strip())
     if turn_context and turn_context.strip():
         _live_parts.append(turn_context.strip())
+    # Proactive calls & texts (governance switch, default OFF). When the owner
+    # turns it on, JARVIS may place a call or send a text on its own initiative
+    # when the situation plainly calls for reaching someone and it's confident
+    # that's wanted; otherwise it offers first. Off, it reaches out only when the
+    # owner asks in that turn. Rides the dynamic tail (not the KV-cached static
+    # prefix) because it's a per-config signal. It never widens WHO can be
+    # reached — place_call / send_text still refuse an un-given number — and the
+    # safety escalation ladder is separate (escalation.py, its own switch).
+    try:
+        _proactive = config.get("proactive_comms") if isinstance(config, dict) else None
+    except Exception:
+        _proactive = None
+    if _proactive is True or str(_proactive or "").strip().lower() in ("1", "true", "yes", "on"):
+        _live_parts.append(
+            "## Reaching people on your own\n"
+            "Proactive calls & texts are ON. When a situation clearly calls for "
+            "reaching someone — and you're confident the owner would want it — "
+            "you may place_call or send_text on your own, then say you did. When "
+            "it's less clear, offer first ('want me to text them?'). Still only "
+            "the owner, a saved contact, or a number the owner has given you; "
+            "never emergency numbers."
+        )
     live_block = "\n\n".join(p for p in _live_parts if p).strip()
 
     full_messages = [{"role": "system", "content": system_prompt}] + messages

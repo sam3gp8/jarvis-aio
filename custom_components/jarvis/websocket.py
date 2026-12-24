@@ -92,6 +92,8 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_soak_export)
         websocket_api.async_register_command(hass, ws_voice_confirm_test)
         websocket_api.async_register_command(hass, ws_announce)
+        websocket_api.async_register_command(hass, ws_place_call)
+        websocket_api.async_register_command(hass, ws_send_text)
         websocket_api.async_register_command(hass, ws_intrusion)
         websocket_api.async_register_command(hass, ws_intrusion_snapshot)
         websocket_api.async_register_command(hass, ws_faces)
@@ -1025,6 +1027,7 @@ async def ws_get_panel_data(
                 "sms_owner_number": str(_runtime_opt(hass, entry, "sms_owner_number", "") or ""),
                 "sms_allowed_numbers": _runtime_opt(hass, entry, "sms_allowed_numbers", "") or "",
                 "sms_transport_ready": _sms_transport_ready(hass),
+                "proactive_comms": _as_bool(_runtime_opt(hass, entry, "proactive_comms", False)),
                 "sip_enabled": _as_bool(_runtime_opt(hass, entry, "sip_enabled", False)),
                 "sip_call_service": str(_runtime_opt(hass, entry, "sip_call_service", "") or ""),
                 "sip_server": str(_runtime_opt(hass, entry, "sip_server", "") or ""),
@@ -2013,6 +2016,7 @@ PANEL_WRITABLE_KEYS = {
     "sms_owner_number",             # str (M16): the owner's phone number JARVIS texts (+15551234567)
     "sms_inbound_enabled",          # bool (M16): answer texts from approved numbers, read-only tools (default off)
     "sms_allowed_numbers",          # list/str (M16): extra numbers allowed to text JARVIS (owner number always is)
+    "proactive_comms",              # bool (M16): let JARVIS place a call / send a text on its own when the situation calls for it (default off; needs sign-off)
     "sip_enabled",                  # bool (M16): let place_call ring a SIP contact / confirmed number (default off)
     "sip_call_service",             # str (M16): the HA service (domain.service) JARVIS calls to place a SIP call
     "sip_server",                   # str (M16): SIP registrar/server host (informational; referenced by the owner's SIP config)
@@ -2629,6 +2633,23 @@ async def ws_update_config(
         if not await ha_secrets.async_get_secret(hass, "jarvis_antigravity_api_key"):
             connection.send_error(msg["id"], "antigravity_key_required", "Save a Gemini Developer API key first.")
             return
+
+        # Install the SDK only when an administrator explicitly enables the
+        # Antigravity backend. It is intentionally absent from manifest.json so
+        # installations that never opt in incur no dependency or compatibility cost.
+        if not _runtime_opt(hass, entry_for_check, "antigravity_enabled", False):
+            try:
+                from homeassistant.requirements import async_process_requirements
+                await async_process_requirements(
+                    hass, DOMAIN, ["google-antigravity==0.1.24"]
+                )
+            except Exception:
+                _LOGGER.exception("Could not install the optional Antigravity SDK")
+                connection.send_error(
+                    msg["id"], "antigravity_dependency_failed",
+                    "Could not install the Antigravity SDK. Check Home Assistant logs and try again.",
+                )
+                return
 
     if key == "antigravity_workspace":
         from pathlib import Path
@@ -4300,8 +4321,8 @@ async def ws_faces(
         from . import recognition, face_roster, guest_roster
         action = msg.get("action", "list")
         if action in ("add_resident", "remove_resident", "set_reference",
-                      "remove_reference", "set_guest", "remove_guest",
-                      "correct_llm_guess", "add_alias", "reassign") \
+                      "remove_reference", "clear_references", "set_guest",
+                      "remove_guest", "correct_llm_guess", "add_alias", "reassign") \
                 and _deny_non_admin(connection, msg):
             return
         # Roster file I/O happens on the executor; the read below then runs on the
@@ -4311,8 +4332,8 @@ async def ws_faces(
             jarvis_log("CAMERA", f"Household resident added: {msg['name']}")
         elif action == "remove_resident" and msg.get("name"):
             await hass.async_add_executor_job(face_roster.remove_resident, msg["name"])
-            # Drop the enrollment reference photo too, so it can't linger.
-            await hass.async_add_executor_job(recognition.remove_face_reference, msg["name"])
+            # Drop the whole training set (slot + gallery) too, so nothing lingers.
+            await hass.async_add_executor_job(recognition.clear_all_references, msg["name"])
             jarvis_log("CAMERA", f"Household resident removed: {msg['name']}")
         elif action == "set_reference" and msg.get("name") and msg.get("image"):
             import base64
@@ -4320,16 +4341,42 @@ async def ws_faces(
                 raw = base64.b64decode(str(msg["image"]).split(",", 1)[-1])
             except Exception:
                 raw = b""
+            # Snapshot the current references BEFORE storing the new frame, so a
+            # backend-free training sample can score it against the OTHER references
+            # with the probe held out (llm_recognition.calibrate_enrollment).
+            prior_count = await hass.async_add_executor_job(
+                recognition.reference_count, msg["name"])
+            snapshot = None
+            if prior_count >= 1:
+                snapshot = await hass.async_add_executor_job(
+                    recognition.reference_paths_by_resident)
+            # Accumulate rather than overwrite: the first upload is the primary
+            # reference, further uploads build a multi-photo training set (#140).
             ok = await hass.async_add_executor_job(
-                recognition.set_face_reference, msg["name"], raw)
+                recognition.add_manual_reference_sync, msg["name"], raw)
             if not ok:
                 connection.send_error(msg["id"], "reference_failed",
                                       "could not store the reference photo")
                 return
-            jarvis_log("CAMERA", f"Resident reference photo set: {msg['name']}")
+            jarvis_log("CAMERA", f"Resident training photo added: {msg['name']}")
+            # Fire-and-forget: measure the matcher against the user's own training
+            # set so the training panel progresses with no face backend (#140).
+            if snapshot and raw:
+                try:
+                    from . import llm_recognition
+                    _probe_b64 = base64.b64encode(raw).decode()
+                    hass.async_create_task(
+                        llm_recognition.calibrate_enrollment(
+                            hass, msg["name"], _probe_b64, snapshot))
+                except Exception:
+                    pass
         elif action == "remove_reference" and msg.get("name"):
             await hass.async_add_executor_job(recognition.remove_face_reference, msg["name"])
             jarvis_log("CAMERA", f"Resident reference photo removed: {msg['name']}")
+        elif action == "clear_references" and msg.get("name"):
+            # Remove a resident's entire training set (primary slot + gallery).
+            await hass.async_add_executor_job(recognition.clear_all_references, msg["name"])
+            jarvis_log("CAMERA", f"Resident training photos cleared: {msg['name']}")
         elif action == "set_guest" and msg.get("name"):
             # Curate a known guest/friend + note JARVIS keeps in mind (#549).
             await hass.async_add_executor_job(
@@ -4741,6 +4788,87 @@ async def ws_announce(
     except Exception as exc:
         _LOGGER.exception("ws_announce failed: %s", exc)
         connection.send_error(msg["id"], "announce_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/place_call",
+    vol.Required("to"): str,              # saved SIP contact name, or a number
+    vol.Optional("message"): str,         # optional line spoken when it connects
+})
+@websocket_api.async_response
+async def ws_place_call(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """M16: place a SIP call from the Chat-tab Call & Text box. The owner pressed
+    Call, so this is their own explicit action — ``confirm`` is set, which lets
+    sip_call ring a typed number as well as a saved contact; its block on
+    emergency/short-code numbers, rate limit and transport check still apply.
+    Admin-only, like every panel action that leaves the house."""
+    if _deny_non_admin(connection, msg):
+        return
+    to = str(msg.get("to", "")).strip()
+    if not to:
+        connection.send_error(msg["id"], "empty_to", "who should I call?")
+        return
+    try:
+        from . import sip_call
+        res = await sip_call.place_call(
+            hass, to=to,
+            message=(str(msg.get("message", "")).strip() or None),
+            confirm=True,
+        )
+        if res.get("success"):
+            # Don't log the typed number — the debug log is readable by non-admins.
+            jarvis_log("AGENT", "panel call placed")
+            connection.send_result(msg["id"], res)
+        else:
+            connection.send_error(msg["id"], "call_failed",
+                                  res.get("error", "the call couldn't be placed"))
+    except Exception as exc:
+        _LOGGER.exception("ws_place_call failed: %s", exc)
+        connection.send_error(msg["id"], "call_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/send_text",
+    vol.Required("to"): str,              # saved contact name, owner, or a number
+    vol.Required("message"): str,
+})
+@websocket_api.async_response
+async def ws_send_text(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """M16: send a text from the Chat-tab Call & Text box. The owner typed the
+    recipient, so an un-listed number is allowed here (``allow_unapproved``) —
+    the agent texting tool never sets that. Transport check, rate limit and dedup
+    live in sms_link. Admin-only."""
+    if _deny_non_admin(connection, msg):
+        return
+    to = str(msg.get("to", "")).strip()
+    text = str(msg.get("message", "")).strip()
+    if not to:
+        connection.send_error(msg["id"], "empty_to", "who should I text?")
+        return
+    if not text:
+        connection.send_error(msg["id"], "empty_message", "message is required")
+        return
+    try:
+        from . import sms_link
+        res = await sms_link.async_send_text(hass, to, text,
+                                             allow_unapproved=True, kind="panel")
+        if res.get("success"):
+            jarvis_log("AGENT", "panel text sent")
+            connection.send_result(msg["id"], res)
+        else:
+            connection.send_error(msg["id"], "text_failed",
+                                  res.get("error", "the text couldn't be sent"))
+    except Exception as exc:
+        _LOGGER.exception("ws_send_text failed: %s", exc)
+        connection.send_error(msg["id"], "text_failed", str(exc))
 
 
 @websocket_api.websocket_command({

@@ -3215,6 +3215,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <div class="head"><span>Calls &amp; Door</span><span class="side">CALLS</span></div>
         <div class="toggle-list">
           ${this._callAnnouncerRows(c)}
+          ${this._proactiveCommsRow(c)}
           ${this._visitorRows(c)}
         </div>
       </div>
@@ -3639,6 +3640,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       </div>`;
   }
 
+  // Proactive calls & texts (M16): let JARVIS place a call or send a text on its
+  // own when a situation clearly calls for reaching someone — not only when you
+  // ask. Off by default (it's outbound contact that leaves the house). It never
+  // widens WHO can be reached: place_call / send_text still only reach a saved
+  // contact, the owner, or a number you've given, and never emergency numbers.
+  // The safety escalation ladder is a separate switch.
+  _proactiveCommsRow(cfg) {
+    const on = !!(cfg && cfg.proactive_comms);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS place a call or send a text on its own when a situation clearly calls for reaching someone, instead of only when you ask. It still only reaches a saved contact, you, or a number you've given it — never a number you haven't, and never emergency/short-code numbers. Off by default. (Emergency auto-reach is the separate escalation ladder.)">Proactive calls &amp; texts (acts on its own)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="proactive_comms" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
   // Visual output (M14): let JARVIS put a camera feed, agenda, weather, energy or
   // a chart on a screen via the show_on_screen tool. Off by default — it's a new
   // disclosure surface; every push is privacy-checked for who can see the screen.
@@ -3889,6 +3905,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         try {
           await this._hass.callWS({ type: "jarvis/set_antigravity_key", api_key: value });
           if (key) key.value = "";
+          // First-time setup may have loaded the model list before a key
+          // existed. Refresh it now that the credential has been saved.
+          if (model) await this._loadAntigravityModels(model);
           this._toast("✓ Antigravity API key saved to secrets.yaml", "ok");
         } catch (err) {
           this._toast("✗ API key was not saved — " + (err?.message || err), "err");
@@ -7371,6 +7390,58 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }).join('');
     return '<option value="">All announcement speakers (broadcast)</option>' + opts;
   }
+
+  // Chat-tab "Call & Text" box: place a call or send a text right from the Chat
+  // tab, using the same sip_call / sms_link backends the agent tools use (M16).
+  // Shows only the halves that are set up: calling needs sip_enabled, texting
+  // needs the Google Voice send service (sms_transport_ready). When neither is
+  // on, a one-line hint points at Settings. Nothing here changes config — the
+  // buttons fire jarvis/place_call and jarvis/send_text one-shot.
+  _callTextPanel(cfg) {
+    cfg = cfg || {};
+    const canCall = !!cfg.sip_enabled;
+    const canText = !!cfg.sms_transport_ready;
+    if (!canCall && !canText) {
+      return `
+    <div class="panel chat-comms-panel" style="margin-top:14px;">
+      <div class="head"><span>Call &amp; Text</span><span class="side">REACH OUT</span></div>
+      <div class="comms-hint">Set up calling or texting in <button class="link-btn" data-goto-section="voice">Settings → Voice</button> to place a call or send a text from here.</div>
+    </div>`;
+    }
+    const contacts = (cfg.sip_contacts && typeof cfg.sip_contacts === 'object') ? cfg.sip_contacts : {};
+    const names = Object.keys(contacts);
+    const contactOpts = names.map(n => `<option value="${this._esc(n)}">${this._esc(n)}</option>`).join('');
+    const contactDatalist = names.map(n => `<option value="${this._esc(n)}"></option>`).join('');
+    const callBlock = canCall ? `
+      <div class="comms-block">
+        <label>Place a call <span class="mode-bind-sub">ring a saved contact, or type a number</span></label>
+        <div class="comms-row">
+          <select class="cfg-field" id="call-contact">
+            <option value="">— saved contact —</option>${contactOpts}
+          </select>
+          <input class="cfg-field cfg-text" id="call-number" type="tel" inputmode="tel" placeholder="or a number" autocomplete="off">
+        </div>
+        <input class="cfg-field cfg-text" id="call-message" type="text" placeholder="(optional) a line to speak when it connects" autocomplete="off">
+        <div class="announce-send-row"><button class="btn" id="call-send">Call</button></div>
+      </div>` : '';
+    const textBlock = canText ? `
+      <div class="comms-block">
+        <label>Send a text <span class="mode-bind-sub">a saved contact, or a number you've added</span></label>
+        <input class="cfg-field cfg-text" id="text-to" type="text" list="comms-contacts" placeholder="contact or number" autocomplete="off">
+        <datalist id="comms-contacts">${contactDatalist}</datalist>
+        <textarea class="cfg-field cfg-text" id="text-message" rows="2" placeholder="Type a text message&hellip;"></textarea>
+        <div class="announce-send-row"><button class="btn" id="text-send">Send</button></div>
+      </div>` : '';
+    return `
+    <div class="panel chat-comms-panel" style="margin-top:14px;">
+      <div class="head"><span>Call &amp; Text</span><span class="side">REACH OUT</span></div>
+      <div class="rule-list">
+        ${callBlock}
+        ${textBlock}
+      </div>
+    </div>`;
+  }
+
   _renderModeBindings(d) {
     const areas = d.areasGrid || [];
     const labAreas = Array.isArray(d.config?.lab_areas) ? d.config.lab_areas : [];
@@ -8034,7 +8105,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <label>Best-effort face recognition <span class="faces-exp">EXPERIMENTAL</span></label>
         <button class="toggle-btn ${d.config?.llm_face_recognition ? 'on' : 'off'}" data-cfg-key="llm_face_recognition" data-cfg-val="${d.config?.llm_face_recognition ? 'false' : 'true'}">${d.config?.llm_face_recognition ? 'ON' : 'OFF'}</button>
       </div>
-      <div class="mem-sub faces-llm-note">No dedicated face backend? With this on, JARVIS asks its own local vision model whether a camera frame matches a resident's <b>reference photo</b> (set one on each resident card below). It's a rough guess — results are clearly marked <b>LLM GUESS</b>, and this never disables intrusion alerts. For reliable recognition, use Frigate's native face recognition instead.</div>
+      <div class="mem-sub faces-llm-note">No dedicated face backend? With this on, JARVIS asks its own local vision model whether a camera frame matches a resident's <b>training photos</b> (add a few per person on the cards below — more angles and day/night shots train it better; each one you add is also scored to track accuracy). It's a rough guess — results are clearly marked <b>LLM GUESS</b>, and this never disables intrusion alerts. For reliable recognition, use Frigate's native face recognition instead.</div>
       <div class="faces-llm-row">
         <label>Train from Frigate / Double Take <span class="faces-exp">EXPERIMENTAL</span></label>
         <button class="toggle-btn ${d.config?.llm_face_autotrain ? 'on' : 'off'}" data-cfg-key="llm_face_autotrain" data-cfg-val="${d.config?.llm_face_autotrain ? 'false' : 'true'}">${d.config?.llm_face_autotrain ? 'ON' : 'OFF'}</button>
@@ -9269,6 +9340,8 @@ ${this._renderExcludedEntities(d)}
         <div class="announce-send-row"><button class="btn" id="announce-send">Speak</button></div>
       </div>
     </div>
+
+    ${this._callTextPanel(d.config || {})}
   </div>
   ` : ''}
 
@@ -10874,6 +10947,60 @@ ${this._renderExcludedEntities(d)}
         this._toast(`✗ ${err?.message || err}`, "err");
       } finally {
         _annSendBtn.disabled = false;
+      }
+    });
+
+    // Chat-tab "Call & Text" (M16): place a call / send a text from the Chat tab
+    // via the same sip_call / sms_link backends the agent tools use. One-shot ws
+    // commands; nothing here changes config. The "set it up" hint jumps to the
+    // Voice settings where calling/texting live.
+    this.shadowRoot.querySelectorAll("[data-goto-section]").forEach(b =>
+      b.addEventListener("click", () =>
+        this._navigateTo("settings", b.getAttribute("data-goto-section"))));
+
+    const _callBtn = this.shadowRoot.getElementById("call-send");
+    if (_callBtn) _callBtn.addEventListener("click", async () => {
+      if (!this._hass) return;
+      const contactEl = this.shadowRoot.getElementById("call-contact");
+      const numEl = this.shadowRoot.getElementById("call-number");
+      const msgEl = this.shadowRoot.getElementById("call-message");
+      const to = ((contactEl && contactEl.value) || (numEl && numEl.value) || "").trim();
+      if (!to) { this._toast("Pick a contact or type a number", "err"); return; }
+      _callBtn.disabled = true;
+      try {
+        const payload = { type: "jarvis/place_call", to };
+        const message = (msgEl && msgEl.value || "").trim();
+        if (message) payload.message = message;
+        await this._hass.callWS(payload);
+        this._toast("✓ calling", "ok");
+        if (numEl) numEl.value = "";
+        if (msgEl) msgEl.value = "";
+        if (contactEl) contactEl.value = "";
+      } catch (err) {
+        this._toast(`✗ ${err?.message || err}`, "err");
+      } finally {
+        _callBtn.disabled = false;
+      }
+    });
+
+    const _textBtn = this.shadowRoot.getElementById("text-send");
+    if (_textBtn) _textBtn.addEventListener("click", async () => {
+      if (!this._hass) return;
+      const toEl = this.shadowRoot.getElementById("text-to");
+      const msgEl = this.shadowRoot.getElementById("text-message");
+      const to = (toEl && toEl.value || "").trim();
+      const message = (msgEl && msgEl.value || "").trim();
+      if (!to) { this._toast("Who should I text?", "err"); return; }
+      if (!message) { this._toast("Type a message first", "err"); return; }
+      _textBtn.disabled = true;
+      try {
+        await this._hass.callWS({ type: "jarvis/send_text", to, message });
+        this._toast("✓ sent", "ok");
+        if (msgEl) msgEl.value = "";
+      } catch (err) {
+        this._toast(`✗ ${err?.message || err}`, "err");
+      } finally {
+        _textBtn.disabled = false;
       }
     });
 
@@ -13730,6 +13857,10 @@ ${this._renderExcludedEntities(d)}
     body.querySelectorAll("input[type=file][data-faces-ref]").forEach(inp =>
       inp.addEventListener("change", (e) => this._uploadFaceReference(
         inp.getAttribute("data-faces-ref"), e.target.files && e.target.files[0])));
+    // Clear a resident's entire training set (primary photo + gallery).
+    body.querySelectorAll("[data-faces-refdel-res]").forEach(el =>
+      el.addEventListener("click", () => this._facesAction(
+        "clear_references", el.getAttribute("data-faces-refdel-res"))));
     // On-the-fly labeling (#140 / #388 follow-up): enroll a Recently-Seen frame
     // under a typed name (a new person, or an existing resident from the
     // suggestions) as that name's reference photo.
@@ -13954,14 +14085,23 @@ ${this._renderExcludedEntities(d)}
     // Reference-photo control for resident cards (enrollment for the LLM matcher).
     let refCtl = "";
     if (ref_name) {
-      const lbl = has_ref ? "📷 Change photo" : "📷 Set photo";
-      refCtl = `<label class="faces-ref ${has_ref ? "set" : ""}"${ref_hint && !has_ref ? ' title="Add a reference photo to let best-effort recognition match this resident"' : ""}>${lbl}`
+      // Uploads ACCUMULATE into a training set (they no longer overwrite), so the
+      // label invites adding more — more angles/lighting train the matcher better.
+      const lbl = has_ref ? "📷 Add photo" : "📷 Set photo";
+      const lblTitle = has_ref
+        ? ' title="Upload another photo to train best-effort recognition — several varied photos (angles, day/night) work best"'
+        : (ref_hint ? ' title="Add a reference photo to let best-effort recognition match this resident"' : "");
+      refCtl = `<label class="faces-ref ${has_ref ? "set" : ""}"${lblTitle}>${lbl}`
         + `<input type="file" accept="image/*" data-faces-ref="${this._esc(ref_name)}" style="display:none"/></label>`;
       // An auto-enrolled reference (captured from a confident backend recognition)
       // is marked so the user can tell it from one they set — and knows a manual
-      // "Change photo" will make it sticky.
+      // "Add photo" will make it sticky.
       if (has_ref && auto_ref) {
-        refCtl += `<span class="faces-ref-auto" title="Auto-saved from a confident Frigate / Double Take recognition. Set your own photo to override.">auto</span>`;
+        refCtl += `<span class="faces-ref-auto" title="Auto-saved from a confident Frigate / Double Take recognition. Add your own photo to override.">auto</span>`;
+      }
+      // Clear the whole training set (primary photo + gallery) for this resident.
+      if (has_ref) {
+        refCtl += `<button class="faces-ref faces-refdel-res" data-faces-refdel-res="${this._esc(ref_name)}" title="Remove all of this resident's training photos">✕ photos</button>`;
       }
       // On-the-fly: enroll this resident's reference straight from the frame that
       // last saw them, no file upload needed (#140).
@@ -17147,6 +17287,14 @@ ${this._renderExcludedEntities(d)}
   .announce-send-row { margin-top: 8px; display: flex; justify-content: flex-end; }
   #announce-msg { width: 100%; box-sizing: border-box; margin-top: 8px; }
   #announce-to { width: 100%; box-sizing: border-box; }
+  /* Chat-tab Call & Text (M16): one block per channel, call inputs on a row */
+  .chat-comms-panel .comms-block { display: flex; flex-direction: column; gap: 6px; }
+  .chat-comms-panel .comms-block + .comms-block { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color, rgba(255,255,255,0.08)); }
+  .chat-comms-panel .comms-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chat-comms-panel .comms-row > * { flex: 1; min-width: 120px; box-sizing: border-box; }
+  .chat-comms-panel #call-message, .chat-comms-panel #text-to, .chat-comms-panel #text-message { width: 100%; box-sizing: border-box; }
+  .chat-comms-panel .comms-hint { opacity: 0.7; font-size: 0.9em; line-height: 1.4; }
+  .chat-comms-panel .link-btn { background: none; border: none; padding: 0; color: var(--primary-color, #7cc1ff); cursor: pointer; font: inherit; text-decoration: underline; }
   /* Phase 3: best-effort LLM recognition controls */
   .faces-llm-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 2px; }
   .faces-llm-row label { font-size: 12px; color: var(--text, #cfe); display: flex; align-items: center; gap: 6px; }

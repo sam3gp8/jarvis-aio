@@ -1,7 +1,7 @@
 # Antigravity Integration — Project Plan
 
 **Repository:** `crashoveride720/jarvis-aio`  
-**Working branch:** `antigravity-adapter-pre-main-merge`  
+**Working branch:** `develop`  
 **Status:** Implemented and functionally validated in the HAOS sandbox. Full SDK built-in tool access is the owner-approved design. Promotion readiness is tracked in [ANTIGRAVITY_ADAPTER_VALIDATION.md](ANTIGRAVITY_ADAPTER_VALIDATION.md).
 
 ## 1. Objective
@@ -51,7 +51,7 @@ Operational expectations:
 - `websocket.py`: Antigravity model discovery and dedicated secret lookup.
 - `ha_secrets.py`: API key storage/read path.
 - `config_flow.py` and frontend panel: enablement, workspace, model, key, and connection-test controls.
-- `manifest.json`: pinned `google-antigravity==0.1.24` dependency.
+- `websocket.py`: installs pinned `google-antigravity==0.1.24` only when an administrator enables Antigravity; the SDK is not an unconditional manifest dependency.
 - `tests/unit/test_antigravity_adapter.py`: deterministic fake-SDK tests.
 - `scripts/check_antigravity_sdk.py`: real-SDK API/config and native runtime startup contract check.
 - `.github/workflows/validate.yml`: SDK contract job plus repository, Home Assistant, and frontend validation.
@@ -64,7 +64,7 @@ The model selector is a dropdown backed by `jarvis/list_models` with provider `a
 
 The current implementation uses the Gemini Developer API key path. Do not assume a personal Antigravity application subscription or its quota is supported by the SDK unless official documentation explicitly confirms it. Do not extract private IDE credentials or rely on undocumented endpoints.
 
-The SDK is pinned at `google-antigravity==0.1.24` in the integration manifest. CI validates its public API and launches the SDK Agent context/native localharness startup without making a billable model request. Compatibility with every Home Assistant OS architecture/base image must not be claimed until tested there.
+The optional SDK is pinned at `google-antigravity==0.1.24` and installed on demand when Antigravity is explicitly enabled. CI installs that pinned version in its isolated contract job, validates its public API, and launches the SDK Agent context/native localharness startup without making a model request. Compatibility with every Home Assistant OS architecture/base image must not be claimed until tested there.
 
 ## 6. Validation status
 
@@ -76,7 +76,7 @@ See [ANTIGRAVITY_ADAPTER_VALIDATION.md](ANTIGRAVITY_ADAPTER_VALIDATION.md) for t
 
 ## 7. Promotion principles
 
-- Keep all work on `antigravity-adapter-pre-main-merge` until explicitly approved.
+- Continue integration work and validation on `develop`; keep `main` unchanged until an explicitly approved promotion.
 - Do not change `main` as part of validation.
 - Run full CI on the final candidate head.
 - Confirm the SDK tool inventory and sandbox lifecycle behavior.
