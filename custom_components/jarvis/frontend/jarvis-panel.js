@@ -5972,6 +5972,36 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return Math.max(8, Math.round(ft / 0.2));
   }
   _fpDim(u) { return this._fpToReal(u) + (this._fpUnits() === 'metric' ? 'm' : "'"); }
+  // Number input with small up/down stepper arrows (native spinners overflowed
+  // the field border). The arrows dispatch input+change, so existing field
+  // handlers keep working unchanged.
+  _numField(inputHtml) {
+    return '<span class="num-stepper">' + inputHtml
+      + '<span class="num-arrows"><button type="button" class="num-up" data-d="1" tabindex="-1" aria-label="increase">\u25b4</button><button type="button" class="num-dn" data-d="-1" tabindex="-1" aria-label="decrease">\u25be</button></span></span>';
+  }
+  // One delegated click handler for every .num-up/.num-dn stepper button.
+  _wireNumSteppers() {
+    if (this._numStepperWired) return;
+    this._numStepperWired = true;
+    this.shadowRoot.addEventListener('click', (ev) => {
+      const btn = (ev.target && ev.target.closest) ? ev.target.closest('.num-up, .num-dn') : null;
+      if (!btn) return;
+      const wrap = btn.closest('.num-stepper');
+      const inp = wrap && wrap.querySelector('input[type="number"]');
+      if (!inp) return;
+      const d = parseFloat(btn.getAttribute('data-d')) || 1;
+      const step = parseFloat(inp.step) || 1;
+      let v = parseFloat(inp.value);
+      if (isNaN(v)) v = (inp.min !== '' && !isNaN(parseFloat(inp.min))) ? parseFloat(inp.min) : 0;
+      v = Math.round((v + d * step) * 1000) / 1000;
+      if (inp.min !== '' && !isNaN(parseFloat(inp.min)) && v < parseFloat(inp.min)) v = parseFloat(inp.min);
+      if (inp.max !== '' && !isNaN(parseFloat(inp.max)) && v > parseFloat(inp.max)) v = parseFloat(inp.max);
+      inp.value = v;
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      inp.focus();
+    });
+  }
 
   _renderFloorPlanEditor(d) {
     const plan = this._getEditingPlan();
@@ -6213,9 +6243,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="5" max="170" step="1" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
         + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
         + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
-        + ' <label class="cam-lbl">range <input class="cam-field cam-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
-        + ' <label class="cam-lbl">height <input class="cam-field cam-num" data-cam="height" data-ci="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(c.height != null ? c.height : 43) + '" title="mounting height above this floor (3D cone)"> ' + uL + '</label>'
-        + ' <label class="cam-lbl">tilt <input class="cam-field cam-num" data-cam="tilt" data-ci="' + i + '" type="number" min="-60" max="30" step="1" value="' + (c.tilt != null ? c.tilt : 0) + '" title="down-tilt in degrees (negative = looking down)">°</label>'
+        + ' <label class="cam-lbl">range ' + this._numField('<input class="cam-field cam-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)">') + ' ' + uL + '</label>'
+        + ' <label class="cam-lbl">height ' + this._numField('<input class="cam-field cam-num" data-cam="height" data-ci="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(c.height != null ? c.height : 43) + '" title="mounting height above this floor (3D cone)">') + ' ' + uL + '</label>'
+        + ' <label class="cam-lbl">tilt ' + this._numField('<input class="cam-field cam-num" data-cam="tilt" data-ci="' + i + '" type="number" min="-60" max="30" step="1" value="' + (c.tilt != null ? c.tilt : 0) + '" title="down-tilt in degrees (negative = looking down)">') + '°</label>'
         + ' <button class="cam-io ' + (c.indoor === false ? 'out' : 'in') + '" data-ci="' + i + '" title="indoor = bounded by walls, outdoor = by range">' + (c.indoor === false ? 'OUTDOOR' : 'INDOOR') + '</button>'
         + ' <button class="op-del cam-del" data-ci="' + i + '" title="Remove">\u00d7</button>'
         + '</div>';
@@ -6248,14 +6278,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const hDiag = this._camFovDiagToHorizontal(110, 16, 9);
     return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
       + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
-      + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Lens ' + this._numField('<input class="cam-fh-lens" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '">') + ' mm</label>'
       + '<label class="cam-lbl">Sensor <select class="cam-fh-sensor" data-ci="' + i + '">' + sensors.map(s => '<option value="' + s.k + '"' + (s.k === sensor ? ' selected' : '') + '>' + s.label + '</option>').join('') + '</select></label>'
       + '<span class="cam-fh-out">\u2192 <b>' + (hLens != null ? Math.round(hLens * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
       + '<button class="ctrl cam-fh-apply-lens" data-ci="' + i + '">Apply</button></div>'
       + '<div class="fp-bg-row"><button class="ctrl cam-fh-preset" data-mm="2.8" data-ci="' + i + '">Wide 2.8mm</button>'
       + '<button class="ctrl cam-fh-preset" data-mm="3.6" data-ci="' + i + '">Standard 3.6mm</button>'
       + '<button class="ctrl cam-fh-preset" data-mm="6" data-ci="' + i + '">Tele 6mm</button></div>'
-      + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal <input class="cam-fh-diag" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">\u00b0</label>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal ' + this._numField('<input class="cam-fh-diag" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">') + '\u00b0</label>'
       + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9">16:9</option><option value="4:3">4:3</option></select></label>'
       + '<span class="cam-fh-diag-out">\u2192 <b>' + (hDiag != null ? Math.round(hDiag * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
       + '<button class="ctrl cam-fh-apply-diag" data-ci="' + i + '">Apply</button></div>'
@@ -6960,7 +6990,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + '<span class="op-type op-' + (isD ? 'dormer' : e.type) + kc + '">' + t + '</span>'
         + place
         + ' <input class="op-field op-pos" data-op="pos" data-i="' + i + '" type="range" min="0" max="1" step="0.02" value="' + (e.pos != null ? e.pos : 0.5) + '" title="position along the wall">'
-        + (isD ? '' : ' <input class="op-field" data-op="w" data-i="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(e.w || 20) + '" style="width:46px"> ' + uL)
+        + (isD ? '' : ' ' + this._numField('<input class="op-field" data-op="w" data-i="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(e.w || 20) + '" style="width:54px">') + ' ' + uL)
         + (e.kind === 'cased' ? ' <span class="op-cased-tag">open passage \u00b7 no sensor</span>' : ' <select class="op-field op-ent" data-op="entity" data-i="' + i + '" title="open/closed sensor">' + this._doorEntityOptions(e.entity || '') + '</select>')
         + ' <button class="op-del" data-i="' + i + '" title="Remove">\u00d7</button>'
         + '</div>';
@@ -10570,6 +10600,7 @@ ${this._renderExcludedEntities(d)}
   }
 
   _wireFloorPlanControls() {
+    this._wireNumSteppers();
     // Floor tabs
     this.shadowRoot.querySelectorAll(".fp-ed-floor").forEach(btn => {
       btn.addEventListener("click", (e) => {
@@ -11376,12 +11407,12 @@ ${this._renderExcludedEntities(d)}
         infoEl.innerHTML = '<b>' + rm.name.toUpperCase() + '</b> \u00b7 ' + rm.type + ' \u00b7 '
           + (isPoly
             ? rm.points.length + ' corners \u00b7 '
-              + 'W <input class="fp-dim-in" data-dim="w" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
-              + ' \u00d7 L <input class="fp-dim-in" data-dim="h" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
+              + 'W ' + self._numField('<input class="fp-dim-in" data-dim="w" type="number" step="0.5" min="1" style="' + ist + '">') + ' ' + uL
+              + ' \u00d7 L ' + self._numField('<input class="fp-dim-in" data-dim="h" type="number" step="0.5" min="1" style="' + ist + '">') + ' ' + uL
               + ' \u00b7 drag corners to reshape'
               + ' <button class="ctrl fp-unshape-btn" style="padding:2px 8px;font-size:9px;margin-left:8px;">\u25ad Make rectangular</button>'
-            : 'W <input class="fp-dim-in" data-dim="w" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
-              + ' \u00d7 L <input class="fp-dim-in" data-dim="h" type="number" step="0.5" min="1" style="' + ist + '"> ' + uL
+            : 'W ' + self._numField('<input class="fp-dim-in" data-dim="w" type="number" step="0.5" min="1" style="' + ist + '">') + ' ' + uL
+              + ' \u00d7 L ' + self._numField('<input class="fp-dim-in" data-dim="h" type="number" step="0.5" min="1" style="' + ist + '">') + ' ' + uL
               + (rm.type !== 'outdoor' ? ' <button class="ctrl fp-reshape-btn" style="padding:2px 8px;font-size:9px;margin-left:8px;">\u25c7 Reshape</button>' : ''));
         const rshBtn = infoEl.querySelector('.fp-reshape-btn');
         if (rshBtn) rshBtn.addEventListener('click', () => {
@@ -11412,7 +11443,7 @@ ${this._renderExcludedEntities(d)}
         // Optional per-room ceiling height (power users with a measured home):
         // relative to this floor; empty = storey default.
         if (rm.type !== 'outdoor' && rm.type !== 'stairs' && rm.type !== 'door') {
-          infoEl.insertAdjacentHTML('beforeend', ' \u00b7 ceiling <input class="fp-room-ceiling" type="number" step="0.1" min="1" placeholder="storey default" title="Optional ceiling height above this floor \u2014 empty = storey default" style="' + ist + '"> ' + uL);
+          infoEl.insertAdjacentHTML('beforeend', ' \u00b7 ceiling ' + self._numField('<input class="fp-room-ceiling" type="number" step="0.1" min="1" placeholder="storey default" title="Optional ceiling height above this floor \u2014 empty = storey default" style="' + ist + '">') + ' ' + uL);
           const ceilInp = infoEl.querySelector('.fp-room-ceiling');
           if (ceilInp) ceilInp.addEventListener('change', (ev) => {
             const r = rooms[_infoIdx]; if (!r) return;
@@ -15757,6 +15788,12 @@ ${this._renderExcludedEntities(d)}
   .ctrl.cam-fh-toggle { padding: 3px 8px; font-size: 9px; letter-spacing: 0.08em; }
   .cam-fovhelp input[type="number"], .cam-fovhelp select { height: 20px; font-size: 10px; box-sizing: border-box; padding: 1px 4px; }
   .cam-fh-lens, .cam-fh-diag { width: 56px; }
+  .num-stepper { position: relative; display: inline-block; }
+  .num-stepper input { text-align: right; padding-right: 14px; box-sizing: border-box; }
+  .num-arrows { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 13px; display: flex; flex-direction: column; }
+  .num-arrows button { flex: 1 1 0; min-height: 0; padding: 0; margin: 0; border: none; background: rgba(0,242,254,0.12); color: var(--cyan); font-size: 6px; line-height: 1; cursor: pointer; }
+  .num-arrows button:hover { background: rgba(0,242,254,0.3); }
+  .num-arrows button:active { background: rgba(0,242,254,0.5); }
   .cam-fh-sensor { max-width: 140px; }
   .cam-fovhelp .op-hint { font-size: 10px; }
   .cam-fovhelp .fp-bg-row { margin: 4px 0; }
