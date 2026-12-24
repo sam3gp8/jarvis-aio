@@ -39,7 +39,7 @@ Workflow [Validate — run 51472268158](https://github.com/crashoveride720/jarvi
 
 The SDK contract job installs the pinned SDK, validates its public API/configuration, launches a real Agent context and native localharness startup handshake without making a model request, and exercises the adapter execution path with a deterministic fake response.
 
-A later change to `scripts/check_antigravity_sdk.py` prints the exact sorted built-in tool names and count returned by `BuiltinTools.all_tools()`. Its workflow run is `51482650532`; its final result and captured inventory must be checked before treating that item as complete.
+A later change to `scripts/check_antigravity_sdk.py` prints the exact sorted built-in tool names and count returned by `BuiltinTools.all_tools()`. Workflow run [51484690008](https://github.com/crashoveride720/jarvis-aio/actions/runs/51484690008) passed the Antigravity SDK contract job on commit `a7c3219a1dfa49fa09635ca3f3523b01336132c0`. The check confirmed 15 enabled built-in tools: `ask_question`, `create_file`, `edit_file`, `find_file`, `finish`, `generate_image`, `invoke_subagent`, `list_directory`, `read_url_content`, `run_command`, `run_workflow`, `schedule`, `search_directory`, `search_web`, and `view_file`. The script prints this inventory in CI logs so it can be rechecked after SDK upgrades.
 
 ## 3. HAOS sandbox validation
 
@@ -100,7 +100,7 @@ Operational requirements:
 1. Use a dedicated workspace; do not place unrelated secrets or production credentials within its reach.
 2. Treat delegated instructions and results as untrusted.
 3. Require explicit JARVIS-side authorization before delegating tasks that could affect production systems or physical devices.
-4. Record the exact built-in tool inventory exposed by the pinned SDK and review it whenever the SDK is upgraded.
+4. The pinned SDK inventory is recorded below; review it whenever the SDK is upgraded.
 5. Retain timeouts, cancellation, response bounds, credential redaction, and task attribution.
 
 ## 5. Remaining validation / release checklist
@@ -112,7 +112,7 @@ Operational requirements:
 - [x] HAOS sandbox: delegate reads a workspace file and returns requested lines.
 - [x] HAOS sandbox: delegate creates and modifies a file; HAOS independently verifies contents.
 - [x] HAOS sandbox: delegate executes a shell command; HAOS independently verifies the command-created file.
-- [ ] Check run 51482650532 and record the exact SDK built-in tool inventory.
+- [x] SDK contract check on run 51484690008 passed and recorded all 15 built-in tool names.
 - [ ] Confirm model switching with a second model and verify the selected model is actually used.
 - [ ] Validate timeout, cancellation and shutdown in the HAOS sandbox.
 - [ ] Validate the packaged SDK runtime on each supported HAOS architecture/base image before claiming broad platform compatibility.
