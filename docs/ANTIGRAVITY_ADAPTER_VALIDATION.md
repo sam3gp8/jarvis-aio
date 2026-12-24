@@ -1,7 +1,7 @@
 # Antigravity Adapter — Validation and Promotion Readiness
 
 **Repository:** `crashoveride720/jarvis-aio`  
-**Working branch:** `antigravity-adapter-pre-main-merge`  
+**Working branch:** `develop`  
 **Current `main`:** `dd8a9e76ac0b173cef2b69629166038c1b1f0390` (must remain untouched)  
 **Status:** Full-capability delegated backend accepted; CI and HAOS sandbox functional checks passed. Additional release checks remain.
 
@@ -18,7 +18,7 @@ Implemented areas include:
 - `websocket.py`: Antigravity model discovery and dedicated credential handling.
 - `ha_secrets.py`: secret storage/read path.
 - `config_flow.py` and frontend panel: enablement, workspace, model, API key and connection-test controls.
-- `manifest.json`: pinned dependency `google-antigravity==0.1.24`.
+- `websocket.py`: installs pinned `google-antigravity==0.1.24` only when an administrator enables Antigravity; it is not a mandatory JARVIS dependency.
 - Unit tests and `scripts/check_antigravity_sdk.py`: fake-SDK coverage and real-SDK contract/startup validation.
 - `.github/workflows/validate.yml`: dedicated SDK validation alongside existing repository gates.
 
@@ -121,7 +121,7 @@ Operational requirements:
 
 ## 6. Branch integrity and promotion
 
-The working branch is `antigravity-adapter-pre-main-merge`. The latest branch comparison during review showed it 105 commits ahead and 0 behind `main`. The `main` branch was restored to `dd8a9e76ac0b173cef2b69629166038c1b1f0390` and must not be changed without explicit authorization.
+The active integration branch is `develop`. It was created from the fork's verified `main` (which already contained the tested adapter), then merged with upstream `sam3gp8/jarvis-aio:main` at `83aa0a8ef3c3cc2476b1e707701a42dcfaf0267c`. Follow-up review fixes are being applied on `develop`. The fork's `main` remains unchanged.
 
 **Promotion decision:** The full-capability design is accepted and the manual file-write/command-execution checks now pass. Promotion remains subject to supported-platform validation, final-candidate CI, and final branch-diff review. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.
 
