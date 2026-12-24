@@ -84,6 +84,16 @@ def _fresh_tally() -> dict:
 # previous tick. Independent of presence._LAST_ROOM.
 _HOME_OCCUPIED: dict = {"v": None}
 
+# Leave-home RE-SWEEP cadence. The all-off fires immediately on the home→empty
+# edge, then re-checks at most this often while the house STAYS empty — so a light
+# that comes on AFTER everyone has left (a schedule, another automation, a stray
+# actuation, a restart while out) is still turned off, not left on until someone
+# returns. This is the only off-path for a room with a motion-only sensor or none
+# (the per-room vacancy sweep needs an occupancy/presence sensor). Bounded so a
+# light that keeps coming back on can't make us issue turn_off every tick.
+_HOME_OFF_RESWEEP_S = 60.0
+_HOME_OFF_LAST: dict = {"ts": 0.0}
+
 # Whole-home vacancy edge tracker: the set of rooms an occupancy/presence sensor
 # reported OCCUPIED as of the LAST tick (keyed by lowercased area name). A room
 # that was occupied and now AFFIRMATIVELY reads clear is seeded for the vacate
@@ -416,12 +426,16 @@ def _all_lights_on(hass) -> list:
 
 
 def home_off_plan(hass) -> Optional[dict]:
-    """The leave-the-residence step: when the home has JUST gone empty (everyone
-    confidently away), every ``light.*`` still ON across the house — so the lights
-    go out behind you when you leave. Edge-triggered via :data:`_HOME_OCCUPIED`:
-    fires only on the home→empty transition, never again while the house stays
-    empty. Returns ``{targets}`` or ``None`` (someone home, presence uncertain,
-    already darkened, or all lights already off). Never raises."""
+    """The leave-the-residence step: while the home is empty (everyone confidently
+    away), every ``light.*`` still ON across the house — so the lights go out
+    behind you when you leave, and STAY out. Fires immediately on the home→empty
+    edge (:data:`_HOME_OCCUPIED`), then RE-SWEEPS while the house stays empty, at
+    most once per :data:`_HOME_OFF_RESWEEP_S`, so a light that comes on AFTER
+    everyone has left (a schedule, another automation, a stray actuation, a restart
+    while out) is still turned off rather than left on until someone returns — this
+    is the only off-path for a room with a motion-only sensor or none. Returns
+    ``{targets}`` or ``None`` (someone home, presence uncertain, re-swept recently,
+    or all lights already off). Never raises."""
     try:
         from . import presence
         away = presence.everyone_confidently_away(hass)
@@ -431,11 +445,14 @@ def home_off_plan(hass) -> Optional[dict]:
     _HOME_OCCUPIED["v"] = (not away)           # record this tick's occupancy
     if not away:
         return None                            # someone home (or presence unsure)
-    if prev is False:
-        return None                            # already darkened on a prior tick
+    now = time.time()
+    edge = prev is not False                   # first tick the house reads empty
+    if not edge and (now - _HOME_OFF_LAST.get("ts", 0.0)) < _HOME_OFF_RESWEEP_S:
+        return None                            # darkened recently — bounded re-sweep
     on = _all_lights_on(hass)
     if not on:
-        return None
+        return None                            # house already dark; nothing to do
+    _HOME_OFF_LAST["ts"] = now
     return {"targets": on}
 
 

@@ -1,3 +1,12 @@
+## [9.338.0] — Leave-home all-off keeps the house dark, not just at the door
+
+Follow-up to v9.337.0. The "everyone's away → turn every light off" step fired **once**, on the moment the house went empty, and never again while it stayed empty. So a light that came on *after* everyone left — a schedule, another automation, a stray actuation, or Home Assistant restarting while the house was out — was left on until someone came home. This is the only off-path for a room that has only a motion sensor or none (the per-room vacancy sweep needs an occupancy/presence sensor), so those rooms were the ones left lit.
+
+- **The all-off now re-sweeps while the house is empty.** It still fires immediately when everyone leaves, then re-checks on a bounded cadence (at most once a minute) for as long as the house reads empty, turning off any light that has since come on. It only acts when a light is actually on, so a dark house costs nothing, and the once-a-minute bound means a light an automation keeps switching back on can't make JARVIS spam `turn_off`.
+- **Same gate, no new setting.** Still gated on *everyone confidently away* (unchanged — presence uncertainty never darkens the house) and the existing presence-follow enforce flip.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — a light that turns on after the house has gone empty is darkened on the next re-sweep, not left until someone returns; the immediate-next-tick hold and the someone-home reset still hold.
+
 ## [9.337.0] — Lights: no reboot flare-up, off when a room empties, found by area
 
 Three fixes for lights behaving wrongly — Sam's kitchen showed all three, but each is general and applies house-wide.

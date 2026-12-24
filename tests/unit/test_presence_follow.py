@@ -53,6 +53,9 @@ def _clean_cfg(load, monkeypatch):
     # leak into another's vacate sweep.
     try:
         mod._PENDING_VACATE.clear()
+        mod._OCCUPIED_ROOMS_PREV.clear()
+        mod._HOME_OFF_LAST["ts"] = 0.0
+        mod._HOME_OCCUPIED["v"] = None
     except Exception:
         pass
     import jc
@@ -320,13 +323,35 @@ def test_home_off_plan_edge_triggered(pf, pres, monkeypatch):
     monkeypatch.setattr(pf, "_HOME_OCCUPIED", {"v": True})
     monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
     assert pf.home_off_plan(_Hass()) == {"targets": ["light.a", "light.b"]}
-    # Still empty on the next tick → no re-fire (prev recorded as empty).
+    # Still empty on the very next tick → no re-fire yet (within the re-sweep cadence).
     assert pf.home_off_plan(_Hass()) is None
     # Someone home → never fire, and the edge resets for next departure.
     monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: False)
     assert pf.home_off_plan(_Hass()) is None
     monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
     assert pf.home_off_plan(_Hass()) == {"targets": ["light.a", "light.b"]}
+
+
+def test_home_off_plan_resweeps_lights_that_come_on_while_empty(pf, pres, monkeypatch):
+    """A light that turns ON after the house has gone empty is still darkened — the
+    all-off re-sweeps on a bounded cadence, it does not fire only once. This is the
+    only off-path for a room with a motion-only sensor or none."""
+    monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
+    pf._HOME_OCCUPIED["v"] = True
+    pf._HOME_OFF_LAST["ts"] = 0.0
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(pf.time, "time", lambda: clock["t"])
+
+    # Edge: house just went empty, one light on → darkened.
+    monkeypatch.setattr(pf, "_all_lights_on", lambda hass: ["light.porch"])
+    assert pf.home_off_plan(_Hass()) == {"targets": ["light.porch"]}
+    # 30s later a light comes on, but we're inside the re-sweep window → hold.
+    clock["t"] = 1030.0
+    monkeypatch.setattr(pf, "_all_lights_on", lambda hass: ["light.kitchen"])
+    assert pf.home_off_plan(_Hass()) is None
+    # Past the cadence → the later light is turned off too, house still empty.
+    clock["t"] = 1065.0
+    assert pf.home_off_plan(_Hass()) == {"targets": ["light.kitchen"]}
 
 
 def test_home_off_plan_none_when_no_lights(pf, pres, monkeypatch):
