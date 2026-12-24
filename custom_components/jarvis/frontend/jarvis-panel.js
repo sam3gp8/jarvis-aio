@@ -3218,6 +3218,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <div class="head"><span>Calls &amp; Door</span><span class="side">CALLS</span></div>
         <div class="toggle-list">
           ${this._callAnnouncerRows(c)}
+          ${this._answerCallsRows(c)}
           ${this._proactiveCommsRow(c)}
           ${this._visitorRows(c)}
         </div>
@@ -3655,6 +3656,35 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="model-hint model-thinking-row">
         <span title="Let JARVIS place a call or send a text on its own when a situation clearly calls for reaching someone, instead of only when you ask. It still only reaches a saved contact, you, or a number you've given it — never a number you haven't, and never emergency/short-code numbers. Off by default. (Emergency auto-reach is the separate escalation ladder.)">Proactive calls &amp; texts (acts on its own)</span>
         <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="proactive_comms" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Answer incoming calls (M16): let JARVIS pick up and talk on an inbound VoIP/
+  // SIP call, as Home Assistant's Voice over IP agent. Off by default. A caller's
+  // identity is NOT verified (caller ID over a SIP trunk is not proof), so once
+  // answering is on the DEFAULT is converse-only: JARVIS reveals nothing about
+  // the home and can change nothing. Hearing home status, and controlling the
+  // home, are each a separate, explicit, off-by-default opt-in.
+  _answerCallsRows(cfg) {
+    const on = !!(cfg && cfg.answer_calls_enabled);
+    const info = !!(cfg && cfg.answer_calls_allow_info);
+    const ctrl = !!(cfg && cfg.answer_calls_allow_control);
+    const sub = on ? '' : 'style="opacity:.5"';
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS pick up and talk on an incoming phone/SIP call, as Home Assistant's Voice over IP agent. Needs the VoIP integration wired to your gateway (see the note below). By DEFAULT a caller can only chat — JARVIS reveals nothing about your home and can change nothing, because caller ID isn't proof of who's calling. Off by default.">Answer incoming calls</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="answer_calls_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${sub}>
+        <span title="Let a caller ask about the home's status — who's home, whether doors are locked, device states, the calendar. Off by default: this information is withheld from callers entirely. Caller ID over a SIP trunk is not proof of identity, so turn this on only if you accept that anyone who reaches the line can hear it.">Let callers hear home status</span>
+        <button class="toggle-btn ${info ? 'on' : 'off'}" data-cfg-key="answer_calls_allow_info" data-cfg-val="${info ? 'false' : 'true'}">${info ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${sub}>
+        <span title="Let a caller control the home by phone — lights, scenes, and unlocking or opening locks, doors and the garage. Strongly discouraged: caller ID is not proof of who's calling, so anyone who reaches the line could do these things. Off by default.">Let callers control devices (not advised)</span>
+        <button class="toggle-btn ${ctrl ? 'on' : 'off'}" data-cfg-key="answer_calls_allow_control" data-cfg-val="${ctrl ? 'false' : 'true'}">${ctrl ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint" ${sub}>
+        <span class="mode-bind-sub">Wiring: in the Google Voice SIP gateway add-on set <code>home_assistant_extension</code> (e.g. 200) and add it to <code>ring_on_incoming</code>; add Home Assistant's Voice over IP integration; then set that VoIP device's Assist pipeline conversation agent to JARVIS. Calls to your number then reach JARVIS.</span>
       </div>`;
   }
 

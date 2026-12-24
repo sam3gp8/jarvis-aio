@@ -6686,6 +6686,7 @@ async def run_agent(
     interactive: bool = True,
     requester: Optional[Any] = None,
     on_text_delta: Optional[Any] = None,
+    minimal_context: bool = False,
 ) -> str:
     """
     Run the JARVIS agentic LLM loop (v5.7.07).
@@ -6718,6 +6719,7 @@ async def run_agent(
             interactive=interactive,
             requester=_CURRENT_REQUESTER.get(),
             on_text_delta=on_text_delta,
+            minimal_context=minimal_context,
         )
     finally:
         _CURRENT_REQUESTER.reset(_req_token)
@@ -6744,6 +6746,7 @@ async def _run_agent_impl(
     interactive: bool = True,
     requester: Optional[Any] = None,
     on_text_delta: Optional[Any] = None,
+    minimal_context: bool = False,
 ) -> str:
     from .llm_provider import create_provider
 
@@ -6751,7 +6754,9 @@ async def _run_agent_impl(
     # State/registry reads must stay on the event loop; only the learned-alias
     # file read goes to the executor.
     _learned = await hass.async_add_executor_job(_load_learned)
-    home_context = _build_home_context(hass, _learned)
+    # A safe-tier call (minimal_context) gets NO household context in the prompt,
+    # so an unverified phone caller cannot learn home state by any phrasing.
+    home_context = "" if minimal_context else _build_home_context(hass, _learned)
     # v6.87.0: composite the live situational signals (presence, weather,
     # calendar, energy, recent activity) into one picture so judgments are
     # grounded in what is happening now, not just the static device inventory.
@@ -6983,15 +6988,19 @@ async def _run_agent_impl(
     _lang = _language_directive(hass, req_lang)
     if _lang.strip():
         _live_parts.append(_lang.strip())
-    _live_parts.append(f"## Current home state\n{home_context}")
-    if situation_block.strip():
-        _live_parts.append(situation_block.strip())
-    if awareness_block.strip():
-        _live_parts.append(awareness_block.strip())
-    if cog_status.strip():
-        _live_parts.append(cog_status.strip())
-    if turn_context and turn_context.strip():
-        _live_parts.append(turn_context.strip())
+    # A safe-tier call withholds all household context from the prompt; only the
+    # language steer above rides along, so the model simply has nothing private
+    # to disclose. Normal turns keep the full live context.
+    if not minimal_context:
+        _live_parts.append(f"## Current home state\n{home_context}")
+        if situation_block.strip():
+            _live_parts.append(situation_block.strip())
+        if awareness_block.strip():
+            _live_parts.append(awareness_block.strip())
+        if cog_status.strip():
+            _live_parts.append(cog_status.strip())
+        if turn_context and turn_context.strip():
+            _live_parts.append(turn_context.strip())
     # Proactive calls & texts (governance switch, default OFF). When the owner
     # turns it on, JARVIS may place a call or send a text on its own initiative
     # when the situation plainly calls for reaching someone and it's confident
@@ -7004,7 +7013,10 @@ async def _run_agent_impl(
         _proactive = config.get("proactive_comms") if isinstance(config, dict) else None
     except Exception:
         _proactive = None
-    if _proactive is True or str(_proactive or "").strip().lower() in ("1", "true", "yes", "on"):
+    if (not minimal_context) and (
+        _proactive is True
+        or str(_proactive or "").strip().lower() in ("1", "true", "yes", "on")
+    ):
         _live_parts.append(
             "## Reaching people on your own\n"
             "Proactive calls & texts are ON. When a situation clearly calls for "

@@ -1,3 +1,13 @@
+## [9.336.0] — Answer incoming calls, safely (M16)
+
+JARVIS can now pick up and talk on an incoming phone call. When a VoIP/SIP call reaches Home Assistant's built-in Voice over IP integration with JARVIS set as the Assist agent (for example, a SIP gateway extension added to its `ring_on_incoming` list), JARVIS answers it as a full-duplex conversation. Because a caller's identity is **not** verified — caller ID over a SIP trunk is not proof of who is calling — answering is locked down by default.
+
+- **Off by default.** *Answer incoming calls* (Settings → Calls & Door) ships off. With it off, JARVIS does not engage on a call even if a VoIP device is wired to ring it: it plays a short, neutral decline and nothing else.
+- **Converse-only by default.** Once answering is on, a caller gets a courteous assistant that reveals **nothing** about the home — who is or isn't in, device states, whether doors are locked, the calendar, people's names — and can change nothing. The household context is withheld from the model entirely (not merely from its tools), so it can't be drawn out by any phrasing, and the local command engine is bypassed for the call.
+- **Two explicit opt-ins.** *Let callers hear home status* adds read-only lookups (who's home, device states, the calendar). *Let callers control devices* adds control (lights, scenes, unlocking) and carries a plain warning. Both are off by default.
+- **Mirrors the inbound-text guard.** The read-only tier reuses the same read-only tool set as inbound texts, so the two remote channels agree, and a sender/caller is never treated as proof of identity.
+- **Kernel-safe.** No new `services.async_call` site; the change only narrows what an unverified call turn may reach. A normal in-home turn is byte-for-byte unchanged (the new paths are gated on the call being a VoIP/SIP call).
+- **Tests.** `tests/unit/test_call_policy.py` pins the ladder (off → converse-only → info → control), that control wins over info, that the opt-ins are inert while answering is off, and that the policy fails closed on error.
 ## [9.335.0] — Replies reach your paired room speaker, and the voice-recognition source clears
 
 Two fixes for the "JARVIS said nothing" reports.
