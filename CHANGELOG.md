@@ -1,3 +1,16 @@
+## [9.335.0] — Replies reach your paired room speaker, and the voice-recognition source clears
+
+Two fixes for the "JARVIS said nothing" reports.
+
+**Spoken replies play on your paired room speaker again, not the little mic box.** If each voice satellite is paired to a room speaker (Settings → satellite pairings) **and** streaming replies are on, JARVIS's answer was coming out of the mic satellite itself instead of the paired speaker. The streaming path (v9.286.0) hands the reply to Home Assistant's pipeline, which speaks it on the satellite — bypassing the Cast routing that sends the whole answer to your chosen speaker. On a mic-only box, or one you never listen to, that sounds like no response at all.
+
+- **Streaming now yields to a paired/area speaker.** When a turn's satellite resolves to a separate, reachable speaker (an explicit pairing, or a real speaker in the satellite's area that isn't the box itself), JARVIS skips streaming for that turn and plays the whole reply on that speaker — exactly as it did before streaming existed. When the satellite is the only output, streaming still runs and the satellite speaks the first sentence early, as designed.
+- **No setting to change, no double-speak.** Cast routing already suppressed the pipeline's own TTS when JARVIS casts the reply itself; this simply lets the Cast path win on a separate-speaker turn instead of the stream delivering to the wrong device.
+
+**The "Voice recognition source" field can be cleared.** Blanking it in the panel and saving just refilled it with the old value, because a once-set value on the config entry (from the options flow) was never overwritten by a blank from the panel — the config resolver skipped the empty value and fell back to the entry. `voice_recognition_source` is now a clearable key (same mechanism as the custom directive), so an explicit clear wins and persists.
+
+- **Tests.** `tests/unit/test_conversation_dispatch.py` — a streamed voice turn paired to a room speaker must skip streaming and cast the whole reply there. `tests/unit/test_runtime_get.py` — clearing `voice_recognition_source` (via runtime_config or config.json) wins over a stale value on the entry.
+
 ## [9.334.0] — Face training reaches the LLM guess
 
 9.329.0 let photos add up and be scored, but the matcher still looked at only two per person. This release makes the rest of them count, and fixes what stopped guesses being corrected.
@@ -11,6 +24,7 @@
 - **Fixes.** "Re-assign photos" always failed because Home Assistant rejected the request. It now works, keeps everyone's labelled photos, and refuses a name it doesn't know. Removing a person now deletes all of their photos, not only the main one.
 - **Fairer training scores.** With auto-training on, a frame was saved as a training photo and then compared with itself, so those checks were too good. They are dropped, and someone who graduated on them has to earn it again. Scores from photos you added are kept. A failed request no longer counts as a miss, re-adding the same photo no longer scores it against itself, and the panel shows the real target of 10 checks instead of 15.
 - **Unchanged.** A guess still never turns off an intrusion alert. It remains a guess: a general vision model is not a face recognition system, and without Frigate a face far from the camera is often too small to compare. This was tested with stand-in models, not measured on real faces.
+
 ## [9.333.0] — Your yes, automation traces and image generation actually work
 
 Three abilities shipped earlier didn't do what they said. This fixes them.
@@ -20,6 +34,7 @@ Three abilities shipped earlier didn't do what they said. This fixes them.
 - **Automation traces can be read.** The lookup called a Home Assistant function that doesn't exist, so asking why an automation didn't run always failed. It now returns the last three runs, oldest first.
 - **Image generation works.** AI Task offered it, then always failed with "isn't wired to a backend yet". Set the image provider to `openai` or `gemini` (or `openai:model-name` to choose a model) and it draws using that provider's saved key. The setting takes effect without a restart. It can't edit an attached image, and says so instead of sending the picture out.
 - **Tests.** `tests/unit/test_owner_confirm.py` and new cases in `test_conversation_dispatch.py` cover the yes. `tests/integration/test_setup_admin_and_images.py` checks traces and the image path against real Home Assistant with the providers' replies faked.
+
 ## [9.332.0] — JARVIS stops ignoring your answer to its own follow-up question (#850)
 
 With continued conversation on, JARVIS keeps the mic open after it asks you something ("…shall I ring that number now?") so you can answer without the wake word. But when the reply **streamed** (streaming replies on) or the satellite simply spoke the reply itself — the common case — the one-turn "grace" that lets a short, signal-less answer ("yes", "the warm one", "a bit lower") through the quiet-hours / nearby-media relevance gate was recorded against *nothing*. So during quiet hours or with media playing, JARVIS asked, reopened the mic, then dropped your answer: no response.
