@@ -2368,6 +2368,24 @@ async def _exec_search_entities(hass: HomeAssistant, args: dict) -> str:
     results = []
     query_words = set(query.split())
 
+    # Each candidate's HA area (direct, or via its device) — so the model can tie a
+    # generically-named entity (e.g. a recessed can light whose area is set on the
+    # DEVICE, not the entity) to the room the user named. Without this the search
+    # returned only names + states, so "turn off the kitchen lights" missed any
+    # kitchen light whose friendly name carried no room word and the model guessed
+    # or said it was "unsure they belong to that area". An area the query itself
+    # names gets a strong score, so every light in that area surfaces. (#kitchen-lights)
+    from .audio_routing import entity_area as _entity_area
+    try:
+        from homeassistant.helpers import area_registry as _areg
+        _area_names = {a.id: (getattr(a, "name", "") or "")
+                       for a in _areg.async_get(hass).async_list_areas()}
+    except Exception:
+        _area_names = {}
+    _hit_area_ids = {aid for aid, nm in _area_names.items()
+                     if nm and set(nm.lower().split()) and
+                     set(nm.lower().split()).issubset(query_words)}
+
     for domain in domains:
         for state in hass.states.async_all(domain):
             fname = (state.attributes.get("friendly_name") or "").lower()
@@ -2400,11 +2418,19 @@ async def _exec_search_entities(hass: HomeAssistant, args: dict) -> str:
                     if word_matches > 0:
                         score = (word_matches / len(query_words)) * 50
 
+            try:
+                _aid = _entity_area(hass, state.entity_id)
+            except Exception:
+                _aid = None
+            if _aid is not None and _aid in _hit_area_ids:
+                score = max(score, 72)   # the user named this entity's own area
+
             if score > 25:
                 results.append({
                     "entity_id": state.entity_id,
                     "friendly_name": state.attributes.get("friendly_name", ""),
                     "state": state.state,
+                    "area": (_area_names.get(_aid) or None),
                     "score": round(score, 1),
                 })
 

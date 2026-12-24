@@ -84,6 +84,17 @@ def _fresh_tally() -> dict:
 # previous tick. Independent of presence._LAST_ROOM.
 _HOME_OCCUPIED: dict = {"v": None}
 
+# Whole-home vacancy edge tracker: the set of rooms an occupancy/presence sensor
+# reported OCCUPIED as of the LAST tick (keyed by lowercased area name). A room
+# that was occupied and now AFFIRMATIVELY reads clear is seeded for the vacate
+# sweep — so the lights go out when the people in ANY room leave, not only a room
+# a resident was identified moving out of (which misses a move to an untracked
+# spot, a guest, or leaving the house directly). A room whose sensors merely went
+# unavailable is NOT here (presence.presence_room_status omits it), so losing
+# sight of a room never darkens it. Resets on restart; independent of
+# presence._LAST_ROOM.
+_OCCUPIED_ROOMS_PREV: set = set()
+
 # Rooms a resident has LEFT that we still want to darken once they empty. The
 # arrive/media follow is edge-triggered on the move, but darkening the room left
 # behind must WAIT: at the instant of the move that room almost always still reads
@@ -117,6 +128,33 @@ def _note_departure(person: Optional[str], from_room: Optional[str],
             oldest = min(_PENDING_VACATE.items(),
                          key=lambda kv: kv[1].get("ts", 0.0))
             _PENDING_VACATE.pop(oldest[0], None)
+    except Exception:   # pragma: no cover - defensive
+        pass
+
+
+def _seed_vacancy_from_sensors(hass) -> None:
+    """Seed the vacate sweep for every room that an occupancy/presence sensor
+    reported occupied on a previous tick and now AFFIRMATIVELY reads clear — the
+    widen-to-all-of-HA half: lights go out when the people in ANY room leave, not
+    only a room a resident was identified moving out of. Edge-triggered via
+    :data:`_OCCUPIED_ROOMS_PREV`. A room whose sensors merely went unavailable
+    (no 'clear' reading) is NOT seeded — losing sight of a room is not proof it is
+    empty — and a PIR-only or sensor-less room never enters the occupied set at
+    all (see :func:`presence.presence_room_status`). The sweep's
+    :func:`_room_is_vacant` gate is still the final say before anything darkens.
+    Best-effort; never raises."""
+    try:
+        from . import presence
+        status = presence.presence_room_status(hass)
+    except Exception:   # pragma: no cover - defensive
+        return
+    try:
+        occupied_now = {r for r, s in status.items() if s == "occupied"}
+        clear_now = {r for r, s in status.items() if s == "clear"}
+        for room in (_OCCUPIED_ROOMS_PREV & clear_now):
+            _note_departure(None, room, None)   # person unknown; vacate on empty
+        _OCCUPIED_ROOMS_PREV.clear()
+        _OCCUPIED_ROOMS_PREV.update(occupied_now)
     except Exception:   # pragma: no cover - defensive
         pass
 
@@ -498,7 +536,14 @@ async def run(hass) -> int:
                           "media_content_id": plan["media_content_id"],
                           "media_content_type": plan["media_content_type"]},
                     action="follow_media", expected=("playing",))
-            lplan = light_follow_plan(hass, to_room)
+            # Arrive half: turn a room's dark lights ON only for a genuine
+            # room→room MOVE (a known from_room). A first placement after a
+            # restart — or the first time anyone is located anywhere — reports
+            # from=None; treating that as an "arrival" is what lit a room at every
+            # reboot even though the lights were off and nobody had walked in.
+            # Media-follow already requires a from_room (follow_plan returns None
+            # without one); this brings the light half in line.
+            lplan = light_follow_plan(hass, to_room) if t.get("from") else None
             if lplan:
                 found += 1
                 store["light_follows"] += 1
@@ -519,6 +564,11 @@ async def run(hass) -> int:
             # darkened once it actually empties (retried by the sweep below), and
             # cancel any pending darkening of the room they just entered.
             _note_departure(person, t.get("from"), to_room)
+        # Widen to all of HA: seed the vacate sweep for any room whose occupancy
+        # sensor just cleared, so lights go out when the people in a room leave
+        # even when no resident was identified moving out of it. Runs every tick,
+        # independent of the transition loop above.
+        _seed_vacancy_from_sensors(hass)
         # Darken every room a resident has left, once it reads empty — the sweep
         # retries each tick, so the lights go out when the sensors clear rather
         # than only at the instant of the move (when the room still reads occupied).
