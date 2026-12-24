@@ -122,7 +122,7 @@ Work in small, reviewable stages. Do not modify `main`; all work belongs on `ant
   - Lazy SDK import; the package is a pinned JARVIS manifest requirement, while the Antigravity feature itself remains disabled until explicitly configured.
   - Explicit, existing workspace roots are required and canonicalized.
   - A fresh agent session is created per task to prevent cross-task conversation leakage.
-  - Read-only file inspection tools are exposed under an explicit deny-all policy.
+  - All SDK built-in tools are exposed through `sdk.BuiltinTools.all_tools()` under `policy.allow_all()`; this is intentional full-capability mode.
   - File writes, shell execution, web tools, scheduling, subagents, and MCP are not enabled.
   - Supports explicit Gemini API key configuration or Vertex/ADC configuration.
   - Applies an end-to-end timeout, response-size bound, and sanitized errors.
