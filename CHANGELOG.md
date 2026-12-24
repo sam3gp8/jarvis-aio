@@ -1,4 +1,4 @@
-## [9.334.0] — Answer incoming calls, safely (M16)
+## [9.336.0] — Answer incoming calls, safely (M16)
 
 JARVIS can now pick up and talk on an incoming phone call. When a VoIP/SIP call reaches Home Assistant's built-in Voice over IP integration with JARVIS set as the Assist agent (for example, a SIP gateway extension added to its `ring_on_incoming` list), JARVIS answers it as a full-duplex conversation. Because a caller's identity is **not** verified — caller ID over a SIP trunk is not proof of who is calling — answering is locked down by default.
 
