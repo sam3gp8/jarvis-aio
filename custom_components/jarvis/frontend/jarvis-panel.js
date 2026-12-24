@@ -3905,6 +3905,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         try {
           await this._hass.callWS({ type: "jarvis/set_antigravity_key", api_key: value });
           if (key) key.value = "";
+          // First-time setup may have loaded the model list before a key
+          // existed. Refresh it now that the credential has been saved.
+          if (model) await this._loadAntigravityModels(model);
           this._toast("✓ Antigravity API key saved to secrets.yaml", "ok");
         } catch (err) {
           this._toast("✗ API key was not saved — " + (err?.message || err), "err");
