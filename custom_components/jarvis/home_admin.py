@@ -176,6 +176,18 @@ def dry_run_summary(op: str, params: dict) -> str:
     return "Apply '%s' (%s)." % (o, rev)
 
 
+def confirm_details(op: str, params: dict, friendly: str = "") -> list:
+    """What the user has to be told before their yes counts: every name the
+    change touches. An entity may be called by its id or its friendly name."""
+    o = str(op or "").strip().lower()
+    p = params or {}
+    if o in ("hide_entity", "unhide_entity"):
+        return [(p.get("target", ""), friendly)]
+    if o in ("rename_area", "rename_floor"):
+        return [p.get("target", ""), p.get("new_name") or p.get("name", "")]
+    return [p.get("name", "")]
+
+
 def area_line(name: str, *, floor: Optional[str] = None, labels=None,
               n_devices: int = 0, n_entities: int = 0) -> dict:
     out = {"name": name, "devices": int(n_devices), "entities": int(n_entities)}
@@ -318,7 +330,10 @@ async def _report_trace(hass, target: str) -> dict:
     if not target:
         return {"kind": "trace", "error": "Name the automation or script to trace."}
     try:
-        from homeassistant.components.trace import async_get_traces
+        try:
+            from homeassistant.components.trace.util import async_list_traces
+        except ImportError:   # before HA moved it out of the package root
+            from homeassistant.components.trace import async_list_traces
         domain = target.split(".")[0] if "." in target else "automation"
         item_id = target.split(".", 1)[1] if "." in target else target
         # resolve a script/automation entity to its unique item id when possible
@@ -329,12 +344,14 @@ async def _report_trace(hass, target: str) -> dict:
                 item_id = ent.unique_id
         except Exception:
             pass
-        traces = await async_get_traces(hass, domain, item_id)
+        traces = await async_list_traces(hass, domain, f"{domain}.{item_id}")
         if not traces:
             return {"kind": "trace", "target": target, "traces": [],
                     "note": "No recorded traces for that item yet."}
-        recent = [trace_summary(t.as_short_dict() if hasattr(t, "as_short_dict") else t)
-                  for t in list(traces)[-3:]]
+        # Newest last. HA lists runs that never triggered after the real ones.
+        traces = sorted(traces, key=lambda t: str(
+            (t.get("timestamp") or {}).get("start") or ""))
+        recent = [trace_summary(t) for t in traces[-3:]]
         return {"kind": "trace", "target": target, "count": len(recent),
                 "traces": recent}
     except Exception as err:

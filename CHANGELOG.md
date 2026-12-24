@@ -1,3 +1,11 @@
+## [9.329.0] — Your yes, automation traces and image generation actually work
+
+Three abilities shipped earlier didn't do what they said. This fixes them.
+
+- **Only you can approve a setup change or a call to an unsaved number.** Both were guarded by a `confirm` value that the model filled in itself, so a model that skipped the question could approve its own action. The model can now only propose. JARVIS tells you exactly what it would do, and a plain "yes" as your next message runs that exact action, without going back to the model. Any other reply, a different person answering, or two minutes passing drops it. If the model leaves out a name, the number or the words JARVIS would speak on the call, the full question is added for it. Work with nobody in the conversation, such as scheduled follow-ups and answered texts, can't get past this step. Saved contacts, your own number and the panel's Call button work as before.
+- **Automation traces can be read.** The lookup called a Home Assistant function that doesn't exist, so asking why an automation didn't run always failed. It now returns the last three runs, oldest first.
+- **Image generation works.** AI Task offered it, then always failed with "isn't wired to a backend yet". Set the image provider to `openai` or `gemini` (or `openai:model-name` to choose a model) and it draws using that provider's saved key. The setting takes effect without a restart. It can't edit an attached image, and says so instead of sending the picture out.
+- **Tests.** `tests/unit/test_owner_confirm.py` and new cases in `test_conversation_dispatch.py` cover the yes. `tests/integration/test_setup_admin_and_images.py` checks traces and the image path against real Home Assistant with the providers' replies faked.
 ## [9.328.0] — Call & Text from the chat tab, and tools JARVIS reaches for
 
 JARVIS could already place a SIP call and send a text, but only as agent tools buried behind a voice turn — there was no place to do it by hand, and the model rarely reached for them. This adds a **Call & Text** panel to the chat tab and wires the tools in so JARVIS uses them when the moment calls for it.

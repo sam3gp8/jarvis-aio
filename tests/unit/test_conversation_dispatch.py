@@ -1382,3 +1382,55 @@ def test_voip_call_turn_bypasses_ambient_gate_and_stays_full_duplex(monkeypatch)
     call_result = asyncio.run(agent._handle_message_impl(call))
     assert seen == [ambient], "call turn must bypass the ambient gate and be heard"
     assert call_result.continue_conversation is True, "call stays full-duplex"
+
+
+def _confirm_agent(monkeypatch, reply):
+    """A dispatch agent whose model proposes a change and answers ``reply``."""
+    import sys
+
+    mod = _load_conversation_module(monkeypatch)
+    agent = _make_dispatch_agent(mod)
+
+    async def unhandled_local(*args, **kwargs):
+        return types.SimpleNamespace(handled=False, text="")
+    sys.modules[f"{mod.__package__}.local_engine"].try_local = unhandled_local
+    ran, turns = [], []
+
+    async def propose(hass, **kwargs):
+        turns.append(kwargs["user_input"].text)
+        from importlib import import_module
+        oc = import_module(f"{mod.__package__}.owner_confirm")
+
+        async def run():
+            ran.append(1)
+            return "Done. Renamed the area to 'Studio'."
+        assert oc.propose("Rename the area 'Playroom' to 'Studio'. Shall I go ahead?",
+                          ["Playroom", "Studio"], run)
+        return reply
+    agent_mod = sys.modules[f"{mod.__package__}.agent"]
+    agent_mod.run_agent = propose
+    import contextlib
+    agent_mod.requester_scope = lambda who: contextlib.nullcontext()
+
+    def say(text):
+        import asyncio
+        return asyncio.run(agent._handle_message_impl(types.SimpleNamespace(
+            text=text, device_id=None, conversation_id="confirm", language="en",
+            context={}))).response.speech
+    return say, ran, turns
+
+
+def test_the_users_yes_runs_the_change_without_the_model(monkeypatch):
+    say, ran, turns = _confirm_agent(monkeypatch, "Certainly, sir.")
+    # The model left the details out, so the question is added for it.
+    assert "'Playroom' to 'Studio'. Shall I go ahead?" in say("rename the playroom")
+    assert ran == []
+    assert say("yes") == "Done. Renamed the area to 'Studio'."
+    assert ran == [1] and turns == ["rename the playroom"]
+
+
+def test_any_other_reply_drops_the_change(monkeypatch):
+    say, ran, turns = _confirm_agent(monkeypatch, "Playroom to Studio, shall I?")
+    say("rename the playroom")
+    say("actually what is the history of the Roman empire")
+    assert ran == [] and len(turns) == 2

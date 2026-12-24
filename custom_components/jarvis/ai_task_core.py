@@ -221,6 +221,68 @@ def _image_provider(hass) -> str:
     return str(_opt(hass, "ai_task_image_provider", "") or "").strip()
 
 
+# Provider → default image model. The panel field takes a provider name, or
+# "provider:model" to choose another model when one of these is retired.
+IMAGE_MODELS = {
+    "openai": "gpt-image-2.6-flare",
+    "gemini": "gemini-3.1-flash-image",
+}
+
+
+def image_target(hass) -> Optional[tuple]:
+    """(provider, model) from the setting, or None when blank or unsupported."""
+    provider, _, model = _image_provider(hass).partition(":")
+    provider = provider.strip().lower()
+    if provider not in IMAGE_MODELS:
+        return None
+    return provider, model.strip() or IMAGE_MODELS[provider]
+
+
+def image_request(provider: str, model: str, prompt: str, api_key: str) -> dict:
+    """The HTTP request (url, headers, json) that draws one image."""
+    if provider == "openai":
+        return {
+            "url": "https://api.openai.com/v1/images/generations",
+            "headers": {"Authorization": f"Bearer {api_key}"},
+            "json": {"model": model, "prompt": prompt, "n": 1},
+        }
+    from urllib.parse import quote
+    name = quote(model.removeprefix("models/"), safe="")
+    return {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/"
+               f"{name}:generateContent",
+        "headers": {"x-goog-api-key": api_key},
+        "json": {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
+        },
+    }
+
+
+def parse_image_response(provider: str, body) -> tuple:
+    """(image bytes, mime type, revised prompt) from a provider's answer. Raises
+    ValueError, with a reason fit to show, when it holds no image."""
+    import base64
+    body = body if isinstance(body, dict) else {}
+    if provider == "openai":
+        item = (body.get("data") or [{}])[0] or {}
+        if item.get("b64_json"):
+            fmt = str(body.get("output_format") or "png")
+            return (base64.b64decode(item["b64_json"]), f"image/{fmt}",
+                    item.get("revised_prompt"))
+        raise ValueError("the provider returned no image")
+    blocked = (body.get("promptFeedback") or {}).get("blockReason")
+    if blocked:
+        raise ValueError(f"the provider declined the request ({blocked})")
+    for cand in body.get("candidates") or []:
+        for part in (cand.get("content") or {}).get("parts") or []:
+            blob = part.get("inlineData") or {}
+            mime = str(blob.get("mimeType") or "")
+            if blob.get("data") and mime.startswith("image/") and not part.get("thought"):
+                return base64.b64decode(blob["data"]), mime, None
+    raise ValueError("the provider returned no image")
+
+
 def image_generation_available(hass) -> tuple:
     """generate_image works only when a cloud image provider is configured; the
     offline data path never depends on it. Returns (available: bool, reason)."""
@@ -228,6 +290,9 @@ def image_generation_available(hass) -> tuple:
     if not prov:
         return (False, "Image generation needs a cloud image provider set in "
                        "Settings → Conversation; the data path works without it.")
+    if image_target(hass) is None:
+        return (False, f"JARVIS can't generate images with '{prov}'. Set the image "
+                       "provider to openai or gemini in Settings → Conversation.")
     return (True, "")
 
 

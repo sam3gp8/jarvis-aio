@@ -1362,6 +1362,10 @@ class JarvisAgent(conversation.ConversationEntity):
             _LOGGER.debug("Offer handling skipped: %s", exc)
 
         if offer_reply is not None:
+            # That yes/no answered the offer, so it can't also answer an action
+            # JARVIS asked about earlier (owner_confirm).
+            from . import owner_confirm
+            owner_confirm.discard(cid)
             # Short-circuit: deliver the offer response directly.
             offer_reply = offer_reply.replace("{honorific}", honorific)
             try:
@@ -1477,11 +1481,22 @@ class JarvisAgent(conversation.ConversationEntity):
             # language resolution, so a German command is confirmed in German even
             # when JARVIS's output_language is Auto and the system is English.
             _req_lang = getattr(user_input, "language", None)
-            local_result = None if _direct else await try_local(
+            # The user's answer to "shall I go ahead?" from the previous turn. A
+            # plain yes runs the action exactly as it was described; the model has
+            # no part in it. Any other message drops it.
+            from . import owner_confirm
+            _live = None
+            _agreed = owner_confirm.take_reply(cid, user_input.text, _turn_requester)
+            local_result = None if (_direct or _agreed) else await try_local(
                 self.hass, user_input.text, honorific, lang=_req_lang,
                 device_id=getattr(user_input, "device_id", None))
 
-            if local_result and local_result.handled:
+            if _agreed:
+                from .agent import requester_scope
+                with requester_scope(_turn_requester):
+                    response_text = await _agreed.run()
+                jarvis_log("CONFIRM", f"agreed: {_agreed.question[:80]}")
+            elif local_result and local_result.handled:
                 response_text = local_result.text
                 _LOGGER.info("JARVIS local: %s", response_text[:100])
                 jarvis_log("LOCAL", f"handled: {response_text[:80]}")
@@ -1576,6 +1591,8 @@ class JarvisAgent(conversation.ConversationEntity):
 
                     # _turn_requester was resolved before memory/knowledge recall above (#M2/#M3).
 
+                    # Only a live turn like this one lets a tool ask for a yes.
+                    _live = owner_confirm.begin_turn(cid, _turn_requester)
                     try:
                         _agent_kwargs = dict(
                             messages=history,
@@ -1659,6 +1676,12 @@ class JarvisAgent(conversation.ConversationEntity):
                 response_text = tidy_address(response_text)
             except Exception:
                 pass
+
+            # An action waiting for the user's yes only counts once this reply has
+            # told them what it is.
+            if _live is not None:
+                response_text = owner_confirm.arm(
+                    _live, response_text, already_spoken=streamed_to_chat_log)
 
             # v5.7.01: Record the winning response so duplicate pipelines
             # arriving slightly later will get caught by dedup
