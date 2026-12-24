@@ -8002,12 +8002,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <label>Best-effort face recognition <span class="faces-exp">EXPERIMENTAL</span></label>
         <button class="toggle-btn ${d.config?.llm_face_recognition ? 'on' : 'off'}" data-cfg-key="llm_face_recognition" data-cfg-val="${d.config?.llm_face_recognition ? 'false' : 'true'}">${d.config?.llm_face_recognition ? 'ON' : 'OFF'}</button>
       </div>
-      <div class="mem-sub faces-llm-note">No dedicated face backend? With this on, JARVIS asks its own local vision model whether a camera frame matches a resident's <b>training photos</b> (add a few per person on the cards below — more angles and day/night shots train it better; each one you add is also scored to track accuracy). It's a rough guess — results are clearly marked <b>LLM GUESS</b>, and this never disables intrusion alerts. For reliable recognition, use Frigate's native face recognition instead.</div>
+      <div class="mem-sub faces-llm-note">No dedicated face backend? With this on, JARVIS asks your vision model whether a camera frame matches the <b>photos you've added</b> for residents and known guests. Teach it under Recently Seen: confirm a guess, or type the right name. Clear, close-up faces in different light work best. The photos are sent to whichever vision provider you've set, so with a cloud provider they leave your home. It's a rough guess — results are clearly marked <b>LLM GUESS</b>, and this never disables intrusion alerts. For reliable recognition, use Frigate's native face recognition instead.</div>
       <div class="faces-llm-row">
         <label>Train from Frigate / Double Take <span class="faces-exp">EXPERIMENTAL</span></label>
         <button class="toggle-btn ${d.config?.llm_face_autotrain ? 'on' : 'off'}" data-cfg-key="llm_face_autotrain" data-cfg-val="${d.config?.llm_face_autotrain ? 'false' : 'true'}">${d.config?.llm_face_autotrain ? 'ON' : 'OFF'}</button>
       </div>
-      <div class="mem-sub faces-llm-note">When Frigate or Double Take recognizes a resident with high confidence, JARVIS can auto-save that frame as their reference photo — so the best-effort matcher learns residents with no manual upload. Auto-saved photos are tagged <b>auto</b> and never overwrite one you set yourself; this feeds only the guess path above and never affects intrusion alerts.</div>
+      <div class="mem-sub faces-llm-note">When Frigate or Double Take recognizes a resident with high confidence, JARVIS can add that frame to their photos, so the best-effort matcher learns residents with no manual upload. Auto-saved photos are tagged <b>auto</b> and never overwrite one you set yourself; this feeds only the guess path above and never affects intrusion alerts.</div>
       <div class="faces-body" id="faces-body"><div class="mmwave-empty">Loading recognized faces…</div></div>
       <div class="voices-body" id="voices-body"></div>
     </div>
@@ -13367,6 +13367,9 @@ ${this._renderExcludedEntities(d)}
     if (!this._hass) return;
     try {
       this._faces = await this._hass.callWS({ type: "jarvis/faces", action: "list", limit: 24 });
+      // Snapshot keys are reused per camera and per person, so a kept picture could
+      // be from an earlier sighting, and a label would teach from the wrong one.
+      this._facePinnedSnaps = {};
     } catch (_) {
       this._faces = { error: true };
     }
@@ -13680,7 +13683,9 @@ ${this._renderExcludedEntities(d)}
     // A recognized face that isn't a resident is a GUEST (issue #388); an
     // unidentified face is UNKNOWN. Promoting a guest to resident = "+ Resident";
     // removing a resident (Section 1) drops them back to a guest.
-    const others = recent.filter(r => !r.is_resident);
+    // A best-effort guess that names a resident shows here too, so it can be
+    // confirmed or corrected: that is what the matcher learns from.
+    const others = recent.filter(r => !r.is_resident || r.is_low_confidence);
     html += `<div class="faces-section">
       <div class="faces-section-head"><span>Recently Seen</span><span class="faces-section-sub">guests &amp; unknown faces</span></div>`;
     if (others.length) {
@@ -13695,7 +13700,8 @@ ${this._renderExcludedEntities(d)}
         relation: r.relationship || (r.is_unknown ? "unknown" : "guest"),
         low_conf: !!r.is_low_confidence,
         source: r.source,
-        actions: r.is_unknown ? [] : [{ label: "+ Resident", kind: "add", name: r.name }],
+        actions: (r.is_unknown || r.is_resident) ? [] : [{ label: "+ Resident", kind: "add", name: r.name }],
+        guessed: r.is_low_confidence ? r.name : "",
         // Free-text "Name this face" field (residents offered as suggestions).
         labelable: true,
       })).join("") + `</div>`;
@@ -13816,6 +13822,11 @@ ${this._renderExcludedEntities(d)}
     };
     body.querySelectorAll("button[data-faces-label]").forEach(btn =>
       btn.addEventListener("click", () => labelFromCard(btn)));
+    body.querySelectorAll("button[data-faces-right]").forEach(btn =>
+      btn.addEventListener("click", () => {
+        const card = btn.closest(".faces-card");
+        if (card) this._labelFaceAs(card, btn.getAttribute("data-faces-right"));
+      }));
     body.querySelectorAll(".faces-label-input").forEach(inp =>
       inp.addEventListener("keydown", (e) => { if (e.key === "Enter") labelFromCard(inp); }));
     // Click any snapshot to enlarge it for identification (#388 follow-up).
@@ -13878,7 +13889,20 @@ ${this._renderExcludedEntities(d)}
   async _captureFaceImage(cardEl) {
     if (!cardEl) return null;
     const img = cardEl.querySelector("img.faces-thumb-img");
-    const src = img && img.getAttribute("src");
+    let src = img && img.getAttribute("src");
+    const snapKey = img && img.getAttribute("data-faces-snapkey");
+    if (snapKey && img.dataset.facesPinned !== "1") {
+      // Not loaded yet, or the card fell back to some other picture: get the real one.
+      src = null;
+      try {
+        const res = await this._hass.callWS({ type: "jarvis/face_snapshot", key: snapKey });
+        if (res?.image) return res.image;
+      } catch (_) { /* handled below */ }
+    }
+    // Only the judged frame may answer a guess: the room could be empty by now.
+    if (!src && cardEl.dataset.guessed) return null;
+    // The photo they already have isn't a new sighting.
+    if (img && img.hasAttribute("data-faces-refimg")) src = null;
     // A live frame already loaded into the card is a base64 data URL — use as-is.
     if (src && src.startsWith("data:")) return src;
     // A pinned snapshot is a same-origin URL (served by HA) — read its bytes.
@@ -13909,9 +13933,12 @@ ${this._renderExcludedEntities(d)}
     try {
       const image = await this._captureFaceImage(cardEl);
       if (!image) { this._toast("✗ no snapshot available to assign", "err"); return; }
-      await this._hass.callWS({ type: "jarvis/faces", action: "set_reference", name, image });
+      const msg = { type: "jarvis/faces", action: "set_reference", name, image };
+      if (cardEl.dataset.cam) msg.camera_entity = cardEl.dataset.cam;
+      if (cardEl.dataset.guessed) msg.guessed = cardEl.dataset.guessed;
+      await this._hass.callWS(msg);
       if (this._faceRefs) delete this._faceRefs[name];
-      this._toast(`✓ reference photo set for ${name} from this sighting`, "ok");
+      this._toast(`✓ added this photo to ${name}'s training`, "ok");
       await this._fetchFaces();
     } catch (err) {
       this._toast(`✗ ${err?.message || err}`, "err");
@@ -13930,9 +13957,9 @@ ${this._renderExcludedEntities(d)}
       const res = await this._hass.callWS({ type: "jarvis/camera_snapshot", entity_id: cameraEntity });
       if (!res?.image) { this._toast("✗ no frame from that camera", "err"); return; }
       const image = `data:image/jpeg;base64,${res.image}`;
-      await this._hass.callWS({ type: "jarvis/faces", action: "set_reference", name, image });
+      await this._hass.callWS({ type: "jarvis/faces", action: "set_reference", name, image, camera_entity: cameraEntity });
       if (this._faceRefs) delete this._faceRefs[name];
-      this._toast(`✓ reference photo set for ${name} from ${String(cameraEntity).replace(/^camera\./, "")}`, "ok");
+      this._toast(`✓ added a photo of ${name} from ${String(cameraEntity).replace(/^camera\./, "")}`, "ok");
       await this._fetchFaces();
     } catch (err) {
       this._toast(`✗ ${err?.message || err}`, "err");
@@ -13986,7 +14013,7 @@ ${this._renderExcludedEntities(d)}
   // One face card: snapshot (or an initial placeholder) with the name under it.
   _faceCard({ name, camera_entity, camera, confidence, age_seconds, relation, actions,
               snapshot_key, snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
-              labelable, can_capture, training, img_count }) {
+              labelable, can_capture, training, img_count, guessed }) {
     const safe = this._esc(name || "Unknown");
     const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
     let badge = relation === "resident" ? `<span class="faces-badge resident">RESIDENT</span>`
@@ -14050,7 +14077,7 @@ ${this._renderExcludedEntities(d)}
       // On-the-fly: enroll this resident's reference straight from the frame that
       // last saw them, no file upload needed (#140).
       if (can_capture) {
-        refCtl += `<button class="faces-ref faces-cap" data-faces-capture="${this._esc(ref_name)}" title="Use this sighting as the reference photo">📷 From sighting</button>`;
+        refCtl += `<button class="faces-ref faces-cap" data-faces-capture="${this._esc(ref_name)}" title="Add this sighting to their training photos">📷 From sighting</button>`;
       }
     }
     // Snapshot-from-camera-now (#140): enroll a reference from a live frame off
@@ -14065,7 +14092,7 @@ ${this._renderExcludedEntities(d)}
       if (camOpts.includes('value="camera.')) {
         snapCtl = `<div class="faces-card-snap">`
           + `<select class="faces-assign-sel faces-snap-cam" aria-label="Camera to snapshot ${safe} from">${camOpts}</select>`
-          + `<button class="faces-ref faces-cap faces-snapnow" data-faces-snapshot="${this._esc(ref_name)}" title="Grab a frame from the selected camera now and use it as the reference photo">📷 Snapshot now</button>`
+          + `<button class="faces-ref faces-cap faces-snapnow" data-faces-snapshot="${this._esc(ref_name)}" title="Grab a frame from the selected camera now and add it to their training photos">📷 Snapshot now</button>`
           + `</div>`;
       }
     }
@@ -14080,6 +14107,9 @@ ${this._renderExcludedEntities(d)}
         + `<input class="faces-label-input" type="text" list="faces-names-dl" placeholder="Name this face…" aria-label="Name this face"/>`
         + `<button class="btn faces-mark faces-label-btn" data-faces-label="1">Label</button>`
         + `</div>`;
+      if (guessed) {
+        labelCtl += `<button class="faces-ref" data-faces-right="${this._esc(guessed)}" title="Adds this photo to ${safe}'s training. If it's someone else, type their name above.">✓ Yes, that's ${safe}</button>`;
+      }
     }
     // Per-resident best-effort-matcher training progress (#41 §9). Only shown when
     // the LLM matcher is enabled (ref_hint) and we have calibration for this
@@ -14094,9 +14124,9 @@ ${this._renderExcludedEntities(d)}
       const col = grad ? "#36d399" : "#9aa7b4";
       trainChip = `<div class="faces-train" title="Best-effort LLM face matcher training for this resident — it assists camera narration only once GRADUATED, and never affects intrusion alerts." `
         + `style="font-size:10px;letter-spacing:.3px;margin-top:4px;color:${col}">`
-        + `Refs ${refs}/4 · Shadow ${samples}/15${samples ? ` (${pct}%)` : ""} · <b>${grad ? "GRADUATED" : "TRAINING"}</b></div>`;
+        + `Photos ${refs} · Checks ${samples}/10${samples ? ` (${pct}%)` : ""} · <b>${grad ? "GRADUATED" : "TRAINING"}</b></div>`;
     }
-    return `<div class="faces-card" data-cam="${this._esc(camera_entity || "")}">
+    return `<div class="faces-card" data-cam="${this._esc(camera_entity || "")}" data-guessed="${this._esc(guessed || "")}">
       <div class="faces-thumb" title="Click to enlarge">${thumb}${badge}${srcChip}</div>
       ${labelCtl}
       <div class="faces-card-name">${safe}</div>
@@ -14135,6 +14165,7 @@ ${this._renderExcludedEntities(d)}
     const show = (dataUrl) => {
       if (!dataUrl || !img.isConnected) return;
       img.src = dataUrl;
+      img.dataset.facesPinned = "1";
       img.style.display = "";
       const ph = img.parentElement?.querySelector(".faces-thumb-ph");
       if (ph) ph.style.display = "none";

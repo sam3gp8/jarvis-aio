@@ -1,3 +1,16 @@
+## [9.334.0] — Face training reaches the LLM guess
+
+9.329.0 let photos add up and be scored, but the matcher still looked at only two per person. This release makes the rest of them count, and fixes what stopped guesses being corrected.
+
+- **Every kind of photo is used.** The matcher sent at most two photos per person, so most of what was trained was never looked at. It now shows up to five each: yours first, then ones matching the light, always including one from your own cameras. They go as one sheet plus the current frame, so it is always two images. Before, the number grew with every person and photo, up to nine, and some vision models refuse that many.
+- **You can correct a guess.** A guess naming a resident had no way to say right or wrong. It now appears under Recently Seen with "Yes, that's …" and a name box. Either answer adds the photo to the right person and counts for or against the matcher. The card shows the frame that was judged, not an older photo of the person guessed.
+- **Better frames.** Faces are compared using Frigate's close-up when it saw a person within 30 seconds, and otherwise a full frame instead of a shrunken tile from a clip. Sideways phone photos are turned upright.
+- **Slow models count.** A guess that took over four seconds was thrown away. It is now kept for next time.
+- **Failures are visible.** If the vision model refuses or fails, the log says so, at most twice an hour. It used to look the same as "nobody recognised".
+- **Known guests are matched too**, once they have a photo. Their photos, like residents', are sent to the vision provider you've set, and the panel now says so. Naming someone new adds them as a guest, never as a resident.
+- **Fixes.** "Re-assign photos" always failed because Home Assistant rejected the request. It now works, keeps everyone's labelled photos, and refuses a name it doesn't know. Removing a person now deletes all of their photos, not only the main one.
+- **Fairer training scores.** With auto-training on, a frame was saved as a training photo and then compared with itself, so those checks were too good. They are dropped, and someone who graduated on them has to earn it again. Scores from photos you added are kept. A failed request no longer counts as a miss, re-adding the same photo no longer scores it against itself, and the panel shows the real target of 10 checks instead of 15.
+- **Unchanged.** A guess still never turns off an intrusion alert. It remains a guess: a general vision model is not a face recognition system, and without Frigate a face far from the camera is often too small to compare. This was tested with stand-in models, not measured on real faces.
 ## [9.333.0] — Your yes, automation traces and image generation actually work
 
 Three abilities shipped earlier didn't do what they said. This fixes them.
