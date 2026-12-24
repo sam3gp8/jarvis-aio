@@ -2,7 +2,7 @@
 
 **Working branch:** `antigravity-adapter`  
 **Repository:** `crashoveride720/jarvis-aio`  
-**Status:** Delegated backend wiring, panel controls, and the pinned SDK manifest requirement are implemented on the working branch. Read-only workspace isolation and a CI native-runtime startup smoke test are in place. Native runtime execution in Home Assistant OS and Home Assistant Python 3.14 compatibility remain unverified; do not merge or enable in production until those gates pass.
+**Status:** Delegated backend wiring, panel controls, and the pinned SDK manifest requirement are implemented on the working branch. Full SDK built-in tool access is implemented and exercised in the HAOS sandbox. CI and sandbox functional checks are green; remaining release validation is documented below.
 
 ## 1. Objective
 
@@ -72,7 +72,7 @@ The integration must preserve the existing JARVIS authority model:
 
 - No ability for external agent output or tool results to grant itself permissions.
 - No bypass of the authority bridge, action kernel, owner gates, capability tokens, or existing approval requirements.
-- Least-privilege workspace and tool access; do not grant broad filesystem, shell, Home Assistant, or network access by default.
+- Antigravity is intentionally configured with all SDK built-in tools and an allow-all SDK policy. This is an explicit full-capability delegation mode, not a read-only mode. The owner must understand that delegated tasks may inspect and modify workspace files and invoke other built-in capabilities exposed by the pinned SDK.
 - Explicitly scope each delegated task and its allowed resources.
 - Keep actions attributable to the delegated agent and originating JARVIS request.
 - Support cancellation, timeout, revocation, and safe failure.
@@ -80,7 +80,7 @@ The integration must preserve the existing JARVIS authority model:
 - Do not let a proposed code change deploy itself or let a diagnostic task actuate physical devices.
 - Keep credentials out of logs, prompts, diagnostics exports, and repository files.
 
-The initial prototype is read-only. It enables only file inspection/search tools and applies a deny-all policy with explicit per-tool read-only allows. It requires existing, explicit workspace directories. It does not enable file creation/editing, shell execution, web access, scheduling, subagents, or MCP servers.
+The initial product design is full-capability within the Antigravity SDK: it enables all tools returned by `sdk.BuiltinTools.all_tools()` and applies `policy.allow_all()`. The configured workspace is required to exist and is passed to the SDK, but it must not be described as a security sandbox or as a guarantee that every SDK capability is confined to that directory. The actual tool surface is defined by the pinned SDK version. JARVIS does not inject its own HA tools, HA state, or authority bridge into the Antigravity session. Any HA/device action available through SDK tools or external credentials must be treated as a high-impact delegated operation.
 
 ## 6. Proposed implementation method
 
@@ -147,7 +147,7 @@ Add unit tests using a fake/mock Antigravity client so the normal test suite doe
 - Malformed, oversized, or unexpected agent output.
 - Tool request/result normalization.
 - Credential redaction and safe diagnostic logging.
-- Fail-closed behavior when permissions or policy cannot be established.
+- SDK policy construction and explicit full-capability configuration are covered; errors must still fail safely when the SDK cannot initialize.
 
 Live integration tests, if needed, must be opt-in and must never be required for the ordinary CI suite.
 
@@ -182,7 +182,7 @@ No autonomous production actions are part of the initial scope.
 - Replacing Gemini or any existing JARVIS provider.
 - Rewriting the JARVIS agent loop.
 - Changing the authority bridge, action kernel, or safety constitution.
-- Giving Antigravity unrestricted access to the Home Assistant instance, host, filesystem, or secrets.
+- Claiming that the configured workspace path alone confines all SDK tools to that directory.\n- Giving Antigravity implicit access to JARVIS's internal authority bridge or HA entity/action APIs; those are not injected into the delegate by this adapter.
 - Treating an Antigravity agent identifier as a Gemini model name.
 - Using undocumented endpoints, private token extraction, browser automation of the IDE as a production API, or other unsupported authentication workarounds.
 - Promising use of Antigravity subscription quota until an official supported route is verified.
@@ -232,7 +232,7 @@ The integration boundary is implemented inside the existing JARVIS integration; 
 - The existing `delegate_task` tool accepts an optional `backend` field: `jarvis` (default) or `antigravity`.
 - The built-in JARVIS delegation path is unchanged when `backend` is omitted or set to `jarvis`.
 - Antigravity receives only the standalone objective and the explicitly configured workspace. It does not receive JARVIS tools, HA state, or the authority bridge.
-- The adapter exposes a read-only allowlist and applies a deny-all policy with explicit read permissions.
+- The adapter exposes all SDK built-in tools via `sdk.BuiltinTools.all_tools()` and applies `policy.allow_all()`; this is intentional full-capability mode.
 - Timeouts, response bounds, workspace validation, sanitized errors, and SDK lazy loading remain enforced.
 
 ### Deliberate packaging gate
@@ -249,4 +249,4 @@ The SDK is now installed through the JARVIS manifest requirement. If Home Assist
 4. Complete a live authenticated harmless task, then verify cancellation, timeout, and shutdown.
 5. Add integration tests for config persistence, credential redaction, backend selection, and disabled/unavailable fallback.
 
-No Home Assistant action, shell, file-write, web, MCP, scheduling, or subagent capability is granted to Antigravity in this tranche.
+All SDK built-in capabilities are enabled through the SDK's allow-all policy. This does not itself inject Home Assistant entity/action tools or the JARVIS authority bridge. Validate the actual SDK tool inventory whenever the pinned SDK version changes.
