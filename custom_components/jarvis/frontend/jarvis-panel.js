@@ -3810,6 +3810,115 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     });
   }
 
+  async _loadAntigravityModels(selectEl) {
+    if (!this._hass || !selectEl) return;
+    const current = selectEl.getAttribute("data-current") || selectEl.value || "";
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/list_models", provider: "antigravity" });
+      const models = Array.isArray(res?.models) ? res.models : [];
+      let options = "";
+      if (current && !models.includes(current)) {
+        options += `<option value="${this._esc(current)}" selected>${this._esc(current)} (current)</option>`;
+      }
+      options += models.map(m => `<option value="${this._esc(m)}"${m === current ? " selected" : ""}>${this._esc(m)}</option>`).join("");
+      if (!models.length) {
+        options += `<option value="" disabled>${this._esc(res?.error || "No models returned — check API key")}</option>`;
+      }
+      options += '<option value="__custom__">✎ Custom…</option>';
+      selectEl.innerHTML = options;
+      if (current && !models.includes(current)) selectEl.value = current;
+    } catch (_) {
+      // Keep the configured model visible if the live catalog cannot be loaded.
+    }
+  }
+
+  _wireAntigravityControls() {
+    const model = this.shadowRoot?.getElementById("antigravity-model");
+    const workspace = this.shadowRoot?.getElementById("antigravity-workspace");
+    const key = this.shadowRoot?.getElementById("antigravity-api-key");
+    const saveKey = this.shadowRoot?.getElementById("antigravity-save-key");
+    const modelCustom = this.shadowRoot?.getElementById("antigravity-model-custom");
+    if (model && !model._wired) {
+      model._wired = true;
+      this._loadAntigravityModels(model);
+      model.addEventListener("change", async () => {
+        if (model.value === "__custom__") {
+          if (modelCustom) { modelCustom.style.display = ""; modelCustom.focus(); }
+          return;
+        }
+        if (!model.value) return;
+        if (modelCustom) modelCustom.style.display = "none";
+        await this._saveConfig("antigravity_model", model.value);
+        model.setAttribute("data-current", model.value);
+      });
+    }
+    if (modelCustom && !modelCustom._wired) {
+      modelCustom._wired = true;
+      modelCustom.addEventListener("change", async () => {
+        const value = modelCustom.value.trim();
+        if (!value) { this._toast("✗ A model ID is required", "err"); return; }
+        await this._saveConfig("antigravity_model", value);
+        if (model) {
+          model.setAttribute("data-current", value);
+          model.innerHTML = `<option value="${this._esc(value)}" selected>${this._esc(value)}</option><option value="__custom__">✎ Custom…</option>`;
+        }
+        modelCustom.style.display = "none";
+      });
+    }
+    if (workspace && !workspace._wired) {
+      workspace._wired = true;
+      workspace.addEventListener("change", async () => {
+        const value = workspace.value.trim();
+        if (!value) { this._toast("✗ A value is required", "err"); return; }
+        await this._saveConfig("antigravity_workspace", value);
+        await this._fetchAndRender();
+      });
+    }
+    const testButton = this.shadowRoot?.getElementById("antigravity-test");
+    const testResult = this.shadowRoot?.getElementById("antigravity-test-result");
+    if (testButton && !testButton._wired) {
+      testButton._wired = true;
+      testButton.addEventListener("click", async () => {
+        if (!this._hass) return;
+        testButton.disabled = true;
+        testButton.textContent = "Testing…";
+        if (testResult) testResult.textContent = "Checking SDK, provider response and JARVIS delegation…";
+        try {
+          const res = await this._hass.callWS({ type: "jarvis/test_antigravity" });
+          const passed = !!res?.ok;
+          if (testResult) testResult.textContent = passed
+            ? `✓ PASS — ${res.model || "Antigravity"} responded through JARVIS delegation.`
+            : `✗ FAIL (${res.stage || "unknown"}): ${res.error || "Diagnostic did not pass."}`;
+          this._toast(passed ? "✓ Antigravity pipeline test passed" : "✗ Antigravity test failed — see result", passed ? "ok" : "err");
+        } catch (err) {
+          if (testResult) testResult.textContent = "✗ Test request failed: " + (err?.message || err);
+          this._toast("✗ Antigravity test request failed", "err");
+        } finally {
+          testButton.disabled = false;
+          testButton.textContent = "Test connection & JARVIS pipeline";
+        }
+      });
+    }
+    if (saveKey && !saveKey._wired) {
+      saveKey._wired = true;
+      saveKey.addEventListener("click", async () => {
+        const value = key?.value.trim() || "";
+        if (!value || !this._hass) { this._toast("Enter a Gemini Developer API key first.", "err"); return; }
+        saveKey.disabled = true;
+        try {
+          await this._hass.callWS({ type: "jarvis/set_antigravity_key", api_key: value });
+          if (key) key.value = "";
+          // First-time setup may have loaded the model list before a key
+          // existed. Refresh it now that the credential has been saved.
+          if (model) await this._loadAntigravityModels(model);
+          this._toast("✓ Antigravity API key saved to secrets.yaml", "ok");
+        } catch (err) {
+          this._toast("✗ API key was not saved — " + (err?.message || err), "err");
+        } finally { saveKey.disabled = false; }
+      });
+    }
+  }
+
   // ── Governance tab: the kernel enforce kill-switches ──────────────────────
   // Fetches jarvis/get_enforcement and renders a toggle + explanation per
   // switch into #gov-body. Called when the Settings tab renders and when the
@@ -8348,6 +8457,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             </button>
           </div>
         </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>Antigravity delegated backend<span class="cfg-hint">Optional Gemini API backend. JARVIS retains all permissions and approval authority.</span></label>
+            <button class="toggle-btn ${d.config?.antigravity_enabled ? 'on' : 'off'}" data-cfg-key="antigravity_enabled" data-cfg-val="${d.config?.antigravity_enabled ? 'false' : 'true'}">${d.config?.antigravity_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="antigravity-model">Model</label><select id="antigravity-model" class="cfg-field model-select" data-current="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}"><option value="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}" selected>${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}</option><option value="" disabled>loading models…</option><option value="__custom__">✎ Custom…</option></select><input id="antigravity-model-custom" class="cfg-field model-custom" type="text" maxlength="200" value="" placeholder="Enter model ID" style="display:none"></div>
+          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">One existing directory. Read-only text access is confined to this directory.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="antigravity-api-key">Gemini Developer API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="antigravity-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="antigravity-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-row"><button id="antigravity-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="antigravity-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
+          <div class="cfg-hint">No built-in filesystem tools, shell, file writes, web access, MCP servers, subagents, or Home Assistant actions.</div>
+        </div>
       </div>
 
       <!-- ANTICIPATION & MEMORY (v7.94.0) -->
@@ -10368,6 +10488,7 @@ ${this._renderExcludedEntities(d)}
     this._wirePickers();
 
     this._wireConfigToggles(this.shadowRoot);
+    this._wireAntigravityControls();
 
     this._wireSip(this.shadowRoot);
 

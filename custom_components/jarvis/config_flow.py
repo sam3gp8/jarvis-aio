@@ -541,24 +541,23 @@ class JarvisOptionsFlow(OptionsFlow):
         """Agents — specialised sub-agents and related autonomy toggles.
 
         FRIDAY is a background automator sub-agent that CAN control devices, run
-        scenes, and run scripts. That deliberately breaks the rule that keeps
-        every other sub-agent read-only, so it is off by default and turning it
-        on requires ticking an explicit acknowledgement — enabling it without the
-        acknowledgement is rejected and the form is shown again with a warning."""
+        scenes, and run scripts. Turning it on requires explicit acknowledgement.
+        Antigravity's delegated-backend settings live in the JARVIS panel.
+        """
         if user_input is not None:
-            enable_friday = bool(user_input.get("friday_automator", False))
-            acknowledged = bool(user_input.pop("friday_confirm", False))
+            values = dict(user_input)
+            enable_friday = bool(values.get("friday_automator", False))
+            acknowledged = bool(values.pop("friday_confirm", False))
             if enable_friday and not acknowledged:
-                # Refuse to arm an actuating sub-agent without the explicit tick.
                 return self.async_show_form(
                     step_id="agents",
-                    data_schema=self._agents_schema(force_friday_on=True),
+                    data_schema=await self._agents_schema(force_friday_on=True),
                     errors={"base": "friday_confirm_required"},
                 )
-            return await self._save_section(user_input)
-        return self.async_show_form(step_id="agents", data_schema=self._agents_schema())
+            return await self._save_section(values)
+        return self.async_show_form(step_id="agents", data_schema=await self._agents_schema())
 
-    def _agents_schema(self, force_friday_on: bool = False):
+    async def _agents_schema(self, force_friday_on: bool = False):
         friday_default = True if force_friday_on else self._cur("friday_automator", False)
         return vol.Schema({
             vol.Optional("friday_automator",

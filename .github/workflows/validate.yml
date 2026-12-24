@@ -1,4 +1,5 @@
 name: Validate
+# Keep validation aligned with the Python 3.14 Home Assistant test runtime.
 
 on:
   push:
@@ -14,32 +15,89 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect source and configuration changes
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect source and configuration changes
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.ref }}
+          filters: |
+            code:
+              - '**/*.py'
+              - '**/*.js'
+              - '**/*.ts'
+              - '**/*.jsx'
+              - '**/*.tsx'
+              - '**/*.json'
+              - '**/*.yaml'
+              - '**/*.yml'
+              - '**/*.toml'
+              - '**/*.sh'
+              - '**/*.html'
+              - '**/*.css'
+              - '**/Dockerfile*'
+              - '**/Makefile'
+              - 'requirements*.txt'
+              - 'setup.cfg'
+              - 'tox.ini'
+              - 'pytest.ini'
+              - '.github/workflows/**'
+
   hassfest:
     name: Hassfest (integration manifest)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Hassfest validation
-        # pinned to a commit (was floating @master); bump when updating
         uses: home-assistant/actions/hassfest@a7c616ce81ccda50150bf1595786c71b1883fabb
 
   hacs:
     name: HACS validation
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: HACS validation
-        # pinned to v22.5.0 (was floating @main)
         uses: hacs/action@d556e736723344f83838d08488c983a15381059a
         with:
           category: integration
 
   tests:
     name: Audit + tests (py ${{ matrix.python-version }})
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -53,9 +111,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
-        # numpy + pillow are Home Assistant core runtime deps; the room-shape
-        # detection (#405) uses them, and its unit tests need them to run (they
-        # skip gracefully otherwise).
         run: python -m pip install --upgrade pip pytest pytest-asyncio pyflakes pyyaml voluptuous numpy pillow
       - name: Audit (compile + imports + names)
         run: python scripts/audit.py
@@ -78,8 +133,14 @@ jobs:
       - name: Unit tests
         run: python -m pytest tests/ -q
 
-  integration:
-    name: Integration (real HA lifecycle)
+  antigravity-sdk:
+    name: Antigravity SDK contract (py 3.14)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -87,23 +148,45 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
+      - name: Install pinned official SDK
+        run: python -m pip install --upgrade pip google-antigravity==0.1.24
+      - name: Validate adapter against real SDK API
+        run: python scripts/check_antigravity_sdk.py
+
+  integration:
+    name: Integration (real HA lifecycle)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          # PHACC 0.13.375 requires Python 3.14.
+          python-version: "3.14"
       - name: Install integration-test dependencies
-        # PHACC provides the real `hass` fixture (and pulls in homeassistant +
-        # pytest-asyncio). home-assistant-frontend supplies the `hass_frontend`
-        # module that the frontend/panel_custom hard dependencies need during
-        # setup. The conversation backend (hassil/intents/gazetteer_matcher) is
-        # NOT needed: the smoke test mocks the platform forward.
+        # Keep PHACC pinned to the HA test fixture version used by this job.
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest-homeassistant-custom-component home-assistant-frontend
+          python -m pip install pytest-homeassistant-custom-component==0.13.375 home-assistant-frontend
       - name: Integration smoke tests
-        # Invoked via `python -m pytest` so the repo root is on sys.path (the
-        # conftest merges custom_components into PHACC's package __path__).
         run: python -m pytest tests/integration/ -q
 
   frontend:
     name: Frontend (syntax + smoke)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

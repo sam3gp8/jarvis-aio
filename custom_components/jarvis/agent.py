@@ -1122,6 +1122,11 @@ JARVIS_TOOLS = [
                         "type": "integer",
                         "description": "Optional cap on the sub-agent's tool steps (default/max depends on profile).",
                     },
+                    "backend": {
+                        "type": "string",
+                        "enum": ["jarvis", "antigravity"],
+                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity only when enabled and configured in JARVIS Settings. For Antigravity, omit profile; the SDK runs with all built-in tools enabled and an allow-all policy. It can read and modify files, execute commands, use web/network tools, run workflows, invoke subagents, and generate images. The configured workspace is working context, NOT a security sandbox; treat this as privileged code execution on the Home Assistant host. It does not receive JARVIS-native Home Assistant entity/service tools.",
+                    },
                 },
                 "required": ["objective"],
             },
@@ -6070,6 +6075,46 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
                             incumbent_proceeded=False, note="depth-guard")
         return json.dumps({"error": "delegation depth limit reached — a sub-agent "
                                     "cannot delegate further; handle this directly"})
+
+    backend = str(args.get("backend", "jarvis") or "jarvis").strip().lower()
+    if backend == "antigravity":
+        # Antigravity is an optional external agent runtime. It receives no JARVIS
+        # tools or Home Assistant context; only the configured workspace is exposed.
+        if profile:
+            return json.dumps({"error": "Antigravity delegation does not support JARVIS sub-agent profiles. Omit profile and retry."})
+        if not isinstance(config, dict) or not config.get("antigravity_enabled"):
+            return json.dumps({"error": "Antigravity is disabled or not configured in JARVIS Settings."})
+        workspace = str(config.get("antigravity_workspace", "") or "").strip()
+        if not workspace:
+            return json.dumps({"error": "No Antigravity workspace is configured."})
+        try:
+            from . import ha_secrets
+            api_key = await ha_secrets.async_get_secret(hass, "jarvis_antigravity_api_key")
+            if not api_key:
+                return json.dumps({"error": "The Antigravity Gemini API key is not configured."})
+            from .antigravity_adapter import (
+                AntigravityAdapter, AntigravityAdapterConfig, AntigravityAdapterError,
+            )
+            adapter = AntigravityAdapter(AntigravityAdapterConfig(
+                workspaces=(workspace,),
+                api_key=str(api_key),
+                model=str(config.get("antigravity_model") or "gemini-4-hydrogen"),
+                timeout_s=180.0,
+                max_response_chars=60_000,
+            ))
+            result = await adapter.run_task(objective)
+            result["objective"] = objective
+            result["backend"] = "antigravity"
+            return json.dumps(result)
+        except AntigravityAdapterError as exc:
+            return json.dumps({"error": str(exc), "backend": "antigravity"})
+        except (ValueError, OSError):
+            return json.dumps({"error": "Antigravity workspace is invalid or unavailable.", "backend": "antigravity"})
+        except Exception:
+            _LOGGER.warning("Antigravity delegation failed (details suppressed)")
+            return json.dumps({"error": "Antigravity delegation could not be completed.", "backend": "antigravity"})
+    if backend != "jarvis":
+        return json.dumps({"error": "unknown delegation backend"})
 
     # A named profile (FRIDAY/HOMER) supplies its own tool set, turn cap, and a
     # deterministic constraint-core directive. Otherwise fall back to the generic
