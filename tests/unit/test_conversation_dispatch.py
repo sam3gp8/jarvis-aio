@@ -1420,6 +1420,18 @@ def test_voip_call_turn_bypasses_ambient_gate_and_stays_full_duplex(monkeypatch)
     cm.is_call = lambda hass, device_id: device_id == "voip-phone"
     sys.modules[f"{mod.__package__}.call_mode"] = cm
 
+    # call_policy gates what an answered call may reach; by default it DECLINES an
+    # unconfigured call (that default-off ladder is pinned in test_call_policy.py).
+    # This test isolates the #554 routing — gate bypass + full-duplex — so it stubs
+    # the policy to the fully-enabled "control" tier: answering on, local engine run
+    # (skip_local False), no tool/context restriction.
+    cp = types.ModuleType(f"{mod.__package__}.call_policy")
+    cp.DECLINE_TEXT = "I'm sorry, I can't take this call right now."
+    cp.resolve = lambda hass: types.SimpleNamespace(
+        mode="control", allowed_tools=None, minimal_context=False,
+        skip_local=False, persona_note=None)
+    sys.modules[f"{mod.__package__}.call_policy"] = cp
+
     agent = _make_dispatch_agent(mod)   # defaults → relevance_gate True, no media
 
     # Spy on the local engine: a gated turn returns BEFORE it; a heard turn reaches
