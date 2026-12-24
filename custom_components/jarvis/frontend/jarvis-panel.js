@@ -8440,6 +8440,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <input class="cfg-field cfg-num" type="number" min="2" max="300" step="1" data-cfg-key="presence_follow_interval" value="${d.config?.presence_follow_interval ?? ''}" placeholder="3">
           </div>
           <div class="cfg-row">
+            <label>Keep lights off while away<span class="cfg-hint">while everyone is away, keep re-checking (about once a minute) and turn off any interior light that comes on &mdash; not just once when you leave. Leaves outdoor/porch/security lights on, leaves any room a presence sensor still sees someone in, and yields to an automation that turns a light back on. OFF by default; needs the follow-you enforce flip.</span></label>
+            <button class="toggle-btn ${(d.config?.presence_follow_away_sweep) ? 'on' : 'off'}" data-cfg-key="presence_follow_away_sweep" data-cfg-val="${(d.config?.presence_follow_away_sweep) ? 'false' : 'true'}">${(d.config?.presence_follow_away_sweep) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
             <label>Use Home Assistant's TTS voice<span class="cfg-hint">briefings &amp; announcements use the voice selected in your HA Assist pipeline instead of JARVIS's built-in Piper voice &mdash; change voices in HA &rarr; Settings &rarr; Voice assistants, no config editing needed</span></label>
             <button class="toggle-btn ${(d.config?.tts_use_ha_voice) ? 'on' : 'off'}" data-cfg-key="tts_use_ha_voice" data-cfg-val="${(d.config?.tts_use_ha_voice) ? 'false' : 'true'}">${(d.config?.tts_use_ha_voice) ? 'ON' : 'OFF'}</button>
           </div>

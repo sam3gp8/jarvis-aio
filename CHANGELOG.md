@@ -1,3 +1,18 @@
+## [9.338.0] — Leave-home all-off: safer, and can keep the house dark
+
+Follow-up to v9.337.0. The "everyone's away → turn every light off" step fired **once**, the moment the house went empty, and never again — so a light that came on *after* everyone left (a schedule, another automation, or a restart while out) was left on until someone came home. That whole-house all-off is also the only off-path for a room with only a motion sensor or none. This release makes the all-off safe for any home and adds an opt-in to keep it sweeping.
+
+**Two protections now apply to the all-off every time it runs (no setting, on for everyone):**
+- **Outdoor lights stay on.** Porch, security, landscape and driveway lights are no longer turned off when the house empties — you generally want the exterior lit while away.
+- **A room a sensor still sees someone in stays lit.** If a presence/occupancy sensor reads a room occupied, its lights are left on even when no *tracked* resident is home — so an untracked guest or pet-sitter keeps their room lit.
+
+**New opt-in — "Keep lights off while away" (Settings, default OFF):**
+- With it on, once everyone is away the all-off re-checks on a bounded cadence (at most once a minute) and turns off any interior light that has since come on, instead of only firing once at the door. It only acts when a light is actually on.
+- **It yields, it doesn't fight.** A light it already turned off that something switches back on — an away-mode "look occupied" schedule, holiday lights, a JARVIS alert — is left alone rather than overridden every minute.
+- **Default OFF** because continuously darkening a house that's away is the aggressive choice and not every home wants it; the long-standing fire-once-on-departure behaviour (now with the two protections above) stays the default. Still gated on *everyone confidently away* (presence uncertainty never darkens the house) and the existing presence-follow enforce flip.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — `_home_off_targets` leaves outdoor lights and sensor-occupied rooms lit; the re-sweep is gated by the toggle (off = fire once), darkens a light that comes on later when on, and yields to a re-enabled light.
+
 ## [9.337.0] — Lights: no reboot flare-up, off when a room empties, found by area
 
 Three fixes for lights behaving wrongly — Sam's kitchen showed all three, but each is general and applies house-wide.

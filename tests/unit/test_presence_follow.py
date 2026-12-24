@@ -53,6 +53,10 @@ def _clean_cfg(load, monkeypatch):
     # leak into another's vacate sweep.
     try:
         mod._PENDING_VACATE.clear()
+        mod._OCCUPIED_ROOMS_PREV.clear()
+        mod._HOME_OFF_DONE.clear()
+        mod._HOME_OFF_LAST["ts"] = 0.0
+        mod._HOME_OCCUPIED["v"] = None
     except Exception:
         pass
     import jc
@@ -320,13 +324,92 @@ def test_home_off_plan_edge_triggered(pf, pres, monkeypatch):
     monkeypatch.setattr(pf, "_HOME_OCCUPIED", {"v": True})
     monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
     assert pf.home_off_plan(_Hass()) == {"targets": ["light.a", "light.b"]}
-    # Still empty on the next tick → no re-fire (prev recorded as empty).
+    # Still empty on the very next tick → no re-fire yet (within the re-sweep cadence).
     assert pf.home_off_plan(_Hass()) is None
     # Someone home → never fire, and the edge resets for next departure.
     monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: False)
     assert pf.home_off_plan(_Hass()) is None
     monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
     assert pf.home_off_plan(_Hass()) == {"targets": ["light.a", "light.b"]}
+
+
+def test_home_off_plan_resweeps_lights_that_come_on_while_empty(pf, pres, monkeypatch):
+    """With the opt-in away-sweep ON, a light that turns ON after the house has gone
+    empty is still darkened — the all-off re-sweeps on a bounded cadence, it does
+    not fire only once. The only off-path for a motion-only/sensorless room."""
+    monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
+    _set_cfg(monkeypatch, {"presence_follow_away_sweep": True})
+    monkeypatch.setattr(pf, "_home_off_targets", lambda hass: list(pf._all_lights_on(hass)))
+    pf._HOME_OCCUPIED["v"] = True
+    pf._HOME_OFF_LAST["ts"] = 0.0
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(pf.time, "time", lambda: clock["t"])
+
+    # Edge: house just went empty, one light on → darkened.
+    monkeypatch.setattr(pf, "_all_lights_on", lambda hass: ["light.den"])
+    assert pf.home_off_plan(_Hass()) == {"targets": ["light.den"]}
+    # 30s later a DIFFERENT light comes on, but we're inside the re-sweep window → hold.
+    clock["t"] = 1030.0
+    monkeypatch.setattr(pf, "_all_lights_on", lambda hass: ["light.kitchen"])
+    assert pf.home_off_plan(_Hass()) is None
+    # Past the cadence → the later light is turned off too, house still empty.
+    clock["t"] = 1065.0
+    assert pf.home_off_plan(_Hass()) == {"targets": ["light.kitchen"]}
+
+
+def test_home_off_resweep_gated_by_toggle(pf, pres, monkeypatch):
+    """The repeat sweep is opt-in. With the toggle OFF (default), the all-off fires
+    once on the edge and never re-sweeps, even when a new light comes on."""
+    monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
+    _set_cfg(monkeypatch, {})                       # presence_follow_away_sweep → default False
+    monkeypatch.setattr(pf, "_home_off_targets", lambda hass: list(pf._all_lights_on(hass)))
+    pf._HOME_OCCUPIED["v"] = True
+    pf._HOME_OFF_LAST["ts"] = 0.0
+    clock = {"t": 2000.0}
+    monkeypatch.setattr(pf.time, "time", lambda: clock["t"])
+    monkeypatch.setattr(pf, "_all_lights_on", lambda hass: ["light.den"])
+    assert pf.home_off_plan(_Hass()) == {"targets": ["light.den"]}   # edge fires once
+    clock["t"] = 2200.0                                              # well past cadence
+    monkeypatch.setattr(pf, "_all_lights_on", lambda hass: ["light.kitchen"])
+    assert pf.home_off_plan(_Hass()) is None                        # no repeat sweep
+
+
+def test_home_off_resweep_yields_to_reenabled_light(pf, pres, monkeypatch):
+    """Anti-fight: a light the all-off already darkened that something turns back on
+    (an away-mode/holiday schedule, an alert) is NOT re-targeted — the sweep yields
+    rather than overriding it every minute."""
+    monkeypatch.setattr(pres, "everyone_confidently_away", lambda hass: True)
+    _set_cfg(monkeypatch, {"presence_follow_away_sweep": True})
+    monkeypatch.setattr(pf, "_home_off_targets", lambda hass: list(pf._all_lights_on(hass)))
+    pf._HOME_OCCUPIED["v"] = True
+    pf._HOME_OFF_LAST["ts"] = 0.0
+    clock = {"t": 3000.0}
+    monkeypatch.setattr(pf.time, "time", lambda: clock["t"])
+    monkeypatch.setattr(pf, "_all_lights_on", lambda hass: ["light.away_lamp"])
+    assert pf.home_off_plan(_Hass()) == {"targets": ["light.away_lamp"]}   # darkened once
+    clock["t"] = 3100.0                                                    # it's back on
+    assert pf.home_off_plan(_Hass()) is None                              # yield, don't fight
+
+
+def test_home_off_targets_leaves_outdoor_and_occupied_rooms(pf, pres, ar, monkeypatch):
+    """_home_off_targets drops exterior lights and lights in a room a sensor still
+    reads occupied, keeping only the empty interior lights."""
+    monkeypatch.setattr(pf, "_all_lights_on",
+                        lambda hass: ["light.porch", "light.guest", "light.kitchen"])
+    monkeypatch.setattr(pres, "get_presence_summary", lambda hass: {"rooms": {"guest room": []}})
+    monkeypatch.setattr(ar, "entity_area",
+                        lambda hass, e: {"light.guest": "a_guest", "light.kitchen": "a_kit"}.get(e))
+    monkeypatch.setattr(pres, "_area_room_name",
+                        lambda hass, aid: {"a_guest": "guest room", "a_kit": "kitchen"}.get(aid))
+
+    import jc
+    outmod = types.ModuleType("jc.outdoor")
+    outmod.is_outdoor = lambda hass, e, n=None: e == "light.porch"
+    monkeypatch.setitem(sys.modules, "jc.outdoor", outmod)
+    monkeypatch.setattr(jc, "outdoor", outmod, raising=False)
+
+    # porch → outdoor (kept on); guest → occupied room (kept on); kitchen → off.
+    assert pf._home_off_targets(_Hass()) == ["light.kitchen"]
 
 
 def test_home_off_plan_none_when_no_lights(pf, pres, monkeypatch):
