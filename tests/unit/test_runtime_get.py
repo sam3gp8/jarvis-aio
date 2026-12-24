@@ -115,3 +115,19 @@ def test_absent_clearable_key_still_falls_back_to_entry(jc, const):
     jc._cache = {}
     entry = _Entry(options={"directive": "entry directive"}, data={})
     assert jc.runtime_get(_hass(const), entry, "directive", "") == "entry directive"
+
+
+def test_cleared_voice_recognition_source_persists(jc, const):
+    # The owner reported that clearing "Voice recognition source" in the panel
+    # just refilled with the old value: a stale endpoint on entry.options (set
+    # once via the options flow) could never be cleared, because panel writes go
+    # to runtime_config/config.json and a blank there used to fall through to the
+    # entry. voice_recognition_source is now clearable, so an explicit "" wins.
+    jc._cache = {"voice_recognition_source": ""}
+    entry = _Entry(options={"voice_recognition_source": "homeassistant.local:10300"},
+                   data={})
+    assert jc.runtime_get(_hass(const), entry, "voice_recognition_source", "") == ""
+    # same clear via the panel-live runtime_config layer
+    jc._cache = {}
+    h = _hass(const, runtime={"voice_recognition_source": ""})
+    assert jc.runtime_get(h, entry, "voice_recognition_source", "") == ""

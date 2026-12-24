@@ -1132,6 +1132,70 @@ def test_streamed_voice_followup_grace_uses_the_turn_device(monkeypatch):
     assert result.continue_conversation is True
 
 
+def test_streaming_skipped_when_reply_routes_to_separate_speaker(monkeypatch):
+    """Regression: with streaming_reply on, a VOICE turn whose satellite is paired
+    to a SEPARATE room speaker must NOT stream into HA's chat log — HA would speak
+    it on the mic box, not the paired speaker (the owner's "it routed to the
+    satellite instead of the designated speaker" silence). Streaming is skipped so
+    the Cast path plays the whole answer on the paired speaker."""
+    import asyncio
+    import sys
+
+    mod = _load_conversation_module(monkeypatch)
+    agent = _make_dispatch_agent(mod)
+    agent._opt = lambda key, default=None: {
+        "barge_in": False, "relevance_gate": True}.get(key, default)
+    agent._in_quiet_hours = lambda: False
+    agent._media_playing_near = lambda device_id, exclude=None: False
+    agent.hass.data = {"jarvis": {"entry-1": {
+        "runtime_config": {"streaming_reply": True}}}}
+
+    local_engine = sys.modules[f"{mod.__package__}.local_engine"]
+    async def unhandled_local(*args, **kwargs):
+        return types.SimpleNamespace(handled=False, text="")
+    local_engine.try_local = unhandled_local
+
+    # This satellite is paired to a real room speaker, reachable (FakeHass states
+    # return state="idle").
+    ar = sys.modules[f"{mod.__package__}.audio_routing"]
+    ar.reply_target = lambda *a, **k: "media_player.bedroom_speaker"
+
+    announced = []
+    mod.async_announce = lambda hass, text, tts, speakers, **k: announced.append(
+        (text, tts, list(speakers)))
+
+    # If streaming were (wrongly) attempted, the chat log would receive deltas.
+    streamed_deltas = []
+    class _ChatLog:
+        async def async_add_delta_content_stream(self, agent_id, stream):
+            async for d in stream:
+                if "content" in d:
+                    streamed_deltas.append(d["content"])
+
+    full = "The bedroom lights are on, sir."
+    agent_mod = sys.modules[f"{mod.__package__}.agent"]
+    async def streaming_capable_agent(hass, **kwargs):
+        # Streams when asked — so if the turn WRONGLY streams, deltas appear.
+        on_delta = kwargs.get("on_text_delta")
+        if on_delta is not None:
+            on_delta(full)
+        return full
+    agent_mod.run_agent = streaming_capable_agent
+
+    user_input = types.SimpleNamespace(
+        text="are the bedroom lights on?", device_id="sat-dev-bedroom",
+        conversation_id="voice", language="en", context={})
+
+    result = asyncio.run(agent._handle_message_impl(user_input, _ChatLog()))
+
+    # Streaming was skipped …
+    assert streamed_deltas == [], streamed_deltas
+    # … the whole reply was cast to the paired room speaker …
+    assert announced and announced[0][2] == ["media_player.bedroom_speaker"], announced
+    # … and since JARVIS cast it itself, the pipeline's own TTS is suppressed.
+    assert result.response.speech == ""
+
+
 def test_handle_message_salvages_when_agent_raises(monkeypatch):
     import asyncio
     import sys

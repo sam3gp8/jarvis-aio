@@ -8,6 +8,18 @@ JARVIS can now pick up and talk on an incoming phone call. When a VoIP/SIP call 
 - **Mirrors the inbound-text guard.** The read-only tier reuses the same read-only tool set as inbound texts, so the two remote channels agree, and a sender/caller is never treated as proof of identity.
 - **Kernel-safe.** No new `services.async_call` site; the change only narrows what an unverified call turn may reach. A normal in-home turn is byte-for-byte unchanged (the new paths are gated on the call being a VoIP/SIP call).
 - **Tests.** `tests/unit/test_call_policy.py` pins the ladder (off → converse-only → info → control), that control wins over info, that the opt-ins are inert while answering is off, and that the policy fails closed on error.
+## [9.335.0] — Replies reach your paired room speaker, and the voice-recognition source clears
+
+Two fixes for the "JARVIS said nothing" reports.
+
+**Spoken replies play on your paired room speaker again, not the little mic box.** If each voice satellite is paired to a room speaker (Settings → satellite pairings) **and** streaming replies are on, JARVIS's answer was coming out of the mic satellite itself instead of the paired speaker. The streaming path (v9.286.0) hands the reply to Home Assistant's pipeline, which speaks it on the satellite — bypassing the Cast routing that sends the whole answer to your chosen speaker. On a mic-only box, or one you never listen to, that sounds like no response at all.
+
+- **Streaming now yields to a paired/area speaker.** When a turn's satellite resolves to a separate, reachable speaker (an explicit pairing, or a real speaker in the satellite's area that isn't the box itself), JARVIS skips streaming for that turn and plays the whole reply on that speaker — exactly as it did before streaming existed. When the satellite is the only output, streaming still runs and the satellite speaks the first sentence early, as designed.
+- **No setting to change, no double-speak.** Cast routing already suppressed the pipeline's own TTS when JARVIS casts the reply itself; this simply lets the Cast path win on a separate-speaker turn instead of the stream delivering to the wrong device.
+
+**The "Voice recognition source" field can be cleared.** Blanking it in the panel and saving just refilled it with the old value, because a once-set value on the config entry (from the options flow) was never overwritten by a blank from the panel — the config resolver skipped the empty value and fell back to the entry. `voice_recognition_source` is now a clearable key (same mechanism as the custom directive), so an explicit clear wins and persists.
+
+- **Tests.** `tests/unit/test_conversation_dispatch.py` — a streamed voice turn paired to a room speaker must skip streaming and cast the whole reply there. `tests/unit/test_runtime_get.py` — clearing `voice_recognition_source` (via runtime_config or config.json) wins over a stale value on the entry.
 
 ## [9.334.0] — Face training reaches the LLM guess
 
