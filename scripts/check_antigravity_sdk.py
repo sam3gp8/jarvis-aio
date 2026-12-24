@@ -35,9 +35,8 @@ async def main() -> None:
             model="gemini-4-hydrogen",
         ))
         config = adapter._build_sdk_config(antigravity)
-        assert set(config.capabilities.enabled_tools) == set(
-            antigravity.BuiltinTools.all_tools()
-        )
+        inventory = sorted(antigravity.BuiltinTools.all_tools(), key=str)
+        assert set(config.capabilities.enabled_tools) == set(inventory)
         assert config.capabilities.agent_behavior == antigravity.AgentBehavior.INTERACTIVE
         assert len(config.policies) == 1
         assert config.policies[0].tool == policy.allow_all().tool
@@ -81,6 +80,9 @@ async def main() -> None:
         result = await adapter._execute(ExecutionSDK, "contract execution probe")
         assert result == "adapter execution path passed"
     print(f"Antigravity SDK 0.1.24 API, native runtime startup, and adapter execution checks passed (no model request; {len(inventory)} built-in tools enabled).")
+    print("Built-in tool inventory:")
+    for tool in inventory:
+        print(f"  - {tool}")
 
 
 if __name__ == "__main__":
