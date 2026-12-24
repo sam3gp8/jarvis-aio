@@ -163,7 +163,7 @@ def get_entry_credential_fallback(provider: str) -> str:
 # Every other key keeps the guard that a blank panel field must not clobber a
 # real value/credential on the entry. See issue #822. Extend deliberately — only
 # add a key here if blanking it in the panel is genuinely meant to reset it.
-CLEARABLE_KEYS = frozenset({"directive"})
+CLEARABLE_KEYS = frozenset({"directive", "voice_recognition_source"})
 
 
 def _is_meaningful(key: str, value) -> bool:

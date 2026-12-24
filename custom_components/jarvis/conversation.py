@@ -658,6 +658,46 @@ class JarvisAgent(conversation.ConversationEntity):
             _LOGGER.debug("JARVIS: satellite speaker lookup error: %s", exc)
         return None
 
+    def _routes_to_separate_speaker(self, device_id: str | None) -> bool:
+        """True when a voice turn from ``device_id`` would route its reply to a
+        SEPARATE, reachable speaker — a ``satellite_pairings`` target, or a real
+        speaker in the satellite's area that isn't the mic box itself (see
+        ``audio_routing.reply_target``).
+
+        When that's so, the reply must play the WHOLE answer on that speaker (the
+        Cast path in the reply block), NOT stream into HA's chat log. A streamed
+        reply is spoken by HA's pipeline on the MIC satellite, so on a
+        separate-speaker setup it comes out of the little ESP box instead of the
+        owner's paired room speaker — the reported "it routed to the satellite,
+        not the designated speaker" silence. Mirrors the reply block's pairing
+        lookup so the two agree. Never raises; False on any trouble (then the
+        normal streaming / pipeline delivery decides as before)."""
+        if not device_id:
+            return False
+        try:
+            from .audio_routing import reply_target
+            sat_pairings = None
+            try:
+                import json as _json
+                _data = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {})
+                _rc = _data.get("runtime_config", {}) if isinstance(_data, dict) else {}
+                _raw = _rc.get("satellite_pairings")
+                if _raw:
+                    _parsed = _json.loads(_raw) if isinstance(_raw, str) else _raw
+                    if isinstance(_parsed, dict) and _parsed:
+                        sat_pairings = _parsed
+            except Exception:
+                pass
+            speaker = reply_target(
+                self.hass, device_id=device_id, satellite_pairings=sat_pairings)
+            if not speaker or speaker.startswith("assist_satellite."):
+                return False
+            st = self.hass.states.get(speaker)
+            return st is not None and st.state not in ("unavailable", "unknown")
+        except Exception as exc:
+            _LOGGER.debug("reply-route probe failed: %s", exc)
+            return False
+
     def _tts_entity(self) -> str | None:
         return resolve_tts_entity(self.hass, self._opt(CONF_TTS_ENGINE, DEFAULT_TTS_ENGINE))
 
@@ -1601,6 +1641,22 @@ class JarvisAgent(conversation.ConversationEntity):
                         try:
                             from . import reply_streaming as _rs
                             _want_stream = _rs.wants_streaming(eff_config, chat_log)
+                            # A paired / area setup routes the whole reply to a
+                            # SEPARATE room speaker (the Cast path below). Streaming
+                            # into HA's chat log instead makes HA speak the reply on
+                            # the mic satellite (the ESP box), not that speaker — the
+                            # reported "it played on the satellite, not the
+                            # designated speaker". On a separate-speaker turn, don't
+                            # stream; let the Cast path play the whole answer where
+                            # the owner actually hears it.
+                            if _want_stream and self._routes_to_separate_speaker(
+                                    getattr(user_input, "device_id", None)):
+                                _want_stream = False
+                                try:
+                                    jarvis_log("REPLY", "stream skipped: reply routes "
+                                               "to a separate speaker (Cast path)")
+                                except Exception:
+                                    pass
                         except Exception:
                             _want_stream = False
                         if _want_stream:
