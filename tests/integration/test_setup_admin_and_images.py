@@ -99,3 +99,86 @@ async def test_image_feature_follows_the_setting(entity):
     assert entity.supported_features & F.GENERATE_IMAGE
     entity.cfg["ai_task_image_provider"] = "groq"
     assert not entity.supported_features & F.GENERATE_IMAGE
+
+
+# ── Faces tab: what the panel sends has to get past HA's own message check ─────
+
+@pytest.fixture
+def faces(hass, tmp_path, monkeypatch):
+    from custom_components.jarvis import face_roster, guest_roster, recognition, websocket
+    for mod, attr, name in ((face_roster, "ROSTER_PATH", "r.json"),
+                            (guest_roster, "ROSTER_PATH", "g.json"),
+                            (recognition, "FACE_REF_DIR", "refs"),
+                            (recognition, "CALIBRATION_PATH", "cal.json")):
+        monkeypatch.setattr(mod, attr, str(tmp_path / name))
+    for mod in (face_roster, guest_roster):
+        mod._loaded, mod._roster = False, {}
+    recognition._CALIBRATION, recognition._calibration_loaded = {}, False
+    monkeypatch.setattr(websocket, "jarvis_log", lambda *a, **k: None)
+    websocket.websocket_api.async_register_command(hass, websocket.ws_faces)
+    face_roster.add_resident("Sam")
+    face_roster.add_resident("Lee")
+    return recognition
+
+
+async def test_faces_labels_corrections_and_moves(hass, faces, hass_ws_client, monkeypatch):
+    from custom_components.jarvis import llm_recognition
+    assert await async_setup_component(hass, "websocket_api", {})
+    client = await hass_ws_client(hass)
+    photo = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8photo").decode()
+
+    async def send(**msg):
+        await client.send_json_auto_id({"type": "jarvis/faces", **msg})
+        res = await client.receive_json()
+        assert res["success"], res
+        return res["result"]
+
+    tested = []
+
+    async def _identify(hass, b64, cam, *, photos, strict):
+        tested.append({n: len(p) for n, p in photos.items()})
+        return {"name": "Lee", "confidence": 90.0}
+    monkeypatch.setattr(llm_recognition, "_enabled", lambda: True)
+    monkeypatch.setattr(llm_recognition, "identify", _identify)
+
+    faces.remember_llm_guess("porch", "Sam", 80)
+    await send(action="set_reference", name="Lee", image=photo, guessed="Sam",
+               camera_entity="camera.porch")
+    assert [r["outcome"] for r in faces._calibration_records("Sam")] == ["wrong_person"]
+    assert "camera.porch" not in faces._LLM_GUESS_CACHE
+
+    # Pressing "yes" twice counts once and stores one photo.
+    faces.remember_llm_guess("porch", "Sam", 80)
+    for _ in range(2):
+        await send(action="set_reference", name="Sam", image=photo, guessed="Sam",
+                   camera_entity="camera.porch")
+    assert [r["outcome"] for r in faces._calibration_records("Sam")] == [
+        "wrong_person", "agreed"]
+    assert faces.reference_count("Sam") == 1
+
+    # Someone new is remembered as a guest, never as a resident.
+    res = await send(action="set_reference", name="Bob", image=photo)
+    assert "Bob" in [g["name"] for g in res["guests"]] and "Bob" not in res["residents"]
+
+    await client.send_json_auto_id({"type": "jarvis/faces", "action": "reassign",
+                                    "from_name": "Bob", "to_name": "Leee"})
+    assert not (await client.receive_json())["success"]
+    assert faces.reference_count("Bob") == 1
+    res = await send(action="reassign", from_name="Bob", to_name="Lee")
+    # Lee already had this very photo, so there is still one.
+    assert res["reference_counts"]["Lee"] == 1 and res["reference_counts"]["Bob"] == 0
+
+    await send(action="set_reference", name="Ann", image=photo)
+    await send(action="remove_guest", name="Ann")
+    assert faces.reference_count("Ann") == 0
+
+    # A new photo is scored once against the ones stored before it, never itself.
+    await hass.async_block_till_done()
+    tested.clear()
+    other = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8other").decode()
+    for _ in range(2):
+        await send(action="set_reference", name="Lee", image=other)
+    await hass.async_block_till_done()
+    assert tested == [{"Sam": 1, "Lee": 1}] or tested == [{"Lee": 1, "Sam": 1}]
+    assert faces._calibration_records("Lee")[-1]["source"] == "enroll"
+    assert faces.reference_count("Lee") == 2
