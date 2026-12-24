@@ -10,7 +10,8 @@ approve its own action.
 Here the model can only PROPOSE. The sequence is:
 
 1. ``begin_turn`` — the conversation handler marks a live turn, and only for a
-   signed-in user or a voice device. Automations and scheduled work have neither.
+   signed-in user or a voice device. Automations firing by themselves and
+   scheduled work have neither.
 2. ``propose`` — a tool stores the exact action and the question. Nothing runs.
 3. ``ask`` — when the reply is ready, the stored question is made the last thing
    said, word for word, whatever the model wrote. A proposal whose question was
@@ -146,6 +147,10 @@ def ask(turn: Optional[Turn], reply: str) -> str:
     something else, and the yes would then approve what the user never heard."""
     held = _PENDING.get(turn.speaker) if turn is not None else None
     if held is None or held.turn is not turn:
+        if held is not None and held.asked_at is not None:
+            # Two messages overlapped and this reply comes after the other's
+            # question, so a yes now would be answering this one.
+            _PENDING.pop(turn.speaker, None)
         return reply
     text = str(reply or "").rstrip()
     if not text.endswith(held.question):

@@ -115,6 +115,15 @@ def test_another_or_unrecognised_voice_does_not_count(oc, answerer):
     assert oc.take_reply(_me(oc), "yes", _who(answerer)) is None
 
 
+def test_a_later_overlapping_reply_replaces_the_question(oc):
+    first = oc.begin_turn(_me(oc))
+    _propose(oc)
+    second = oc.Turn(_me(oc))
+    oc.ask(first, "")
+    assert oc.ask(second, "Shall I turn on the lights?") == "Shall I turn on the lights?"
+    assert oc.take_reply(_me(oc), "yes") is None
+
+
 def test_too_late_or_moved_on(oc, monkeypatch):
     _asked(oc, _me(oc))
     oc.discard_user("u1")
