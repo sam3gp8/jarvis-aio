@@ -2,15 +2,14 @@
 
 **Repository:** `crashoveride720/jarvis-aio`  
 **Working branch:** `antigravity-adapter-pre-main-merge`  
-**Reviewed head:** `703d9de9621fc2411632f7a37132527cc6f13b05`  
-**Current `main`:** `dd8a9e76ac0b173cef2b69629166038c1b1f0390`  
-**Status:** Full-capability delegated backend is intentional; CI green; HAOS sandbox functional checks passed. Remaining release checks are listed below.
+**Current `main`:** `dd8a9e76ac0b173cef2b69629166038c1b1f0390` (must remain untouched)  
+**Status:** Full-capability delegated backend accepted; CI and HAOS sandbox functional checks passed. Additional release checks remain.
 
-This document records the implementation and the tests actually performed. The owner has explicitly selected full SDK built-in tool access as the intended design. Earlier read-only descriptions are obsolete and must not be used.
+The owner explicitly selected full SDK built-in tool access. This integration is intentionally not read-only.
 
-## 1. Implementation delivered
+## 1. Implementation
 
-The Antigravity integration is an optional delegated backend inside the existing JARVIS Home Assistant integration. It is not registered as a conventional LLM provider and does not replace the default JARVIS delegation path.
+The Antigravity integration is an optional delegated backend inside the existing JARVIS Home Assistant integration. It does not replace the default JARVIS delegation path.
 
 Implemented areas include:
 
@@ -18,141 +17,110 @@ Implemented areas include:
 - `agent.py` / `__init__.py`: delegation backend selection and runtime integration.
 - `websocket.py`: Antigravity model discovery and dedicated credential handling.
 - `ha_secrets.py`: secret storage/read path.
-- `config_flow.py` and frontend panel: owner-facing enablement, workspace, model, API key and connection-test controls.
+- `config_flow.py` and frontend panel: enablement, workspace, model, API key and connection-test controls.
 - `manifest.json`: pinned dependency `google-antigravity==0.1.24`.
-- `tests/unit/test_antigravity_adapter.py` and `scripts/check_antigravity_sdk.py`: fake-SDK unit coverage and real-SDK contract/startup validation.
-- `.github/workflows/validate.yml`: dedicated Antigravity SDK validation job, alongside existing repository gates.
+- Unit tests and `scripts/check_antigravity_sdk.py`: fake-SDK coverage and real-SDK contract/startup validation.
+- `.github/workflows/validate.yml`: dedicated SDK validation alongside existing repository gates.
 
-The model selector was changed from free text to a dropdown. It requests the model catalog through `jarvis/list_models` with provider `antigravity`, preserves the configured model if it is not in the returned catalog, and offers a Custom entry.
+The model selector is a dropdown populated through `jarvis/list_models` for provider `antigravity`. It preserves a configured model missing from the returned catalog and offers a Custom entry.
 
-## 2. Test methods and results
+## 2. Automated validation
 
-### Automated GitHub Actions
+Workflow [Validate — run 51472268158](https://github.com/crashoveride720/jarvis-aio/actions/runs/51472268158), on commit `703d9de9621fc2411632f7a37132527cc6f13b05`, completed successfully with all six jobs passing:
 
-Workflow: [Validate — run 51472268158](https://github.com/crashoveride720/jarvis-aio/actions/runs/51472268158)  
-Commit: `703d9de9621fc2411632f7a37132527cc6f13b05`  
-Result: **completed / success — all six jobs passed**.
+| Job | Result |
+|---|---|
+| Hassfest | PASS |
+| HACS | PASS |
+| Audit + full repository tests | PASS |
+| Antigravity SDK contract | PASS |
+| Home Assistant integration smoke tests | PASS |
+| Frontend syntax + smoke tests | PASS |
 
-| Job | Method | Result |
-|---|---|---|
-| Hassfest | Home Assistant integration manifest validation | PASS |
-| HACS | HACS integration validation | PASS |
-| Audit + tests (Python 3.14) | Repository audit, kernel/adoption/certification gates, closure test, full `pytest tests/ -q` suite | PASS |
-| Antigravity SDK contract (Python 3.14) | Install pinned SDK; validate public API/config; launch real Agent context and native localharness startup handshake; exercise adapter execution path with deterministic fake response; no model request | PASS |
-| Integration (real HA lifecycle) | PHACC-backed Home Assistant integration smoke tests | PASS |
-| Frontend (syntax + smoke) | `node --check` and `scripts/smoke_panel.js` | PASS |
+The SDK contract job installs the pinned SDK, validates its public API/configuration, launches a real Agent context and native localharness startup handshake without making a model request, and exercises the adapter execution path with a deterministic fake response.
 
-The workflow result establishes that the repository's configured validation jobs passed. The workflow summary does not provide a test-count figure in the evidence recorded here, so no numeric total is claimed in this report.
+A later change to `scripts/check_antigravity_sdk.py` prints the exact sorted built-in tool names and count returned by `BuiltinTools.all_tools()`. Its workflow run is `51482650532`; its final result and captured inventory must be checked before treating that item as complete.
 
-### Home Assistant Sandbox — manual end-to-end checks
+## 3. HAOS sandbox validation
 
-The updated integration was installed in the HAOS sandbox from the branch ZIP. The previous integration directory was backed up before replacement. Home Assistant Core was restarted after installation.
+The branch ZIP was installed into the HAOS sandbox under `/config/custom_components/jarvis`. The existing integration directory was backed up before replacement, and Home Assistant Core was restarted.
 
 Observed results:
 
 1. JARVIS settings panel loaded with Antigravity enabled.
-2. Antigravity model control rendered as a dropdown.
-3. Model dropdown populated and was usable.
-4. JARVIS connection/delegation test reported a successful response through the Antigravity backend.
-5. Delegate was asked to read `jarvis-source/jarvis/frontend/dev/README.md` and return only the first five lines. It returned the requested five lines.
-6. Delegate was asked to explain `/config/jarvis/workspace/jarvis-source/jarvis/camera_backends.py`. It returned a coherent summary of the module's apparent role.
+2. Antigravity model dropdown rendered, populated, and was usable.
+3. JARVIS delegation returned successful responses through the Antigravity backend.
+4. A delegate request to read `jarvis-source/jarvis/frontend/dev/README.md` and return its first five lines returned the requested lines.
+5. A request to explain `/config/jarvis/workspace/jarvis-source/jarvis/camera_backends.py` returned a coherent module description. This was a response-path test, not an independent source-code audit.
 
-These checks demonstrate that the panel, backend selection, SDK invocation, workspace access, and result return path work in the tested sandbox configuration. The camera-backend explanation was not independently verified against the file in this test, so it is recorded as a successful response test, not as a source-code correctness audit.
+### File modification test — PASS
 
-## 3. Full-capability tool policy — intentional design
+A disposable directory was created on HAOS:
 
-The current adapter implementation calls:
+`/config/jarvis/workspace/.antigravity-capability-test/`
 
-- `sdk.BuiltinTools.all_tools()`
-- `policy.allow_all()`
+The delegate was instructed to create `capability-test.txt`, write `ANTIGRAVITY_FILE_WRITE_PASS`, append `ANTIGRAVITY_FILE_MODIFY_PASS`, and read it back.
 
-The adapter module's own docstring also describes this as full-capability mode. The unit test and SDK contract script currently assert the allow-all policy.
+HAOS independently ran `cat` against the file and returned exactly:
 
-Therefore the implementation is **not read-only**. An explicit workspace path does not by itself restrict the agent to read-only operations when the SDK is configured with all built-in tools and an allow-all policy. The successful read-only prompts used in the sandbox do not prove that file writes, terminal execution, or other tools are unavailable.
+```text
+ANTIGRAVITY_FILE_WRITE_PASS
+ANTIGRAVITY_FILE_MODIFY_PASS
+```
 
-This contradicts the earlier project plan's read-only claims. Those claims must not be relied upon.
+This verifies actual file creation, modification, and readback in the disposable workspace.
 
-**Required before promotion:**
+### Shell command execution test — PASS
 
-1. Confirm the pinned SDK's supported policy controls and exact tool identifiers.
-2. Replace the allow-all policy with a deny-by-default policy and an explicit allowlist limited to the intended read-only workspace operations, or otherwise make the current broad capability an explicit, separately approved product decision.
-3. Add/adjust tests to assert the actual permitted tool set and verify write/terminal capabilities are denied.
-4. Re-run the full CI workflow.
-5. Re-test the sandbox with a harmless read operation and negative permission tests.
+The delegate was instructed to run `pwd`, write `ANTIGRAVITY_COMMAND_EXEC_PASS` to `command-test.txt`, and read that file in the disposable directory. It reported the expected working directory and exit code `0`.
 
-Until these checks pass, do not describe the backend as read-only and do not promote it as a least-privilege delegated integration.
+HAOS independently ran `cat` against the command-created file and returned exactly:
 
-## 4. Remaining validation / release checklist
+```text
+ANTIGRAVITY_COMMAND_EXEC_PASS
+```
 
-- [x] CI validation run 51472268158: all six jobs passed.
-- [x] HAOS sandbox: integration loads after restart.
-- [x] HAOS sandbox: model dropdown appears and populates.
-- [x] HAOS sandbox: Antigravity delegation returns a successful result.
-- [x] HAOS sandbox: delegate reads a workspace file and returns requested lines.
-- [ ] Resolve SDK allow-all policy / read-only permission mismatch.
-- [ ] Add negative tests for prohibited tool capabilities.
-- [ ] Confirm model switching with a second model and verify the selected model is actually used.
-- [ ] Validate timeout, cancellation and shutdown in the HAOS sandbox.
-- [ ] Validate the packaged SDK runtime on each supported HAOS architecture/base image before claiming broad platform compatibility.
-- [ ] Run CI again on the final candidate head.
-- [ ] Review final branch diff and create/refresh the promotion PR only after the blockers are closed.
+This verifies that the delegate executed a shell command which created a file, and that the resulting file was present on the HAOS filesystem.
 
-## 5. Branch integrity
+These manual checks establish real workspace file modification and command execution through the tested Antigravity path. They do not establish a hard security boundary around all SDK tools.
 
-At the time of this review:
+## 4. Full-capability tool policy — intentional design
 
-- `antigravity-adapter-pre-main-merge` points to `703d9de9621fc2411632f7a37132527cc6f13b05`.
-- `main` remains at `dd8a9e76ac0b173cef2b69629166038c1b1f0390`.
-- GitHub compare reports the working branch as 92 commits ahead and 0 behind `main`.
-- No changes were made to `main` as part of this validation report.
-
-## 6. Promotion decision
-
-**Current decision: full-capability design accepted; promotion remains subject to the other release checks.** The previous policy discrepancy is closed because the owner selected full access. Before promotion, record the pinned SDK tool inventory and complete the remaining model-switching, lifecycle, and supported-platform checks. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.## 3. Full-capability tool policy — intentional design
-
-The adapter intentionally calls:
+The adapter calls:
 
 - `sdk.BuiltinTools.all_tools()`
 - `policy.allow_all()`
 
-The owner has explicitly selected full SDK built-in tool access as the intended design. Delegated tasks may use the complete built-in tool surface exposed by the pinned SDK, potentially including workspace modification, command execution, and external interactions depending on SDK version and configuration.
+The owner explicitly selected full SDK built-in tool access. Delegated tasks may use the complete built-in tool surface exposed by the pinned SDK, potentially including workspace modification, command execution, and external interactions depending on SDK version and configuration.
 
-The explicit workspace path is configuration context, not proof of a hard security boundary around every built-in tool. The adapter does not inject JARVIS's HA entity/action tools or authority bridge. Do not claim that Antigravity can directly control Home Assistant unless a separate, explicit tool integration provides that access.
+The explicit workspace path is configuration context, not proof of a hard security boundary around every built-in tool. The adapter does not inject JARVIS's HA entity/action tools or its authority bridge. Do not claim that Antigravity can directly control Home Assistant unless a separate, explicit tool integration provides that access.
 
-The current unit and SDK contract tests assert the all-tools/allow-all configuration. CI passed on the reviewed code head. The manual sandbox tests demonstrate successful delegation and workspace reading, but did not individually exercise file-write, terminal, or external-action tools. Those are accepted capabilities by design, not denied capabilities.
+Operational requirements:
 
-**Operational requirements for full-capability mode:**
-
-1. Use a dedicated workspace and avoid placing unrelated secrets or production credentials within its reach.
-2. Treat delegated instructions and results as untrusted; do not let task text override JARVIS policy or owner approval.
+1. Use a dedicated workspace; do not place unrelated secrets or production credentials within its reach.
+2. Treat delegated instructions and results as untrusted.
 3. Require explicit JARVIS-side authorization before delegating tasks that could affect production systems or physical devices.
-4. Record the built-in tool inventory exposed by the pinned SDK and review it whenever the SDK is upgraded.
-5. Keep timeouts, cancellation, response bounds, credential redaction, and task attribution in place.
+4. Record the exact built-in tool inventory exposed by the pinned SDK and review it whenever the SDK is upgraded.
+5. Retain timeouts, cancellation, response bounds, credential redaction, and task attribution.
 
-## 4. Remaining validation / release checklist
+## 5. Remaining validation / release checklist
 
 - [x] CI validation run 51472268158: all six jobs passed.
 - [x] HAOS sandbox: integration loads after restart.
 - [x] HAOS sandbox: model dropdown appears and populates.
-- [x] HAOS sandbox: Antigravity delegation returns a successful result.
+- [x] HAOS sandbox: Antigravity delegation returns successful responses.
 - [x] HAOS sandbox: delegate reads a workspace file and returns requested lines.
-- [ ] Resolve SDK allow-all policy / read-only permission mismatch.
-- [ ] Add negative tests for prohibited tool capabilities.
+- [x] HAOS sandbox: delegate creates and modifies a file; HAOS independently verifies contents.
+- [x] HAOS sandbox: delegate executes a shell command; HAOS independently verifies the command-created file.
+- [ ] Check run 51482650532 and record the exact SDK built-in tool inventory.
 - [ ] Confirm model switching with a second model and verify the selected model is actually used.
 - [ ] Validate timeout, cancellation and shutdown in the HAOS sandbox.
 - [ ] Validate the packaged SDK runtime on each supported HAOS architecture/base image before claiming broad platform compatibility.
 - [ ] Run CI again on the final candidate head.
-- [ ] Review final branch diff and create/refresh the promotion PR only after the blockers are closed.
+- [ ] Review final branch diff and create/refresh the promotion PR only after remaining checks are complete.
 
-## 5. Branch integrity
+## 6. Branch integrity and promotion
 
-At the time of this review:
+The working branch is `antigravity-adapter-pre-main-merge`. The previously recorded comparison showed it 92 commits ahead and 0 behind `main`. The `main` branch was restored to `dd8a9e76ac0b173cef2b69629166038c1b1f0390` and must not be changed without explicit authorization.
 
-- `antigravity-adapter-pre-main-merge` points to `703d9de9621fc2411632f7a37132527cc6f13b05`.
-- `main` remains at `dd8a9e76ac0b173cef2b69629166038c1b1f0390`.
-- GitHub compare reports the working branch as 92 commits ahead and 0 behind `main`.
-- No changes were made to `main` as part of this validation report.
-
-## 6. Promotion decision
-
-**Current decision: full-capability design accepted; promotion remains subject to the other release checks.** The previous policy discrepancy is closed because the owner selected full access. Before promotion, record the pinned SDK tool inventory and complete the remaining model-switching, lifecycle, and supported-platform checks. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.
+**Promotion decision:** The full-capability design is accepted and the manual file-write/command-execution checks now pass. Promotion remains subject to the SDK tool inventory, model-switching, lifecycle, supported-platform, final-CI, and final-diff checks. Keep production use owner-authorized and do not imply that the configured workspace is a complete security sandbox.
