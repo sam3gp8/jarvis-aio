@@ -6960,7 +6960,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + '<span class="op-type op-' + (isD ? 'dormer' : e.type) + kc + '">' + t + '</span>'
         + place
         + ' <input class="op-field op-pos" data-op="pos" data-i="' + i + '" type="range" min="0" max="1" step="0.02" value="' + (e.pos != null ? e.pos : 0.5) + '" title="position along the wall">'
-        + (isD ? '' : ' <input class="op-field fp-num" data-op="w" data-i="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(e.w || 20) + '" style="width:54px"> ' + uL)
+        + (isD ? '' : ' <input class="op-field fp-num" data-op="w" data-i="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(e.w || 20) + '" style="width:62px"> ' + uL)
         + (e.kind === 'cased' ? ' <span class="op-cased-tag">open passage \u00b7 no sensor</span>' : ' <select class="op-field op-ent" data-op="entity" data-i="' + i + '" title="open/closed sensor">' + this._doorEntityOptions(e.entity || '') + '</select>')
         + ' <button class="op-del" data-i="' + i + '" title="Remove">\u00d7</button>'
         + '</div>';
@@ -11369,7 +11369,7 @@ ${this._renderExcludedEntities(d)}
     function updateInfo(rm) {
       if (!infoEl || !rm) return;
       const idx = rooms.indexOf(rm), uL = self._fpUnitLabel();
-      const ist = 'width:54px;background:var(--bg);border:1px solid var(--line);color:var(--cyan);border-radius:4px;padding:2px 4px;font-family:var(--font-mono);font-size:11px;';
+      const ist = 'width:62px;background:var(--bg);border:1px solid var(--line);color:var(--cyan);border-radius:4px;padding:3px 5px;font-family:var(--font-mono);font-size:11px;';
       if (idx !== _infoIdx) {
         _infoIdx = idx;
         const isPoly = !!(rm.points && rm.points.length >= 3);
@@ -15755,9 +15755,9 @@ ${this._renderExcludedEntities(d)}
   .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
   .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px 10px; margin: 4px 0; font-size: 10px; }
   .ctrl.cam-fh-toggle { padding: 3px 8px; font-size: 9px; letter-spacing: 0.08em; }
-  .cam-fovhelp input[type="number"], .cam-fovhelp select { height: 20px; font-size: 10px; box-sizing: border-box; padding: 1px 4px; }
+  .cam-fovhelp input[type="number"], .cam-fovhelp select { height: 22px; font-size: 10px; box-sizing: border-box; padding: 1px 4px; }
   .cam-fovhelp select { min-width: 0; max-width: 150px; }
-  .cam-fh-lens, .cam-fh-diag { width: 56px; }
+  .cam-fh-lens, .cam-fh-diag { width: 64px; }
   .cam-fh-sensor { max-width: 132px; }
   .cam-fovhelp .op-hint { font-size: 10px; }
   .cam-fovhelp .fp-bg-row { margin: 4px 0; }
@@ -15768,8 +15768,8 @@ ${this._renderExcludedEntities(d)}
   .cam-fovhelp .cam-fh-out, .cam-fovhelp .cam-fh-diag-out { font-family: var(--font-mono); font-size: 10px; color: var(--cyan); }
   .cam-tag { flex-shrink: 0; min-width: 52px; text-align: center; padding: 2px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; background: rgba(255,90,90,0.14); color: #ff8a8a; border: 1px solid rgba(255,90,90,0.4); }
   .cam-tag.out { background: rgba(255,170,60,0.14); color: #ffbb5c; border-color: rgba(255,170,60,0.4); }
-  .cam-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 2px 5px; font-family: var(--font-mono); font-size: 10px; }
-  .cam-num { width: 50px; }
+  .cam-field { background: var(--bg); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px; padding: 3px 6px; font-family: var(--font-mono); font-size: 10px; }
+  .cam-num { width: 64px; }
   .cam-lbl { font-size: 9px; color: var(--text-dim); display: inline-flex; align-items: center; gap: 4px; }
   .cam-io { font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; padding: 3px 8px; border-radius: 4px; cursor: pointer; background: rgba(255,90,90,0.1); color: #ff8a8a; border: 1px solid rgba(255,90,90,0.35); }
   .cam-io.out { background: rgba(255,170,60,0.1); color: #ffbb5c; border-color: rgba(255,170,60,0.35); }
