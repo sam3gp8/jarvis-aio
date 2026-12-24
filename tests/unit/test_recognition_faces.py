@@ -938,8 +938,8 @@ def test_not_graduated_below_thresholds(calib):
     mod, fr = calib
     fr.add_resident("Sam")
     _give_refs(mod, "Sam", 3)
-    # Only 10 samples (< 15) → not graduated even at 100% agreement.
-    for _ in range(10):
+    # Only 9 samples (< 10) → not graduated even at 100% agreement.
+    for _ in range(9):
         mod.record_llm_calibration("Sam", "agreed")
     assert mod.is_llm_graduated("Sam") is False
     # Enough samples but only 2 refs → still not graduated.
@@ -957,7 +957,7 @@ def test_graduates_then_demotes_on_wrong_person(calib):
     assert mod._reference_count("Sam") >= mod._GRAD_MIN_REFS
     for _ in range(16):
         mod.record_llm_calibration("Sam", "agreed")
-    assert mod.is_llm_graduated("Sam") is True          # ≥3 refs, ≥15 samples, 100%
+    assert mod.is_llm_graduated("Sam") is True          # ≥3 refs, ≥10 samples, 100%
     assert mod.has_graduated_llm_residents() is True
     # A second wrong-person error in the window trips auto-demotion (> _GRAD_MAX_WRONG).
     mod.record_llm_calibration("Sam", "wrong_person")

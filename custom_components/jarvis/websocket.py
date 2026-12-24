@@ -4127,13 +4127,13 @@ async def ws_intrusion(
     vol.Required("type"): "jarvis/faces",
     vol.Optional("action"): vol.In(
         ["list", "add_resident", "remove_resident", "set_reference", "remove_reference",
-         "add_reference", "set_guest", "remove_guest", "correct_llm_guess", "add_alias",
+         "set_guest", "remove_guest", "correct_llm_guess", "add_alias",
          "reassign"]),
     vol.Optional("name"): str,
     vol.Optional("from_name"): str,       # reassign (#717)
     vol.Optional("to_name"): str,
-    vol.Optional("guessed"): str,         # add_reference: who the LLM said this was
-    vol.Optional("camera_entity"): str,   # add_reference: where it was seen
+    vol.Optional("guessed"): str,         # set_reference: who the LLM said this was
+    vol.Optional("camera_entity"): str,   # set_reference: where it was seen
     vol.Optional("alias"): str,   # a backend alias for `name` (#41 §4/§9)
     vol.Optional("note"): str,    # free-text note for a known guest (#549)
     vol.Optional("image"): str,   # base64 JPEG for set_reference (#140 Phase 3)
@@ -4151,9 +4151,9 @@ async def ws_faces(
     try:
         from . import recognition, face_roster, guest_roster
         action = msg.get("action", "list")
-        if action in ("add_resident", "remove_resident", "set_reference", "add_reference",
-                      "remove_reference", "set_guest", "remove_guest",
-                      "correct_llm_guess", "add_alias", "reassign") \
+        if action in ("add_resident", "remove_resident", "set_reference",
+                      "remove_reference", "clear_references", "set_guest",
+                      "remove_guest", "correct_llm_guess", "add_alias", "reassign") \
                 and _deny_non_admin(connection, msg):
             return
         # Roster file I/O happens on the executor; the read below then runs on the
@@ -4163,30 +4163,18 @@ async def ws_faces(
             jarvis_log("CAMERA", f"Household resident added: {msg['name']}")
         elif action == "remove_resident" and msg.get("name"):
             await hass.async_add_executor_job(face_roster.remove_resident, msg["name"])
-            # Drop their stored photos too, so they can't linger.
-            await hass.async_add_executor_job(recognition.remove_all_references, msg["name"])
+            # Drop the whole training set (slot + gallery) too, so nothing lingers.
+            await hass.async_add_executor_job(recognition.clear_all_references, msg["name"])
             jarvis_log("CAMERA", f"Household resident removed: {msg['name']}")
         elif action == "set_reference" and msg.get("name") and msg.get("image"):
-            import base64
-            try:
-                raw = base64.b64decode(str(msg["image"]).split(",", 1)[-1])
-            except Exception:
-                raw = b""
-            ok = await hass.async_add_executor_job(
-                recognition.set_face_reference, msg["name"], raw)
-            if not ok:
-                connection.send_error(msg["id"], "reference_failed",
-                                      "could not store the reference photo")
-                return
-            jarvis_log("CAMERA", f"Resident reference photo set: {msg['name']}")
-        elif action == "add_reference" and msg.get("name") and msg.get("image"):
             if not await _add_labelled_face(hass, msg):
                 connection.send_error(msg["id"], "reference_failed",
                                       "could not store the reference photo")
                 return
-        elif action == "remove_reference" and msg.get("name"):
-            await hass.async_add_executor_job(recognition.remove_all_references, msg["name"])
-            jarvis_log("CAMERA", f"Resident reference photo removed: {msg['name']}")
+        elif action in ("remove_reference", "clear_references") and msg.get("name"):
+            # Every photo of them: the main one and the gallery.
+            await hass.async_add_executor_job(recognition.clear_all_references, msg["name"])
+            jarvis_log("CAMERA", f"Face training photos cleared: {msg['name']}")
         elif action == "set_guest" and msg.get("name"):
             # Curate a known guest/friend + note JARVIS keeps in mind (#549).
             await hass.async_add_executor_job(
@@ -4196,7 +4184,7 @@ async def ws_faces(
             await hass.async_add_executor_job(guest_roster.remove_guest, msg["name"])
             if not face_roster.is_resident(msg["name"]):
                 await hass.async_add_executor_job(
-                    recognition.remove_all_references, msg["name"])
+                    recognition.clear_all_references, msg["name"])
             jarvis_log("CAMERA", f"Known guest removed: {msg['name']}")
         elif action == "correct_llm_guess" and msg.get("name"):
             # A human says the LLM matcher named the wrong person — record it as a
@@ -4288,22 +4276,27 @@ async def ws_faces(
 
 async def _add_labelled_face(hass: HomeAssistant, msg: dict) -> bool:
     """Someone named the face on a card: add the photo to that person's training,
-    and tell the LLM matcher whether its guess was right. False if not stored."""
+    and score the LLM matcher: on its guess when it made one, otherwise by testing
+    it on the new photo. False if not stored."""
     import base64
-    from . import face_roster, guest_roster, recognition
+    from . import face_roster, guest_roster, llm_recognition, recognition
     try:
         raw = base64.b64decode(str(msg["image"]).split(",", 1)[-1])
     except ValueError:
         return False
     camera = msg.get("camera_entity") or ""
-    bucket = recognition._lighting_bucket(hass)
+    # An uploaded file says nothing about the light outside right now.
+    bucket = recognition._lighting_bucket(hass) if camera else "day"
     guessed = (msg.get("guessed") or "").strip()
     if guessed and not recognition.answer_llm_guess(camera, guessed):
         guessed = ""    # judged already
 
     def _store():
         name = face_roster.canonical_name(msg["name"]) or msg["name"]
-        if not recognition.add_face_reference(name, raw, bucket=bucket, camera=camera):
+        # Read before storing, so the matcher is never shown the photo it's tested on.
+        others = ({} if recognition.has_manual_photo(name, raw)
+                  else llm_recognition.reference_photos())
+        if not recognition.add_manual_reference_sync(name, raw, bucket=bucket, camera=camera):
             return None
         if not face_roster.is_resident(name) and not guest_roster.is_known_guest(name):
             # Photos only count for people JARVIS knows. A guest is the safe
@@ -4316,14 +4309,17 @@ async def _add_labelled_face(hass: HomeAssistant, msg: dict) -> bool:
             recognition.record_llm_calibration(
                 said, "agreed" if right else "wrong_person",
                 source="user_confirmed" if right else "user_correction")
-        return name, right
+        return name, right, others
 
     done = await hass.async_add_executor_job(_store)
     if not done:
         return False
-    name, right = done
+    name, right, others = done
     jarvis_log("CAMERA", f"Face photo added: {name}"
                + ("" if right else f" (the guess was {guessed})"))
+    if not guessed and others:
+        hass.async_create_task(llm_recognition.calibrate_enrollment(
+            hass, name, base64.b64encode(raw).decode(), others))
     return True
 
 

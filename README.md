@@ -31,11 +31,23 @@ Everything past this point — vision, doorbell analysis, the Iron Man HUD's liv
 
 ## What it does
 
-**Voice & conversation.** A pluggable LLM brain (Groq, OpenAI, Anthropic, Gemini, a custom OpenAI-compatible endpoint, or a local Ollama server) drives natural conversation through the Home Assistant voice pipeline, answered in a custom Piper TTS voice. Works with ESP32-S3 satellites, Wyoming, and Google speakers.
+**Voice & conversation.** A pluggable LLM brain (Groq, OpenAI, Anthropic, Gemini, a custom OpenAI-compatible endpoint, or a local Ollama server) drives natural conversation through the Home Assistant voice pipeline, answered in a custom Piper TTS voice. Works with ESP32-S3 satellites, Wyoming, and Google speakers. JARVIS knows which room you're speaking from, so "turn on the lights" means *these* lights. Switch on **streaming replies** and it starts talking before the whole answer is written; switch on **barge-in** and you can cut it off mid-sentence to correct it.
 
 **Web research & schedule awareness.** Ask about the outside world — current events, facts, "what's the latest on…" — and JARVIS looks it up (DuckDuckGo out of the box, no key; or a self-hosted SearXNG). It reads your `calendar.*` entities too, surfacing upcoming events and flagging conflicts — overlaps and tight back-to-back transitions.
 
 **Answers from your own paperwork.** Drop appliance manuals and receipts (PDF, `.txt`, `.md`) into `/config/jarvis/documents`, then ask "what's the filter size for the furnace?" or "when did we buy the dishwasher?" — JARVIS answers from your documents and cites the source. Keyword retrieval out of the box; with Ollama, flip on **semantic search** for meaning-based matching, with nothing extra to install.
+
+**Everyday help.** Add to your shopping and to-do lists, run named kitchen timers that survive a restart, and play music in the room you're in. JARVIS also keeps an eye on **home upkeep** (low batteries, devices gone quiet, pending updates, a stale backup) and brings it up in your briefing instead of nagging. Share a photo in the chat and ask about it: the picture is used for that one answer and never stored.
+
+**Beyond the room.** JARVIS can put a camera, your agenda or the weather on a screen, announce who's calling, text you and answer your texts, place a phone call, take a message from a visitor at the door without revealing who is home, and interpret between two languages. These are **off until you turn them on**, except that texting someone on request works as soon as Google Voice is connected.
+
+**Robots, workshop & car.** It won't send a robot vacuum into a room that looks occupied, speaks up when a 3D print finishes or fails, and can tell you whether the car is locked and charged.
+
+**"What if?"** Ask "what if I drop the heat 3 degrees tonight?" or "what if I run the dishwasher at 2am?" and JARVIS estimates the effect from your home's own history. You get a range, or a plain "not enough data", and it changes nothing until you say so.
+
+**Runs the house *and* its setup.** Ask how your home is organised or which integrations are failing. With a switch that's off until a Home Assistant administrator enables it, JARVIS can also reorganise it by conversation, reading each change back to you first. [How that's kept safe →](#home-administration-by-conversation)
+
+**One AI for your automations too.** JARVIS can act as a Home Assistant **AI Task** entity, so an automation can ask it for structured data or a yes/no answer about a snapshot, using the same model as your voice assistant.
 
 **The JARVIS voice.** Modelled on Stark's JARVIS: dry, precise, unflappable, quietly witty — and strictly situational about it. The wit is a scalpel, not a hammer, and it goes silent the instant something is wrong. JARVIS does not quip during a smoke alarm. A **banter level** setting (plain / dry / full) tunes how much character surfaces, and urgent and grave events always speak plainly regardless.
 
@@ -45,7 +57,7 @@ Everything past this point — vision, doorbell analysis, the Iron Man HUD's liv
 
 **The Local Mind.** When a cloud provider is unreachable, JARVIS falls back to a deterministic, heuristic event-triage and phrasing layer (`local_mind.py`) so routine alerts, safety monitoring, and basic event decisions keep working offline — without claiming parity with full cloud reasoning, multi-step planning, or open-ended research (see [Offline capability contract](#offline-capability-contract)).
 
-**Safety & security.** Proactive monitoring for freezing pipes, smoke/CO/water, unauthorized entry, and nighttime lockdown — occupancy-gated so enforcement only happens when it should.
+**Safety & security.** Proactive monitoring for freezing pipes, smoke/CO/water, unauthorized entry, and nighttime lockdown — occupancy-gated so enforcement only happens when it should. Two opt-in extras: **emergency escalation**, which contacts people you choose, repeatedly, when no one acknowledges an alert, and a gentle **wellness check** when a daily routine quietly breaks.
 
 **An Iron Man HUD dashboard.** A dark-cyan glassmorphism control panel with a live isometric 3D house, per-room occupancy glow, radial telemetry gauges, an event feed, a doorbell-training view, and surfaced automation suggestions. [Get your own house in 3D →](#your-house-in-3d)
 
@@ -72,6 +84,8 @@ The **Residence** tab draws a live 3D model of your home and lights up the rooms
 2. **Draw your rooms.** In **Settings → Home → Floor Plan Editor**, use **+ Add Room** for each room. You can import a photo or scan of your floor plan as a background (**Import BG**) and trace over it, and add outdoor zones and your property line.
 3. **Import from SweetHome3D.** If you already have your home drawn in [SweetHome3D](https://www.sweethome3d.com/), the converter in `scripts/` turns it into a JARVIS floor plan, keeping exact room shapes and floors. See [Importing a floor plan](docs/floor-plan-import.md).
 
+To line your plan up with the real building, the editor has an optional **satellite background** (Esri imagery, off by default). It's a visual aid only.
+
 Name each room after its Home Assistant **area** so occupancy lights up the right room. The plan isn't just for show: JARVIS uses which rooms connect to each other to follow a likely route inward when it investigates a possible intrusion.
 
 ## FAQ
@@ -88,7 +102,7 @@ Those answer when you speak to them. JARVIS does that too, since it plugs into t
 - It keeps making decisions offline through the Local Mind.
 
 **Does it work with Ollama or other local models? Can it run fully offline?**
-Yes. Choose Ollama (or any OpenAI-compatible endpoint) as the provider and point it at your server, for example `http://gpu-server:11434/v1`. No API key or cloud account is needed. With a local model for every role, nothing leaves your network. If a cloud provider becomes unreachable, the offline Local Mind takes over event decisions, so alerts and judgment keep working.
+Yes. Choose Ollama (or any OpenAI-compatible endpoint) as the provider and point it at your server, for example `http://gpu-server:11434/v1`. No API key or cloud account is needed. With a local model for every role, none of your conversations or camera images go to an AI provider. (Features that look things up, such as web research or weather alerts, still need the internet.) If a cloud provider becomes unreachable, the offline Local Mind takes over event decisions, so alerts and judgment keep working.
 
 **Which AI providers does it support? Is there a free option?**
 Groq, OpenAI, Anthropic, Gemini, Ollama, and any custom OpenAI-compatible endpoint. You can use a different provider for each role (conversation, classifier, reasoning, vision). [Groq](https://console.groq.com)'s free tier is the recommended starting point, and Ollama costs nothing if you have the hardware.
@@ -97,21 +111,22 @@ Groq, OpenAI, Anthropic, Gemini, Ollama, and any custom OpenAI-compatible endpoi
 No. You need Home Assistant 2024.10+ with HACS and one LLM provider, and you can be talking to it in about five minutes. Cameras (Frigate recommended, Nest supported), ESP32-S3 voice satellites, and a local GPU are all optional upgrades.
 
 **Will it take actions on its own?**
-Not at first. By default JARVIS offers, and you decide. Only after you've accepted the same kind of offer three times does it start doing that one thing on its own. It still logs the action, and you can revoke that trust at any time. Sensitive actions such as unlocking can require voice confirmation.
+Not at first. By default JARVIS offers, and you decide. Only after you've accepted the same kind of offer three times does it start doing that one thing on its own. It still logs the action, and you can revoke that trust at any time. Sensitive actions such as unlocking can require voice confirmation, and changing your Home Assistant setup is off until an administrator enables it.
 
 **How close is this to the JARVIS from the movies?**
 An honest answer, by part:
 - **The mind is the real work — but it isn't finished.** JARVIS isn't if-this-then-that; it runs an agentic loop over a decision kernel (world model → situations → authority → plan → verify). That architecture genuinely exists, but it isn't yet the whole operating system. By the project's own tracked metric, **73.0% of the 58 kernel cells that *can* be wired are** — the headline, measured only over the paths a contract can actually apply to (the ~80% goal). Of those 58 applicable cells, **60.3% (35) are fully authoritative**, **19.0% (11) are at parity**, and **0% are observe-only shadow** (shadow earns 0 credit in the honest headline); counted across the *full* **105-cell** grid (including the 47 cells that are N/A by design), it is **40.3%**. Note that *reference* adoption (a module importing a kernel primitive, tracked in [`KERNEL_ADOPTION.md`](KERNEL_ADOPTION.md)) reads higher than true behavioural coverage, and several `enforce`-declared seams still default OFF until owner-enabled — see [`KERNEL_COVERAGE.md`](KERNEL_COVERAGE.md) and [`docs/M0_BASELINE_REPORT.md`](docs/M0_BASELINE_REPORT.md) for the exact denominators, defaults, and live callers. And the ceiling is real — it's an LLM reasoning over *your home's* state, not something that invents new physics.
-- **The body is deliberately bounded.** JARVIS senses and acts entirely through Home Assistant, by design. It has "eyes" (cameras), "senses" (sensors) and "hands" (anything HA can control) — but no robotics and no ubiquity, and that's the point of being an integration rather than a platform.
-- **The persona is there; the reflexes aren't.** It has a voice, a personality, and banter. What's missing is sub-second, interrupt-me-mid-sentence fluidity — the response latency of today's LLMs. That's the genuine frontier, and it's partly an engineering problem the design chips at (tiered routing so the big model isn't in every loop, local-first, anticipating so it acts before you finish asking) and partly a safety boundary kept on purpose (consequential actions hold for a human — see *"Will it take actions on its own?"* above).
+- **The body is deliberately bounded.** JARVIS senses and acts entirely through Home Assistant, by design. It has "eyes" (cameras), "senses" (sensors) and "hands" (anything HA can control, robot vacuums included) — but no body of its own and no ubiquity, and that's the point of being an integration rather than a platform.
+- **The persona is there; the reflexes are arriving.** It has a voice, a personality, and banter. It can now stream a reply as it's written and be interrupted mid-sentence, though both are opt-in and how quick it feels still depends on your model and hardware. What remains is today's LLM latency, which the design chips at (tiered routing so the big model isn't in every loop, local-first, anticipating before you ask), plus a safety boundary kept on purpose (consequential actions hold for a human — see *"Will it take actions on its own?"* above).
+- **It hasn't passed its own final exam yet.** The project defines 14 scenarios JARVIS must handle end to end before it's called finished (a project milestone, not a safety certification). That isn't signed off: that takes a multi-day run on real hardware, and automated tests can't stand in for it. See [`docs/M12_CERTIFICATION_READINESS.md`](docs/M12_CERTIFICATION_READINESS.md).
 
 Short version: a sophisticated, layered autonomous kernel with a high-fidelity persona — **strong mind, real voice, deliberately HA-bounded body — where the frontier is reflex speed, not intelligence.**
 
 **Where does my data go?**
-It stays in your Home Assistant instance under `/config/jarvis/`. There is no JARVIS cloud and no telemetry. The only things sent out are calls to the LLM and vision providers you configure, and nothing at all if those are local. See [Privacy & your data](#privacy--your-data).
+It stays in your Home Assistant instance under `/config/jarvis/`. There is no JARVIS cloud and no telemetry. What goes out is what a feature needs to work: requests to the LLM and vision providers you configure (none if those are local), and lookups such as web search, weather alerts and travel times. See [Privacy & your data](#privacy--your-data).
 
 **What languages does it speak?**
-It follows your Home Assistant language, and it replies in the language you spoke to it in. The panel and setup dialogs are translated into 20 languages; see [Languages](#languages).
+It follows your Home Assistant language, and it replies in the language you spoke to it in. The panel is translated into 22 language variants and the setup dialogs into 20; see [Languages](#languages).
 
 **How do I install it?**
 Open HACS, search for **JARVIS AI Assistant**, install it, and restart Home Assistant. Then add it under *Settings → Devices & Services*. Full steps are in [Installation](#installation).
@@ -123,15 +138,42 @@ tools the agent invokes on its own; most also have a panel control.
 
 **Conversation & delegation**
 - Natural voice/text conversation through the Home Assistant pipeline, in the MCU-JARVIS persona with a tunable banter level.
+- **Streaming replies** and **barge-in** (both off by default; streaming needs Home Assistant 2025.7+). Casual speech never cuts off a safety announcement.
+- **Photo input** — attach a picture in the panel's chat and ask about it. Held only for that answer; never written to disk.
+- **Interpreter mode** (`start_interpreter`, `stop_interpreter`) — translates each spoken turn between two languages until you stop it or it times out. Off by default.
 - **Ephemeral sub-agents** (`delegate_task`) — for a complex, self-contained slice of a request, JARVIS spins up a focused in-process sub-agent with a minimal objective, a curated read-only tool subset, and a small turn budget, then folds the result back. Sub-agents can't actuate or recurse; depth is capped. On a single-GPU host they run serially, so the win is a tight focused context, not parallelism.
 
 **Devices, scenes & home state**
-- Control one device or many at once, run scenes and scripts, and execute multi-step plans (`control_device`, `bulk_control`, `run_scene_or_script`, `execute_plan`).
+- Control one device or many at once, run scenes and scripts, and execute multi-step plans (`control_device`, `bulk_control`, `press_button`, `run_scene_or_script`, `execute_plan`). "The lights" means the room you're in; "all the lights" means the house.
 - Query live state, search entities, list a room's devices, and summarize the whole home (`get_entity_state`, `search_entities`, `get_area_devices`, `get_home_summary`).
 - Read Home Assistant's recorded history and logbook — "what happened while I was out" (`activity_history`).
+- Play a song, artist, playlist or station through Music Assistant, in the room you asked from (`play_music`).
+- **Show it on a screen** (`show_on_screen`) — a camera, agenda, weather, energy or chart on a TV or tablet. A private-room camera, or a named person's agenda, is refused if someone JARVIS knows is in the room shouldn't see it. Off by default.
+
+<a id="home-administration-by-conversation"></a>
+**Home administration by conversation**
+- **Ask about the setup** (`admin_report`) — areas with their floors, labels and device counts, and installed integrations with their state. Always read-only, and it never exposes a credential.
+- **Change the setup** (`administer_home`) — create or rename an area or floor, create a label, hide or un-hide an entity. **Off by default, and only a Home Assistant administrator can enable it**; nothing JARVIS learns can switch it on or widen it. JARVIS is instructed to read each change back and wait for your yes, and completed changes are logged. That yes is relayed by the model rather than checked separately, so leave this off if you want a hard guarantee.
+- **Never, even when it's on:** delete an entity, device, area or floor; touch an integration's credentials; hide a lock, alarm panel, or smoke/CO/gas/leak sensor; or change JARVIS's own configuration.
+
+**Household & upkeep**
+- To-do and shopping lists on any `todo.*` entity (`manage_list`), and countdown timers that survive a restart (`manage_timer`). Adding to a list, reading one, and timers all work offline.
+- Low batteries, long-offline devices, pending updates and a stale backup (`upkeep_report`) — in your briefing or on request. JARVIS never installs an update itself.
+- **What-if estimates** (`what_if`) for a thermostat change or moving an appliance to another time, checked against your own history where there's enough of it.
+- When people usually leave and get home (`usual_times`), and where a camera last saw something (`where_last_seen`).
+
+**Robots, workshop, car & network**
+- Send a robot vacuum to a room (`send_vacuum`), with a guard against occupied rooms and overlapping robots. Optional alerts when a robot is stuck, and an offer to clean once everyone has left.
+- 3D-printer progress on request (`workshop_status`), with optional finish, failure and pause alerts and a camera look at the print bed.
+- Car charge or fuel, range, locks and location (`car_status`) — read-only. Optionally offers to warm or cool the cabin before you leave.
+- What your existing network monitor has found (`network_status`) — JARVIS reports, your monitor acts. Off by default.
 
 **Schedule & communications**
-- Read household `calendar.*` entities, surface upcoming events, and flag overlaps and tight back-to-back transitions (`calendar_agenda`).
+- Read household `calendar.*` entities, look up and add events, and flag overlaps and tight back-to-back transitions (`calendar_agenda`, `calendar_lookup`, `calendar_create_event`).
+- Pass a message on the speakers (`relay_message`), hold one until someone is next seen (`notify_when_seen`), or push to your phone (`send_notification`).
+- **Texts and calls** (`send_text`, `place_call`) — by voice or from the **Call & Text** panel, through a service you connect (such as the [Google Voice integration](https://github.com/sam3gp8/google-voice-ha), or your own SIP/VoIP setup for calls). JARVIS only texts you, numbers you've entered, or a saved contact, and is told to check with you before calling any other number. Common emergency numbers (such as 911, 999 and 112) are blocked for calls. Texts it answers get read-only tools, so nobody can control your home by SMS. Calling, alerts by text, answering texts, and reaching out **on its own initiative** are each off by default.
+- **Incoming-call announcements** that stay quiet while the house sleeps, unless the caller is on your urgent list. Off by default.
+- **Visitor dialogue** (`talk_to_visitor`) — greets someone at the door, takes a message, and in its own replies never says who is home or whether anyone is. (Words you dictate are spoken as given.) Off by default.
 - **Read-only email** (`read_email`) — check the inbox over IMAP, read-only by construction (opens with EXAMINE, fetches with BODY.PEEK, never marks/moves/deletes); fetched mail is sanitized and treated as untrusted. The password lives in `secrets.yaml`.
 - Scheduled morning/evening **briefings** — weather, calendar, overnight events, energy, and active hazards, occupancy-gated.
 
@@ -140,7 +182,8 @@ tools the agent invokes on its own; most also have a panel control.
 - Answer from your own manuals and receipts (`search_documents`, `ingest_documents`) — keyword out of the box, or Ollama-embedded semantic search.
 
 **Cameras & vision**
-- Look at a camera on demand and describe it (`look_at_camera`); report who's recognized at the door (`who_do_you_see`).
+- Look at a camera on demand and describe it (`look_at_camera`), or listen to one for a few seconds (`listen_to_camera`); report who's recognized at the door (`who_do_you_see`).
+- Optionally note what your cameras detect on their own (person, vehicle, doorbell) without spending a model call.
 - Automatic doorbell-press analysis, package/mail detection, and silent visitor learning over Nest and Frigate feeds.
 
 **Awareness, diagnostics & energy**
@@ -155,15 +198,20 @@ tools the agent invokes on its own; most also have a panel control.
 - Confirm or dismiss intrusion events and acknowledge alerts by voice (`dismiss_intrusion`, `acknowledge_alert`); optional voice-confirmation before sensitive actions like unlocking.
 - **Security-posture audit** (`security_audit`) — ask "is my setup secure?" and JARVIS reports what's exposed or unguarded: remote access served over plain `http://`, sensitive actions (unlock / disarm / open a garage/gate/door) that voice can trigger *without* confirmation, security entities reachable by the agent, and long-lived access tokens. Read-only — it scans nothing on the network and changes nothing; findings come back ordered most-serious first.
 - **Driving mode** — when your phone is connected to the car (Android Auto), route selected proactive alerts (departure/leave-now reminders, briefings, security & hazard alerts) to the car screen instead of speaking them to an empty house, and optionally silence home speakers while driving. Auto-detects the companion app's Android Auto sensor; off until enabled.
+- **Emergency escalation** — when a confirmed intrusion, smoke, CO, gas or water alert goes unacknowledged, JARVIS calls, texts or pushes the contacts you choose, round after round, until someone acknowledges or your maximum is reached. No model needed, and it survives a restart. It isn't a way to reach emergency services, so don't add one as a contact. Off by default.
+- **Wellness check** — if no one has moved by a time you set, or a room stays occupied too long, JARVIS asks gently whether you're all right and contacts others only if no one answers and emergency escalation is on. Off by default.
 
-> **Safety boundary — please read.** JARVIS's intrusion, hazard, freeze and sensor handling is best-effort *awareness and notification* layered over Home Assistant. It is **not** a certified life-safety or monitored-alarm system and must not replace one: keep your certified smoke, CO and water-leak detectors, and a professionally monitored security/alarm system if you rely on one. JARVIS raises a *critical sensor-event notification* when a smoke/CO/leak sensor fires; it does not yet model those as a fully verified hazard lifecycle, and its monitoring can be degraded by a sensor, network or provider failure.
+> **Safety boundary — please read.** JARVIS's intrusion, hazard, freeze and sensor handling is best-effort *awareness and notification* layered over Home Assistant. It is **not** a certified life-safety or monitored-alarm system and must not replace one: keep your certified smoke, CO and water-leak detectors, and a professionally monitored security/alarm system if you rely on one. JARVIS raises a *critical sensor-event notification* when a smoke/CO/leak sensor fires, and escalation and wellness checks are supplementary: they are not a medical device or a monitored alarm, and they are **not a way to reach emergency services**. In an emergency, call for help yourself. Any of this can be degraded by a sensor, network or provider failure.
 
 **Modes, memory, goals & suggestions**
 - Set operational modes, including custom ones (`set_mode`), and tune how much JARVIS acts on its own (`manage_autonomy`).
 - Remember facts you tell it (`remember`); open and track standing goals (`create_goal`, `update_goal`, `manage_goals`) and schedule follow-ups (`schedule_followup`, `manage_followups`).
 - Review, approve, or dismiss the automations it proposes from observed patterns (`review_suggestions`, `approve_suggestion`, `dismiss_suggestion`). Suggestions are only offered when they carry a real action (lights, locks, covers, climate, announcements), including occupancy-aware "if this, then that" rules such as lights that stay on until a room is empty or turn on/off as ambient lux crosses a level. Garage-door confirmation suggestions are opt-in under **Settings**.
-- **Author an automation from plain language** (`create_automation`) — "turn the porch light on at sunset" becomes a real Home Assistant automation. Every entity and service it references is checked against your actual home *before* it's installed; a made-up or misspelled name is refused with the closest real one rather than quietly creating an automation that never fires.
+- **Author an automation from plain language** (`create_automation`) — "turn the porch light on at sunset" becomes a real Home Assistant automation. Every entity and service it references is checked against your actual home *before* it's installed; a made-up or misspelled name is refused with the closest real one rather than quietly creating an automation that never fires. It understands button and remote gestures too (double-press, hold).
 - Mute a noisy entity from awareness, or force it back in (`ignore_entity`, `unignore_entity`); read opt-in wearable/wellbeing context (`wellbeing_context`).
+
+**For your own automations**
+- **AI Task entity** — use JARVIS from `ai_task.generate_data` for structured output or a question about text or a camera snapshot. It can't control devices, and it refuses snapshots of private rooms. It doesn't generate images yet. Off by default.
 
 **Resilience & privacy**
 - The **Local Mind** keeps JARVIS useful with no internet — common intents, home-state queries, device/scene/mode control, and event decisions + phrasing all run locally. It is **not** a full offline brain: complex conversation, general reasoning, multi-step planning, camera scene-analysis and web research still escalate to the providers you configure and are degraded or unavailable when those are down. See the [offline capability contract](#offline-capability-contract).
@@ -180,6 +228,9 @@ What still works when your model/cloud providers are unreachable. The home itsel
 | --- | --- |
 | Device / scene / script / mode control, entity & area queries, home-state summary | **Local** — this is Home Assistant itself; no external model needed |
 | Common voice/text intents (turn X on/off, set, query) | **Local** — the Local Mind's intent + entity resolution |
+| Timers; adding to and reading lists | **Local** — handled by the offline engine |
+| Upkeep, what-if, car, printer and setup reports | **Local data and calculation**, but asking in conversation needs a model (a local one is fine) |
+| Emergency escalation decisions | **Local** — reaching someone still depends on your phone, SMS or push service |
 | Event decisions & notification phrasing (what matters, how to say it) | **Local** — the Local Mind |
 | Intrusion / hazard / freeze / lockdown monitoring | **Local** — runs on HA sensor state; camera *confirmation* of an event needs the vision provider |
 | Face recognition | **Local** when Frigate / Double Take run on your network; the best-effort LLM face *guess* is external |
@@ -296,6 +347,9 @@ This lives in `/config/jarvis/config.json` (merge it into the existing object �
 | `package_detection` | Watch porch cameras for packages and mail; courier motion and mailbox sensors trigger a prompt announcement. |
 | `vision_min_interval` | **Throttle automatic camera analyses** to protect your vision provider's daily token budget (e.g. Groq's TPD cap). A minimum gap, in seconds, between *automatic* analyses (motion → silent vision, auto event reviews); `0` (default) is off. Set it in **Settings → AI Models → Vision**. Explicit requests (the `analyze_camera` service / "look at the camera" tool), doorbell presses, and person-confirmation are never throttled. |
 | Floor plan from a vacuum map | In **Residence → floor-plan editor**: **Import Map** pulls a robot-vacuum / dashboard image entity in as the floor-plan background, and **Detect Rooms** segments that map's room colours into room polygons automatically — review, rename and position them, then Save. No OpenCV dependency (Pillow + numpy, already shipped with Home Assistant). |
+| Changing the home's setup | Lets JARVIS create or rename areas and floors, add labels, and hide entities. **Off** until an administrator enables it. |
+| Streaming replies / barge-in | Start speaking before the answer is finished, and let you interrupt. Both **off** by default. |
+| Emergency escalation / wellness check | Who to contact, how long to wait and how many rounds; your own morning and room rules. Both **off** by default. |
 | `cognition_threshold` | How salient an event must be before JARVIS escalates it. |
 | `memory_backend` / `memory_pgvector_dsn` | **Advanced, opt-in.** Long-term memory stays on local SQLite/ChromaDB by default (no setup). Set `memory_backend: pgvector` and a `memory_pgvector_dsn` to move the semantic store to your own Postgres + pgvector for a large memory. Requires the `psycopg` driver and a reachable Postgres with the `vector` extension; if either is missing it falls back to the local default, so it can't break a working install. |
 
@@ -303,7 +357,7 @@ This lives in `/config/jarvis/config.json` (merge it into the existing object �
 
 JARVIS follows your Home Assistant language automatically, and you can override it in **Settings → General → Language** (or leave it on *Auto*). The setup and configuration dialogs are localized through Home Assistant's own translation system; the in-panel HUD is localized by JARVIS. Anything not yet translated falls back cleanly to English, so nothing ever breaks.
 
-**Fully localized (panel + setup dialog):** French, German, Spanish, Italian, Portuguese, Brazilian Portuguese, Dutch, Simplified Chinese, Traditional Chinese, Czech, Danish, Finnish, Norwegian, Polish, Romanian, Russian, Slovak, Swedish, Turkish, Ukrainian — 20 languages, each covering both the in-panel HUD and the Home Assistant setup/configuration dialogs.
+**Fully localized (panel + setup dialog):** French, German, Spanish, Italian, Portuguese, Brazilian Portuguese, Dutch, Simplified Chinese, Traditional Chinese, Czech, Danish, Finnish, Norwegian, Polish, Romanian, Russian, Slovak, Swedish, Turkish, Ukrainian — 20 languages, each covering both the in-panel HUD and the Home Assistant setup/configuration dialogs. The panel also has separate Hong Kong and Taiwan variants of Traditional Chinese.
 
 ### Help translate
 
@@ -316,7 +370,7 @@ To add a language or refine an existing one, copy an existing file, translate th
 
 ## Architecture
 
-JARVIS is a **Home Assistant custom integration** (domain `jarvis`, ~90 top-level Python modules plus subpackages) installed via HACS into `custom_components/jarvis/`. It runs in-process: it registers the conversation agent and voice pipeline and serves the custom dashboard panel directly. State and learned behavior persist under `/config/jarvis/` (a SQLite `patterns.db`, the curated `knowledge.db`, the reasoning cache, the doorbell-training dataset, and lockdown state) so JARVIS keeps getting smarter across restarts.
+JARVIS is a **Home Assistant custom integration** (domain `jarvis`, roughly 160 top-level Python modules plus subpackages) installed via HACS into `custom_components/jarvis/`. It runs in-process: it registers the conversation agent and voice pipeline and serves the custom dashboard panel directly. State and learned behavior persist under `/config/jarvis/` (a SQLite `patterns.db`, the curated `knowledge.db`, the reasoning cache, the doorbell-training dataset, and lockdown state) so JARVIS keeps getting smarter across restarts.
 
 The reasoning pipeline is layered for resilience and cost: local templates → learned cache → configured cloud or local (Ollama) model → the **Local Mind** heuristic event-triage fallback as the offline floor for routine alerts and safety. A connectivity breaker guards cloud calls, and every local decision logs its reasoning chain to the dashboard's log view.
 
@@ -342,23 +396,32 @@ authority-gated and journal-reconstructable), the **Cognitive/Agency Architectur
 (the whole assistant behaves as one across the canonical scenario classes). A
 governing [Constitution](docs/JARVIS_CONSTITUTION.md) fixes the invariants —
 a precedence ladder (safety over convenience), owner-gated enforcement that may
-only *tighten*, and capabilities that expire — and six CI kernel gates plus a
+only *tighten*, and capabilities that expire — and seven CI kernel gates plus a
 static audit hold the line that **more capability never means less governance**.
 The phased plan and its roadmap live in [`docs/KERNEL_PLAN.md`](docs/KERNEL_PLAN.md).
 
 ## Privacy & your data
 
-JARVIS is **local-first**. Everything it learns and stores lives inside your Home Assistant instance under `/config/jarvis/` — there is no JARVIS cloud, no telemetry, and nothing is sent anywhere except the LLM/vision calls you configure.
+JARVIS is **local-first**. Everything it learns and stores lives inside your Home Assistant instance under `/config/jarvis/` — there is no JARVIS cloud and no telemetry. What does leave your network is listed below.
 
 What's stored, and where:
 
 - **Learned behavior & patterns** — `patterns.db` (state changes and commands used to propose automations), `person_patterns` (per-person routines), and the reasoning cache. All local SQLite.
 - **Knowledge & memory** — the curated `knowledge.db` and conversation memory (vectors or FTS), local SQLite. Editable and erasable from the dashboard.
 - **Documents** — anything you drop in `/config/jarvis/documents` for the RAG agent, plus its index/vectors. Ingestion is path-guarded so it only ever reads inside that folder.
-- **Camera & vision** — snapshots are analyzed on demand and not retained by JARVIS; recording is Frigate's job, under your control.
+- **Camera & vision** — ordinary snapshots are analyzed and discarded, and recording is Frigate's job. The exceptions are stills JARVIS keeps so you can review them: recognized and unknown faces, intrusion snapshots, and the reference photos used for face recognition. The stills stay on your system and need a signed-in user to view, except that a phone notification carries a private link that works for 24 hours. Face and intrusion snapshots are deleted after 30 days at most by default (unless you've turned database cleanup off). Doorbell training keeps written descriptions, not pictures.
+- **Per-person memory** — a resident's recalled conversations are limited to their own plus shared ones.
+- **Photos you share in chat** — never written to disk.
 - **Biometrics** — **off by default and opt-in.** When enabled, JARVIS *reads* wearable entities Home Assistant already exposes for comfort context (e.g. being quieter when a sleep sensor says you're resting). It does not copy, store, or transmit health data, and it is explicitly **not medical** — it never diagnoses, alarms on, or clinically interprets a reading; anything concerning is deferred to your own device or a medical professional.
 
-What leaves your network is only what you choose: requests to whichever LLM provider (Groq/OpenAI/Anthropic/Gemini or a custom endpoint) and vision model you configure, or nothing at all if you run everything locally through Ollama. Swap any provider for a local model to keep the whole pipeline on-premises. Sensitive integration credentials are held by Home Assistant, not JARVIS.
+What leaves your network depends on what you use:
+
+- **Models** — requests to whichever LLM and vision provider you configure. Run everything through Ollama and these stay on-premises.
+- **Lookups** — web research (DuckDuckGo, or your own SearXNG), severe-weather and earthquake feeds (NWS, USGS, NASA; off by default), and travel times (OpenStreetMap and OSRM; both can be self-hosted, with a local-only switch).
+- **Things you turn on** — calls and texts through your phone service, email from your own mail server, and satellite tiles from Esri in the floor-plan editor.
+- **Setup and display** — the JARVIS voice files (Hugging Face), and the panel's fonts (Google Fonts) when you open it.
+
+Sensitive integration credentials are held by Home Assistant, not JARVIS.
 
 ## Support
 

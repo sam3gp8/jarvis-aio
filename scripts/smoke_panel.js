@@ -1431,7 +1431,7 @@ setTimeout(async () => {
   let _assignCall = null;
   const _origCallWS = el._hass.callWS.bind(el._hass);
   el._hass.callWS = async (m) => {
-    if (m && m.type === "jarvis/faces" && m.action === "add_reference") _assignCall = m;
+    if (m && m.type === "jarvis/faces" && m.action === "set_reference") _assignCall = m;
     return _origCallWS(m);
   };
   // Quentin's card shows a live camera frame (a data: URL), so labeling it as a
@@ -1477,7 +1477,7 @@ setTimeout(async () => {
   let _snapGrab = null, _snapEnroll = null;
   el._hass.callWS = async (m) => {
     if (m && m.type === "jarvis/camera_snapshot") _snapGrab = m;
-    if (m && m.type === "jarvis/faces" && m.action === "add_reference") _snapEnroll = m;
+    if (m && m.type === "jarvis/faces" && m.action === "set_reference") _snapEnroll = m;
     return _origCallWS(m);
   };
   await el._snapshotReferenceNow("Sam", "camera.back");

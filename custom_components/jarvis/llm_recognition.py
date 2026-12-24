@@ -37,7 +37,9 @@ _last_failure_log = 0.0
 
 # Shadow calibration: at most one comparison per resident per this interval, so a
 # busy camera doesn't spend vision tokens on the same person over and over (§7B).
-_SHADOW_CAL_THROTTLE = 900.0   # 15 min
+# Lowered 15→5 min (v9.329.0) so the training panel accrues samples in a usable
+# time instead of taking days to reach the graduation floor (#140 Phase 3).
+_SHADOW_CAL_THROTTLE = 300.0   # 5 min
 _last_shadow_cal: dict[str, float] = {}
 
 
@@ -149,19 +151,28 @@ def _reference_sheet(people: list) -> tuple:
     return out.getvalue(), [name for name, _ in rows]
 
 
-def _match_sync(client, model: str, image_b64: str, *,
-                prefer_night: Optional[bool] = None) -> Optional[dict]:
-    """Compare a frame with everyone's reference photos. Returns {name, confidence},
-    or None when the model doesn't recognise anyone or nobody has photos. Raises
-    :class:`MatchError` when the comparison itself failed. Runs on the executor."""
-    import base64
+def reference_photos(prefer_night: Optional[bool] = None) -> dict:
+    """``{name: [photo path, …]}`` for everyone the matcher knows who has photos.
+    Executor only (file I/O)."""
     from . import recognition
-    people = []
+    out = {}
     for name in _known_people():
         paths = recognition.face_reference_paths(
             name, prefer_night=prefer_night, limit=_SHEET_COLS)
         if paths:
-            people.append((name, paths))
+            out[name] = paths
+    return out
+
+
+def _match_sync(client, model: str, image_b64: str, *,
+                prefer_night: Optional[bool] = None,
+                photos: Optional[dict] = None) -> Optional[dict]:
+    """Compare a frame with everyone's reference photos, or just ``photos`` when
+    given. Returns {name, confidence}, or None when the model doesn't recognise
+    anyone or nobody has photos. Raises :class:`MatchError` when the comparison
+    itself failed. Runs on the executor."""
+    import base64
+    people = list((reference_photos(prefer_night) if photos is None else photos).items())
     if not people:
         return None
     try:
@@ -229,10 +240,12 @@ def _note_failure(model: str, exc: Exception) -> None:
 
 async def identify(hass, image_b64: str, camera_entity: str, *,
                    prefer_night: Optional[bool] = None,
+                   photos: Optional[dict] = None,
                    strict: bool = False) -> Optional[dict]:
     """Best-effort: is the person in ``image_b64`` someone with reference photos?
     Returns {name, confidence} or None. Opt-in. ``prefer_night`` selects
-    lighting-matched references; when unset it's derived from the sun. Never raises,
+    lighting-matched references; when unset it's derived from the sun. ``photos``
+    replaces the stored photos with an explicit set. Never raises,
     unless ``strict`` asks for :class:`MatchError` when no comparison was made."""
     if not image_b64 or not _enabled():
         return None
@@ -251,7 +264,7 @@ async def identify(hass, image_b64: str, camera_entity: str, *,
             raise MatchError(f"no client for vision provider '{provider}'")
         return await hass.async_add_executor_job(
             functools.partial(_match_sync, client, model, image_b64,
-                              prefer_night=prefer_night))
+                              prefer_night=prefer_night, photos=photos))
     except Exception as exc:
         _note_failure(model, exc)
         if strict:
@@ -338,15 +351,20 @@ async def shadow_calibrate(hass, camera_entity: str, expected_name: str,
     """Fire-and-forget shadow comparison (#41 §7B): run the LLM matcher on a frame
     that a backend already named confidently, and record whether it agreed, so the
     matcher's accuracy is measured without ever affecting the trusted cache or
-    intrusion. Gated on ``llm_face_recognition`` + ``llm_face_autotrain``,
-    ``backend_conf >= 85`` and ``expected_name`` being a resident; throttled to at
-    most once per resident per ``_SHADOW_CAL_THROTTLE``. Never raises."""
+    intrusion. Gated on ``llm_face_recognition``, ``backend_conf >= 85`` and
+    ``expected_name`` being a resident; throttled to at most once per resident per
+    ``_SHADOW_CAL_THROTTLE``.
+
+    Measurement is NO LONGER gated on ``llm_face_autotrain`` (v9.329.0): that
+    switch only governs auto-ENROLLMENT of reference files, so coupling the
+    accuracy measurement to it left most setups recording zero samples and the
+    training panel frozen (#140 Phase 3). Recording outcomes is read-only telemetry
+    — it never writes a reference and never touches the trusted cache. Never
+    raises."""
     try:
         if not image_bytes or not _enabled():
             return
-        from . import face_roster, jarvis_config, recognition
-        if not bool(jarvis_config.get("llm_face_autotrain", False)):
-            return
+        from . import face_roster, recognition
         if float(backend_conf or 0.0) < 85.0 or not face_roster.is_resident(expected_name):
             return
         canon = face_roster.canonical_name(expected_name) or expected_name
@@ -379,5 +397,59 @@ async def shadow_calibrate(hass, camera_entity: str, expected_name: str,
                               llm_conf=llm_conf, source="shadow"))
         _LOGGER.debug("JARVIS: shadow calibration for %s → %s (~%.0f%%)",
                       expected_name, outcome, llm_conf)
+    except Exception:
+        pass
+
+
+async def calibrate_enrollment(hass, name: str, probe_b64: str,
+                               paths_by_name: dict) -> None:
+    """Backend-free training sample (#140 Phase 3): score a just-enrolled resident
+    photo against that resident's OTHER references, with the other residents present
+    as distractors, and record the outcome — so the training panel progresses from
+    the user's own enrollments with no face backend at all.
+
+    This closes the chicken-and-egg gap where the only accuracy samples came from a
+    backend already naming the person. ``paths_by_name`` MUST be a snapshot taken
+    BEFORE the new frame was stored, so the probe itself is held OUT of the
+    comparison set (otherwise an upload would trivially 'agree' with itself and
+    inflate accuracy — the matcher would graduate without being any good on real
+    frames). The enrolling resident must already have ≥1 other reference.
+
+    Opt-in (``llm_face_recognition``). Records only to the calibration window via
+    ``record_llm_calibration`` — never the trusted cache, never intrusion. A single
+    uploaded frame can't graduate a resident on its own: graduation still needs
+    ≥3 references and ≥10 samples at ≥90% agreement, and a wrong-person correction
+    from a real sighting demotes immediately. Never raises."""
+    try:
+        if not probe_b64 or not _enabled():
+            return
+        from . import face_roster, recognition
+        canon = face_roster.canonical_name(name) or name
+        if not face_roster.is_resident(canon):
+            return
+        # A genuine hold-out needs at least one OTHER reference of this resident in
+        # the snapshot to compare the new frame against.
+        own = paths_by_name.get(canon) or paths_by_name.get(name) or []
+        if len(own) < 1:
+            return
+        # The person must be on the sheet even when there are more than fit.
+        ordered = {canon: own, **{n: p for n, p in paths_by_name.items()
+                                  if n not in (canon, name)}}
+        try:
+            match = await identify(hass, probe_b64, "", photos=ordered, strict=True)
+        except MatchError:
+            return   # a failed request says nothing about accuracy
+        if match is None:
+            outcome, llm_conf = "abstained", 0.0
+        else:
+            same = (face_roster.canonical_name(match.get("name", "")).strip().lower()
+                    == canon.strip().lower())
+            outcome = "agreed" if same else "wrong_person"
+            llm_conf = float(match.get("confidence", 0.0) or 0.0)
+        await hass.async_add_executor_job(
+            functools.partial(recognition.record_llm_calibration, canon, outcome,
+                              backend_conf=100.0, llm_conf=llm_conf, source="enroll"))
+        _LOGGER.debug("JARVIS: enrollment calibration for %s → %s (~%.0f%%)",
+                      canon, outcome, llm_conf)
     except Exception:
         pass

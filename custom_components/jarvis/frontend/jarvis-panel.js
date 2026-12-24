@@ -13742,6 +13742,10 @@ ${this._renderExcludedEntities(d)}
     body.querySelectorAll("input[type=file][data-faces-ref]").forEach(inp =>
       inp.addEventListener("change", (e) => this._uploadFaceReference(
         inp.getAttribute("data-faces-ref"), e.target.files && e.target.files[0])));
+    // Clear a resident's entire training set (primary photo + gallery).
+    body.querySelectorAll("[data-faces-refdel-res]").forEach(el =>
+      el.addEventListener("click", () => this._facesAction(
+        "clear_references", el.getAttribute("data-faces-refdel-res"))));
     // On-the-fly labeling (#140 / #388 follow-up): enroll a Recently-Seen frame
     // under a typed name (a new person, or an existing resident from the
     // suggestions) as that name's reference photo.
@@ -13864,7 +13868,7 @@ ${this._renderExcludedEntities(d)}
     try {
       const image = await this._captureFaceImage(cardEl);
       if (!image) { this._toast("✗ no snapshot available to assign", "err"); return; }
-      const msg = { type: "jarvis/faces", action: "add_reference", name, image };
+      const msg = { type: "jarvis/faces", action: "set_reference", name, image };
       if (cardEl.dataset.cam) msg.camera_entity = cardEl.dataset.cam;
       if (cardEl.dataset.guessed) msg.guessed = cardEl.dataset.guessed;
       await this._hass.callWS(msg);
@@ -13888,7 +13892,7 @@ ${this._renderExcludedEntities(d)}
       const res = await this._hass.callWS({ type: "jarvis/camera_snapshot", entity_id: cameraEntity });
       if (!res?.image) { this._toast("✗ no frame from that camera", "err"); return; }
       const image = `data:image/jpeg;base64,${res.image}`;
-      await this._hass.callWS({ type: "jarvis/faces", action: "add_reference", name, image, camera_entity: cameraEntity });
+      await this._hass.callWS({ type: "jarvis/faces", action: "set_reference", name, image, camera_entity: cameraEntity });
       if (this._faceRefs) delete this._faceRefs[name];
       this._toast(`✓ added a photo of ${name} from ${String(cameraEntity).replace(/^camera\./, "")}`, "ok");
       await this._fetchFaces();
@@ -13987,14 +13991,23 @@ ${this._renderExcludedEntities(d)}
     // Reference-photo control for resident cards (enrollment for the LLM matcher).
     let refCtl = "";
     if (ref_name) {
-      const lbl = has_ref ? "📷 Change photo" : "📷 Set photo";
-      refCtl = `<label class="faces-ref ${has_ref ? "set" : ""}"${ref_hint && !has_ref ? ' title="Add a reference photo to let best-effort recognition match this resident"' : ""}>${lbl}`
+      // Uploads ACCUMULATE into a training set (they no longer overwrite), so the
+      // label invites adding more — more angles/lighting train the matcher better.
+      const lbl = has_ref ? "📷 Add photo" : "📷 Set photo";
+      const lblTitle = has_ref
+        ? ' title="Upload another photo to train best-effort recognition — several varied photos (angles, day/night) work best"'
+        : (ref_hint ? ' title="Add a reference photo to let best-effort recognition match this resident"' : "");
+      refCtl = `<label class="faces-ref ${has_ref ? "set" : ""}"${lblTitle}>${lbl}`
         + `<input type="file" accept="image/*" data-faces-ref="${this._esc(ref_name)}" style="display:none"/></label>`;
       // An auto-enrolled reference (captured from a confident backend recognition)
       // is marked so the user can tell it from one they set — and knows a manual
-      // "Change photo" will make it sticky.
+      // "Add photo" will make it sticky.
       if (has_ref && auto_ref) {
-        refCtl += `<span class="faces-ref-auto" title="Auto-saved from a confident Frigate / Double Take recognition. Set your own photo to override.">auto</span>`;
+        refCtl += `<span class="faces-ref-auto" title="Auto-saved from a confident Frigate / Double Take recognition. Add your own photo to override.">auto</span>`;
+      }
+      // Clear the whole training set (primary photo + gallery) for this resident.
+      if (has_ref) {
+        refCtl += `<button class="faces-ref faces-refdel-res" data-faces-refdel-res="${this._esc(ref_name)}" title="Remove all of this resident's training photos">✕ photos</button>`;
       }
       // On-the-fly: enroll this resident's reference straight from the frame that
       // last saw them, no file upload needed (#140).
@@ -14046,7 +14059,7 @@ ${this._renderExcludedEntities(d)}
       const col = grad ? "#36d399" : "#9aa7b4";
       trainChip = `<div class="faces-train" title="Best-effort LLM face matcher training for this resident — it assists camera narration only once GRADUATED, and never affects intrusion alerts." `
         + `style="font-size:10px;letter-spacing:.3px;margin-top:4px;color:${col}">`
-        + `Photos ${refs} · Checks ${samples}/15${samples ? ` (${pct}%)` : ""} · <b>${grad ? "GRADUATED" : "TRAINING"}</b></div>`;
+        + `Photos ${refs} · Checks ${samples}/10${samples ? ` (${pct}%)` : ""} · <b>${grad ? "GRADUATED" : "TRAINING"}</b></div>`;
     }
     return `<div class="faces-card" data-cam="${this._esc(camera_entity || "")}" data-guessed="${this._esc(guessed || "")}">
       <div class="faces-thumb" title="Click to enlarge">${thumb}${badge}${srcChip}</div>

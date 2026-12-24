@@ -220,8 +220,8 @@ def _shows(sheet, color):
 
 def test_every_kind_of_training_photo_reaches_the_model(mods):
     mods.fr.add_resident("Sam")
-    assert mods.rec.add_face_reference("Sam", _jpeg(RED))
-    assert mods.rec.add_face_reference("Sam", _jpeg(GREEN))      # labelled later
+    assert mods.rec.add_manual_reference_sync("Sam", _jpeg(RED))
+    assert mods.rec.add_manual_reference_sync("Sam", _jpeg(GREEN))      # labelled later
     assert mods.rec._auto_enroll_reference_sync("Sam", _jpeg(BLUE), camera="camera.a")
     eyes = _Eyes()
     assert mods.llm._match_sync(eyes, "m", FRAME)["name"] == "Sam"
@@ -235,7 +235,7 @@ def test_always_two_images_however_many_people(mods, people):
     for n in names:
         mods.fr.add_resident(n)
         for _ in range(3):
-            assert mods.rec.add_face_reference(n, _jpeg())
+            assert mods.rec.add_manual_reference_sync(n, _jpeg())
     eyes = _Eyes('{"name": "%s", "confidence": 80}' % names[-1])
     assert mods.llm._match_sync(eyes, "m", FRAME)["name"] == names[-1]
     assert len(eyes.images) == 2
@@ -261,7 +261,7 @@ def test_a_sideways_phone_photo_is_turned_upright(mods):
 
 def test_guests_with_photos_are_matched_too(mods):
     mods.gr.set_guest("Bob")
-    mods.rec.add_face_reference("Bob", _jpeg())
+    mods.rec.add_manual_reference_sync("Bob", _jpeg())
     eyes = _Eyes('{"name": "Bob", "confidence": 90}')
     assert mods.llm._match_sync(eyes, "m", FRAME)["name"] == "Bob"
 
@@ -270,9 +270,9 @@ def test_a_guest_entry_for_a_residents_alias_is_not_a_second_person(mods):
     mods.fr.add_resident("Sam")
     mods.fr.add_alias("sam_g", "Sam")
     mods.gr.set_guest("sam_g")
-    mods.rec.add_face_reference("Sam", _jpeg())
+    mods.rec.add_manual_reference_sync("Sam", _jpeg())
     assert mods.llm._known_people() == ["Sam"]
-    mods.rec.remove_all_references("sam_g")
+    mods.rec.clear_all_references("sam_g")
     assert mods.rec.reference_count("Sam") == 1
 
 
@@ -290,14 +290,14 @@ async def test_a_slow_answer_does_not_replace_a_newer_guess(mods, fake_hass, mon
 @pytest.mark.parametrize("client", [_Eyes(""), None])
 def test_a_failed_request_is_not_the_same_as_unknown(mods, client):
     mods.fr.add_resident("Sam")
-    mods.rec.add_face_reference("Sam", _jpeg())
+    mods.rec.add_manual_reference_sync("Sam", _jpeg())
     with pytest.raises(mods.llm.MatchError):
         mods.llm._match_sync(client, "m", FRAME)
 
 
 async def test_a_failed_request_is_logged_and_not_counted(mods, fake_hass, monkeypatch, caplog):
     mods.fr.add_resident("Sam")
-    mods.rec.add_face_reference("Sam", _jpeg())
+    mods.rec.add_manual_reference_sync("Sam", _jpeg())
     monkeypatch.setattr(mods.jc, "get", lambda k, d=None: d if isinstance(d, str) else True)
     mods.llm._last_shadow_cal.clear()
     mods.llm._last_failure_log = 0.0
@@ -318,33 +318,33 @@ async def test_a_failed_request_is_logged_and_not_counted(mods, fake_hass, monke
 
 def test_adding_photos_keeps_the_earlier_ones(mods):
     for i in range(10):
-        assert mods.rec.add_face_reference("Sam", _jpeg((i * 20, 0, 0)))
-    # The main photo plus the newest _MAX_USER_REFS.
-    assert mods.rec.reference_count("Sam") == 1 + mods.rec._MAX_USER_REFS
+        assert mods.rec.add_manual_reference_sync("Sam", _jpeg((i * 20, 0, 0)))
+    # The main photo plus the newest _MAX_MANUAL_REFS.
+    assert mods.rec.reference_count("Sam") == 1 + mods.rec._MAX_MANUAL_REFS
 
 
 def test_a_labelled_photo_keeps_the_auto_photo_it_replaces(mods):
     mods.rec._auto_enroll_reference_sync("Sam", _jpeg(BLUE), camera="camera.a")
     assert mods.rec.is_auto_reference("Sam")
-    mods.rec.add_face_reference("Sam", _jpeg(RED))
+    mods.rec.add_manual_reference_sync("Sam", _jpeg(RED))
     assert not mods.rec.is_auto_reference("Sam")
     assert mods.rec.reference_count("Sam") == 2
 
 
 def test_reassigning_carries_the_labelled_photos(mods):
     for i in range(7):
-        mods.rec.add_face_reference("Wrong", _jpeg((i * 30, 0, 0)))
-        mods.rec.add_face_reference("Right", _jpeg((0, i * 30, 90)))
+        mods.rec.add_manual_reference_sync("Wrong", _jpeg((i * 30, 0, 0)))
+        mods.rec.add_manual_reference_sync("Right", _jpeg((0, i * 30, 90)))
     assert mods.rec.reassign_references("Wrong", "Right")["moved"] == 7
     assert mods.rec.reference_count("Right") == 14
     assert mods.rec.reference_count("Wrong") == 0
 
 
 def test_removing_someone_removes_every_photo(mods):
-    mods.rec.add_face_reference("Sam", _jpeg(RED))
-    mods.rec.add_face_reference("Sam", _jpeg(GREEN))
+    mods.rec.add_manual_reference_sync("Sam", _jpeg(RED))
+    mods.rec.add_manual_reference_sync("Sam", _jpeg(GREEN))
     mods.rec._auto_enroll_reference_sync("Sam", _jpeg(), camera="camera.a")
-    assert mods.rec.remove_all_references("Sam") is True
+    assert mods.rec.clear_all_references("Sam") is True
     assert mods.rec.reference_count("Sam") == 0
 
 
@@ -391,7 +391,7 @@ async def test_identify_and_store_skips_when_tier1_fresh(mods, fake_hass, monkey
 def _calib_env(mods, tmp_path, monkeypatch, *, flags=True):
     mods.llm._last_shadow_cal.clear()
     for n in mods.fr.residents():
-        mods.rec.add_face_reference(n, _jpeg())
+        mods.rec.add_manual_reference_sync(n, _jpeg())
     monkeypatch.setattr(mods.rec, "CALIBRATION_PATH", str(tmp_path / "cal.json"))
     mods.rec._CALIBRATION = {}
     mods.rec._calibration_loaded = False
@@ -433,22 +433,43 @@ async def test_shadow_calibrate_abstained_when_no_match(mods, fake_hass, tmp_pat
     assert mods.rec._calibration_records("Sam")[0]["outcome"] == "abstained"
 
 
+async def test_shadow_calibrate_runs_without_autotrain(mods, fake_hass, tmp_path, monkeypatch):
+    # v9.329.0: measurement is gated on llm_face_recognition ONLY. Autotrain governs
+    # only auto-ENROLLMENT, so a setup with recognition on but autotrain off used to
+    # record zero samples and the training panel stayed frozen — now it measures.
+    mods.fr.add_resident("Sam")
+
+    async def _m(hass, b64, cam, **k):
+        return {"name": "Sam", "confidence": 88.0}
+    monkeypatch.setattr(mods.llm, "identify", _m)
+    _calib_env(mods, tmp_path, monkeypatch, flags=False)
+    monkeypatch.setattr(mods.jc, "get",
+                        lambda k, d=None: k == "llm_face_recognition")  # recog on, autotrain off
+    await mods.llm.shadow_calibrate(fake_hass, "camera.front", "Sam", 90.0, b"img")
+    recs = mods.rec._calibration_records("Sam")
+    assert len(recs) == 1 and recs[0]["outcome"] == "agreed"
+
+
+async def test_shadow_calibrate_disabled_when_recognition_off(mods, fake_hass, tmp_path, monkeypatch):
+    mods.fr.add_resident("Sam")
+
+    async def _m(hass, b64, cam, **k):
+        return {"name": "Sam", "confidence": 88.0}
+    monkeypatch.setattr(mods.llm, "identify", _m)
+    _calib_env(mods, tmp_path, monkeypatch, flags=False)   # llm_face_recognition off
+    await mods.llm.shadow_calibrate(fake_hass, "camera.front", "Sam", 90.0, b"img")
+    assert mods.rec._calibration_records("Sam") == []
+
+
 async def test_shadow_calibrate_gated_and_throttled(mods, fake_hass, tmp_path, monkeypatch):
     mods.fr.add_resident("Sam")
 
     async def _m(hass, b64, cam, **k):
         return {"name": "Sam", "confidence": 88.0}
     monkeypatch.setattr(mods.llm, "identify", _m)
+    _calib_env(mods, tmp_path, monkeypatch)   # llm_face_recognition on
 
-    # Autotrain off → nothing recorded.
-    _calib_env(mods, tmp_path, monkeypatch, flags=False)
-    monkeypatch.setattr(mods.jc, "get",
-                        lambda k, d=None: k == "llm_face_recognition")  # recog on, autotrain off
-    await mods.llm.shadow_calibrate(fake_hass, "camera.front", "Sam", 90.0, b"img")
-    assert mods.rec._calibration_records("Sam") == []
-
-    # Both flags on: low backend confidence (<85) → nothing.
-    monkeypatch.setattr(mods.jc, "get", lambda k, d=None: True)
+    # Low backend confidence (<85) → nothing (shaky ground truth).
     await mods.llm.shadow_calibrate(fake_hass, "camera.front", "Sam", 70.0, b"img")
     assert mods.rec._calibration_records("Sam") == []
 
@@ -460,3 +481,81 @@ async def test_shadow_calibrate_gated_and_throttled(mods, fake_hass, tmp_path, m
     await mods.llm.shadow_calibrate(fake_hass, "camera.front", "Sam", 90.0, b"img")
     await mods.llm.shadow_calibrate(fake_hass, "camera.front", "Sam", 90.0, b"img")
     assert len(mods.rec._calibration_records("Sam")) == 1
+
+
+# ── backend-free enrollment calibration (v9.329.0) ──────────────────────────────
+
+async def test_calibrate_enrollment_agreed(mods, fake_hass, tmp_path, monkeypatch):
+    mods.fr.add_resident("Sam")
+    _calib_env(mods, tmp_path, monkeypatch)
+
+    async def _m(hass, b64, cam, **k):
+        return {"name": "Sam", "confidence": 82.0}
+    monkeypatch.setattr(mods.llm, "identify", _m)
+    await mods.llm.calibrate_enrollment(fake_hass, "Sam", "ZnJhbWU=", {"Sam": ["/a.jpg"]})
+    recs = mods.rec._calibration_records("Sam")
+    assert len(recs) == 1
+    assert recs[0]["outcome"] == "agreed" and recs[0]["source"] == "enroll"
+
+
+async def test_calibrate_enrollment_wrong_person(mods, fake_hass, tmp_path, monkeypatch):
+    mods.fr.add_resident("Sam")
+    mods.fr.add_resident("Lee")
+    _calib_env(mods, tmp_path, monkeypatch)
+
+    async def _m(hass, b64, cam, **k):
+        return {"name": "Lee", "confidence": 70.0}   # the matcher confuses them
+    monkeypatch.setattr(mods.llm, "identify", _m)
+    await mods.llm.calibrate_enrollment(
+        fake_hass, "Sam", "ZnJhbWU=", {"Sam": ["/a.jpg"], "Lee": ["/b.jpg"]})
+    assert mods.rec._calibration_records("Sam")[0]["outcome"] == "wrong_person"
+
+
+async def test_calibrate_enrollment_abstains_when_no_match(mods, fake_hass, tmp_path, monkeypatch):
+    mods.fr.add_resident("Sam")
+    _calib_env(mods, tmp_path, monkeypatch)
+
+    async def _none(hass, b64, cam, **k):
+        return None
+    monkeypatch.setattr(mods.llm, "identify", _none)
+    await mods.llm.calibrate_enrollment(fake_hass, "Sam", "ZnJhbWU=", {"Sam": ["/a.jpg"]})
+    assert mods.rec._calibration_records("Sam")[0]["outcome"] == "abstained"
+
+
+async def test_calibrate_enrollment_skips_without_prior_ref(mods, fake_hass, tmp_path, monkeypatch):
+    # No prior reference of the enrolling resident in the hold-out snapshot → there
+    # is nothing to score the new photo against → no sample. This is what stops an
+    # upload being scored against itself and inflating accuracy.
+    mods.fr.add_resident("Sam")
+    _calib_env(mods, tmp_path, monkeypatch)
+    called = {"id": False}
+
+    async def _m(hass, b64, cam, **k):
+        called["id"] = True
+        return {"name": "Sam", "confidence": 95.0}
+    monkeypatch.setattr(mods.llm, "identify", _m)
+    await mods.llm.calibrate_enrollment(fake_hass, "Sam", "ZnJhbWU=", {"Lee": ["/b.jpg"]})
+    assert called["id"] is False
+    assert mods.rec._calibration_records("Sam") == []
+
+
+async def test_calibrate_enrollment_disabled_when_recognition_off(mods, fake_hass, tmp_path, monkeypatch):
+    mods.fr.add_resident("Sam")
+    _calib_env(mods, tmp_path, monkeypatch, flags=False)   # llm_face_recognition off
+
+    async def _m(hass, b64, cam, **k):
+        return {"name": "Sam", "confidence": 95.0}
+    monkeypatch.setattr(mods.llm, "identify", _m)
+    await mods.llm.calibrate_enrollment(fake_hass, "Sam", "ZnJhbWU=", {"Sam": ["/a.jpg"]})
+    assert mods.rec._calibration_records("Sam") == []
+
+
+async def test_calibrate_enrollment_ignores_a_failed_request(mods, fake_hass, tmp_path, monkeypatch):
+    mods.fr.add_resident("Sam")
+    _calib_env(mods, tmp_path, monkeypatch)
+
+    async def _down(hass, b64, cam, **k):
+        raise mods.llm.MatchError("provider down")
+    monkeypatch.setattr(mods.llm, "identify", _down)
+    await mods.llm.calibrate_enrollment(fake_hass, "Sam", "ZnJhbWU=", {"Sam": ["/a.jpg"]})
+    assert mods.rec._calibration_records("Sam") == []

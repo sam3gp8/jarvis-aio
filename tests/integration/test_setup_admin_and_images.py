@@ -121,7 +121,8 @@ def faces(hass, tmp_path, monkeypatch):
     return recognition
 
 
-async def test_faces_labels_corrections_and_moves(hass, faces, hass_ws_client):
+async def test_faces_labels_corrections_and_moves(hass, faces, hass_ws_client, monkeypatch):
+    from custom_components.jarvis import llm_recognition
     assert await async_setup_component(hass, "websocket_api", {})
     client = await hass_ws_client(hass)
     photo = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8photo").decode()
@@ -132,8 +133,16 @@ async def test_faces_labels_corrections_and_moves(hass, faces, hass_ws_client):
         assert res["success"], res
         return res["result"]
 
+    tested = []
+
+    async def _identify(hass, b64, cam, *, photos, strict):
+        tested.append({n: len(p) for n, p in photos.items()})
+        return {"name": "Lee", "confidence": 90.0}
+    monkeypatch.setattr(llm_recognition, "_enabled", lambda: True)
+    monkeypatch.setattr(llm_recognition, "identify", _identify)
+
     faces.remember_llm_guess("porch", "Sam", 80)
-    await send(action="add_reference", name="Lee", image=photo, guessed="Sam",
+    await send(action="set_reference", name="Lee", image=photo, guessed="Sam",
                camera_entity="camera.porch")
     assert [r["outcome"] for r in faces._calibration_records("Sam")] == ["wrong_person"]
     assert "camera.porch" not in faces._LLM_GUESS_CACHE
@@ -141,14 +150,14 @@ async def test_faces_labels_corrections_and_moves(hass, faces, hass_ws_client):
     # Pressing "yes" twice counts once and stores one photo.
     faces.remember_llm_guess("porch", "Sam", 80)
     for _ in range(2):
-        await send(action="add_reference", name="Sam", image=photo, guessed="Sam",
+        await send(action="set_reference", name="Sam", image=photo, guessed="Sam",
                    camera_entity="camera.porch")
     assert [r["outcome"] for r in faces._calibration_records("Sam")] == [
         "wrong_person", "agreed"]
     assert faces.reference_count("Sam") == 1
 
     # Someone new is remembered as a guest, never as a resident.
-    res = await send(action="add_reference", name="Bob", image=photo)
+    res = await send(action="set_reference", name="Bob", image=photo)
     assert "Bob" in [g["name"] for g in res["guests"]] and "Bob" not in res["residents"]
 
     await client.send_json_auto_id({"type": "jarvis/faces", "action": "reassign",
@@ -159,6 +168,17 @@ async def test_faces_labels_corrections_and_moves(hass, faces, hass_ws_client):
     # Lee already had this very photo, so there is still one.
     assert res["reference_counts"]["Lee"] == 1 and res["reference_counts"]["Bob"] == 0
 
-    await send(action="add_reference", name="Ann", image=photo)
+    await send(action="set_reference", name="Ann", image=photo)
     await send(action="remove_guest", name="Ann")
     assert faces.reference_count("Ann") == 0
+
+    # A new photo is scored once against the ones stored before it, never itself.
+    await hass.async_block_till_done()
+    tested.clear()
+    other = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8other").decode()
+    for _ in range(2):
+        await send(action="set_reference", name="Lee", image=other)
+    await hass.async_block_till_done()
+    assert tested == [{"Sam": 1, "Lee": 1}] or tested == [{"Lee": 1, "Sam": 1}]
+    assert faces._calibration_records("Lee")[-1]["source"] == "enroll"
+    assert faces.reference_count("Lee") == 2
