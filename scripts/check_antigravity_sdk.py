@@ -80,7 +80,7 @@ async def main() -> None:
 
         result = await adapter._execute(ExecutionSDK, "contract execution probe")
         assert result == "adapter execution path passed"
-    print("Antigravity SDK 0.1.24 API, native runtime startup, and adapter execution checks passed (no model request).")
+    print(f"Antigravity SDK 0.1.24 API, native runtime startup, and adapter execution checks passed (no model request; {len(inventory)} built-in tools enabled).")
 
 
 if __name__ == "__main__":
