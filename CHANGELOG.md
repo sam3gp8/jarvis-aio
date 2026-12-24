@@ -1,4 +1,4 @@
-## [9.332.0] — JARVIS stops ignoring your answer to its own follow-up question
+## [9.332.0] — JARVIS stops ignoring your answer to its own follow-up question (#850)
 
 With continued conversation on, JARVIS keeps the mic open after it asks you something ("…shall I ring that number now?") so you can answer without the wake word. But when the reply **streamed** (streaming replies on) or the satellite simply spoke the reply itself — the common case — the one-turn "grace" that lets a short, signal-less answer ("yes", "the warm one", "a bit lower") through the quiet-hours / nearby-media relevance gate was recorded against *nothing*. So during quiet hours or with media playing, JARVIS asked, reopened the mic, then dropped your answer: no response.
 
