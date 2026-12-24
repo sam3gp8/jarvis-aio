@@ -7996,7 +7996,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <label>Best-effort face recognition <span class="faces-exp">EXPERIMENTAL</span></label>
         <button class="toggle-btn ${d.config?.llm_face_recognition ? 'on' : 'off'}" data-cfg-key="llm_face_recognition" data-cfg-val="${d.config?.llm_face_recognition ? 'false' : 'true'}">${d.config?.llm_face_recognition ? 'ON' : 'OFF'}</button>
       </div>
-      <div class="mem-sub faces-llm-note">No dedicated face backend? With this on, JARVIS asks its own local vision model whether a camera frame matches a resident's <b>reference photo</b> (set one on each resident card below). It's a rough guess — results are clearly marked <b>LLM GUESS</b>, and this never disables intrusion alerts. For reliable recognition, use Frigate's native face recognition instead.</div>
+      <div class="mem-sub faces-llm-note">No dedicated face backend? With this on, JARVIS asks its own local vision model whether a camera frame matches a resident's <b>training photos</b> (add a few per person on the cards below — more angles and day/night shots train it better; each one you add is also scored to track accuracy). It's a rough guess — results are clearly marked <b>LLM GUESS</b>, and this never disables intrusion alerts. For reliable recognition, use Frigate's native face recognition instead.</div>
       <div class="faces-llm-row">
         <label>Train from Frigate / Double Take <span class="faces-exp">EXPERIMENTAL</span></label>
         <button class="toggle-btn ${d.config?.llm_face_autotrain ? 'on' : 'off'}" data-cfg-key="llm_face_autotrain" data-cfg-val="${d.config?.llm_face_autotrain ? 'false' : 'true'}">${d.config?.llm_face_autotrain ? 'ON' : 'OFF'}</button>
@@ -13754,6 +13754,10 @@ ${this._renderExcludedEntities(d)}
     body.querySelectorAll("input[type=file][data-faces-ref]").forEach(inp =>
       inp.addEventListener("change", (e) => this._uploadFaceReference(
         inp.getAttribute("data-faces-ref"), e.target.files && e.target.files[0])));
+    // Clear a resident's entire training set (primary photo + gallery).
+    body.querySelectorAll("[data-faces-refdel-res]").forEach(el =>
+      el.addEventListener("click", () => this._facesAction(
+        "clear_references", el.getAttribute("data-faces-refdel-res"))));
     // On-the-fly labeling (#140 / #388 follow-up): enroll a Recently-Seen frame
     // under a typed name (a new person, or an existing resident from the
     // suggestions) as that name's reference photo.
@@ -13978,14 +13982,23 @@ ${this._renderExcludedEntities(d)}
     // Reference-photo control for resident cards (enrollment for the LLM matcher).
     let refCtl = "";
     if (ref_name) {
-      const lbl = has_ref ? "📷 Change photo" : "📷 Set photo";
-      refCtl = `<label class="faces-ref ${has_ref ? "set" : ""}"${ref_hint && !has_ref ? ' title="Add a reference photo to let best-effort recognition match this resident"' : ""}>${lbl}`
+      // Uploads ACCUMULATE into a training set (they no longer overwrite), so the
+      // label invites adding more — more angles/lighting train the matcher better.
+      const lbl = has_ref ? "📷 Add photo" : "📷 Set photo";
+      const lblTitle = has_ref
+        ? ' title="Upload another photo to train best-effort recognition — several varied photos (angles, day/night) work best"'
+        : (ref_hint ? ' title="Add a reference photo to let best-effort recognition match this resident"' : "");
+      refCtl = `<label class="faces-ref ${has_ref ? "set" : ""}"${lblTitle}>${lbl}`
         + `<input type="file" accept="image/*" data-faces-ref="${this._esc(ref_name)}" style="display:none"/></label>`;
       // An auto-enrolled reference (captured from a confident backend recognition)
       // is marked so the user can tell it from one they set — and knows a manual
-      // "Change photo" will make it sticky.
+      // "Add photo" will make it sticky.
       if (has_ref && auto_ref) {
-        refCtl += `<span class="faces-ref-auto" title="Auto-saved from a confident Frigate / Double Take recognition. Set your own photo to override.">auto</span>`;
+        refCtl += `<span class="faces-ref-auto" title="Auto-saved from a confident Frigate / Double Take recognition. Add your own photo to override.">auto</span>`;
+      }
+      // Clear the whole training set (primary photo + gallery) for this resident.
+      if (has_ref) {
+        refCtl += `<button class="faces-ref faces-refdel-res" data-faces-refdel-res="${this._esc(ref_name)}" title="Remove all of this resident's training photos">✕ photos</button>`;
       }
       // On-the-fly: enroll this resident's reference straight from the frame that
       // last saw them, no file upload needed (#140).
