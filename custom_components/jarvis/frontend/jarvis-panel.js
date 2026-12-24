@@ -15776,12 +15776,12 @@ ${this._renderExcludedEntities(d)}
   .cam-io { font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.06em; padding: 3px 8px; border-radius: 4px; cursor: pointer; background: rgba(255,90,90,0.1); color: #ff8a8a; border: 1px solid rgba(255,90,90,0.35); }
   .cam-io.out { background: rgba(255,170,60,0.1); color: #ffbb5c; border-color: rgba(255,170,60,0.35); }
   .cam-item { margin: 5px 0; }
-  .cam-cov { font-size: 9px; color: var(--text-dim); margin: 2px 0 0 56px; letter-spacing: 0.02em; }
+  .cam-cov { font-size: 9px; color: var(--text-dim); margin: 2px 0 0; letter-spacing: 0.02em; overflow-wrap: break-word; min-width: 0; }
   .cam-cov-room { color: var(--text-faint); }
   .cam-cov-room.full { color: var(--cyan); }
   .cam-cov-room.zone { color: #00f5a0; }
   .cam-cov-none { color: #b06a6a; opacity: 0.8; font-style: italic; }
-  .cam-cov-llm { font-size: 9px; margin: 2px 0 0 56px; line-height: 1.45; }
+  .cam-cov-llm { font-size: 9px; margin: 2px 0 0; line-height: 1.45; overflow-wrap: break-word; min-width: 0; }
   .cam-cov-conf { color: #34d399; font-family: var(--font-mono); letter-spacing: 0.04em; }
   .cam-cov-reason { color: var(--text-dim); font-style: italic; }
   .op-pos { padding: 0; }
