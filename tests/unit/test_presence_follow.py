@@ -278,6 +278,34 @@ def test_follow_summary_empty_is_safe(pf):
     assert s.get("media_follows", 0) == 0 and s.get("light_follows", 0) == 0
 
 
+def test_explain_on_lights_classifies_why_each_is_on(pf, pres, ar, monkeypatch):
+    """The diagnostic that settles a "light still on" report: each on-light gets the
+    one reason it was not swept off, so the next report distinguishes a failing
+    turn-off (sweep_should_darken, still on) from every other cause."""
+    monkeypatch.setattr(pf, "_all_lights_on",
+                        lambda hass: ["light.kitchen", "light.den", "light.porch",
+                                      "light.hall", "light.office"])
+    monkeypatch.setattr(ar, "entity_area", lambda hass, e: e.split(".")[1])
+    monkeypatch.setattr(pres, "_area_room_name", lambda hass, a: a)
+    monkeypatch.setattr(pres, "per_person_locations",
+                        lambda hass: {"people": [], "unidentified_rooms": []})
+    # kitchen+den read clear, office occupied; hall+porch have no sensor (absent).
+    monkeypatch.setattr(pres, "presence_room_status",
+                        lambda hass: {"kitchen": "clear", "den": "clear", "office": "occupied"})
+    # den reads clear but the fused model/camera still sees someone → not vacant.
+    monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: room != "den")
+    # porch was switched on by someone else; the rest JARVIS lit.
+    pf._FOLLOW_LIT.update({"light.kitchen", "light.den", "light.office", "light.hall"})
+    rows = {r["entity_id"]: r for r in pf._explain_on_lights(_Hass())}
+    assert rows["light.porch"]["reason"] == "not_jarvis_lit"
+    assert rows["light.hall"]["reason"] == "no_occupancy_sensor"
+    assert rows["light.office"]["reason"] == "room_occupied"
+    assert rows["light.den"]["reason"] == "seen_present"
+    assert rows["light.kitchen"]["reason"] == "sweep_should_darken"
+    assert rows["light.kitchen"]["jarvis_lit"] is True
+    assert rows["light.kitchen"]["room_status"] == "clear"
+
+
 async def test_follow_summary_json_serializable(pf, pres, monkeypatch):
     # Diagnostics + the panel transport the summary as JSON — the `last` sample
     # (with a float timestamp) must round-trip.
@@ -827,6 +855,67 @@ async def test_sweep_prunes_owner_toggled_light(pf, pres, monkeypatch):
     on = _Hass({"light.kitchen": _St("on")})
     assert await pf._sweep_clear_rooms(on, {}, pf._fresh_tally(), "ENFORCE") == 0
     assert calls["exec"] == []
+
+
+async def test_sweep_keeps_jarvis_lit_light_when_turn_off_fails(pf, pres, monkeypatch):
+    """A turn-off the actuator reports FAILED/blocked must NOT drop the light from
+    _FOLLOW_LIT — otherwise it is stranded ON and out of scope, never retried (Sam:
+    lights still on under enforce). It stays in scope and is darkened on a later tick
+    once the actuator confirms the off."""
+    import jc
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    result = {"ok": False}
+
+    async def _ex(hass, **k):
+        calls["exec"].append(k)
+        return (result["ok"], "ok" if result["ok"] else "blocked")
+
+    monkeypatch.setattr(jc.actuation, "execute_actuator", _ex)
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"kitchen": "clear"})
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]}
+                        if room == "kitchen" else None)
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    pf._FOLLOW_LIT.add("light.kitchen")                      # JARVIS lit it
+    hass = _Hass({"light.kitchen": _St("on")})
+    store = pf._fresh_tally()
+    # Turn-off fails → nothing counted, light kept in scope, but it DID try.
+    assert await pf._sweep_clear_rooms(hass, {}, store, "ENFORCE") == 0
+    assert store["light_offs"] == 0
+    assert "light.kitchen" in pf._FOLLOW_LIT
+    assert len(calls["exec"]) == 1
+    # Next tick the actuator confirms the off → darkened and dropped from scope.
+    result["ok"] = True
+    assert await pf._sweep_clear_rooms(hass, {}, store, "ENFORCE") == 1
+    assert store["light_offs"] == 1
+    assert "light.kitchen" not in pf._FOLLOW_LIT
+
+
+async def test_vacate_sweep_keeps_room_queued_when_turn_off_fails(pf, pres, monkeypatch):
+    """The edge/departure sweep must keep a room queued in _PENDING_VACATE when the
+    turn-off fails (retry), not pop it on an unconfirmed call."""
+    import jc
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    result = {"ok": False}
+
+    async def _ex(hass, **k):
+        calls["exec"].append(k)
+        return (result["ok"], "ok" if result["ok"] else "blocked")
+
+    monkeypatch.setattr(jc.actuation, "execute_actuator", _ex)
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.den"]}
+                        if room == "den" else None)
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    pf._PENDING_VACATE["den"] = {"room": "den", "person": "Sam", "ts": 1e12}
+    hass = _Hass({"light.den": _St("on")})
+    store = pf._fresh_tally()
+    assert await pf._run_vacate_sweep(hass, {}, store, "ENFORCE") == 0
+    assert store["light_offs"] == 0
+    assert "den" in pf._PENDING_VACATE                      # still queued → will retry
+    result["ok"] = True
+    assert await pf._run_vacate_sweep(hass, {}, store, "ENFORCE") == 1
+    assert "den" not in pf._PENDING_VACATE
 
 
 async def test_run_redarkens_room_jarvis_keeps_relighting(pf, pres, ar, monkeypatch):
