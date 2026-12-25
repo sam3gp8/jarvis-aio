@@ -31,12 +31,6 @@ import re
 import time
 from typing import Optional
 
-try:  # pragma: no cover - HA is always present at runtime
-    from homeassistant.exceptions import ServiceValidationError
-except Exception:  # pragma: no cover - unit sandbox without homeassistant
-    class ServiceValidationError(Exception):
-        """Fallback so the voice-retry path imports without homeassistant."""
-
 _LOGGER = logging.getLogger(__name__)
 
 # A call is intrusive — a looping or confused model must not be able to dial in a
@@ -143,6 +137,20 @@ def _field_name(hass, key: str, default: str) -> str:
     return v or default
 
 
+def _service_accepts_caller_id(hass) -> bool:
+    """Whether a ``caller_id`` field belongs in the payload when ``sip_from`` is set.
+
+    The Google Voice place-call gateway sets the caller ID itself and REJECTS a
+    ``caller_id`` field — the action fails schema validation, so nothing is dialed
+    (Sam's "the call is ringing" with no call). JARVIS therefore omits it on that
+    route. Any other service is assumed to accept it, so an explicit ``sip_from``
+    still reaches a SIP server or notify bridge that wants a from-id. This is only
+    an optimisation: if a service turns out to reject the field anyway, the
+    dispatch drops it and retries, so a call is never lost over a caller_id — this
+    just avoids a wasted first attempt on the common Google Voice route."""
+    return call_service(hass).split(".", 1)[0].strip().lower() != "google_voice"
+
+
 def build_payload(hass, dest: str, message: str | None) -> dict:
     """The service-call data for ``sip_call_service``. Field NAMES are
     configurable so the payload matches whatever the call service expects; the
@@ -159,7 +167,7 @@ def build_payload(hass, dest: str, message: str | None) -> dict:
         data[_field_name(hass, "sip_call_message_field", "message")] = \
             str(message)[:MSG_MAX_CHARS]
     frm = str(_opt(hass, "sip_from", "") or "").strip()
-    if frm:
+    if frm and _service_accepts_caller_id(hass):
         data[_field_name(hass, "sip_call_caller_id_field", "caller_id")] = frm
     return data
 
@@ -258,9 +266,22 @@ def transport_ready(hass) -> bool:
 
 # ── grant resolution ──────────────────────────────────────────────────────────
 
+# The owner naming themselves as the person to call ("call me", "call my phone").
+# The owner's own number is always a standing grant, so "call me" rings their
+# phone without a confirm. Kept narrow so a saved contact or a real word is never
+# mistaken for the owner.
+_OWNER_WORDS = frozenset({
+    "me", "myself", "owner", "the owner",
+    "my phone", "my cell", "my cellphone", "my mobile",
+    "my number", "my own number", "my own phone",
+})
+
+
 def resolve_destination(hass, to: str) -> tuple[Optional[str], bool]:
     """Map a spoken ``to`` to (destination, has_grant).
 
+    * The owner naming themselves ("me", "my phone") → the owner's own number,
+      standing grant.
     * A contact NAME the owner entered → its number, standing grant.
     * A number equal to a contact's number or the owner's own number → grant.
     * Any other valid number/extension/URI → no standing grant (needs confirm).
@@ -270,6 +291,9 @@ def resolve_destination(hass, to: str) -> tuple[Optional[str], bool]:
     cmap = contacts(hass)
     if key in cmap:
         return cmap[key], True
+    if key in _OWNER_WORDS:
+        own = owner_number(hass)
+        return (own, True) if own else (None, False)
     dest = normalize_number(to)
     if not dest:
         return None, False
@@ -320,52 +344,40 @@ def is_blocked_number(dest: str) -> bool:
     return False
 
 
-def _spawn(hass, coro):
-    """Run ``coro`` detached so a long call never holds up the voice turn. Prefers
-    HA's background-task API (not awaited on shutdown), then a plain task, then a
-    bare asyncio future for tests. Never raises."""
-    try:
-        maker = getattr(hass, "async_create_background_task", None)
-        if maker is not None:
-            return maker(coro, "jarvis_sip_call")
-        maker = getattr(hass, "async_create_task", None)
-        if maker is not None:
-            return maker(coro)
-    except Exception:
-        pass
-    try:
-        import asyncio
-        return asyncio.ensure_future(coro)
-    except Exception:
+async def _dispatch(hass, domain: str, name: str, data: dict,
+                    droppable: list[str]) -> dict:
+    """Place the call and surface a synchronous rejection truthfully.
+
+    ``hass.services.async_call(blocking=False)`` validates the data and raises at
+    once if the service rejects it (a field it doesn't accept, a bad value, no
+    such service), yet schedules the call handler — which can block for minutes
+    while the phone rings — detached, so the voice turn is never held. Because the
+    rejection is raised here, ``place_call`` learns the call never went out and can
+    tell the owner, instead of reporting "ringing" over a call that was never
+    dialed.
+
+    On a rejection, drop the next optional extra still in the payload
+    (``droppable`` in priority order — JARVIS's own voice first, then a
+    ``caller_id`` a service such as the Google Voice gateway sets itself) and
+    retry, so a call is never lost over a field the service doesn't want. Only the
+    listed extras are ever dropped; a core field (the number) is never removed, so
+    a genuine failure (bad number, service down) still surfaces once the extras are
+    exhausted. Returns ``{"ok": True, "dropped": [...]}`` once the service accepts
+    the call, else ``{"ok": False, "reason": "<why>"}``. Never raises."""
+    attempt = dict(data)
+    dropped: list[str] = []
+    reason = ""
+    while True:
         try:
-            coro.close()
-        except Exception:
-            pass
-        return None
-
-
-async def _dispatch_with_voice_retry(hass, domain: str, name: str, data: dict,
-                                     voice_field: str) -> None:
-    """Place the call with ``blocking=True`` so a rejected voice surfaces as
-    ``ServiceValidationError`` *before* anything is dialed, and on that error retry
-    ONCE without the voice field — a call must not be lost over a voice setting.
-    A ``ServiceValidationError`` means nothing was dialed, so the retry can never
-    ring twice; any other error (or a successful dial) is never retried. Runs in
-    the background and never raises."""
-    try:
-        await hass.services.async_call(domain, name, data, blocking=True)
-    except ServiceValidationError as exc:
-        if voice_field and voice_field in data:
-            retry = {k: v for k, v in data.items() if k != voice_field}
-            try:
-                await hass.services.async_call(domain, name, retry, blocking=True)
-                _log(f"call retried without JARVIS voice ({exc})")
-            except Exception as exc2:
-                _log(f"call failed after dropping voice: {exc2}")
-        else:
-            _log(f"call rejected: {exc}")
-    except Exception as exc:
-        _log(f"call failed: {exc}")
+            await hass.services.async_call(domain, name, attempt, blocking=False)
+            return {"ok": True, "dropped": dropped}
+        except Exception as exc:
+            reason = str(exc).strip() or exc.__class__.__name__
+            nxt = next((f for f in droppable if f and f in attempt), None)
+            if nxt is None:
+                return {"ok": False, "reason": reason}
+            attempt.pop(nxt, None)
+            dropped.append(nxt)
 
 
 async def place_call(hass, *, to: str, message: str | None = None,
@@ -407,32 +419,31 @@ async def place_call(hass, *, to: str, message: str | None = None,
             return {"error": "too many calls just now; try again shortly"}
         domain, name = svc.split(".", 1)
         data = build_payload(hass, dest, message)
-        vfields = _voice_fields(hass)
-        if vfields:
-            # Speak the call in JARVIS's own voice. A rejected voice must not lose
-            # the call, so this path dispatches in the background with blocking=True
-            # (so ServiceValidationError surfaces before any dialing) and retries
-            # once without the voice field. The turn is never held: place_call still
-            # returns "calling" at once.
-            data.update(vfields)
-            voice_field = _field_name(hass, "sip_call_voice_field", "voice")
-            _spawn(hass, _dispatch_with_voice_retry(hass, domain, name, data, voice_field))
-        else:
-            # Fire-and-forget: a call service (e.g. a SIP gateway) can block until
-            # the call ends, up to minutes — that must never hold up a voice reply.
-            # We dispatch non-blocking and return as soon as the call is placed; the
-            # outcome (answered / voicemail / failed) comes from the service's own
-            # event. Synchronous rejections (unknown service, bad field, refused
-            # number) still raise here and surface at once.
-            try:
-                await hass.services.async_call(domain, name, data, blocking=False)
-            except Exception as exc:
-                _log(f"call to {_mask(dest)} failed: {exc}")
-                return {"error": f"the call didn't go through: {exc}"}
+        data.update(_voice_fields(hass))
+        # Dispatch non-blocking so the (possibly minutes-long) call handler runs
+        # detached and never holds up the voice turn, while HA still validates the
+        # data synchronously here — so a field the service rejects, or a service
+        # that isn't there, surfaces at once rather than silently swallowing the
+        # call. JARVIS's own voice, then a caller_id the service may set itself,
+        # are dropped-and-retried rather than lose the call over them.
+        placed = await _dispatch(hass, domain, name, data, [
+            _field_name(hass, "sip_call_voice_field", "voice"),
+            _field_name(hass, "sip_call_caller_id_field", "caller_id"),
+        ])
+        if not placed.get("ok"):
+            # Nothing was dialed. Report the real reason and do NOT start the
+            # dedup/rate-limit cooldown, so the owner's next try isn't refused for
+            # a call that never went out.
+            _log(f"call to {_mask(dest)} failed: {placed.get('reason')}")
+            return {"error": "the call didn't go through: "
+                    + str(placed.get("reason") or "the service refused it")}
+        # Count it against the limits only now the service has accepted the call.
         _RECENT[dest] = now
         _CALL_TS.append(now)
+        dropped = placed.get("dropped") or []
         _log(f"call → {_mask(dest)} via {svc}"
-             + (f" ({purpose})" if purpose else ""))
+             + (f" ({purpose})" if purpose else "")
+             + (f" [dropped {', '.join(dropped)}]" if dropped else ""))
         return {"success": True, "status": "calling", "to": _mask(dest), "via": svc}
     except Exception as exc:
         _LOGGER.debug("sip place_call failed: %s", exc)

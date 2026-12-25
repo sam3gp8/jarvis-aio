@@ -1,3 +1,17 @@
+## [9.339.0] — Calls that go through, or say why not
+
+JARVIS would say "the call is ringing your phone now" when no call had been placed. Four fixes so an outbound call either connects or tells you plainly what went wrong — no phantom "ringing."
+
+**A call over Google Voice no longer sends a `caller_id` it rejects.** The Google Voice place-call gateway sets the caller ID itself and refuses a `caller_id` field — the action failed validation, so nothing was dialed. JARVIS now omits `caller_id` on that route even when a "call from" number (`sip_from`) is set. Other SIP call services that *do* accept a caller ID still get it from `sip_from`, unchanged. As a backstop for any service, if a call service rejects the caller ID (or JARVIS's own voice fields), that field is dropped and the call retried rather than lost — the rejection is raised during validation, before anything is dialed, so a retry can never ring twice.
+
+**A failed call is reported as failed, not as "ringing."** The call-with-JARVIS's-voice path dispatched in the background and always reported "calling" at once, swallowing a synchronous rejection. The call is now dispatched so the (possibly minutes-long) handler still runs detached and never holds up a voice reply, while a rejection — a field the service won't take, a service that isn't there — surfaces immediately. When the call can't be placed, JARVIS says so and gives the real reason instead of claiming the phone is ringing.
+
+**A call that was never placed no longer starts the retry cooldown.** The "don't redial the same number for two minutes" cooldown (and the hourly rate limit) were recorded before the call was confirmed, so a failed attempt blocked the next try and the refusal was reported with the wrong reason. They are now counted only once the service has accepted the call, so a genuine retry after a failure isn't turned away.
+
+**"Call me" rings your phone.** Asking JARVIS to "call me", "call my phone" or "give me a call" was being answered with a text or a notification. `place_call` now resolves "me" / "my phone" / "the owner" to the owner's own number (a standing grant, no confirm needed), and the agent is steered to ring the phone for a "call me" request rather than ping or text.
+
+- **Tests.** `tests/unit/test_m16_sip_call.py` — `caller_id` omitted for Google Voice even with `sip_from` set and kept for other services; owner words resolve to the owner's number; "call me" rings the owner. `tests/unit/test_m16_sip_voice.py` — non-blocking dispatch drops a rejected voice/`caller_id` field and retries, surfaces a genuine failure, and `place_call` reports a failure (not "calling") and starts no cooldown.
+
 ## [9.338.0] — Leave-home all-off: safer, and can keep the house dark
 
 Follow-up to v9.337.0. The "everyone's away → turn every light off" step fired **once**, the moment the house went empty, and never again — so a light that came on *after* everyone left (a schedule, another automation, or a restart while out) was left on until someone came home. That whole-house all-off is also the only off-path for a room with only a motion sensor or none. This release makes the all-off safe for any home and adds an opt-in to keep it sweeping.

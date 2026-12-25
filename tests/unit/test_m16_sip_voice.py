@@ -159,53 +159,69 @@ class _RecHass:
         return self._services
 
 
-async def test_dispatch_success_sends_voice_once(sip):
+async def test_dispatch_success_sends_everything_once_non_blocking(sip):
     svc = _RecServices()
     hass = _RecHass(svc)
     data = {"number": MUM, "voice": "en_GB-jarvis-medium", "tts_entity": "tts.piper"}
-    await sip._dispatch_with_voice_retry(hass, "google_voice", "place_call", data, "voice")
+    res = await sip._dispatch(hass, "google_voice", "place_call", data,
+                              ["voice", "caller_id"])
+    assert res == {"ok": True, "dropped": []}
     assert len(svc.calls) == 1
     assert svc.calls[0][2].get("voice") == "en_GB-jarvis-medium"
-    assert svc.calls[0][3] is True  # blocking=True so a rejection surfaces
+    # blocking=False: HA validates synchronously but the call handler runs
+    # detached, so a minutes-long call never holds up the voice turn.
+    assert svc.calls[0][3] is False
 
 
-async def test_rejected_voice_retries_once_without_voice(sip):
-    svc = _RecServices(reject_field="voice",
-                       reject_error=sip.ServiceValidationError("no such voice"))
+async def test_dispatch_drops_rejected_voice_and_retries(sip):
+    # A service that rejects the voice field: drop it and retry so the call isn't
+    # lost over a voice setting. (With blocking=False the rejection is raised during
+    # validation — before any dialing — so a retry can never ring twice.)
+    svc = _RecServices(reject_field="voice", reject_error=ValueError("no such voice"))
     hass = _RecHass(svc)
     data = {"number": MUM, "voice": "bad-voice", "tts_entity": "tts.piper"}
-    await sip._dispatch_with_voice_retry(hass, "google_voice", "place_call", data, "voice")
+    res = await sip._dispatch(hass, "google_voice", "place_call", data,
+                              ["voice", "caller_id"])
+    assert res["ok"] is True and res["dropped"] == ["voice"]
     assert len(svc.calls) == 2
-    assert "voice" in svc.calls[0][2]      # first carried the voice (rejected)
-    assert "voice" not in svc.calls[1][2]  # retry dropped it
+    assert "voice" in svc.calls[0][2]       # first carried the voice (rejected)
+    assert "voice" not in svc.calls[1][2]   # retry dropped it
     assert svc.calls[1][2].get("number") == MUM
     assert svc.calls[1][2].get("tts_entity") == "tts.piper"
 
 
-async def test_non_validation_error_is_not_retried(sip):
-    # A generic error may mean a call was attempted — never retry (no double-ring).
-    svc = _RecServices(reject_field="voice", reject_error=RuntimeError("line busy"))
+async def test_dispatch_drops_rejected_caller_id_and_retries(sip):
+    # The Google Voice gateway rejects a caller_id field; dropping it lets the call
+    # through (Sam's "not a valid option at 'caller_id'" → call never placed).
+    svc = _RecServices(reject_field="caller_id",
+                       reject_error=ValueError("not a valid option at 'caller_id'"))
     hass = _RecHass(svc)
-    data = {"number": MUM, "voice": "en_GB-jarvis-medium"}
-    await sip._dispatch_with_voice_retry(hass, "google_voice", "place_call", data, "voice")
-    assert len(svc.calls) == 1  # no retry
+    data = {"number": MUM, "caller_id": "+15550000000"}
+    res = await sip._dispatch(hass, "google_voice", "place_call", data,
+                              ["voice", "caller_id"])
+    assert res["ok"] is True and res["dropped"] == ["caller_id"]
+    assert len(svc.calls) == 2
+    assert "caller_id" not in svc.calls[1][2]
+    assert svc.calls[1][2].get("number") == MUM
 
 
-async def test_validation_error_without_voice_field_is_not_retried(sip):
-    # The error wasn't about the voice (no voice field present) → no retry.
-    svc = _RecServices(reject_field="number",
-                       reject_error=sip.ServiceValidationError("bad number"))
+async def test_dispatch_surfaces_failure_when_no_extra_helps(sip):
+    # A core field is wrong: dropping the optional extras can't save it, so the real
+    # reason surfaces and nothing is reported as placed.
+    svc = _RecServices(reject_field="number", reject_error=ValueError("bad number"))
     hass = _RecHass(svc)
-    data = {"number": MUM}
-    await sip._dispatch_with_voice_retry(hass, "google_voice", "place_call", data, "voice")
-    assert len(svc.calls) == 1  # no retry (voice_field not in data)
+    data = {"number": "garbage", "voice": "v", "caller_id": "+1555"}
+    res = await sip._dispatch(hass, "google_voice", "place_call", data,
+                              ["voice", "caller_id"])
+    assert res["ok"] is False
+    assert "bad number" in res["reason"]
 
 
 # ── place_call wiring ────────────────────────────────────────────────────────
 
-async def test_place_call_with_voice_backgrounds_and_sends_voice(sip, monkeypatch):
-    """Google Voice (voice on by default): place_call returns 'calling' at once and
-    the backgrounded dispatch carries JARVIS's voice (blocking=True)."""
+async def test_place_call_with_voice_dispatches_inline_and_reports_calling(sip, monkeypatch):
+    """Google Voice (voice on by default): place_call carries JARVIS's voice,
+    dispatches non-blocking (handler detached) and returns 'calling'."""
     _opt_from(sip, monkeypatch, {
         "sip_enabled": True,
         "sip_call_service": "google_voice.place_call",
@@ -216,24 +232,40 @@ async def test_place_call_with_voice_backgrounds_and_sends_voice(sip, monkeypatc
     svc = _RecServices(registered=(("google_voice", "place_call"),))
     hass = _RecHass(svc)
 
-    captured = {}
-    monkeypatch.setattr(sip, "_spawn", lambda h, coro: captured.setdefault("coro", coro))
-
     res = await sip.place_call(hass, to="Mum")
     assert res.get("success") is True and res.get("status") == "calling"
-    assert svc.calls == []              # not dialed inline — backgrounded
-    await captured["coro"]              # run the background dispatch
     assert len(svc.calls) == 1
     sent = svc.calls[0][2]
     assert sent.get("tts_entity") == "tts.piper"
     assert sent.get("voice") == "en_GB-jarvis-medium"
     assert sent.get("number") == MUM
-    assert svc.calls[0][3] is True      # blocking=True in the background
+    assert svc.calls[0][3] is False     # non-blocking: never holds the voice turn
 
 
-async def test_place_call_without_voice_stays_fire_and_forget(sip, monkeypatch):
-    """send_voice OFF: the existing non-blocking path (blocking=False), no voice
-    fields, no background task."""
+async def test_place_call_reports_failure_and_starts_no_cooldown(sip, monkeypatch):
+    """A call the service rejects outright reports the failure (not 'calling') and
+    does NOT start the dedup cooldown, so the owner's next try isn't refused for a
+    call that never went out."""
+    _opt_from(sip, monkeypatch, {
+        "sip_enabled": True,
+        "sip_call_service": "google_voice.place_call",
+        "sip_contacts": {"Mum": MUM},
+    })
+    _stub_tts(monkeypatch, entity=None, voice=None, language=None)  # no voice fields
+    svc = _RecServices(reject_field="number", reject_error=ValueError("line down"),
+                       registered=(("google_voice", "place_call"),))
+    hass = _RecHass(svc)
+
+    res = await sip.place_call(hass, to="Mum")
+    assert "success" not in res
+    assert "line down" in res.get("error", "")
+    # dedup cooldown not started → an immediate retry is NOT refused as "just tried".
+    res2 = await sip.place_call(hass, to="Mum")
+    assert "just tried" not in (res2.get("error") or "")
+
+
+async def test_place_call_without_voice_is_non_blocking(sip, monkeypatch):
+    """send_voice OFF: no voice fields, dispatched non-blocking, returns success."""
     _opt_from(sip, monkeypatch, {
         "sip_enabled": True,
         "sip_call_service": "google_voice.place_call",
@@ -242,12 +274,13 @@ async def test_place_call_without_voice_stays_fire_and_forget(sip, monkeypatch):
     })
     svc = _RecServices(registered=(("google_voice", "place_call"),))
     hass = _RecHass(svc)
-    spawned = []
-    monkeypatch.setattr(sip, "_spawn", lambda h, coro: spawned.append(coro))
 
     res = await sip.place_call(hass, to="Mum")
     assert res.get("success") is True
-    assert spawned == []                 # no background task
+    assert len(svc.calls) == 1
+    sent = svc.calls[0][2]
+    assert "tts_entity" not in sent and "voice" not in sent
+    assert svc.calls[0][3] is False
     assert len(svc.calls) == 1
     assert svc.calls[0][3] is False      # blocking=False, inline
     assert "voice" not in svc.calls[0][2]
