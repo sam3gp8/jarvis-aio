@@ -135,10 +135,113 @@ _VACATE_TTL = 1800.0
 # light a person or another automation switched on in an empty room — those are
 # never in here. Entries are pruned the moment a light is no longer on (we or
 # anyone turned it off, or it went unavailable), so the set stays current and
-# bounded; it resets on restart. A light re-lit by a genuine room entry is added
-# again then, and at that instant the room reads occupied, so nothing darkens it
-# until it empties once more.
+# bounded. A light re-lit by a genuine room entry is added again then, and at that
+# instant the room reads occupied, so nothing darkens it until it empties once
+# more. The set is PERSISTED (see below) so a restart still knows which lights
+# JARVIS turned on and can darken a now-empty room that was lit before the reboot.
 _FOLLOW_LIT: set = set()
+
+# Durable backing for _FOLLOW_LIT so it survives a restart (the whole point of
+# Sam's "Jarvis doesn't remember what lights it turned prior to restart"). Loaded
+# once per process at the top of run(); re-saved only when the set changes.
+_FOLLOW_LIT_LOADED = False          # have we restored from disk this process yet?
+_FOLLOW_LIT_SAVED: set = set()      # last snapshot written, so we don't write every tick
+
+
+def _follow_lit_path(hass=None) -> str:
+    from .paths import config_path_str
+    return config_path_str("jarvis", "follow_lit.json", hass=hass)
+
+
+def _follow_lit_persist(hass=None) -> None:
+    """Write the JARVIS-lit set to its durable file (atomic temp+replace) so the
+    next boot knows which lights to darken once their room is empty. Updates the
+    saved snapshot. Never raises (blocking I/O — call via the executor)."""
+    try:
+        import json
+        import os
+        payload = {"saved_at": time.time(), "lights": sorted(_FOLLOW_LIT)}
+        path = _follow_lit_path(hass)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        os.replace(tmp, path)
+        _FOLLOW_LIT_SAVED.clear()
+        _FOLLOW_LIT_SAVED.update(_FOLLOW_LIT)
+    except Exception as exc:   # pragma: no cover - defensive
+        _LOGGER.debug("follow_lit persist failed: %s", exc)
+
+
+def _follow_lit_load(hass=None):
+    """Return the persisted JARVIS-lit set, or ``None`` when NO record exists yet —
+    a fresh install, or the first boot after updating from a version that didn't
+    track this — so the caller can bootstrap from the lights that are on right now.
+    A present-but-empty or unreadable file returns an empty set (a record exists;
+    do not bootstrap). Blocking I/O — call via the executor. Never raises."""
+    try:
+        import json
+        with open(_follow_lit_path(hass), encoding="utf-8") as f:
+            payload = json.load(f)
+        return set(payload.get("lights") or [])
+    except FileNotFoundError:
+        return None                     # no record yet → bootstrap
+    except Exception as exc:   # pragma: no cover - defensive
+        _LOGGER.debug("follow_lit load failed: %s", exc)
+        return set()                    # unreadable → treat as empty, don't adopt
+
+
+def _bootstrap_follow_lit(hass) -> None:
+    """First run with no persisted record: adopt the follow-lights that are ON in a
+    room an occupancy sensor AFFIRMATIVELY reads clear as JARVIS-lit, so a room that
+    was already lit before the record existed (e.g. right after updating from an
+    older version) is darkened too, not left on forever. Only clear rooms, only
+    follow-managed on-lights; the sweep's :func:`_room_is_vacant` gate still has the
+    final say before anything is turned off. One-time. Never raises."""
+    try:
+        from . import presence
+        status = presence.presence_room_status(hass)
+    except Exception:   # pragma: no cover - defensive
+        return
+    try:
+        for room, state in status.items():
+            if state != "clear":
+                continue
+            for e in _follow_lights_in_room(hass, room):
+                st = hass.states.get(e)
+                if st is not None and st.state == "on":
+                    _FOLLOW_LIT.add(e)
+    except Exception:   # pragma: no cover - defensive
+        pass
+
+
+async def _restore_follow_lit(hass) -> None:
+    """Once per process, restore the JARVIS-lit set from disk (or bootstrap from the
+    lights on now when there is no record yet), then persist it so a record always
+    exists from here on. No-op where the host can't run blocking work in an executor
+    (the unit-test fakes), so the in-memory behaviour is unchanged there. Never
+    raises."""
+    global _FOLLOW_LIT_LOADED
+    if _FOLLOW_LIT_LOADED:
+        return
+    ex = getattr(hass, "async_add_executor_job", None)
+    if ex is None:
+        return
+    _FOLLOW_LIT_LOADED = True
+    try:
+        restored = await ex(_follow_lit_load, hass)
+    except Exception:   # pragma: no cover - defensive
+        restored = set()
+    if restored is None:
+        _bootstrap_follow_lit(hass)     # no record yet → adopt lit empty rooms once
+    else:
+        _FOLLOW_LIT.update(restored)
+    _FOLLOW_LIT_SAVED.clear()
+    _FOLLOW_LIT_SAVED.update(_FOLLOW_LIT)
+    try:
+        await ex(_follow_lit_persist, hass)
+    except Exception:   # pragma: no cover - defensive
+        pass
 
 
 def _note_departure(person: Optional[str], from_room: Optional[str],
@@ -682,6 +785,10 @@ async def run(hass) -> int:
     if not _enabled():
         return 0
     found = 0
+    # Restore which lights JARVIS turned on BEFORE a restart (or bootstrap from the
+    # lights on now the first time), before the sweep's prune, so a now-empty room
+    # lit before the reboot is darkened rather than left on.
+    await _restore_follow_lit(hass)
     try:
         from . import presence
         store = _follow_store(hass)
@@ -781,6 +888,15 @@ async def run(hass) -> int:
                 entity_id=hplan["targets"][0], domain="light",
                 service="turn_off", data={"entity_id": hplan["targets"]},
                 action="home_lights_off", expected=("off",))
+        # Persist the JARVIS-lit set if it changed this tick (a light-follow lit a
+        # room, or the sweep darkened one), so a restart remembers it. Bounded: only
+        # writes on a real change, not every tick.
+        ex = getattr(hass, "async_add_executor_job", None)
+        if ex is not None and _FOLLOW_LIT != _FOLLOW_LIT_SAVED:
+            try:
+                await ex(_follow_lit_persist, hass)
+            except Exception:   # pragma: no cover - defensive
+                pass
     except Exception as exc:   # pragma: no cover - best-effort
         _LOGGER.debug("presence-follow run failed: %s", exc)
     return found

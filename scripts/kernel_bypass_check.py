@@ -85,6 +85,8 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     ("__init__.py", "_test_notify"): "config-driven test notify (communication)",
     ("agent.py", "_exec_send_notification"): "config-driven notify (communication) — send_notification tool (#513)",
     ("notify_queue.py", "_push_owner"): "config-driven notify (communication) — deferred-notify owner ping (#540)",
+    ("conversation.py", "_push_confirm_prompt"): "config-driven notify (communication) — actionable owner-confirm push (#857)",
+    ("__init__.py", "_handle_owner_confirm_action"): "config-driven notify (communication) — owner-confirm tap acknowledgement (#857)",
     # tts / announcement playback through dynamic service names (jarvis.speak).
     ("proactive_audio.py", "_run_audit"): "jarvis.speak announcement (communication)",
     # the TTS announcement pipeline sets the target speaker's volume before

@@ -577,6 +577,67 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as exc:
         _LOGGER.debug("JARVIS: auto-analyze listener registration failed: %s", exc)
 
+    # ── Actionable confirmation pushes: Yes/No taps (#857) ───────────────────
+    # When the owner taps Yes/No on a JARVIS confirmation push (see
+    # conversation._push_confirm_prompt), the companion app fires
+    # `mobile_app_notification_action`. owner_confirm.take_action validates the
+    # token + acting user against the one live, asked, unexpired proposal
+    # (single-use), then we run or drop it — exactly as a spoken "yes" would. The
+    # push is only sent when the owner turned the feature on, so with it off no
+    # tokens exist and this handler never matches anything.
+    async def _handle_owner_confirm_action(event):
+        try:
+            from . import owner_confirm
+            verdict, token = owner_confirm.parse_action(event.data.get("action"))
+            if not verdict or not token:
+                return
+            ctx = getattr(event, "context", None)
+            user_id = str(getattr(ctx, "user_id", None) or "")
+            outcome, proposal = owner_confirm.take_action(
+                verdict, token, user_id=user_id)
+            if outcome == "invalid":
+                return
+            msg = None
+            if outcome == "run" and proposal is not None:
+                try:
+                    _ok, msg = await proposal.run()
+                except Exception:
+                    _LOGGER.exception(
+                        "Owner-confirm push action failed: %s",
+                        getattr(proposal, "label", ""))
+                    msg = "That didn't go through."
+                try:
+                    from .websocket import jarvis_log
+                    jarvis_log("CONFIRM", "push %s → %s (%s)" % (
+                        verdict, getattr(proposal, "label", "")[:60],
+                        "done" if _ok else "failed"))
+                except Exception:
+                    pass
+            elif outcome == "declined":
+                msg = "Alright, I won't."
+            # Acknowledge the tap on the same device, best-effort.
+            if msg:
+                try:
+                    from . import jarvis_config
+                    svc = str(jarvis_config.get("notify_service", "") or "").strip()
+                    if svc and "." in svc:
+                        _d, _s = svc.split(".", 1)
+                        await hass.services.async_call(
+                            _d, _s,
+                            {"title": "JARVIS", "message": str(msg),
+                             "data": {"tag": owner_confirm.CONFIRM_TAG}},
+                            blocking=False)
+                except Exception:
+                    pass
+        except Exception as exc:
+            _LOGGER.debug("Owner-confirm action handler error: %s", exc)
+
+    try:
+        camera_unsubs.append(hass.bus.async_listen(
+            "mobile_app_notification_action", _handle_owner_confirm_action))
+    except Exception as exc:
+        _LOGGER.debug("JARVIS: confirm-action listener registration failed: %s", exc)
+
     # ── Generic HA motion → camera vision (opt-in, default off) ──────────────
     # Nest/Frigate are the only built-in triggers above, so a user on plain HA
     # cameras + a local vision model (no NVR) never gets a scene analysed on

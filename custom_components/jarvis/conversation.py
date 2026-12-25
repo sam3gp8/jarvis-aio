@@ -698,6 +698,44 @@ class JarvisAgent(conversation.ConversationEntity):
             _LOGGER.debug("reply-route probe failed: %s", exc)
             return False
 
+    async def _push_confirm_prompt(self, proposal, text: str) -> None:
+        """Best-effort actionable Yes/No push for a pending owner confirmation
+        (#857). Off unless ``confirm_push_actions`` is on and a notify service is
+        configured. Never raises: the spoken/typed yes is always the fallback, so
+        any failure here just means the owner answers in the conversation."""
+        try:
+            if not bool(self._opt("confirm_push_actions", False)):
+                return
+            notify_svc = str(self._opt("notify_service", "") or "").strip()
+            if not notify_svc or "." not in notify_svc:
+                return
+            from . import owner_confirm
+            domain, service = notify_svc.split(".", 1)
+            await self.hass.services.async_call(
+                domain, service,
+                {
+                    "title": "JARVIS — confirm?",
+                    "message": str(text),
+                    "data": {
+                        "tag": owner_confirm.CONFIRM_TAG,
+                        "actions": [
+                            {"action": owner_confirm.action_name("yes", proposal.token),
+                             "title": "Yes"},
+                            {"action": owner_confirm.action_name("no", proposal.token),
+                             "title": "No"},
+                        ],
+                    },
+                },
+                blocking=False,
+            )
+            try:
+                from .websocket import jarvis_log
+                jarvis_log("CONFIRM", "actionable push sent: %s" % (proposal.label[:60],))
+            except Exception:
+                pass
+        except Exception as exc:
+            _LOGGER.debug("Owner-confirm push failed: %s", exc)
+
     def _tts_entity(self) -> str | None:
         return resolve_tts_entity(self.hass, self._opt(CONF_TTS_ENGINE, DEFAULT_TTS_ENGINE))
 
@@ -1683,6 +1721,14 @@ class JarvisAgent(conversation.ConversationEntity):
                         if bridge and bridge.received and asked != reply:
                             # The reply is already being spoken: add the question.
                             bridge.on_delta(asked[len(str(reply or "").rstrip()):])
+                        # #857: when a confirmation is now pending, also offer it as
+                        # an actionable Yes/No push (once — a retry/stream fallback
+                        # must not re-send). Best-effort; the spoken yes still works.
+                        if turn is not None:
+                            _pend = owner_confirm.pending(turn.speaker)
+                            if _pend is not None and not _pend.pushed:
+                                _pend.pushed = True
+                                await self._push_confirm_prompt(_pend, asked)
                         return asked
 
                     try:
