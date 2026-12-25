@@ -1,3 +1,19 @@
+## [9.341.0] — Confirm from the lock screen: Yes/No buttons on confirmation pushes
+
+Some actions need your own yes before JARVIS acts — calling a number that isn't a saved contact, or an administer-home change. Until now that yes had to be a plain "yes" typed or spoken back into the JARVIS conversation within a short window, so when you were away you had to open the app, find the chat, and type fast before it expired. The informational push that went out had no buttons.
+
+**New.** When a confirmation is pending, JARVIS can also send a mobile push with **Yes** and **No** buttons (Home Assistant Companion app). Tap one and it resolves the *same* pending confirmation — no opening the chat. Saying or typing "yes" still works exactly as before.
+
+**Every safeguard the spoken yes has is kept.** Each pending confirmation mints an unguessable, single-use token that rides on the notification's actions:
+- **Single question only.** A tap resolves the one proposal that token belongs to, and nothing else.
+- **Your decision, your account.** The tap must come from an authenticated Companion-app user; when the turn was from a signed-in user it must be that same user. An unauthenticated or wrong-user tap is ignored and leaves the question open for you to answer.
+- **Single-use and expiring.** Tapping Yes or No consumes the proposal; it also expires on the same timer as the spoken path, and answering by voice/chat invalidates the token so a later tap can't double-run the action.
+- JARVIS pushes a short "Done." / "Alright, I won't." acknowledgement back after your tap.
+
+**Off by default.** Turn it on under **Settings → Conversation → "Yes/No buttons on confirmation pushes"** (needs a notify service set under Notifications). With it off, no actionable push is sent and nothing changes.
+
+- **Tests.** `tests/unit/test_owner_confirm.py` — token minted per proposal; Yes runs once then the token is dead; No declines and consumes; wrong-user and unauthenticated taps are rejected without consuming; expired/unknown/never-asked taps are invalid; a voice yes also clears the token; and the panel toggle is wired (writable, echoed, has a control).
+
 ## [9.340.0] — Empty rooms go dark reliably, not just at the moment you leave
 
 Follow-up to v9.337/9.338. Lights were still staying on in a room with nobody in it — Sam's kitchen read **occupancy Clear** with its recessed lights and main light **on**, and nothing was turning them off.

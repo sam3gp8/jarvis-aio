@@ -16,9 +16,11 @@ Q = "Rename it to 'Studio'. Shall I go ahead?"
 def oc(load):
     mod = load("owner_confirm")
     mod._PENDING.clear()
+    mod._BY_TOKEN.clear()
     mod._TURN.set(None)
     yield mod
     mod._PENDING.clear()
+    mod._BY_TOKEN.clear()
     mod._TURN.set(None)
 
 
@@ -132,6 +134,139 @@ def test_too_late_or_moved_on(oc, monkeypatch):
     now = oc.time.monotonic()
     monkeypatch.setattr(oc.time, "monotonic", lambda: now + oc.TTL_S + 1)
     assert oc.take_reply(_me(oc), "yes") is None
+
+
+# ── actionable mobile push: Yes/No buttons (issue #857) ───────────────────────
+# A per-proposal token rides on the confirmation push's Yes/No actions. Tapping
+# either resolves the SAME pending proposal — same guards as a spoken yes (asked,
+# unexpired, single-use), plus: the tap must come from an authenticated HA user,
+# and when the turn had a signed-in user it must be that same user.
+
+
+def _asked_token(oc, me, who=None, ran=None):
+    _asked(oc, me, who=who, ran=ran)
+    return oc._PENDING[me].token
+
+
+def test_propose_mints_a_token_indexed_by_speaker(oc):
+    me = _me(oc)
+    oc.begin_turn(me)
+    _propose(oc)
+    tok = oc._PENDING[me].token
+    assert tok and oc._BY_TOKEN[tok] == me
+
+
+def test_action_name_round_trips(oc):
+    assert oc.parse_action(oc.action_name("yes", "abc")) == ("yes", "abc")
+    assert oc.parse_action(oc.action_name("no", "abc")) == ("no", "abc")
+
+
+@pytest.mark.parametrize("bad", ["", "nope", "JARVIS_CONFIRM_YES", None, "YES:abc"])
+def test_parse_action_ignores_anything_else(oc, bad):
+    assert oc.parse_action(bad) == ("", "")
+
+
+async def test_yes_tap_runs_it_once(oc):
+    ran, me = [], _me(oc)
+    tok = _asked_token(oc, me, ran=ran)
+    outcome, held = oc.take_action("yes", tok, user_id="u1")
+    assert outcome == "run" and held is not None
+    assert await held.run() == (True, "Done.") and ran == [Q]
+    # Single-use: the token is gone and a second tap does nothing.
+    assert oc.take_action("yes", tok, user_id="u1") == ("invalid", None)
+
+
+def test_no_tap_declines_and_consumes(oc):
+    me = _me(oc)
+    tok = _asked_token(oc, me)
+    assert oc.take_action("no", tok, user_id="u1") == ("declined", None)
+    assert oc.take_action("yes", tok, user_id="u1") == ("invalid", None)
+
+
+def test_tap_from_a_different_user_is_rejected_without_consuming(oc):
+    me = _me(oc, user="u1")
+    tok = _asked_token(oc, me)
+    assert oc.take_action("yes", tok, user_id="u2") == ("invalid", None)
+    # The proposal survives a rejected tap so the real owner can still answer.
+    assert oc._PENDING.get(me) is not None
+
+
+def test_tap_needs_an_authenticated_user(oc):
+    me = _me(oc, user="u1")
+    tok = _asked_token(oc, me)
+    assert oc.take_action("yes", tok, user_id="") == ("invalid", None)
+    assert oc._PENDING.get(me) is not None
+
+
+def test_voice_device_turn_accepts_any_authenticated_tap(oc):
+    # No signed-in user on the turn (a voice satellite): the push reached only the
+    # owner's own notify target, so an authenticated tap resolves it.
+    me = _me(oc, user="", device="sat")
+    tok = _asked_token(oc, me)
+    assert oc.take_action("yes", tok, user_id="owner")[0] == "run"
+
+
+def test_tap_on_a_never_asked_proposal_is_invalid(oc):
+    me = _me(oc)
+    oc.begin_turn(me)
+    _propose(oc)
+    tok = oc._PENDING[me].token
+    assert oc.take_action("yes", tok, user_id="u1") == ("invalid", None)
+
+
+def test_tap_after_expiry_is_invalid(oc, monkeypatch):
+    me = _me(oc)
+    tok = _asked_token(oc, me)
+    now = oc.time.monotonic()
+    monkeypatch.setattr(oc.time, "monotonic", lambda: now + oc.TTL_S + 1)
+    assert oc.take_action("yes", tok, user_id="u1") == ("invalid", None)
+
+
+def test_unknown_token_is_invalid(oc):
+    assert oc.take_action("yes", "nope", user_id="u1") == ("invalid", None)
+
+
+def test_voice_yes_consumes_the_token_too(oc):
+    # Answering by voice drops the proposal AND its token, so a later phone tap on
+    # the same question can't double-run the action.
+    me = _me(oc)
+    tok = _asked_token(oc, me)
+    assert oc.take_reply(me, "yes") is not None
+    assert tok not in oc._BY_TOKEN
+    assert oc.take_action("yes", tok, user_id="u1") == ("invalid", None)
+
+
+def test_begin_turn_clears_the_old_token(oc):
+    me = _me(oc)
+    tok = _asked_token(oc, me)
+    oc.begin_turn(me)
+    assert tok not in oc._BY_TOKEN
+
+
+def test_pending_returns_only_an_asked_unexpired_proposal(oc, monkeypatch):
+    me = _me(oc)
+    turn = oc.begin_turn(me)
+    _propose(oc)
+    assert oc.pending(me) is None          # proposed, not yet asked
+    oc.ask(turn, "Certainly.")
+    assert oc.pending(me) is not None
+    now = oc.time.monotonic()
+    monkeypatch.setattr(oc.time, "monotonic", lambda: now + oc.TTL_S + 1)
+    assert oc.pending(me) is None and me not in oc._PENDING
+
+
+def test_confirm_push_actions_is_wired_into_the_panel():
+    # Panel-only toggle (Sam's standing rule: every setting ships with a UI
+    # control). It must be writable, echoed in get_panel_data, and have a control.
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "custom_components" / "jarvis"
+    ws = (root / "websocket.py").read_text(encoding="utf-8")
+    js = (root / "frontend" / "jarvis-panel.js").read_text(encoding="utf-8")
+    blk = re.search(r"PANEL_WRITABLE_KEYS\s*=\s*\{(.*?)\n\}", ws, re.S).group(1)
+    assert '"confirm_push_actions"' in blk, "not in PANEL_WRITABLE_KEYS"
+    assert '"confirm_push_actions":' in ws, "not echoed in get_panel_data"
+    assert 'data-cfg-key="confirm_push_actions"' in js, "no panel control"
 
 
 # ── the two tools ─────────────────────────────────────────────────────────────
