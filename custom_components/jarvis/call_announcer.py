@@ -224,6 +224,7 @@ def async_setup_listener(hass, *, honorific_getter, tts_getter, speakers_getter)
                      "(set call_announce_sensors).")
         return lambda: None
 
+    from homeassistant.core import callback
     from homeassistant.helpers.event import async_track_state_change_event
 
     async def _fire(new_state):
@@ -232,6 +233,11 @@ def async_setup_listener(hass, *, honorific_getter, tts_getter, speakers_getter)
             hass, caller=caller, honorific=honorific_getter(),
             tts_entity=tts_getter(), speakers=speakers_getter())
 
+    # @callback: a state-change listener that only schedules a coroutine
+    # (hass.async_create_task) must run on the event loop. A plain def is
+    # dispatched to an executor thread, where async_create_task trips HA's
+    # thread-safety guard and the announcement never fires (HA 2026.x).
+    @callback
     def _cb(event):
         try:
             new = event.data.get("new_state")

@@ -1,3 +1,17 @@
+## [9.343.0] — Bug audit: watchers that silently never ran, a guess that softened a stranger, settings that snapped back
+
+A full sweep of the integration for the three failure shapes that have been getting past the tests: success reported without checking the result, a watcher that only ever runs once, and a field that reads back blank. Three confirmed bugs fixed; each is covered by a new regression test.
+
+**Six event watchers were being dispatched to a worker thread, where the work they scheduled could silently never run.** A listener registered on Home Assistant's state-change and time-interval events must be marked `@callback` to run on the event loop; without it, recent Home Assistant hands the listener to a worker thread, and the moment that listener calls back into the loop (`async_create_task` / `async_add_executor_job`) the loop's thread-safety guard rejects it — so the follow-on work is dropped with nothing surfaced. Six were plain functions: the phone-ringing announcer, the robot-fleet alert watcher, the workshop watcher, the **hazard/life-safety** watcher, the camera-events watcher, and the presence-departed listener. All are now `@callback`, so they run on the loop and the work they queue actually happens.
+
+- **No first-read stall on the loop.** With the presence-departed listener now on the event loop, its resident-lookup path could have done its very first (blocking) face-roster read there. The roster is now pre-warmed off-loop at startup alongside the other persisted caches, so that first read never lands on the loop.
+
+**An unconfirmed face *guess* could soften a stranger sighting while the house is armed away.** When the home is declared empty, the intrusion path already ignores guesses — but the camera *narration and reasoning* still folded a low-confidence LLM guess ("that's probably Sam") into what it said, in three code paths, one of them ungated. If a guess is wrong while you're away, that's exactly when it matters. Guesses are now suppressed from narration and reasoning whenever the house is armed away; trusted recognition (the backend face cache) still surfaces normally. No guess has ever been able to stand down an alarm or grant access — that guardrail is unchanged; this only stops a guess from *wording away* a stranger when you're not home.
+
+**Four Settings fields snapped back to blank on every re-render.** `db_retention_days`, `db_source_retention_days`, `db_storage_path` and `document watch folders` were savable from the panel but were not sent back in the panel's data payload, so each ~5-second refresh re-read them as empty and the control blanked — the saved value looked lost. All four are now included in the readback with their real defaults (90 / 0 / "" / ""), so they hold what you set.
+
+- **Tests.** `tests/unit/test_callback_thread_safety.py` — each of the six listeners is verified `@callback` and the roster pre-warm is in place. `tests/unit/test_recognition_context_guesses.py` — a corroborated guess is included by default, suppressed when armed away, and trusted recognition still surfaces either way. `tests/unit/test_websocket_provider_config.py` — the four DB/watch-folder fields are present in the panel readback.
+
 ## [9.340.0] — Empty rooms go dark reliably, not just at the moment you leave
 
 Follow-up to v9.337/9.338. Lights were still staying on in a room with nobody in it — Sam's kitchen read **occupancy Clear** with its recessed lights and main light **on**, and nothing was turning them off.
