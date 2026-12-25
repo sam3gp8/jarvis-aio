@@ -1,3 +1,13 @@
+## [9.347.0] — A room its sensor says is empty goes dark, even if a camera saw you a while ago
+
+Follow-up, settled from the new `on_lights` diagnostic (v9.345.0). Sam's dining room read **occupancy Clear** on its mmWave sensor, yet three of its lights stayed **on** — the diagnostic tagged them `seen_present`. The cause was not a failing turn-off: the fused "who is where" model had pinned a person to the dining room from a **camera face it saw about four minutes earlier**, and that stale sighting vetoed the vacancy sweep indefinitely while the live sensor said the room was empty.
+
+**Fix.** A room's own occupancy/presence sensor (mmWave/radar, which detects a **seated** person — unlike a bare motion sensor, which this path already ignores) reading **clear** is now authoritative that the room is empty: it overrides a stale camera / last-known placement. A **fresh** fix still holds the room — if someone was seen or heard there in the last minute, the lights stay on, so a person actually present (say, briefly out of the radar's view) is never left in the dark. A room with **no** working occupancy sensor keeps the old fail-closed behaviour: any placement holds it, because there is no live "clear" to trust.
+
+**Also.** JARVIS's own **voice-satellite status LED rings** (the lit ring on a Home Assistant Voice puck) were being treated as room lights — follow-you had turned the dining-room one on and was holding it. Any light that lives on the same device as an `assist_satellite` is now recognised as a status ring and excluded from follow-you, so JARVIS never drives its own puck ring as room lighting. This is keyed off the device, not a name, so it works on any voice-satellite hardware.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — a clear sensor overrides a stale placement but not a fresh one, and a sensorless room still holds on any placement; a light sharing a device with an `assist_satellite` is identified as a status ring and skipped.
+
 ## [9.346.0] — Second line-by-line audit: a hazard ladder that never armed, a false "all locks secured", and more
 
 A second, file-by-file pass over the integration for the failure shapes that keep slipping past the tests — success reported without checking the result, a watcher that only reacts to a change and misses what's already there, a safety decision made from an unreadable sensor, state lost across a restart, and tests that mock away the very break. Fifteen confirmed bugs fixed, each with a new regression test. The two that touch the smoke/CO/gas/water ladder are gated behind **Emergency escalation** (off by default), so they change nothing at runtime until that switch is on.

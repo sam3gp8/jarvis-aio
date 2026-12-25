@@ -334,6 +334,62 @@ def test_room_is_vacant(pf, pres, monkeypatch):
     assert pf._room_is_vacant(_Hass(), {}, None) is False         # no room
 
 
+def test_room_is_vacant_clear_sensor_overrides_stale_placement(pf, pres, monkeypatch):
+    """Sam's dining room: the occupancy sensor reads CLEAR but a camera face seen
+    minutes ago still pins a person there. The live clear sensor (mmWave detects a
+    seated person) wins over the stale sighting, so the room is vacant and its lights
+    can be swept. A FRESH sighting still holds it, so nobody present is left dark."""
+    monkeypatch.setattr(pres, "get_presence_summary", lambda hass: {"rooms": {}})
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"dining room": "clear"})
+    monkeypatch.setattr(pres, "people_in_room", lambda loc, room: ["Sam"])
+    stale = {"people": [{"name": "Sam", "room": "dining room", "basis": "face", "age_s": 240}]}
+    assert pf._room_is_vacant(_Hass(), stale, "dining room") is True
+    fresh = {"people": [{"name": "Sam", "room": "dining room", "basis": "face", "age_s": 20}]}
+    assert pf._room_is_vacant(_Hass(), fresh, "dining room") is False
+    # Unknown-age placement is stale → the live clear sensor still wins.
+    noage = {"people": [{"name": "Sam", "room": "dining room", "basis": "face", "age_s": None}]}
+    assert pf._room_is_vacant(_Hass(), noage, "dining room") is True
+
+
+def test_room_is_vacant_sensorless_room_still_holds_on_placement(pf, pres, monkeypatch):
+    """A room with NO working occupancy sensor (absent from presence_room_status)
+    keeps the fail-closed behaviour: any placement, even a stale one, holds it —
+    there is no live 'clear' to trust, so the override must not fire."""
+    monkeypatch.setattr(pres, "get_presence_summary", lambda hass: {"rooms": {}})
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {})      # no sensor
+    monkeypatch.setattr(pres, "people_in_room", lambda loc, room: ["Sam"])
+    stale = {"people": [{"name": "Sam", "room": "den", "basis": "face", "age_s": 999}]}
+    assert pf._room_is_vacant(_Hass(), stale, "den") is False
+
+
+def test_is_satellite_status_light_excludes_voice_puck_ring(ar, monkeypatch):
+    """A light on the same device as an assist_satellite is the voice puck's status
+    LED ring, not room lighting — follow-you must skip it (Sam's Dining Room Jarvis
+    status ring was being driven as a room light). Portable: keyed off the device,
+    not a hardcoded name."""
+    devmap = {
+        "light.dr_jarvis_status_ring": "dev_puck",
+        "assist_satellite.dining_room_jarvis": "dev_puck",
+        "light.dining_room_light": "dev_bulb",
+    }
+
+    class _Ent:
+        def __init__(self, dev):
+            self.device_id = dev
+
+    class _Reg:
+        def async_get(self, eid):
+            return _Ent(devmap[eid]) if eid in devmap else None
+
+    monkeypatch.setattr(ar, "er", types.SimpleNamespace(async_get=lambda hass: _Reg()))
+    monkeypatch.setattr(ar, "_entities_by_domain",
+                        lambda hass, dom: (["assist_satellite.dining_room_jarvis"]
+                                           if dom == "assist_satellite" else []))
+    assert ar.is_satellite_status_light(_Hass(), "light.dr_jarvis_status_ring") is True
+    assert ar.is_satellite_status_light(_Hass(), "light.dining_room_light") is False
+    assert ar.is_satellite_status_light(_Hass(), "switch.foo") is False       # not a light
+
+
 def test_vacate_plan_targets_on_lights(pf, ar, monkeypatch):
     monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: True)
     monkeypatch.setattr(ar, "lights_in_room",

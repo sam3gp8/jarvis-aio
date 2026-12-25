@@ -212,17 +212,44 @@ def speakers_in_room(hass: HomeAssistant, room: str) -> list[str]:
         return []
 
 
+def is_satellite_status_light(hass: HomeAssistant, entity_id: str) -> bool:
+    """True if ``entity_id`` is a ``light.*`` that lives on the same physical device
+    as an ``assist_satellite`` — i.e. the status LED ring on a voice puck (Home
+    Assistant Voice PE, an ESP32 voice box, …), not room lighting. Portable: keyed
+    off the device that hosts an assist_satellite entity, never a hardcoded name, so
+    JARVIS never turns its own status ring on or off as if it were a room light.
+    Never raises."""
+    try:
+        if not str(entity_id).startswith("light."):
+            return False
+        ent_reg = er.async_get(hass)
+        ent = ent_reg.async_get(entity_id)
+        dev_id = ent.device_id if ent else None
+        if not dev_id:
+            return False
+        for sat in _entities_by_domain(hass, "assist_satellite"):
+            sent = ent_reg.async_get(sat)
+            if sent is not None and sent.device_id == dev_id:
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def lights_in_room(hass: HomeAssistant, room: str) -> list[str]:
     """``light.*`` entities in the room named ``room`` (same area-name resolution
-    as :func:`speakers_in_room`) — for presence-follow's light-follow. ``[]`` when
-    the name matches no area or the area has no lights. Never raises (9.228.0)."""
+    as :func:`speakers_in_room`) — for presence-follow's light-follow. The status LED
+    ring on a voice satellite in the room is excluded (see
+    :func:`is_satellite_status_light`), so follow-you never drives JARVIS's own puck
+    ring as room lighting. ``[]`` when the name matches no area or the area has no
+    lights. Never raises (9.228.0)."""
     area_id = _area_id_for_room(hass, room)
     if not area_id:
         return []
     out: list[str] = []
     try:
         for e in _entities_by_domain(hass, "light"):
-            if entity_area(hass, e) == area_id:
+            if entity_area(hass, e) == area_id and not is_satellite_status_light(hass, e):
                 out.append(e)
     except Exception:
         return []
