@@ -55,6 +55,7 @@ def _clean_cfg(load, monkeypatch):
         mod._PENDING_VACATE.clear()
         mod._OCCUPIED_ROOMS_PREV.clear()
         mod._HOME_OFF_DONE.clear()
+        mod._VACATED_DONE.clear()
         mod._HOME_OFF_LAST["ts"] = 0.0
         mod._HOME_OCCUPIED["v"] = None
     except Exception:
@@ -736,3 +737,84 @@ async def test_run_whole_home_vacancy_darkens_emptied_room(pf, pres, monkeypatch
     assert len(calls["exec"]) == 1
     assert calls["exec"][0]["service"] == "turn_off"
     assert calls["exec"][0]["data"]["entity_id"] == ["light.den"]
+
+
+# ── continuous self-healing vacancy sweep: a room lit WHILE already empty ──────
+
+async def test_sweep_clear_rooms_darkens_empty_lit_room(pf, pres, monkeypatch):
+    """A room an occupancy sensor AFFIRMATIVELY reads clear that still has
+    follow-lights on is darkened even with NO occupied→clear edge and nothing
+    queued — the gap v9.337/338 missed: a light-follow the mmWave never registered
+    as occupied, a light switched on after the edge sweep, or a restart that came up
+    with the lights on. This is Sam's kitchen (occupancy Clear, lights on)."""
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"kitchen": "clear"})
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]}
+                        if room == "kitchen" else None)
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    store = pf._fresh_tally()
+    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 1
+    assert len(calls["exec"]) == 1
+    assert calls["exec"][0]["service"] == "turn_off"
+    assert calls["exec"][0]["data"]["entity_id"] == ["light.kitchen"]
+    assert store["light_offs"] == 1
+
+
+async def test_sweep_clear_rooms_skips_occupied_and_unknown(pf, pres, monkeypatch):
+    """An occupied room is never darkened; a room whose sensor is unavailable
+    (omitted from presence_room_status, i.e. not 'clear') is left alone too — losing
+    sight of a room is not proof it is empty."""
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    status = {"v": {"kitchen": "occupied"}}
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: dict(status["v"]))
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]})
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    store = pf._fresh_tally()
+    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 0   # occupied
+    status["v"] = {}                                    # sensor unavailable → omitted
+    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 0
+    assert calls["exec"] == []
+
+
+async def test_sweep_clear_rooms_anti_fight(pf, pres, monkeypatch):
+    """Darken a room's lights once per empty period; a light re-enabled while the
+    room stays clear (a scene/automation/owner) is left alone, and the period
+    re-arms the moment the sensor reads occupied again."""
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    status = {"v": {"kitchen": "clear"}}
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: dict(status["v"]))
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]})
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    store = pf._fresh_tally()
+    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 1   # darkened once
+    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 0   # still clear → yield
+    status["v"] = {"kitchen": "occupied"}                                    # someone back
+    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 0
+    status["v"] = {"kitchen": "clear"}                                       # left again
+    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 1   # darken once more
+    assert len(calls["exec"]) == 2
+
+
+async def test_run_relights_room_lit_while_empty(pf, pres, ar, monkeypatch):
+    """End-to-end repro of Sam's 9.338.0 report: the kitchen reads clear with its
+    lights on and nothing queued (no transition, no occupied→clear edge caught this
+    session) — run() darkens it through the continuous sweep, with the real
+    vacate_plan / light-resolution wiring."""
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    monkeypatch.setattr(pf, "follow_plan", lambda *a: None)
+    monkeypatch.setattr(pf, "light_follow_plan", lambda hass, room: None)
+    monkeypatch.setattr(pf, "home_off_plan", lambda hass: None)
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"kitchen": "clear"})
+    monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: True)
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.kitchen", "light.recessed"]
+                        if room == "kitchen" else [])
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    hass = _Hass({"light.kitchen": _St("on"), "light.recessed": _St("on")})
+    assert await pf.run(hass) == 1
+    assert len(calls["exec"]) == 1
+    assert calls["exec"][0]["service"] == "turn_off"
+    assert calls["exec"][0]["data"]["entity_id"] == ["light.kitchen", "light.recessed"]

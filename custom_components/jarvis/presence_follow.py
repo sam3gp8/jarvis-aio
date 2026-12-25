@@ -127,6 +127,15 @@ _PENDING_VACATE_MAX = 64
 # long (lights turned off by hand, a sensor stuck "on", etc.). Seconds.
 _VACATE_TTL = 1800.0
 
+# Anti-fight record for the continuous vacancy sweep (:func:`_sweep_clear_rooms`):
+# the follow-lights it has already turned off in a room during the room's CURRENT
+# empty period, keyed by lowercased room. A light listed here but back on was
+# re-enabled on purpose while the room stayed empty (a scene, an automation, the
+# owner), so the sweep yields rather than fighting it every tick. Cleared for a
+# room the instant its sensor reads occupied again — a fresh empty period starts
+# clean, so a genuinely re-emptied room is darkened again. Resets on restart.
+_VACATED_DONE: dict = {}
+
 
 def _note_departure(person: Optional[str], from_room: Optional[str],
                     to_room: Optional[str]) -> None:
@@ -555,6 +564,10 @@ async def _run_vacate_sweep(hass, loc: dict, store: dict, mode: str) -> int:
             vplan = None
         if vplan and vplan.get("targets"):
             _PENDING_VACATE.pop(key, None)
+            # Share the anti-fight record so the continuous clear-room sweep
+            # (:func:`_sweep_clear_rooms`) does not re-darken this same room again
+            # this episode; it re-arms when the sensor reads occupied.
+            _VACATED_DONE[key] = (_VACATED_DONE.get(key) or set()) | set(vplan["targets"])
             found += 1
             store["light_offs"] += 1
             _bump(store, person, vplan["room"], "light_off")
@@ -572,6 +585,76 @@ async def _run_vacate_sweep(hass, loc: dict, store: dict, mode: str) -> int:
                 action="vacate_lights", expected=("off",))
         elif (now - float(rec.get("ts", now))) > _VACATE_TTL:
             _PENDING_VACATE.pop(key, None)   # gave up waiting for it to clear
+    return found
+
+
+async def _sweep_clear_rooms(hass, loc: dict, store: dict, mode: str) -> int:
+    """Darken any room an occupancy/presence sensor AFFIRMATIVELY reads clear that
+    still has follow-lights on — the self-healing half of the depart behaviour.
+
+    The edge-seeded sweep (:func:`_run_vacate_sweep`) only acts on a room it caught
+    going occupied→clear or that a resident was identified leaving, so it misses a
+    room lit WHILE already empty: a light-follow the mmWave never registered as
+    occupied (the fused whereabouts model that lights a room is more sensitive than
+    the occupancy sensor that would later clear it), a light switched on after the
+    room was already swept, or a restart that came up with the lights on. This pass
+    needs no transition — if a sensor says the room is clear now and it is vacant
+    (:func:`_room_is_vacant`: no identified person placed there and no presence
+    sensor seeing it) and has follow-lights on, they go off.
+
+    Anti-fight (:data:`_VACATED_DONE`): a room's lights are darkened once per empty
+    period; a light turned back on while the room stays clear is left alone
+    (deliberate — a scene/automation/owner), and the period re-arms the moment the
+    sensor reads occupied again. Only rooms with a real occupancy/presence sensor
+    are ever touched (:func:`presence.presence_room_status` omits PIR-only and
+    sensor-less rooms, and a sensor merely gone unavailable is neither occupied nor
+    clear), and the follow_lights allowlist is honoured. Same enforce gate / shadow
+    seam as every other follow step. Returns how many rooms it darkened this tick.
+    Never raises."""
+    try:
+        from . import presence
+        status = presence.presence_room_status(hass)
+    except Exception:   # pragma: no cover - defensive
+        return 0
+    found = 0
+    now = time.time()
+    try:
+        for room, state in status.items():
+            key = str(room).lower()
+            if state == "occupied":
+                _VACATED_DONE.pop(key, None)    # fresh empty period starts clean
+                continue
+            if state != "clear":
+                continue                         # unavailable/unknown → not proof empty
+            try:
+                vplan = vacate_plan(hass, loc, room)
+            except Exception:   # pragma: no cover - defensive
+                vplan = None
+            if not (vplan and vplan.get("targets")):
+                continue
+            done = _VACATED_DONE.get(key) or set()
+            targets = [e for e in vplan["targets"] if e not in done]
+            if not targets:
+                continue   # the only on-lights were re-enabled on purpose — yield
+            _PENDING_VACATE.pop(key, None)       # supersedes any queued edge-vacate
+            _VACATED_DONE[key] = done | set(targets)
+            found += 1
+            store["light_offs"] += 1
+            _bump(store, None, vplan["room"], "light_off")
+            store["last"] = {
+                "person": None, "from": vplan["room"], "to": None,
+                "kind": "light_off", "mode": mode,
+                "detail": len(targets), "ts": now}
+            _LOGGER.info(
+                "presence-follow(%s): would turn off %d light(s) in the %s "
+                "(empty — continuous sweep)", mode, len(targets), vplan["room"])
+            await _shadow_or_execute(
+                hass, capability="light.turn_off",
+                entity_id=targets[0], domain="light",
+                service="turn_off", data={"entity_id": targets},
+                action="vacate_lights", expected=("off",))
+    except Exception:   # pragma: no cover - defensive
+        pass
     return found
 
 
@@ -656,6 +739,13 @@ async def run(hass) -> int:
         # retries each tick, so the lights go out when the sensors clear rather
         # than only at the instant of the move (when the room still reads occupied).
         found += await _run_vacate_sweep(hass, loc, store, mode)
+        # Self-healing: darken any room an occupancy sensor affirmatively reads
+        # clear that still has follow-lights on — including one lit WHILE already
+        # empty (a fused-model light-follow the mmWave never saw occupied, a light
+        # switched on after the edge sweep, or a restart with the lights on), which
+        # the edge-seeded sweep above cannot catch. Anti-fight keeps it from
+        # overriding a light deliberately re-enabled in an empty room.
+        found += await _sweep_clear_rooms(hass, loc, store, mode)
         # Leave-the-residence: when the house has just gone empty, all lights off.
         hplan = home_off_plan(hass)
         if hplan:

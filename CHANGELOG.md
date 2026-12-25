@@ -1,3 +1,17 @@
+## [9.340.0] — Empty rooms go dark reliably, not just at the moment you leave
+
+Follow-up to v9.337/9.338. Lights were still staying on in a room with nobody in it — Sam's kitchen read **occupancy Clear** with its recessed lights and main light **on**, and nothing was turning them off.
+
+**Root cause.** The "turn a room's lights off once it empties" sweep was *edge-triggered*: it only acted when it caught the occupancy sensor going occupied → clear, or caught a resident being identified leaving the room. But a room's lights are turned **on** by the fused whereabouts model (cameras plus inference), which is more sensitive than the mmWave occupancy sensor that would later **clear** the room. So when a room was lit while its mmWave sensor never registered "occupied" — or was re-lit after one sweep, or came up lit after a restart — no occupied → clear edge ever fired, and the lights were never swept off.
+
+**Fix — a continuous, self-healing sweep.** Each cycle, any room an occupancy/presence sensor **affirmatively reads clear** that still has follow-you lights on is turned off, with no transition required. It keeps the same full vacancy gate as before (no identified person placed there **and** no presence sensor seeing anyone), only ever touches rooms that actually have an occupancy/presence sensor (never a motion-only or sensor-less room), and honours your follow-lights picks.
+
+- **It yields, it doesn't fight.** A room's lights are darkened once per empty period; a light switched back on while the room stays clear (a scene, an automation, you) is left alone, and the period re-arms the moment the sensor reads someone back in the room.
+- **House-wide.** The sweep runs over every room with a presence sensor, so this is not a kitchen-specific patch.
+- No new setting — this corrects the existing depart behaviour under the presence-follow enforce flip you already have on.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — a clear-but-lit room with no edge and nothing queued is darkened; occupied and sensor-unavailable rooms are left alone; anti-fight darkens once then yields and re-arms on re-occupancy; and the end-to-end run darkens Sam's kitchen scenario.
+
 ## [9.339.0] — Calls that go through, or say why not
 
 JARVIS would say "the call is ringing your phone now" when no call had been placed. Four fixes so an outbound call either connects or tells you plainly what went wrong — no phantom "ringing."
