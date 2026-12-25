@@ -829,6 +829,67 @@ async def test_sweep_prunes_owner_toggled_light(pf, pres, monkeypatch):
     assert calls["exec"] == []
 
 
+async def test_sweep_keeps_jarvis_lit_light_when_turn_off_fails(pf, pres, monkeypatch):
+    """A turn-off the actuator reports FAILED/blocked must NOT drop the light from
+    _FOLLOW_LIT — otherwise it is stranded ON and out of scope, never retried (Sam:
+    lights still on under enforce). It stays in scope and is darkened on a later tick
+    once the actuator confirms the off."""
+    import jc
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    result = {"ok": False}
+
+    async def _ex(hass, **k):
+        calls["exec"].append(k)
+        return (result["ok"], "ok" if result["ok"] else "blocked")
+
+    monkeypatch.setattr(jc.actuation, "execute_actuator", _ex)
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"kitchen": "clear"})
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]}
+                        if room == "kitchen" else None)
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    pf._FOLLOW_LIT.add("light.kitchen")                      # JARVIS lit it
+    hass = _Hass({"light.kitchen": _St("on")})
+    store = pf._fresh_tally()
+    # Turn-off fails → nothing counted, light kept in scope, but it DID try.
+    assert await pf._sweep_clear_rooms(hass, {}, store, "ENFORCE") == 0
+    assert store["light_offs"] == 0
+    assert "light.kitchen" in pf._FOLLOW_LIT
+    assert len(calls["exec"]) == 1
+    # Next tick the actuator confirms the off → darkened and dropped from scope.
+    result["ok"] = True
+    assert await pf._sweep_clear_rooms(hass, {}, store, "ENFORCE") == 1
+    assert store["light_offs"] == 1
+    assert "light.kitchen" not in pf._FOLLOW_LIT
+
+
+async def test_vacate_sweep_keeps_room_queued_when_turn_off_fails(pf, pres, monkeypatch):
+    """The edge/departure sweep must keep a room queued in _PENDING_VACATE when the
+    turn-off fails (retry), not pop it on an unconfirmed call."""
+    import jc
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    result = {"ok": False}
+
+    async def _ex(hass, **k):
+        calls["exec"].append(k)
+        return (result["ok"], "ok" if result["ok"] else "blocked")
+
+    monkeypatch.setattr(jc.actuation, "execute_actuator", _ex)
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.den"]}
+                        if room == "den" else None)
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    pf._PENDING_VACATE["den"] = {"room": "den", "person": "Sam", "ts": 1e12}
+    hass = _Hass({"light.den": _St("on")})
+    store = pf._fresh_tally()
+    assert await pf._run_vacate_sweep(hass, {}, store, "ENFORCE") == 0
+    assert store["light_offs"] == 0
+    assert "den" in pf._PENDING_VACATE                      # still queued → will retry
+    result["ok"] = True
+    assert await pf._run_vacate_sweep(hass, {}, store, "ENFORCE") == 1
+    assert "den" not in pf._PENDING_VACATE
+
+
 async def test_run_redarkens_room_jarvis_keeps_relighting(pf, pres, ar, monkeypatch):
     """The coordinator's concern: when JARVIS itself re-lights a room (its light
     was never swept once-and-left-on), the sweep turns it off AGAIN every time the
