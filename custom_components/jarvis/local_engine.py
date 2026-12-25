@@ -1247,14 +1247,23 @@ async def try_local(hass, text, honorific="sir", force=False, lang=None, device_
                     off_count += 1
                 else:
                     _LOGGER.debug("JARVIS: goodnight could not turn off %s", s.entity_id)
+        lock_failures = 0
         for s in hass.states.async_all("lock"):
             if s.state == "unlocked":
+                # blocking=True: a security action must confirm the command
+                # completed, not merely that it was dispatched, so a lock that is
+                # offline / rejects the command is counted as a failure instead of
+                # being reported as secured.
                 if not await _seam_execute(hass, "lock", "lock",
                                            {"entity_id": s.entity_id},
-                                           blocking=False, action="lock"):
+                                           blocking=True, action="lock"):
+                    lock_failures += 1
                     _LOGGER.warning("JARVIS: goodnight could not lock %s", s.entity_id)
+        # Never claim "all locks secured" when one did not confirm (false assurance
+        # on a security action). Report the lights done and warn to check the locks.
+        summary_key = "goodnight_summary_lock_warn" if lock_failures else "goodnight_summary"
         return LocalResult(text=local_i18n.t(
-            "goodnight_summary", lang, h=honorific, n=off_count,
+            summary_key, lang, h=honorific, n=off_count,
             noun=local_i18n.noun("light", off_count, lang)), success=True)
 
     # Single-entity patterns

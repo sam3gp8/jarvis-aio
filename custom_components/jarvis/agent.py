@@ -4649,7 +4649,7 @@ async def _acknowledge_open_hazards(hass: HomeAssistant) -> list:
         done = []
         try:
             from . import hazard_situation, escalation
-            mgr = hazard_situation._get_manager(hass)
+            mgr = hazard_situation._get_lifecycle_manager(hass)
             if mgr is None:
                 return done
             for h in mgr.active_hazards():

@@ -223,6 +223,48 @@ def test_purpose_specific_consent_and_revocation_persist_across_restart(
     assert prov[-1]["value"]["allowed"] is False
 
 
+def test_consent_grant_aborts_on_unreadable_store_without_wiping_others(
+    load, fake_hass, tmp_path, monkeypatch
+):
+    # Regression: a TRANSIENT read error while granting/revoking must not persist a
+    # near-empty set over other subjects' grants. The loader returns {} on a
+    # transient error (read callers fail closed, which is safe); the write callers
+    # pass strict=True and abort rather than overwrite good data.
+    import builtins
+    pg = load("privacy_guard")
+    paths = load("paths")
+    monkeypatch.setattr(paths, "config_path_str", lambda *parts, **k: str(tmp_path.joinpath(*parts)))
+    pg.clear_consents(hass=fake_hass)
+
+    # Subject A has a real grant persisted on disk.
+    pg.grant_consent("sam", "alex", purpose="medical_alert", hass=fake_hass)
+    pg._reset_consent_cache_for_tests()   # force a disk read on the next grant
+
+    # Simulate a transient read failure: the file is intact, but open() fails once.
+    state = {"fail": True}
+    real_open = builtins.open
+
+    def _flaky_open(path, *a, **k):
+        if state["fail"] and "privacy_consents" in str(path):
+            raise OSError("transient I/O error")
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", _flaky_open)
+
+    # Granting a DIFFERENT subject must abort (store unreadable) rather than
+    # persist {bob-only} over sam's grant.
+    res = pg.grant_consent("sam", "bob", purpose="briefing", hass=fake_hass)
+    assert res == {}
+
+    # Transient error clears; the file was never overwritten, so A's grant stands.
+    state["fail"] = False
+    pg._reset_consent_cache_for_tests()
+    assert pg.can_disclose(
+        fake_hass, subject="sam", audience="alex",
+        classification=pg.SENSITIVE, purpose="medical_alert", surface="wellbeing",
+    ) is True
+
+
 # ── 3. Delegated agent scope narrowing & revocation invalidation ─────────────
 
 def test_delegated_agent_cannot_exceed_parent_audience_or_purpose_and_invalidates_on_revoke(

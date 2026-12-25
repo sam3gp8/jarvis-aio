@@ -249,9 +249,9 @@ def test_default_ack_check_hazard_via_manager(esc, monkeypatch):
 
     h = _hass()
     key = esc.hazard_alert_key("smoke", "sensor.k")
-    monkeypatch.setattr(hazard_situation, "_get_manager", lambda _h: _Mgr(False))
+    monkeypatch.setattr(hazard_situation, "_get_lifecycle_manager", lambda _h: _Mgr(False))
     assert esc.default_ack_check(h, "hazard", key) is False
-    monkeypatch.setattr(hazard_situation, "_get_manager", lambda _h: _Mgr(True))
+    monkeypatch.setattr(hazard_situation, "_get_lifecycle_manager", lambda _h: _Mgr(True))
     assert esc.default_ack_check(h, "hazard", key) is True
 
 
@@ -264,7 +264,7 @@ def test_default_ack_check_hazard_gone_is_resolved(esc, monkeypatch):
 
     h = _hass()
     key = esc.hazard_alert_key("smoke", "sensor.k")
-    monkeypatch.setattr(hazard_situation, "_get_manager", lambda _h: _Empty())
+    monkeypatch.setattr(hazard_situation, "_get_lifecycle_manager", lambda _h: _Empty())
     assert esc.default_ack_check(h, "hazard", key) is True
 
 

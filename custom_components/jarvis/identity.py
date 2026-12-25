@@ -475,53 +475,69 @@ def resolve(hass: HomeAssistant, *, device_id: Optional[str] = None,
 
     now = now if now is not None else time.time()
     votes: dict = defaultdict(float)
+    # Every tier aggregates under a NORMALIZED subject key so one person's signals
+    # never split across casing/spacing variants — e.g. "Sam" from the face/presence
+    # tiers vs "sam" from the room and proximity tiers. That split used to land the
+    # same person in two rival vote entries, deflating the fused confidence and the
+    # decisiveness margin and defeating multi-occupant room attribution. ``display``
+    # maps each normalized key back to the first (best) display name seen — presence
+    # and face run first and carry proper casing — so the returned person keeps it.
+    display: dict = {}
     methods: set = set()
+
+    def _vote(name: str, w: float) -> None:
+        key = normalize(name)
+        if not key:
+            return
+        votes[key] += w
+        display.setdefault(key, name)
 
     # Tier 1 — presence
     home = _home_people(hass)
     if len(home) == 1:
-        votes[home[0]] += _W_SOLE_OCCUPANT
+        _vote(home[0], _W_SOLE_OCCUPANT)
         methods.add("sole_occupant")
     elif len(home) > 1:
         for name in home:
-            votes[name] += _W_HOME_PRIOR
+            _vote(name, _W_HOME_PRIOR)
         methods.add("home_prior")
 
     # Tier 2 — recent face (optional)
     for name, w in _face_votes(hass, now).items():
-        votes[name] += w
+        _vote(name, w)
         methods.add("face")
 
     # Tier 2b — ROOM-SCOPED signals (v6.77.0). resolve() has always accepted an
     # area_id; now it uses it. Who is in the room where the event happened is
     # the strongest practical signal in a multi-occupant house.
     for name, w in _room_votes(hass, area_id, now).items():
-        votes[normalize(name)] += w
+        _vote(name, w)
         methods.add("room")
 
     # Tier 2c — device/BLE proximity to that room
     for name, w in _proximity_votes(hass, area_id).items():
-        votes[name] += w
+        _vote(name, w)
         methods.add("proximity")
 
     # Tier 3 — voice fingerprint (optional, GPU)
     if bool(_cfg("identity_voice_fingerprint", False)):
         for name, score in _voice_votes(hass, device_id).items():
-            votes[name] += _W_VOICE * float(score)
+            _vote(name, _W_VOICE * float(score))
             methods.add("voice")
 
     if not votes:
         return Identification(UNKNOWN, 0.0, "no_signal")
 
     ranked = sorted(votes.items(), key=lambda kv: kv[1], reverse=True)
-    person, top = ranked[0]
+    person_key, top = ranked[0]
+    person = display.get(person_key, person_key)
     second = ranked[1][1] if len(ranked) > 1 else 0.0
 
     # Confidence rewards both absolute evidence AND a decisive margin over the
     # runner-up. A lone weak vote, or a near-tie, stays low.
     decisiveness = (top - second) / top if top > 0 else 0.0
     confidence = min(1.0, top) * (0.5 + 0.5 * decisiveness)
-    candidates = {k: round(v, 3) for k, v in ranked}
+    candidates = {display.get(k, k): round(v, 3) for k, v in ranked}
 
     min_conf = float(_cfg("identity_min_confidence", 0.45))
     legacy_known = confidence >= min_conf

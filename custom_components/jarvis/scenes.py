@@ -89,8 +89,12 @@ async def async_activate_by_intent(
     # Validate pick
     valid_ids = {s["entity_id"] for s in scenes}
     if pick == "none" or pick not in valid_ids:
-        # Sometimes LLM returns extra whitespace or quotes — try to recover
-        pick_clean = pick.strip('\'".,` ').split()[0] if pick else ""
+        # Sometimes LLM returns extra whitespace or quotes — try to recover.
+        # Guard the split: a pick that is non-empty but all punctuation/whitespace
+        # strips to "" and .split() is [], so [0] would IndexError (this block is
+        # outside the try above, so it would propagate out of the handler).
+        _parts = pick.strip('\'".,` ').split()
+        pick_clean = _parts[0] if _parts else ""
         if pick_clean not in valid_ids:
             msg = f"Nothing quite matches that intent, {honorific}."
             if announce:

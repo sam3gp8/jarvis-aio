@@ -99,7 +99,7 @@ def hazard_message(hk: str, where: str) -> str:
 def _default_report(hass, *, hk, sensor_id, active, critical=False, unavailable=False) -> dict:
     try:
         from . import hazard_situation
-        mgr = hazard_situation._get_manager(hass)
+        mgr = hazard_situation._get_lifecycle_manager(hass)
         if mgr is None:
             return {}
         return mgr.report_reading(hk, sensor_id, active=active, critical=critical,
@@ -235,6 +235,24 @@ class HazardWatcher:
 
         self._unsub = (self._tracker or self._default_tracker)(sensors, _cb)
         _LOGGER.info("JARVIS hazard watch active on: %s", ", ".join(sensors))
+
+        # Level-triggered startup sweep. The listener above is edge-only: a sensor
+        # that is ALREADY active at setup — including after a restart or a JARVIS
+        # update (every release resets the soak) while a hazard is live — never
+        # fires a state-change edge, so observe() would never see it and the ladder
+        # would never arm for a hazard present the whole time. Feed each sensor's
+        # CURRENT state through observe once. The durable lifecycle dedups an
+        # episode that was already open (and, if acknowledged, won't re-emit), so
+        # this never re-alerts a hazard the owner is already handling, and observe
+        # itself is a no-op when Emergency escalation is off.
+        for entity_id in sensors:
+            st = self.hass.states.get(entity_id)
+            if st is None:
+                continue
+            attrs = getattr(st, "attributes", {}) or {}
+            self.hass.async_add_executor_job(
+                observe, self.hass, entity_id, st.state,
+                attrs.get("device_class"), attrs.get("friendly_name", ""))
 
     async def async_stop(self) -> None:
         if self._unsub:
