@@ -1,4 +1,4 @@
-## [9.341.0] — Confirm from the lock screen: Yes/No buttons on confirmation pushes
+## [9.343.0] — Confirm from the lock screen: Yes/No buttons on confirmation pushes
 
 Some actions need your own yes before JARVIS acts — calling a number that isn't a saved contact, or an administer-home change. Until now that yes had to be a plain "yes" typed or spoken back into the JARVIS conversation within a short window, so when you were away you had to open the app, find the chat, and type fast before it expired. The informational push that went out had no buttons.
 
@@ -13,6 +13,16 @@ Some actions need your own yes before JARVIS acts — calling a number that isn'
 **Off by default.** Turn it on under **Settings → Conversation → "Yes/No buttons on confirmation pushes"** (needs a notify service set under Notifications). With it off, no actionable push is sent and nothing changes.
 
 - **Tests.** `tests/unit/test_owner_confirm.py` — token minted per proposal; Yes runs once then the token is dead; No declines and consumes; wrong-user and unauthenticated taps are rejected without consuming; expired/unknown/never-asked taps are invalid; a voice yes also clears the token; and the panel toggle is wired (writable, echoed, has a control).
+
+## [9.342.0] — JARVIS remembers which lights it lit, across a restart
+
+Follow-up to v9.340.0. The self-healing sweep that keeps an empty room dark turns off only the lights **JARVIS itself turned on** — but that memory lived in RAM and was wiped on every restart (every Jarvis update restarts it). So after a reboot, a light JARVIS had lit before the restart was no longer recognised as its own, and a now-empty room stayed lit — exactly what Sam saw: mmWave reads all clear, lights still on.
+
+**Fix.** The set of JARVIS-lit lights is now **persisted to disk** (an atomic write under the integration's config dir) and **restored on the next boot** before the sweep runs, so a room lit before a restart is darkened once it reads empty again. The vacancy gate is unchanged — an occupied room (including one a camera still sees someone in) is never darkened, and a light that is no longer on is dropped — so nothing a person took over is touched.
+
+**First boot after updating** (when no record has been saved yet): JARVIS adopts the follow-you lights that are **on in an affirmatively-clear room** as its own, one time, so a room already lit before the record existed is covered too rather than staying on until the next natural cycle. An occupied room is never adopted.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — persist/restore round-trip; a persisted light is darkened in a now-empty room after a simulated restart; first-boot bootstrap adopts lit clear rooms (not occupied ones); and an existing record is restored verbatim rather than re-bootstrapped, so an owner's light left on in an empty room survives a normal restart untouched.
 
 ## [9.340.0] — Empty rooms go dark reliably, not just at the moment you leave
 
