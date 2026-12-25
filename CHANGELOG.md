@@ -1,4 +1,4 @@
-## [9.343.0] — Bug audit: watchers that silently never ran, a guess that softened a stranger, settings that snapped back
+## [9.344.0] — Bug audit: watchers that silently never ran, a guess that softened a stranger, settings that snapped back
 
 A full sweep of the integration for the three failure shapes that have been getting past the tests: success reported without checking the result, a watcher that only ever runs once, and a field that reads back blank. Three confirmed bugs fixed; each is covered by a new regression test.
 
