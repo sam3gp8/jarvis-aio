@@ -729,6 +729,7 @@ class JarvisAgent(conversation.ConversationEntity):
                 blocking=False,
             )
             try:
+                from .websocket import jarvis_log
                 jarvis_log("CONFIRM", "actionable push sent: %s" % (proposal.label[:60],))
             except Exception:
                 pass
