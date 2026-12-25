@@ -1998,9 +1998,13 @@ def _recognition_hint(hass: HomeAssistant, entity_id: str) -> str:
         # best-effort LLM matcher does name a resident here: two independent signals
         # agree, so steer the model off a false stranger call. Narration only — it
         # never stands an intrusion alert down (resident_present ignores the guess
-        # cache). Gated on the opt-in llm_face_recognition flag.
+        # cache). Gated on the opt-in llm_face_recognition flag, AND never when the
+        # home is armed away: a declared-empty home must not have its stranger call
+        # softened by a best-effort guess that could mis-name an intruder as a
+        # resident (the trusted Tier 1/1b matches above may still name a confirmed
+        # resident; only this guess tier is suppressed, like the Tier-3 guard).
         try:
-            if _cfg_opt(hass, "llm_face_recognition", False):
+            if _cfg_opt(hass, "llm_face_recognition", False) and not _armed_away(hass):
                 live_person = None
                 try:
                     dets = _frigate_detections(hass, entity_id)
@@ -2371,7 +2375,12 @@ async def async_analyze_camera(
     except Exception:
         _presence_line = ""
     try:
-        _recog_line = recognition_context_string(hass) if _RECOGNITION_AVAILABLE else ""
+        # Armed away ⇒ no LLM guesses in the reasoning context either (only
+        # trusted recognitions), so a declared-empty home's stranger call isn't
+        # softened by a best-effort match. Mirrors the _recognition_hint guard.
+        _recog_line = (recognition_context_string(
+            hass, include_guesses=not _armed_away(hass))
+            if _RECOGNITION_AVAILABLE else "")
     except Exception:
         _recog_line = ""
     # A soft, clearly-labelled LLM identity for the reasoning step so a known
@@ -2383,12 +2392,17 @@ async def async_analyze_camera(
         from . import recognition as _rec3
         _soft = None
         from . import face_roster as _roster3
-        if _tier2_match and _roster3.is_resident(_tier2_match.get("name", "")):
+        # A guess must never soften the reasoning step when the home is armed away
+        # (declared empty) — the stranger call stands. Trusted recognition still
+        # flows via recognition_context_string above. Mirrors the _recognition_hint
+        # Tier-2 armed-away guard so both narration paths agree.
+        _armed = _armed_away(hass)
+        if (not _armed) and _tier2_match and _roster3.is_resident(_tier2_match.get("name", "")):
             _mc = float(_tier2_match.get("confidence", 0) or 0)
             if _mc >= 75.0 and _rec3.is_llm_graduated(_tier2_match.get("name", "")):
                 _soft = (f"LLM face matcher (graduated) identifies household resident "
                          f"'{_tier2_match.get('name', '')}' (~{_mc:.0f}%)")
-        if _soft is None:
+        if _soft is None and not _armed:
             _live = (bool(frigate_dets.get("person"))
                      if isinstance(frigate_dets, dict) else None)
             _corro = _rec3.corroborated_identity(hass, entity_id,

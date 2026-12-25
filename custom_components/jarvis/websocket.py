@@ -931,6 +931,15 @@ async def ws_get_panel_data(
                 # Opt-in (default off): keep turning off interior lights that come
                 # on while the house is empty, not just once when everyone leaves.
                 "presence_follow_away_sweep": bool(_runtime_opt(hass, entry, "presence_follow_away_sweep", False)),
+                # Database retention / storage + document watch folders. These are
+                # panel-writable and the panel reads them back here to show the
+                # current value; without this they snapped back to blank on every
+                # re-render even though the save worked (defaults match the backend:
+                # __init__ retention 90/0, empty storage path, documents.py folders).
+                "db_retention_days": _runtime_opt(hass, entry, "db_retention_days", 90),
+                "db_source_retention_days": _runtime_opt(hass, entry, "db_source_retention_days", 0),
+                "db_storage_path": str(_runtime_opt(hass, entry, "db_storage_path", "") or ""),
+                "document_watch_folders": _runtime_opt(hass, entry, "document_watch_folders", "") or "",
                 # ── Issue #400 settings ──
                 # (arrival_greeting_enabled is surfaced once, with its canonical
                 # opt-in default False, below — the earlier duplicate here that

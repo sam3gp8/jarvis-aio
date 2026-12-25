@@ -845,6 +845,13 @@ async def test_ws_get_panel_data_returns_status_and_full_config_payload(
     # issue #210: the configured honorific is surfaced to the panel (so the
     # home-view greeting can address the user by name instead of "sir").
     assert payload["config"]["honorific"] == "Tony"
+    # Snap-back fix: DB retention/storage + document watch folders are panel-
+    # writable AND read back here, so the controls keep their saved value instead
+    # of blanking on every ~5s re-render. Defaults match the backend (90/0/""/"").
+    assert payload["config"]["db_retention_days"] == 90
+    assert payload["config"]["db_source_retention_days"] == 0
+    assert payload["config"]["db_storage_path"] == ""
+    assert payload["config"]["document_watch_folders"] == ""
 
 
 async def test_ws_get_panel_data_populates_area_and_dominant_room(fake_hass, monkeypatch):

@@ -2343,10 +2343,16 @@ def resident_standdown_reason(hass: HomeAssistant, within_secs: int = 180) -> st
         return "stand-down diagnostic failed"
 
 
-def recognition_context_string(hass: HomeAssistant) -> str:
+def recognition_context_string(hass: HomeAssistant, *,
+                               include_guesses: bool = True) -> str:
     """One-line summary for the conversation agent's system prompt, merging the
     MQTT-driven recognition cache with Frigate's last_recognized_face sensors —
-    so JARVIS can answer "can you see me" from whichever source has data."""
+    so JARVIS can answer "can you see me" from whichever source has data.
+
+    ``include_guesses`` (default True) controls the soft LLM-match / Frigate+LLM
+    tier. A caller that must not let a best-effort guess colour its output —
+    notably the camera scene-reasoning path when the home is armed away — passes
+    False to keep only trusted recognitions (MQTT cache + Frigate face sensors)."""
     bits = []
     seen_names = set()
     recognized_display: dict[str, str] = {}   # lower -> display, for #549 notes
@@ -2385,8 +2391,10 @@ def recognition_context_string(hass: HomeAssistant) -> str:
     # missed, clearly tagged `LLM match` so the model treats it as softer than a
     # backend recognition. Skipped where a backend already named the same person.
     # Never from the intrusion path — resident_present ignores the guess cache.
+    # Omitted entirely when include_guesses is False (e.g. an armed-away camera
+    # reasoning turn must not have a stranger call softened by a guess).
     try:
-        for cam in list(_LLM_GUESS_CACHE.keys()):
+        for cam in (list(_LLM_GUESS_CACHE.keys()) if include_guesses else []):
             g = _graduated_llm_guess(hass, cam)
             tag = "LLM match"
             if not g:

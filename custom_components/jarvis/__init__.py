@@ -112,6 +112,14 @@ def _prewarm_persisted_state() -> None:
         reasoning_cache.load()
     except Exception:
         pass
+    try:
+        # Warm the face roster off-loop so is_resident()/residents() never trigger
+        # their first blocking open()+json.load() on the event loop — notably from
+        # the now-@callback presence-departed listener (arrival_greeting._is_resident).
+        from . import face_roster
+        face_roster._load()
+    except Exception:
+        pass
 
 PLATFORMS = ["conversation", "stt", "ai_task"]
 # Config-entry only (v6.45.0): warns users who still have `jarvis:` in YAML.
@@ -947,10 +955,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except Exception as exc:
             _LOGGER.debug("JARVIS arrival greeting error: %s", exc)
 
+    @callback
     def _presence_departed(event) -> None:
         # Record a resident leaving the property (person/device_tracker → away) so
         # the greeting only fires on a genuine leave→return. The leaving edge only;
         # non-residents are ignored (only names on the face roster are tracked).
+        # @callback: a state-change listener that schedules work on the loop
+        # (notify_queue.schedule_delivery → async_create_task); a plain def runs
+        # in an executor thread and trips HA's thread-safety guard (HA 2026.x).
         try:
             from . import arrival_greeting
             new = event.data.get("new_state")

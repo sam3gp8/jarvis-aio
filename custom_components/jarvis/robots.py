@@ -453,6 +453,13 @@ class RobotAlertWatcher:
             _LOGGER.info("JARVIS robot alerts: no robots found.")
             return
 
+        from homeassistant.core import callback
+
+        # @callback: this only schedules a coroutine, so it must run on the event
+        # loop. A plain def is dispatched to an executor thread, where
+        # async_create_task trips HA's thread-safety guard and _handle is never
+        # awaited — the robot alert would silently never fire (HA 2026.x).
+        @callback
         def _cb(event):
             self.hass.async_create_task(self._handle(event))
 

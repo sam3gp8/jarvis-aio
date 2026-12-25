@@ -212,6 +212,15 @@ class HazardWatcher:
             _LOGGER.info("JARVIS hazard watch: no smoke/CO/gas/water sensors found.")
             return
 
+        from homeassistant.core import callback
+
+        # @callback: a state-change listener that calls a loop-only API
+        # (hass.async_add_executor_job) must run on the event loop. A plain def is
+        # dispatched to an executor thread, violating HA's "call on the loop"
+        # contract — flagged prominently because this is a life-safety watcher
+        # (smoke/CO/gas/water). The body is non-blocking, so loop execution is
+        # correct (HA 2026.x).
+        @callback
         def _cb(event):
             try:
                 new = event.data.get("new_state")

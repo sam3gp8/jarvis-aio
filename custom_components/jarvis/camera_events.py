@@ -318,6 +318,13 @@ class CameraEventsWatcher:
             _LOGGER.info("JARVIS camera events: no camera detection entities found.")
             return
 
+        from homeassistant.core import callback
+
+        # @callback: run on the event loop, matching the module's sibling
+        # listeners. A plain def is dispatched to an executor thread; the body
+        # only touches in-memory buffers (GIL-safe) but belongs on the loop by
+        # HA's contract (HA 2026.x).
+        @callback
         def _cb(event):
             try:
                 new = event.data.get("new_state")
