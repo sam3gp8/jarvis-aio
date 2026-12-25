@@ -1,3 +1,20 @@
+## [9.340.0] — Empty rooms go dark reliably, not just at the moment you leave
+
+Follow-up to v9.337/9.338. Lights were still staying on in a room with nobody in it — Sam's kitchen read **occupancy Clear** with its recessed lights and main light **on**, and nothing was turning them off.
+
+**Root cause.** The "turn a room's lights off once it empties" sweep was *edge-triggered*: it only acted when it caught the occupancy sensor going occupied → clear, or caught a resident being identified leaving the room. But a room's lights are turned **on** by the fused whereabouts model (cameras plus inference), which is more sensitive than the mmWave occupancy sensor that would later **clear** the room. So when a room was lit while its mmWave sensor never registered "occupied" — or was re-lit after one sweep, or came up lit after a restart — no occupied → clear edge ever fired, and the lights were never swept off.
+
+**Fix — a continuous, self-healing sweep.** Each cycle, any room an occupancy/presence sensor **affirmatively reads clear** has the follow-you lights **JARVIS itself turned on** switched back off, with no transition required. It keeps the same full vacancy gate as before (no identified person placed there **and** no presence sensor — including a camera — seeing anyone), only ever touches rooms that actually have an occupancy/presence sensor (never a motion-only or sensor-less room), and honours your follow-lights picks.
+
+- **It re-darkens, but never fights you.** It only turns off lights JARVIS's own follow-you lit — so a room JARVIS keeps re-lighting goes dark every time it empties (not once-then-stuck-on), while a light **you** or another automation switched on in an empty room is left completely alone.
+- **No flicker, nobody left in the dark.** While any signal — the occupancy sensor *or* a camera the fused model reads — puts a person in the room, nothing is darkened; a room only goes dark when it is empty by every signal at once.
+- **House-wide.** The sweep runs over every room with a presence sensor, so this is not a kitchen-specific patch.
+- No new setting — this corrects the existing depart behaviour under the presence-follow enforce flip you already have on.
+
+**Also: the same room, two spellings.** A person located by *speaking* was filed under the satellite's area name as typed (e.g. "Dining room") while the presence sensors report it lower-cased ("dining room") — so the whereabouts model and the vacate sweep could disagree on whether that one room was occupied. Room names from the voice fix are now canonicalised the same way every other room name already is, so a room is one room everywhere. General for any area.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — a JARVIS-lit clear room with no edge and nothing queued is darkened; a light JARVIS didn't light is left alone; occupied and camera-occupied rooms are never darkened (no flicker); an owner-toggled light drops out of scope; and an end-to-end run re-darkens a room JARVIS keeps re-lighting *every* time it empties. `tests/unit/test_voice_id_whereabouts.py` — the spoken-from room keys lower-case.
+
 ## [9.339.0] — Calls that go through, or say why not
 
 JARVIS would say "the call is ringing your phone now" when no call had been placed. Four fixes so an outbound call either connects or tells you plainly what went wrong — no phantom "ringing."

@@ -29,10 +29,18 @@ _SPEAKER_LOC_MAX = 32             # cap the store
 
 def note_speaker_location(person: str, room: str) -> None:
     """Record that an identified person just spoke from ``room`` (the satellite's
-    area). The strongest, freshest per-person location fix. Bounded; never raises."""
+    area). The strongest, freshest per-person location fix. Bounded; never raises.
+
+    The room is canonicalised to lower case so this fix keys the same as every
+    other room name in the system — area names resolve through
+    :func:`_area_room_name`, which also lower-cases, while the satellite area name
+    arrives here in its registry capitalisation. Without this, a person located by
+    speaking would land in e.g. "Dining room" while the presence sensors report
+    "dining room", splitting the same room in two: the vacate sweep and the
+    whereabouts model would then disagree on whether that room is occupied."""
     try:
         name = (person or "").strip()
-        rm = (room or "").strip()
+        rm = (room or "").strip().lower()
         if not name or not rm:
             return
         _SPEAKER_LOC[name.lower()] = {"person": name, "room": rm, "ts": time.time()}

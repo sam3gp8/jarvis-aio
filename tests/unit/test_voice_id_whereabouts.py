@@ -28,7 +28,9 @@ def _clear(p):
 def test_note_and_recent_speaker_rooms(p):
     _clear(p)
     p.note_speaker_location("Sam", "Office")
-    assert p._recent_speaker_rooms().get("sam", {}).get("room") == "Office"
+    # The satellite's area name arrives capitalised; it is canonicalised to lower
+    # case so it keys the same as every other room name in the system.
+    assert p._recent_speaker_rooms().get("sam", {}).get("room") == "office"
 
 
 def test_stale_speaker_is_dropped(p):
@@ -57,13 +59,13 @@ def test_store_is_bounded(p):
 def test_speaker_room_wins_over_face(p, monkeypatch):
     _clear(p)
     _stub(monkeypatch, p, seen={"camera.kitchen": "Sam"},
-          area_for={"camera.kitchen": "a_kit"}, room_for={"a_kit": "Kitchen"},
+          area_for={"camera.kitchen": "a_kit"}, room_for={"a_kit": "kitchen"},
           residents={"Sam"})
     p.note_speaker_location("Sam", "Office")        # just spoke from the office
     summary = {"people": [{"name": "Sam", "state": "home"}],
-               "rooms": {"Kitchen": []}, "room_details": {}}
+               "rooms": {"kitchen": []}, "room_details": {}}
     sam = p.per_person_locations(None, summary=summary)["people"][0]
-    assert sam["room"] == "Office" and sam["basis"] == "spoke"
+    assert sam["room"] == "office" and sam["basis"] == "spoke"
 
 
 def test_speaker_room_claims_and_frees_inference_for_others(p, monkeypatch):
@@ -71,10 +73,10 @@ def test_speaker_room_claims_and_frees_inference_for_others(p, monkeypatch):
     _stub(monkeypatch, p, seen={})
     p.note_speaker_location("Sam", "Office")
     summary = {"people": [{"name": "Sam", "state": "home"}, {"name": "Alex", "state": "home"}],
-               "rooms": {"Office": [], "Kitchen": []}, "room_details": {}}
+               "rooms": {"office": [], "kitchen": []}, "room_details": {}}
     by = {e["name"]: e for e in p.per_person_locations(None, summary=summary)["people"]}
-    assert by["Sam"]["room"] == "Office" and by["Sam"]["basis"] == "spoke"
-    assert by["Alex"]["room"] == "Kitchen" and by["Alex"]["basis"] == "inferred"
+    assert by["Sam"]["room"] == "office" and by["Sam"]["basis"] == "spoke"
+    assert by["Alex"]["room"] == "kitchen" and by["Alex"]["basis"] == "inferred"
 
 
 def test_whereabouts_clause_renders_spoke(p, monkeypatch):
@@ -82,7 +84,7 @@ def test_whereabouts_clause_renders_spoke(p, monkeypatch):
     _stub(monkeypatch, p, seen={})
     p.note_speaker_location("Sam", "Office")
     summary = {"people": [{"name": "Sam", "state": "home"}], "rooms": {}, "room_details": {}}
-    assert "Sam in the Office (just now)" in p.whereabouts_clause(None, summary=summary)
+    assert "Sam in the office (just now)" in p.whereabouts_clause(None, summary=summary)
 
 
 # ── the conversation hook ─────────────────────────────────────────────────────
