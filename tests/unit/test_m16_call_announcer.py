@@ -115,11 +115,26 @@ async def _run(ca, h, *, caller, sleeping):
 
     async def _announce(hass, text, tts, speakers):
         spoken.append(text)
+        return True   # async_announce returns a delivery bool; True = played
 
     res = await ca.handle_ringing(
         h, caller=caller, honorific="sir", tts_entity=None, speakers=[],
         sleeping=sleeping, announce=_announce)
     return res, spoken
+
+
+async def test_handle_announce_failure_not_claimed_success(ca):
+    # Regression: a silent non-delivery (announce returns False — no speaker /
+    # engine) must NOT be reported as announced:True.
+    h = _hass({"call_announcer_enabled": True})
+
+    async def _announce(hass, text, tts, speakers):
+        return False
+
+    res = await ca.handle_ringing(
+        h, caller="Bob", honorific="sir", tts_entity=None, speakers=[],
+        sleeping=False, announce=_announce)
+    assert res["announced"] is False and res["reason"] == "not_delivered"
 
 
 async def test_handle_off(ca):

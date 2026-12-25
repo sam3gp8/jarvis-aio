@@ -67,6 +67,24 @@ def test_face_disambiguates_multi_home(identity, cfg, sigs, fake_hass):
     assert "face" in ident.method
 
 
+def test_resolve_fuses_name_casing_across_tiers(identity, cfg, sigs, fake_hass, monkeypatch):
+    # Regression: the presence tier carries a DISPLAY-cased name ("Sam") while the
+    # room and proximity tiers pre-normalize their keys ("sam"). These must fuse
+    # into ONE candidate; the old code split them into rival "Sam"/"sam" entries,
+    # which deflated the fused confidence/decisiveness and could return the
+    # lowercased key (or UNKNOWN) for a well-supported resident.
+    sigs["home"] = ["Sam", "Alex"]
+    monkeypatch.setattr(identity, "_room_votes",
+                        lambda hass, area, now: {"sam": 0.9})
+    monkeypatch.setattr(identity, "_proximity_votes",
+                        lambda hass, area: {"sam": 0.5})
+    ident = identity.resolve(fake_hass, area_id="kitchen")
+    assert ident.person == "Sam"            # display casing preserved, not "sam"
+    assert ident.known
+    assert "sam" not in ident.candidates    # no lowercase rival split out
+    assert "Sam" in ident.candidates
+
+
 def test_stale_face_carries_no_weight(identity, cfg, sigs, fake_hass):
     sigs["home"] = ["Sam", "Alex"]
     _face(sigs, "camera.office", "Alex", confidence=0.95, age_seconds=10_000)

@@ -1325,7 +1325,12 @@ class JarvisAgent(conversation.ConversationEntity):
         await self._maybe_seed_history(cid, history)
 
         history.append({"role": "user", "content": user_input.text})
-        save_message("user", user_input.text, device_id=cid)
+        # Blocking SQLite write — off the event loop, like the assistant-message
+        # save below and the memory writes just after (HA flags sync DB I/O on the
+        # loop).
+        await self.hass.async_add_executor_job(
+            save_message, "user", user_input.text, cid,
+        )
 
         # #M2/#M3: resolve the standardized requester once before memory &
         # knowledge recall so unknown/contested speakers stay restricted to

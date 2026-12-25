@@ -316,7 +316,7 @@ def default_ack_check(hass, kind: str, alert_key: str) -> bool:
             return bool(intrusion.is_acknowledged())
         if kind == "hazard":
             from . import hazard_situation
-            mgr = hazard_situation._get_manager(hass)
+            mgr = hazard_situation._get_lifecycle_manager(hass)
             if mgr is None:
                 return False
             _, hk, sensor = parse_alert_key(alert_key)

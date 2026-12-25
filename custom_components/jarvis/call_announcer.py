@@ -178,15 +178,22 @@ async def handle_ringing(hass, *, caller: Optional[str], honorific: str,
 
         if announce is None:
             from .tts_helper import async_announce as announce
-        await announce(hass, text, tts_entity, speakers)
+        # async_announce returns a delivery bool: False when there is no working
+        # speaker/TTS engine or every target failed, so nothing was played. Don't
+        # report a silent non-delivery as a success (cf. #595 in notify_queue;
+        # relay.py checks `if not delivered`).
+        spoke = bool(await announce(hass, text, tts_entity, speakers))
         try:
             from . import output_gate
             output_gate.record_announcement(
                 entity_id="call_announcer", category="call",
                 urgency=("critical" if urgent else "high"), message=text,
-                was_spoken=True)
+                was_spoken=spoke)
         except Exception:
             pass
+        if not spoke:
+            return {"announced": False, "caller": (caller or ""), "urgent": urgent,
+                    "reason": "not_delivered"}
         return {"announced": True, "caller": (caller or ""), "urgent": urgent,
                 "reason": reason}
     except Exception as exc:
