@@ -3212,6 +3212,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           ${this._visualRows(c)}
           ${this._interpreterRows(c)}
           ${this._aiTaskRows(c)}
+          ${this._confirmPushRow(c)}
         </div>
       </div>
       <div class="panel feature-panel">
@@ -3449,6 +3450,24 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
         <label>Image generation provider <span class="cfg-sub">leave blank for data-only (local). Type openai or gemini to offer generate_image with that provider's key, or openai:model-name to pick the model.</span></label>
         <input class="cfg-field" type="text" data-cfg-key="ai_task_image_provider" value="${this._esc(img)}" placeholder="(none — data only)">
+      </div>`;
+  }
+
+  // Actionable confirmation pushes (#857): when JARVIS asks for your own yes
+  // before a gated action — calling a number that isn't a saved contact, or a
+  // home-administration change — also send a mobile push with Yes/No buttons, so
+  // you can decide from the notification instead of opening the chat to type
+  // "yes". Needs the Home Assistant Companion app and your notify service set
+  // below. A tap keeps every existing safeguard: it only resolves that one
+  // pending question, must come from your signed-in app, is single-use, and
+  // expires with the question. Spoken/typed "yes" still works. Off by default.
+  _confirmPushRow(cfg) {
+    const on = !!(cfg && cfg.confirm_push_actions);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Yes/No buttons on confirmation pushes</span>
+        <span class="toggle-desc">When JARVIS needs your own yes before a sensitive action — calling a number that isn't a saved contact, or changing your Home Assistant setup — it also sends a push notification with Yes and No buttons, so you can answer from your phone without opening the chat. Requires the Home Assistant Companion app and a notify service (set under Notifications). Tapping Yes or No resolves only that one pending question, must come from your signed-in app, is single-use, and expires with the question; saying or typing "yes" still works too. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="confirm_push_actions" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
       </div>`;
   }
 
