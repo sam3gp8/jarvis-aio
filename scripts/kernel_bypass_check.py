@@ -113,8 +113,7 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     # service (sip_call_service, a dynamic domain) — an outbound communication
     # like the notify/SMS paths, not a device state change. Grant/confirmation +
     # rate-limit live in sip_call (M16 calling slice).
-    ("sip_call.py", "place_call"): "config-driven SIP call placement (communication)",
-    ("sip_call.py", "_dispatch_with_voice_retry"): "config-driven SIP call placement with JARVIS-voice retry (communication)",
+    ("sip_call.py", "_dispatch"): "config-driven SIP call placement, non-blocking with field-drop retry (communication)",
     # M17 — emergency escalation ladder. The 'notify' transport reaches an
     # owner-configured notify.* service (an outbound communication, like the
     # call/SMS paths); the call and SMS transports reuse the already-classified
