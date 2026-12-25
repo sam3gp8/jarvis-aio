@@ -55,7 +55,7 @@ def _clean_cfg(load, monkeypatch):
         mod._PENDING_VACATE.clear()
         mod._OCCUPIED_ROOMS_PREV.clear()
         mod._HOME_OFF_DONE.clear()
-        mod._VACATED_DONE.clear()
+        mod._FOLLOW_LIT.clear()
         mod._HOME_OFF_LAST["ts"] = 0.0
         mod._HOME_OCCUPIED["v"] = None
     except Exception:
@@ -739,82 +739,115 @@ async def test_run_whole_home_vacancy_darkens_emptied_room(pf, pres, monkeypatch
     assert calls["exec"][0]["data"]["entity_id"] == ["light.den"]
 
 
-# ── continuous self-healing vacancy sweep: a room lit WHILE already empty ──────
+# ── continuous self-healing sweep: re-darken JARVIS-lit lights in an empty room ─
 
-async def test_sweep_clear_rooms_darkens_empty_lit_room(pf, pres, monkeypatch):
-    """A room an occupancy sensor AFFIRMATIVELY reads clear that still has
-    follow-lights on is darkened even with NO occupied→clear edge and nothing
-    queued — the gap v9.337/338 missed: a light-follow the mmWave never registered
-    as occupied, a light switched on after the edge sweep, or a restart that came up
-    with the lights on. This is Sam's kitchen (occupancy Clear, lights on)."""
+async def test_sweep_clear_rooms_darkens_jarvis_lit_room(pf, pres, monkeypatch):
+    """A room an occupancy sensor AFFIRMATIVELY reads clear whose lights JARVIS's
+    follow-you turned on is darkened even with NO occupied→clear edge and nothing
+    queued — Sam's kitchen (occupancy Clear, lights JARVIS lit still on)."""
     calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
     monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"kitchen": "clear"})
     monkeypatch.setattr(pf, "vacate_plan",
                         lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]}
                         if room == "kitchen" else None)
     monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    pf._FOLLOW_LIT.add("light.kitchen")                       # JARVIS lit it
+    hass = _Hass({"light.kitchen": _St("on")})
     store = pf._fresh_tally()
-    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 1
+    assert await pf._sweep_clear_rooms(hass, {}, store, "ENFORCE") == 1
     assert len(calls["exec"]) == 1
     assert calls["exec"][0]["service"] == "turn_off"
     assert calls["exec"][0]["data"]["entity_id"] == ["light.kitchen"]
     assert store["light_offs"] == 1
+    assert "light.kitchen" not in pf._FOLLOW_LIT              # dropped once darkened
 
 
-async def test_sweep_clear_rooms_skips_occupied_and_unknown(pf, pres, monkeypatch):
-    """An occupied room is never darkened; a room whose sensor is unavailable
-    (omitted from presence_room_status, i.e. not 'clear') is left alone too — losing
-    sight of a room is not proof it is empty."""
+async def test_sweep_clear_rooms_leaves_external_light(pf, pres, monkeypatch):
+    """A light a PERSON or another automation switched on in an empty room (never
+    in _FOLLOW_LIT) is NOT re-darkened by the continuous sweep — it does not fight
+    deliberate control. (The depart sweep still turns it off once on a real exit.)"""
     calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
-    status = {"v": {"kitchen": "occupied"}}
-    monkeypatch.setattr(pres, "presence_room_status", lambda hass: dict(status["v"]))
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"kitchen": "clear"})
     monkeypatch.setattr(pf, "vacate_plan",
                         lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]})
     monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    # _FOLLOW_LIT empty → this on-light was not lit by JARVIS.
+    hass = _Hass({"light.kitchen": _St("on")})
     store = pf._fresh_tally()
-    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 0   # occupied
-    status["v"] = {}                                    # sensor unavailable → omitted
-    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 0
+    assert await pf._sweep_clear_rooms(hass, {}, store, "ENFORCE") == 0
     assert calls["exec"] == []
 
 
-async def test_sweep_clear_rooms_anti_fight(pf, pres, monkeypatch):
-    """Darken a room's lights once per empty period; a light re-enabled while the
-    room stays clear (a scene/automation/owner) is left alone, and the period
-    re-arms the moment the sensor reads occupied again."""
+async def test_sweep_clear_rooms_skips_occupied_and_camera_present(pf, pres, monkeypatch):
+    """Never darken an occupied room; and never darken while the fused model sees a
+    person the occupancy sensor missed — vacate_plan is None then, so a camera-seen
+    occupant is not left in the dark and the lights can't flicker."""
     calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
-    status = {"v": {"kitchen": "clear"}}
+    status = {"v": {"kitchen": "occupied"}}
     monkeypatch.setattr(pres, "presence_room_status", lambda hass: dict(status["v"]))
+    vacant = {"v": True}
+    monkeypatch.setattr(pf, "vacate_plan",
+                        lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]}
+                        if vacant["v"] else None)   # None models _room_is_vacant False
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    pf._FOLLOW_LIT.add("light.kitchen")
+    hass = _Hass({"light.kitchen": _St("on")})
+    store = pf._fresh_tally()
+    assert await pf._sweep_clear_rooms(hass, {}, store, "ENFORCE") == 0   # occupied → skip
+    # Sensor clears but the camera still sees someone → vacate_plan None → still hold.
+    status["v"] = {"kitchen": "clear"}
+    vacant["v"] = False
+    assert await pf._sweep_clear_rooms(hass, {}, store, "ENFORCE") == 0
+    assert calls["exec"] == [] and "light.kitchen" in pf._FOLLOW_LIT
+
+
+async def test_sweep_prunes_owner_toggled_light(pf, pres, monkeypatch):
+    """A JARVIS-lit light the owner switched OFF (now off) drops out of scope, so
+    if they switch it back ON in an empty room the sweep leaves it alone."""
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"kitchen": "clear"})
     monkeypatch.setattr(pf, "vacate_plan",
                         lambda hass, loc, room: {"room": room, "targets": ["light.kitchen"]})
     monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
-    store = pf._fresh_tally()
-    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 1   # darkened once
-    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 0   # still clear → yield
-    status["v"] = {"kitchen": "occupied"}                                    # someone back
-    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 0
-    status["v"] = {"kitchen": "clear"}                                       # left again
-    assert await pf._sweep_clear_rooms(_Hass(), {}, store, "ENFORCE") == 1   # darken once more
-    assert len(calls["exec"]) == 2
+    pf._FOLLOW_LIT.add("light.kitchen")
+    # Owner has turned it off → pruned; a later on is theirs, not JARVIS's.
+    off = _Hass({"light.kitchen": _St("off")})
+    assert await pf._sweep_clear_rooms(off, {}, pf._fresh_tally(), "ENFORCE") == 0
+    assert "light.kitchen" not in pf._FOLLOW_LIT
+    on = _Hass({"light.kitchen": _St("on")})
+    assert await pf._sweep_clear_rooms(on, {}, pf._fresh_tally(), "ENFORCE") == 0
+    assert calls["exec"] == []
 
 
-async def test_run_relights_room_lit_while_empty(pf, pres, ar, monkeypatch):
-    """End-to-end repro of Sam's 9.338.0 report: the kitchen reads clear with its
-    lights on and nothing queued (no transition, no occupied→clear edge caught this
-    session) — run() darkens it through the continuous sweep, with the real
-    vacate_plan / light-resolution wiring."""
+async def test_run_redarkens_room_jarvis_keeps_relighting(pf, pres, ar, monkeypatch):
+    """The coordinator's concern: when JARVIS itself re-lights a room (its light
+    was never swept once-and-left-on), the sweep turns it off AGAIN every time the
+    room empties. Light-follow lights the kitchen, it empties → darkened; JARVIS
+    re-lights it, it empties again → darkened again (not left on)."""
     calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
     monkeypatch.setattr(pf, "follow_plan", lambda *a: None)
-    monkeypatch.setattr(pf, "light_follow_plan", lambda hass, room: None)
     monkeypatch.setattr(pf, "home_off_plan", lambda hass: None)
     monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"kitchen": "clear"})
     monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: True)
     monkeypatch.setattr(ar, "lights_in_room",
-                        lambda hass, room: ["light.kitchen", "light.recessed"]
-                        if room == "kitchen" else [])
+                        lambda hass, room: ["light.kitchen"] if room == "kitchen" else [])
     monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
-    hass = _Hass({"light.kitchen": _St("on"), "light.recessed": _St("on")})
-    assert await pf.run(hass) == 1
-    assert len(calls["exec"]) == 1
-    assert calls["exec"][0]["service"] == "turn_off"
-    assert calls["exec"][0]["data"]["entity_id"] == ["light.kitchen", "light.recessed"]
+
+    # JARVIS lights the kitchen (a move INTO it), then the room reads clear+vacant.
+    lit = {"v": True}
+    monkeypatch.setattr(pf, "light_follow_plan",
+                        lambda hass, room: {"room": "kitchen", "targets": ["light.kitchen"]}
+                        if lit["v"] else None)
+    monkeypatch.setattr(pres, "room_transitions",
+                        lambda loc, store=None: [{"person": "Sam", "from": "den", "to": "kitchen"}]
+                        if lit["v"] else [])
+    hass = _Hass({"light.kitchen": _St("on")})
+    assert await pf.run(hass) == 2            # light-follow on + sweep off
+    offs = [c for c in calls["exec"] if c["service"] == "turn_off"]
+    assert len(offs) == 1 and offs[0]["data"]["entity_id"] == ["light.kitchen"]
+
+    # JARVIS re-lights it on a fresh entry; it empties again → darkened AGAIN.
+    calls["exec"].clear()
+    assert await pf.run(hass) == 2
+    offs = [c for c in calls["exec"] if c["service"] == "turn_off"]
+    assert len(offs) == 1                     # not left on the second time either

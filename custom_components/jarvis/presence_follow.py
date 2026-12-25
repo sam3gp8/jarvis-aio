@@ -127,14 +127,18 @@ _PENDING_VACATE_MAX = 64
 # long (lights turned off by hand, a sensor stuck "on", etc.). Seconds.
 _VACATE_TTL = 1800.0
 
-# Anti-fight record for the continuous vacancy sweep (:func:`_sweep_clear_rooms`):
-# the follow-lights it has already turned off in a room during the room's CURRENT
-# empty period, keyed by lowercased room. A light listed here but back on was
-# re-enabled on purpose while the room stayed empty (a scene, an automation, the
-# owner), so the sweep yields rather than fighting it every tick. Cleared for a
-# room the instant its sensor reads occupied again — a fresh empty period starts
-# clean, so a genuinely re-emptied room is darkened again. Resets on restart.
-_VACATED_DONE: dict = {}
+# Lights JARVIS's own light-follow turned ON (by entity id) — the set the
+# continuous vacancy sweep (:func:`_sweep_clear_rooms`) is allowed to turn back
+# OFF once the room is empty. This is what lets the sweep re-darken a room JARVIS
+# itself keeps re-lighting (the fused camera/inference follow-you is more
+# sensitive than the occupancy sensor that would clear it) WITHOUT ever fighting a
+# light a person or another automation switched on in an empty room — those are
+# never in here. Entries are pruned the moment a light is no longer on (we or
+# anyone turned it off, or it went unavailable), so the set stays current and
+# bounded; it resets on restart. A light re-lit by a genuine room entry is added
+# again then, and at that instant the room reads occupied, so nothing darkens it
+# until it empties once more.
+_FOLLOW_LIT: set = set()
 
 
 def _note_departure(person: Optional[str], from_room: Optional[str],
@@ -564,10 +568,6 @@ async def _run_vacate_sweep(hass, loc: dict, store: dict, mode: str) -> int:
             vplan = None
         if vplan and vplan.get("targets"):
             _PENDING_VACATE.pop(key, None)
-            # Share the anti-fight record so the continuous clear-room sweep
-            # (:func:`_sweep_clear_rooms`) does not re-darken this same room again
-            # this episode; it re-arms when the sensor reads occupied.
-            _VACATED_DONE[key] = (_VACATED_DONE.get(key) or set()) | set(vplan["targets"])
             found += 1
             store["light_offs"] += 1
             _bump(store, person, vplan["room"], "light_off")
@@ -589,55 +589,68 @@ async def _run_vacate_sweep(hass, loc: dict, store: dict, mode: str) -> int:
 
 
 async def _sweep_clear_rooms(hass, loc: dict, store: dict, mode: str) -> int:
-    """Darken any room an occupancy/presence sensor AFFIRMATIVELY reads clear that
-    still has follow-lights on — the self-healing half of the depart behaviour.
+    """Turn JARVIS's own follow-you lights back off in any room an occupancy sensor
+    AFFIRMATIVELY reads clear — the self-healing half of the depart behaviour.
 
     The edge-seeded sweep (:func:`_run_vacate_sweep`) only acts on a room it caught
     going occupied→clear or that a resident was identified leaving, so it misses a
     room lit WHILE already empty: a light-follow the mmWave never registered as
-    occupied (the fused whereabouts model that lights a room is more sensitive than
-    the occupancy sensor that would later clear it), a light switched on after the
-    room was already swept, or a restart that came up with the lights on. This pass
-    needs no transition — if a sensor says the room is clear now and it is vacant
-    (:func:`_room_is_vacant`: no identified person placed there and no presence
-    sensor seeing it) and has follow-lights on, they go off.
+    occupied (the fused camera/inference model that lights a room is more sensitive
+    than the occupancy sensor that would later clear it), or a light re-lit after
+    the room was already swept. This pass needs no transition — if a sensor says
+    the room is clear now and it is vacant (:func:`_room_is_vacant`: no identified
+    person placed there and no presence sensor seeing it), the follow-you lights in
+    it go off.
 
-    Anti-fight (:data:`_VACATED_DONE`): a room's lights are darkened once per empty
-    period; a light turned back on while the room stays clear is left alone
-    (deliberate — a scene/automation/owner), and the period re-arms the moment the
-    sensor reads occupied again. Only rooms with a real occupancy/presence sensor
-    are ever touched (:func:`presence.presence_room_status` omits PIR-only and
-    sensor-less rooms, and a sensor merely gone unavailable is neither occupied nor
-    clear), and the follow_lights allowlist is honoured. Same enforce gate / shadow
-    seam as every other follow step. Returns how many rooms it darkened this tick.
-    Never raises."""
+    Scope — only lights JARVIS itself turned on (:data:`_FOLLOW_LIT`): a light a
+    person or another automation switched on in an empty room is NEVER touched
+    here, so the sweep never fights deliberate control; but a room JARVIS keeps
+    re-lighting (the exact loop that left Sam's kitchen on) is darkened every time
+    it empties, not just once. No flicker and nobody left in the dark: while any
+    signal — the occupancy sensor OR the fused model that sees from a camera — puts
+    a person in the room, :func:`_room_is_vacant` is False and nothing is darkened,
+    so a room is only ever darkened when it is empty by every signal at once. Only
+    rooms with a real occupancy/presence sensor are considered
+    (:func:`presence.presence_room_status` omits PIR-only and sensor-less rooms,
+    and a sensor merely gone unavailable is neither occupied nor clear), and the
+    follow_lights allowlist is honoured. Same enforce gate / shadow seam as every
+    other follow step. Returns how many rooms it darkened this tick. Never raises."""
     try:
         from . import presence
         status = presence.presence_room_status(hass)
     except Exception:   # pragma: no cover - defensive
         return 0
+    # Keep the Jarvis-lit set current: drop any light no longer on (we or anyone
+    # turned it off, or it went unavailable) so an owner who takes a light back
+    # over — switches it off, or off then on — removes it from our scope.
+    try:
+        for e in list(_FOLLOW_LIT):
+            st = hass.states.get(e)
+            if st is None or st.state != "on":
+                _FOLLOW_LIT.discard(e)
+    except Exception:   # pragma: no cover - defensive
+        pass
+    if not _FOLLOW_LIT:
+        return 0
     found = 0
     now = time.time()
     try:
         for room, state in status.items():
-            key = str(room).lower()
-            if state == "occupied":
-                _VACATED_DONE.pop(key, None)    # fresh empty period starts clean
-                continue
             if state != "clear":
-                continue                         # unavailable/unknown → not proof empty
+                continue                         # occupied / unavailable → leave it
             try:
                 vplan = vacate_plan(hass, loc, room)
             except Exception:   # pragma: no cover - defensive
                 vplan = None
             if not (vplan and vplan.get("targets")):
                 continue
-            done = _VACATED_DONE.get(key) or set()
-            targets = [e for e in vplan["targets"] if e not in done]
+            # Only re-darken lights JARVIS's follow-you turned on — never one a
+            # person or another automation switched on in this empty room.
+            targets = [e for e in vplan["targets"] if e in _FOLLOW_LIT]
             if not targets:
-                continue   # the only on-lights were re-enabled on purpose — yield
-            _PENDING_VACATE.pop(key, None)       # supersedes any queued edge-vacate
-            _VACATED_DONE[key] = done | set(targets)
+                continue
+            _PENDING_VACATE.pop(str(room).lower(), None)   # supersedes a queued vacate
+            _FOLLOW_LIT.difference_update(targets)
             found += 1
             store["light_offs"] += 1
             _bump(store, None, vplan["room"], "light_off")
@@ -646,8 +659,8 @@ async def _sweep_clear_rooms(hass, loc: dict, store: dict, mode: str) -> int:
                 "kind": "light_off", "mode": mode,
                 "detail": len(targets), "ts": now}
             _LOGGER.info(
-                "presence-follow(%s): would turn off %d light(s) in the %s "
-                "(empty — continuous sweep)", mode, len(targets), vplan["room"])
+                "presence-follow(%s): would turn off %d light(s) JARVIS lit in the "
+                "%s (empty — continuous sweep)", mode, len(targets), vplan["room"])
             await _shadow_or_execute(
                 hass, capability="light.turn_off",
                 entity_id=targets[0], domain="light",
@@ -726,6 +739,11 @@ async def run(hass) -> int:
                     entity_id=lplan["targets"][0], domain="light",
                     service="turn_on", data={"entity_id": lplan["targets"]},
                     action="follow_lights", expected=("on",))
+                # Remember these are JARVIS-lit, so the clear-room sweep may turn
+                # them back off once the room empties (but leaves owner/automation
+                # lights alone). Harmless in shadow mode: an un-actuated light stays
+                # off and is pruned from the set on the next sweep.
+                _FOLLOW_LIT.update(lplan["targets"])
             # Depart half: remember the room this resident just LEFT so it's
             # darkened once it actually empties (retried by the sweep below), and
             # cancel any pending darkening of the room they just entered.
