@@ -127,6 +127,13 @@ _PENDING_VACATE_MAX = 64
 # long (lights turned off by hand, a sensor stuck "on", etc.). Seconds.
 _VACATE_TTL = 1800.0
 
+# How fresh a camera/last-known placement must be to keep a room "occupied" when
+# that room's own occupancy/presence sensor reads clear. Older than this, the live
+# clear sensor wins (a stale sighting no longer holds the lights on); within it, a
+# just-seen/just-heard person still holds, so nobody present is left in the dark.
+# Seconds.
+_CLEAR_OVERRIDE_FRESH_S = 60.0
+
 # Lights JARVIS's own light-follow turned ON (by entity id) — the set the
 # continuous vacancy sweep (:func:`_sweep_clear_rooms`) is allowed to turn back
 # OFF once the room is empty. This is what lets the sweep re-darken a room JARVIS
@@ -552,19 +559,53 @@ def light_follow_plan(hass, to_room: Optional[str]) -> Optional[dict]:
         return None
 
 
+def _fresh_fix_in_room(loc: dict, room: str, max_age: float) -> bool:
+    """Whether the fused whereabouts model places someone in ``room`` by a CURRENT
+    fix — seen or heard there within ``max_age`` seconds. A placement with an older
+    or unknown age is treated as stale. Never raises."""
+    try:
+        for p in (loc.get("people") or []):
+            if p.get("room") != room:
+                continue
+            age = p.get("age_s")
+            if isinstance(age, (int, float)) and age <= max_age:
+                return True
+    except Exception:   # pragma: no cover - defensive
+        return False
+    return False
+
+
 def _room_is_vacant(hass, loc: dict, room: Optional[str]) -> bool:
     """Whether ``room`` holds nobody NOW — the safety gate before darkening a room
-    a resident just left. True only when no identified person is placed there by
-    the fused whereabouts model AND no occupancy/presence sensor reports the room
+    a resident just left. True only when no person is currently placed there by the
+    fused whereabouts model AND no occupancy/presence sensor reports the room
     occupied (so a still-present housemate or guest keeps the lights on). Fail
     CLOSED — any uncertainty returns False, so a room is never darkened on doubt.
-    Never raises."""
+
+    A dedicated occupancy/presence sensor (mmWave/radar — it detects a SEATED
+    person, unlike a bare PIR, which is why :func:`presence.presence_room_status`
+    counts only that family) reading ``clear`` NOW is authoritative that the room is
+    empty: it overrides a STALE camera / last-known placement that would otherwise
+    pin a person here indefinitely (a face the camera saw minutes ago while the
+    radar reads clear = they have left — exactly Sam's dining room: occupancy Clear,
+    lights held on by a 4-minute-old sighting). A FRESH fix — someone seen or heard
+    there within :data:`_CLEAR_OVERRIDE_FRESH_S` — still holds, so a person actually
+    present (e.g. briefly in a radar blind spot) is never left in the dark. A room
+    with NO working occupancy sensor (sensor absent / all unavailable) keeps the
+    old fail-closed behaviour: any placement holds it. Never raises."""
     if not room:
         return False
     try:
         from . import presence
+        try:
+            sensor_clear = presence.presence_room_status(hass).get(room) == "clear"
+        except Exception:   # pragma: no cover - defensive
+            sensor_clear = False
         if presence.people_in_room(loc, room):
-            return False                       # someone identified is still here
+            # Someone is placed here. Hold the room UNLESS a working occupancy
+            # sensor reads clear and the only placement is stale.
+            if not sensor_clear or _fresh_fix_in_room(loc, room, _CLEAR_OVERRIDE_FRESH_S):
+                return False                   # present (or the sensor can't vouch for empty)
         summ = presence.get_presence_summary(hass)
         if room in (summ.get("rooms") or {}):
             return False                       # a presence sensor still sees someone
@@ -598,14 +639,20 @@ def vacate_plan(hass, loc: dict, from_room: Optional[str]) -> Optional[dict]:
 
 def _all_lights_on(hass) -> list:
     """Every ``light.*`` entity that is currently ON, skipping user-excluded ones
-    — the targets of the leave-home all-off step. Honours the owner's
-    ``follow_lights`` allowlist when one is set (so leaving home turns off only the
-    lights chosen for follow-you); otherwise every light in the house. Never
-    raises."""
+    and voice-satellite status rings (:func:`audio_routing.is_satellite_status_light`
+    — JARVIS's own puck LEDs are not room lights) — the targets of the leave-home
+    all-off step. Honours the owner's ``follow_lights`` allowlist when one is set (so
+    leaving home turns off only the lights chosen for follow-you); otherwise every
+    light in the house. Never raises."""
     try:
         from .entity_filter import is_excluded as _excl
     except Exception:   # pragma: no cover - defensive
         _excl = lambda _h, _e: False
+    try:
+        from . import audio_routing
+        _is_ring = audio_routing.is_satellite_status_light
+    except Exception:   # pragma: no cover - defensive
+        _is_ring = lambda _h, _e: False
     allow = _follow_allowlist("follow_lights")
     on = []
     try:
@@ -613,6 +660,8 @@ def _all_lights_on(hass) -> list:
             if st.state != "on":
                 continue
             if _excl(hass, st.entity_id):
+                continue
+            if _is_ring(hass, st.entity_id):
                 continue
             if allow and st.entity_id not in allow:
                 continue
