@@ -122,7 +122,10 @@ class AgencyBudget:
         """``attempt`` is 1-based. True while within ``retries_per_action``
         (an action's first try plus that many retries)."""
         cap = self.limits.retries_per_action
-        if cap < 0:
+        if cap <= 0:  # 0 (or negative) means *unlimited* — matches the
+            # BudgetLimits docstring and every sibling cap (allow/depth/
+            # concurrency all treat <= 0 as unlimited). Was `< 0`, which
+            # wrongly blocked every retry when a caller set the cap to 0.
             return BudgetVerdict(True, OK, "retry")
         ok = attempt <= cap + 1
         return BudgetVerdict(ok, OK if ok else RETRIES_EXCEEDED, "retry")

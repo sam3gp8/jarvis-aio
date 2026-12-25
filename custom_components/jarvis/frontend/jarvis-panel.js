@@ -2074,10 +2074,10 @@ class JarvisPanel extends HTMLElement {
         const cat = cc[e.cat] || { color: 'var(--text)', icon: '•', label: e.cat };
         const isError = e.cat === 'ERROR' || e.msg.toLowerCase().includes('error') || e.msg.toLowerCase().includes('failed');
         const bgClass = isError ? 'log-entry-error' : '';
-        return `<div class="log-entry ${bgClass}" data-cat="${e.cat}">
-          <span class="log-ts">${e.ts}</span>
-          <span class="log-cat" title="${this._esc(e.cat)}" style="color:${cat.color}">${cat.icon} ${e.cat}</span>
-          <span class="log-msg">${e.msg}</span>
+        return `<div class="log-entry ${bgClass}" data-cat="${this._esc(e.cat)}">
+          <span class="log-ts">${this._esc(e.ts)}</span>
+          <span class="log-cat" title="${this._esc(e.cat)}" style="color:${cat.color}">${cat.icon} ${this._esc(e.cat)}</span>
+          <span class="log-msg">${this._esc(e.msg)}</span>
         </div>`;
       }).join('') : `<div class="log-loading">No entries match${search ? ` "${this._esc(search)}"` : ''}${activeFilter !== 'all' ? ` in ${activeFilter}` : ''}.</div>`;
 
@@ -2095,7 +2095,7 @@ class JarvisPanel extends HTMLElement {
       }
     } catch (err) {
       const c = this.shadowRoot?.getElementById("debug-log-entries");
-      if (c) c.innerHTML = '<div class="log-entry-error" style="padding:12px;">Error loading logs: ' + err + '</div>';
+      if (c) c.innerHTML = '<div class="log-entry-error" style="padding:12px;">Error loading logs: ' + this._esc(String(err)) + '</div>';
     }
   }
 
@@ -7238,12 +7238,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const sel = String(selected || '');
     if (keyType === 'satellite') {
       const sats = (this._data()?.config?.satellites) || [];
+      const ids = [];
       const opts = sats.map(s => {
         const id = (s && (s.entity_id || s.id)) || s;
         const name = (s && (s.name || s.area)) || id;
+        ids.push(String(id));
         return '<option value="' + this._esc(id) + '"' + (String(id) === sel ? ' selected' : '') + '>' + this._esc(name) + '</option>';
       }).join('');
-      return '<select class="jx-mk">' + '<option value="">\u2014 satellite \u2014</option>' + opts + '</select>';
+      // Keep a stored-but-absent satellite (renamed/removed in HA) as its own
+      // selected option, like the entity option helpers do. Otherwise this row
+      // renders blank and editing any other row makes collect() drop this
+      // mapping silently (satellite_audio_out / satellite_start_action loss).
+      const extra = (sel && !ids.includes(sel))
+        ? '<option value="' + this._esc(sel) + '" selected>' + this._esc(sel) + '</option>'
+        : '';
+      return '<select class="jx-mk">' + '<option value="">\u2014 satellite \u2014</option>' + extra + opts + '</select>';
     }
     if (keyType === 'camera') return '<select class="jx-mk">' + this._cameraEntityOptions(sel) + '</select>';
     if (String(keyType).startsWith('entity:')) {

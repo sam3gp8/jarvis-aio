@@ -890,6 +890,52 @@ setTimeout(async () => {
       /No entries match/.test(el.shadowRoot.getElementById("debug-log-entries")?.textContent || "")],
   );
 
+  // ── audit #2 panel regressions ───────────────────────────────────────────
+  // F1 (stored XSS): a log entry carrying markup must be escaped, never parsed
+  // into a live element or script when the Logs tab renders it.
+  {
+    const _cwLog = el._hass.callWS.bind(el._hass);
+    el._hass.callWS = async (m) => {
+      if (m.type === "jarvis/get_debug_log") return { entries: [
+        { ts: "<b>09:10</b>", cat: '"><img src=x onerror=alert(1)>',
+          msg: "<script>alert('xss')</script> boom" },
+      ] };
+      return _cwLog(m);
+    };
+    el._logSearch = "";
+    el._logFilter = "all";
+    el._lastLogSig = null;                 // force a rebuild past the no-change skip
+    await el._fetchDebugLog();
+    el._hass.callWS = _cwLog;
+    const box = el.shadowRoot.getElementById("debug-log-entries");
+    const row = box.querySelector(".log-entry");
+    const msgEl = box.querySelector(".log-msg");
+    checks.push(
+      ["Logs tab: injected <script>/<img> markup is NOT parsed into live elements",
+        box.querySelectorAll("img, script").length === 0],
+      ["Logs tab: the message is shown as escaped text, not HTML",
+        !!msgEl && msgEl.textContent === "<script>alert('xss')</script> boom"],
+      ["Logs tab: a markup-bearing category is escaped in the data-cat attribute",
+        !!row && row.getAttribute("data-cat") === '"><img src=x onerror=alert(1)>'],
+    );
+  }
+
+  // F2 (data loss): a stored-but-absent satellite mapping key (renamed/offline
+  // satellite) must survive as its own selected option so collect() can't drop it.
+  checks.push(
+    ["Settings: a renamed/absent satellite mapping key survives a save", (() => {
+      const cfg = el._liveData.config;
+      const prev = cfg.satellites;
+      cfg.satellites = [{ entity_id: "assist_satellite.kitchen", name: "Kitchen" }];
+      const known = el._mapKeyControl("satellite", "assist_satellite.kitchen");
+      const ghost = el._mapKeyControl("satellite", "assist_satellite.ghost");
+      cfg.satellites = prev;
+      const knownOnce = (known.match(/assist_satellite\.kitchen/g) || []).length === 1;
+      const ghostKept = /<option value="assist_satellite\.ghost" selected>assist_satellite\.ghost<\/option>/.test(ghost);
+      return knownOnce && ghostKept;
+    })()],
+  );
+
   // ── pattern-engine suggestion: approve installs the automation (v6.52.0) ──
   // v7.81.0: suggestions live on their own tab now, not the dashboard.
   el._currentTab = "suggestions";

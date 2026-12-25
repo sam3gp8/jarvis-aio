@@ -2267,13 +2267,28 @@ class LockdownManager:
 
     async def tick(self) -> list[dict]:
         """Alarm-driven auto engage/disengage. Breach enforcement is event-driven
-        (handle_state_change), so it isn't repeated here."""
-        actions = []
-        armed = self._alarm_armed()
-        auto_on_arm = self.config.get("lockdown_auto_on_arm", True)
+        (handle_state_change), so it isn't repeated here.
 
-        # Clear a manual-exit suppression once the alarm is disarmed again.
-        if not armed and self._auto_suppressed:
+        Reads the three-way alarm view (armed / disarm-confirmed / indeterminate)
+        exactly like the event-driven ``_sync_lockdown_to_alarm``: an unreadable
+        panel (``unavailable``/``unknown`` — the Cove/Alula cloud dropout,
+        v6.47.2) HOLDS an auto-engaged lockdown instead of lifting it as a false
+        "alarm disarmed". Only a confirmed ``disarmed`` lifts an auto lockdown.
+        (Previously this periodic path used the raw ``_alarm_armed()`` boolean,
+        which treated an unreadable panel as disarmed and re-broke the dropout
+        fix in a second code path.)"""
+        actions: list[dict] = []
+        auto_on_arm = self.config.get("lockdown_auto_on_arm", True)
+        try:
+            armed, disarm_confirmed, indeterminate = _alarm_state_view(self.hass)
+        except Exception:  # noqa: BLE001 — safety read must never raise; hold on error
+            return actions
+        if indeterminate:
+            _log_alarm_indeterminate("lockdown tick", lockdown_active=self.active)
+            return actions  # hold — no engage, no lift, no suppression reset
+
+        # Clear a manual-exit suppression once the alarm is CONFIRMED disarmed.
+        if disarm_confirmed and self._auto_suppressed:
             self._auto_suppressed = False
             await self._persist()
 
@@ -2281,7 +2296,7 @@ class LockdownManager:
             a = await self.engage("alarm armed", auto=True)
             if a:
                 actions.append(a)
-        elif self.active and self.auto and not armed:
+        elif self.active and self.auto and disarm_confirmed:
             a = await self.disengage("alarm disarmed")
             if a:
                 actions.append(a)

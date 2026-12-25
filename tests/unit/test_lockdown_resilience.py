@@ -162,6 +162,49 @@ async def test_alarm_state_view_triads(cognitive_core, fake_hass):
     assert cognitive_core._alarm_state_view(fake_hass) == (False, False, True)
 
 
+# ── v9.346.0: the periodic tick must honour the SAME dropout rule as the event
+#    path. It previously used the raw _alarm_armed() boolean, so an unreadable
+#    panel read as "disarmed" and the tick lifted an auto lockdown as a false
+#    all-clear — re-breaking the Cove/Alula fix in a second code path. ──────────
+
+async def test_tick_holds_auto_lockdown_when_alarm_unavailable(
+        cognitive_core, fake_hass, monkeypatch):
+    _reset(cognitive_core)
+    monkeypatch.setattr(cognitive_core, "_ALARM_INDET_LOG_TS", 0.0)
+    fake_hass.states.set("alarm_control_panel.cove", "armed_night")
+    await cognitive_core.ensure_lockdown(fake_hass, cognitive_core._CORE.config)
+    fake_hass.close_pending()
+    mgr = cognitive_core._CORE.lockdown_mgr
+    assert mgr.active is True and mgr.auto is True
+
+    fake_hass.states.set("alarm_control_panel.cove", "unavailable")
+    actions = await mgr.tick()                         # the periodic path
+    fake_hass.close_pending()
+    assert actions == []                                # no disengage emitted
+    assert cognitive_core.is_lockdown() is True         # HELD, not lifted
+
+
+async def test_tick_lifts_auto_lockdown_only_on_confirmed_disarm(
+        cognitive_core, fake_hass, monkeypatch):
+    _reset(cognitive_core)
+    monkeypatch.setattr(cognitive_core, "_ALARM_INDET_LOG_TS", 0.0)
+    fake_hass.states.set("alarm_control_panel.cove", "armed_away")
+    await cognitive_core.ensure_lockdown(fake_hass, cognitive_core._CORE.config)
+    fake_hass.close_pending()
+    mgr = cognitive_core._CORE.lockdown_mgr
+
+    # A dropout seen by the tick holds the lockdown...
+    fake_hass.states.set("alarm_control_panel.cove", "unavailable")
+    await mgr.tick()
+    assert cognitive_core.is_lockdown() is True
+
+    # ...and only a genuine disarm, seen by the tick, lifts it.
+    fake_hass.states.set("alarm_control_panel.cove", "disarmed")
+    await mgr.tick()
+    fake_hass.close_pending()
+    assert cognitive_core.is_lockdown() is False
+
+
 async def test_auto_on_arm_can_be_disabled(cognitive_core, fake_hass):
     _reset(cognitive_core)
     cognitive_core._CORE.config["lockdown_auto_on_arm"] = False
