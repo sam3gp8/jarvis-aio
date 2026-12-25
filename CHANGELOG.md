@@ -1,3 +1,13 @@
+## [9.342.0] — JARVIS remembers which lights it lit, across a restart
+
+Follow-up to v9.340.0. The self-healing sweep that keeps an empty room dark turns off only the lights **JARVIS itself turned on** — but that memory lived in RAM and was wiped on every restart (every Jarvis update restarts it). So after a reboot, a light JARVIS had lit before the restart was no longer recognised as its own, and a now-empty room stayed lit — exactly what Sam saw: mmWave reads all clear, lights still on.
+
+**Fix.** The set of JARVIS-lit lights is now **persisted to disk** (an atomic write under the integration's config dir) and **restored on the next boot** before the sweep runs, so a room lit before a restart is darkened once it reads empty again. The vacancy gate is unchanged — an occupied room (including one a camera still sees someone in) is never darkened, and a light that is no longer on is dropped — so nothing a person took over is touched.
+
+**First boot after updating** (when no record has been saved yet): JARVIS adopts the follow-you lights that are **on in an affirmatively-clear room** as its own, one time, so a room already lit before the record existed is covered too rather than staying on until the next natural cycle. An occupied room is never adopted.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — persist/restore round-trip; a persisted light is darkened in a now-empty room after a simulated restart; first-boot bootstrap adopts lit clear rooms (not occupied ones); and an existing record is restored verbatim rather than re-bootstrapped, so an owner's light left on in an empty room survives a normal restart untouched.
+
 ## [9.340.0] — Empty rooms go dark reliably, not just at the moment you leave
 
 Follow-up to v9.337/9.338. Lights were still staying on in a room with nobody in it — Sam's kitchen read **occupancy Clear** with its recessed lights and main light **on**, and nothing was turning them off.

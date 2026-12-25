@@ -41,6 +41,14 @@ class _Hass:
         self.data = {}
 
 
+class _HassX(_Hass):
+    """A hass whose executor runs the job synchronously — so the follow_lit
+    persist/restore path (which only runs when the host can offload blocking I/O)
+    is exercised in tests."""
+    async def async_add_executor_job(self, func, *args):
+        return func(*args)
+
+
 @pytest.fixture(autouse=True)
 def _clean_cfg(load, monkeypatch):
     """Isolate jc.jarvis_config per test — a bare store whose get() returns the
@@ -56,6 +64,8 @@ def _clean_cfg(load, monkeypatch):
         mod._OCCUPIED_ROOMS_PREV.clear()
         mod._HOME_OFF_DONE.clear()
         mod._FOLLOW_LIT.clear()
+        mod._FOLLOW_LIT_SAVED.clear()
+        mod._FOLLOW_LIT_LOADED = False
         mod._HOME_OFF_LAST["ts"] = 0.0
         mod._HOME_OCCUPIED["v"] = None
     except Exception:
@@ -851,3 +861,79 @@ async def test_run_redarkens_room_jarvis_keeps_relighting(pf, pres, ar, monkeypa
     assert await pf.run(hass) == 2
     offs = [c for c in calls["exec"] if c["service"] == "turn_off"]
     assert len(offs) == 1                     # not left on the second time either
+
+
+# ── the JARVIS-lit set survives a restart (Sam: "doesn't remember after reboot") ─
+
+def test_follow_lit_persist_load_roundtrip(pf, monkeypatch, tmp_path):
+    path = str(tmp_path / "follow_lit.json")
+    monkeypatch.setattr(pf, "_follow_lit_path", lambda hass=None: path)
+    assert pf._follow_lit_load(None) is None             # no file yet → bootstrap signal
+    pf._FOLLOW_LIT.update({"light.a", "light.b"})
+    pf._follow_lit_persist(None)
+    pf._FOLLOW_LIT.clear()
+    assert pf._follow_lit_load(None) == {"light.a", "light.b"}
+
+
+async def test_run_darkens_jarvis_lit_light_after_restart(pf, pres, ar, monkeypatch, tmp_path):
+    """Sam's report: a light JARVIS lit BEFORE a restart is darkened in a now-empty
+    room, because the JARVIS-lit set is persisted and restored on the next boot —
+    there is no transition and no occupied→clear edge to rely on."""
+    path = str(tmp_path / "follow_lit.json")
+    monkeypatch.setattr(pf, "_follow_lit_path", lambda hass=None: path)
+    calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})
+    # Before the restart: JARVIS lit the kitchen, and it was persisted.
+    pf._FOLLOW_LIT.add("light.kitchen")
+    pf._follow_lit_persist(None)
+    # The restart: a fresh process — the in-memory set is empty and unloaded.
+    pf._FOLLOW_LIT.clear()
+    pf._FOLLOW_LIT_SAVED.clear()
+    pf._FOLLOW_LIT_LOADED = False
+
+    monkeypatch.setattr(pf, "follow_plan", lambda *a: None)
+    monkeypatch.setattr(pf, "light_follow_plan", lambda hass, room: None)
+    monkeypatch.setattr(pf, "home_off_plan", lambda hass: None)
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"kitchen": "clear"})
+    monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: True)
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.kitchen"] if room == "kitchen" else [])
+    monkeypatch.setattr(pf, "PRESENCE_FOLLOW_ENFORCE", True)
+    hass = _HassX({"light.kitchen": _St("on")})
+    assert await pf.run(hass) == 1                        # restored set → sweep darkens it
+    offs = [c for c in calls["exec"] if c["service"] == "turn_off"]
+    assert len(offs) == 1 and offs[0]["data"]["entity_id"] == ["light.kitchen"]
+
+
+async def test_restore_bootstraps_lit_empty_rooms_when_no_record(pf, pres, ar, monkeypatch, tmp_path):
+    """First boot after updating from a version without the record (no file yet):
+    adopt the follow-lights that are ON in an affirmatively-clear room so they are
+    darkened too, not left on forever. An occupied room is not adopted."""
+    path = str(tmp_path / "follow_lit.json")
+    monkeypatch.setattr(pf, "_follow_lit_path", lambda hass=None: path)
+    monkeypatch.setattr(pres, "presence_room_status",
+                        lambda hass: {"kitchen": "clear", "den": "occupied"})
+    monkeypatch.setattr(ar, "lights_in_room", lambda hass, room:
+                        {"kitchen": ["light.kitchen"], "den": ["light.den"]}.get(room, []))
+    hass = _HassX({"light.kitchen": _St("on"), "light.den": _St("on")})
+    await pf._restore_follow_lit(hass)
+    assert pf._FOLLOW_LIT == {"light.kitchen"}            # clear+lit adopted; occupied not
+    assert pf._follow_lit_load(None) == {"light.kitchen"}  # and persisted from now on
+
+
+async def test_restore_prefers_saved_record_over_bootstrap(pf, pres, ar, monkeypatch, tmp_path):
+    """When a record already exists it is restored verbatim — NOT re-bootstrapped —
+    so a light a person left on in an empty room after a normal restart is left
+    alone (only what JARVIS actually lit is remembered)."""
+    path = str(tmp_path / "follow_lit.json")
+    monkeypatch.setattr(pf, "_follow_lit_path", lambda hass=None: path)
+    pf._FOLLOW_LIT.add("light.hall")           # JARVIS lit the hall, persisted
+    pf._follow_lit_persist(None)
+    pf._FOLLOW_LIT.clear()
+    pf._FOLLOW_LIT_LOADED = False
+    # The owner's lamp is on in a clear room, but there is a record → no bootstrap.
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"study": "clear"})
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.owner_lamp"] if room == "study" else [])
+    hass = _HassX({"light.owner_lamp": _St("on")})
+    await pf._restore_follow_lit(hass)
+    assert pf._FOLLOW_LIT == {"light.hall"}    # restored; owner lamp NOT adopted
