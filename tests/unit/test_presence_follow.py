@@ -278,6 +278,34 @@ def test_follow_summary_empty_is_safe(pf):
     assert s.get("media_follows", 0) == 0 and s.get("light_follows", 0) == 0
 
 
+def test_explain_on_lights_classifies_why_each_is_on(pf, pres, ar, monkeypatch):
+    """The diagnostic that settles a "light still on" report: each on-light gets the
+    one reason it was not swept off, so the next report distinguishes a failing
+    turn-off (sweep_should_darken, still on) from every other cause."""
+    monkeypatch.setattr(pf, "_all_lights_on",
+                        lambda hass: ["light.kitchen", "light.den", "light.porch",
+                                      "light.hall", "light.office"])
+    monkeypatch.setattr(ar, "entity_area", lambda hass, e: e.split(".")[1])
+    monkeypatch.setattr(pres, "_area_room_name", lambda hass, a: a)
+    monkeypatch.setattr(pres, "per_person_locations",
+                        lambda hass: {"people": [], "unidentified_rooms": []})
+    # kitchen+den read clear, office occupied; hall+porch have no sensor (absent).
+    monkeypatch.setattr(pres, "presence_room_status",
+                        lambda hass: {"kitchen": "clear", "den": "clear", "office": "occupied"})
+    # den reads clear but the fused model/camera still sees someone → not vacant.
+    monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: room != "den")
+    # porch was switched on by someone else; the rest JARVIS lit.
+    pf._FOLLOW_LIT.update({"light.kitchen", "light.den", "light.office", "light.hall"})
+    rows = {r["entity_id"]: r for r in pf._explain_on_lights(_Hass())}
+    assert rows["light.porch"]["reason"] == "not_jarvis_lit"
+    assert rows["light.hall"]["reason"] == "no_occupancy_sensor"
+    assert rows["light.office"]["reason"] == "room_occupied"
+    assert rows["light.den"]["reason"] == "seen_present"
+    assert rows["light.kitchen"]["reason"] == "sweep_should_darken"
+    assert rows["light.kitchen"]["jarvis_lit"] is True
+    assert rows["light.kitchen"]["room_status"] == "clear"
+
+
 async def test_follow_summary_json_serializable(pf, pres, monkeypatch):
     # Diagnostics + the panel transport the summary as JSON — the `last` sample
     # (with a float timestamp) must round-trip.

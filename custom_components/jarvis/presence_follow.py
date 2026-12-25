@@ -312,10 +312,80 @@ def _bump(store: dict, person: Optional[str], room: Optional[str], kind: str):
     br[kind] = br.get(kind, 0) + 1
 
 
+def _explain_on_lights(hass, limit: int = 25) -> list:
+    """Diagnostics: for every follow-managed light currently ON, say WHY the
+    empty-room sweep has not turned it off — so a "a light is still on" report is
+    settled from the device state instead of guessed from the code. Read-only; it
+    never actuates and never raises.
+
+    Per light: its ``room``, whether JARVIS lit it (``jarvis_lit`` — only those the
+    sweep may ever darken), the room's occupancy reading (``room_status``:
+    ``occupied`` / ``clear`` / ``no_sensor``), whether the room is vacant by every
+    signal (``vacant``), and a one-word ``reason``:
+
+    - ``not_jarvis_lit`` — a person or another automation turned it on; left alone.
+    - ``no_occupancy_sensor`` — the room has no occupancy/presence sensor to read
+      clear, so the continuous sweep can never act (only a real departure can).
+    - ``room_occupied`` — the occupancy sensor still reads the room occupied.
+    - ``seen_present`` — the sensor reads clear but the fused model / a camera still
+      places someone there, so the fail-closed vacancy gate holds the light on.
+    - ``sweep_should_darken`` — JARVIS-lit, clear AND vacant: the sweep is turning
+      it off. If such a light is STILL on in the next report, a turn-off is failing
+      (the retry path), which this reason isolates from every other cause above.
+    """
+    out: list = []
+    try:
+        on = _all_lights_on(hass)
+    except Exception:   # pragma: no cover - defensive
+        return out
+    if not on:
+        return out
+    try:
+        from . import presence, audio_routing
+    except Exception:   # pragma: no cover - defensive
+        return out
+    try:
+        status = presence.presence_room_status(hass)
+    except Exception:   # pragma: no cover - defensive
+        status = {}
+    try:
+        loc = presence.per_person_locations(hass)
+    except Exception:   # pragma: no cover - defensive
+        loc = {}
+    for e in on[:limit]:
+        try:
+            room = presence._area_room_name(hass, audio_routing.entity_area(hass, e))
+        except Exception:   # pragma: no cover - defensive
+            room = None
+        jlit = e in _FOLLOW_LIT
+        rs = status.get(room) if room else None
+        room_status = rs if rs in ("occupied", "clear") else (
+            "no_sensor" if room else "unknown")
+        try:
+            vacant = bool(_room_is_vacant(hass, loc or {}, room)) if room else False
+        except Exception:   # pragma: no cover - defensive
+            vacant = False
+        if not jlit:
+            reason = "not_jarvis_lit"
+        elif room_status == "no_sensor":
+            reason = "no_occupancy_sensor"
+        elif room_status == "occupied":
+            reason = "room_occupied"
+        elif not vacant:
+            reason = "seen_present"
+        else:
+            reason = "sweep_should_darken"
+        out.append({"entity_id": e, "room": room, "jarvis_lit": jlit,
+                    "room_status": room_status, "vacant": vacant, "reason": reason})
+    return out
+
+
 def follow_summary(hass) -> dict:
     """The presence-follow shadow tally for diagnostics / the panel Governance tab:
     the current enforce + shadow + enabled state, plus how often a follow would have
     fired (media / lights), by person and room, and the most recent plan sample.
+    Also ``on_lights`` — why each follow-managed light that is on has not been swept
+    off (see :func:`_explain_on_lights`), so a "still on" report is conclusive.
     Mirrors :func:`authority_bridge.parity_summary`. Never raises (9.229.0)."""
     out = {
         "enforce": bool(PRESENCE_FOLLOW_ENFORCE),
@@ -340,6 +410,10 @@ def follow_summary(hass) -> dict:
                 "by_room": dict(store.get("by_room", {})),
                 "last": store.get("last"),
             })
+    except Exception:   # pragma: no cover - defensive
+        pass
+    try:
+        out["on_lights"] = _explain_on_lights(hass)
     except Exception:   # pragma: no cover - defensive
         pass
     return out

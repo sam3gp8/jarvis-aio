@@ -4,7 +4,9 @@ Follow-up to v9.340.0/v9.342.0. The self-healing sweep that keeps an empty room 
 
 **Fix.** The actuator seam now reports whether the turn-off was confirmed, and both empty-room sweeps drop a light from their follow scope **only on a confirmed off**. A turn-off that fails or is blocked leaves the light in scope, so the next sweep tries again until it really goes off. Nothing else changes: an occupied room, a camera-seen occupant, and a light a person switched on themselves are all still left alone.
 
-- **Tests.** `tests/unit/test_presence_follow.py` — a failed turn-off keeps the JARVIS-lit light in scope and is not counted, then darkens it once the actuator confirms the off; the departure sweep likewise keeps a room queued to retry rather than dropping it on an unconfirmed call.
+**Diagnostics.** The presence-follow diagnostics now include `on_lights`: for every follow-managed light that is on, the one reason it has not been swept off — `not_jarvis_lit` (someone else turned it on), `no_occupancy_sensor` (the room can't be read clear), `room_occupied`, `seen_present` (a camera still sees someone), or `sweep_should_darken` (JARVIS-lit, clear and vacant — so if it's still on, a turn-off is failing). A "a light is still on" report can now be settled from the device state instead of inferred.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — a failed turn-off keeps the JARVIS-lit light in scope and is not counted, then darkens it once the actuator confirms the off; the departure sweep likewise keeps a room queued to retry rather than dropping it on an unconfirmed call; and the `on_lights` diagnostic classifies each on-light's reason.
 
 ## [9.344.0] — Bug audit: watchers that silently never ran, a guess that softened a stranger, settings that snapped back
 
