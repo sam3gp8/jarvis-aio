@@ -87,6 +87,17 @@ def test_presence_departed_listener_is_ha_callback_in_source():
     assert "@callback\n    def _presence_departed(event) -> None:" in src
 
 
+def test_authority_observer_listener_is_ha_callback_in_source():
+    # authority_observer registers its state-change listener directly via
+    # async_track_state_change_event (no tracker seam), so guard the decorator at
+    # source. Without @callback the listener runs in an executor thread and races
+    # the loop-thread agent path on the unlocked parity tally, corrupting the
+    # certification metric. (Missed in the #862 sweep; same class.)
+    src = _repo_src("authority_observer.py")
+    assert "@callback\n        def _on_state_change(event) -> None:" in src
+    assert "from homeassistant.core import callback" in src
+
+
 def test_face_roster_is_prewarmed_off_loop():
     # The now-@callback presence listener calls arrival_greeting._is_resident ->
     # face_roster.is_resident -> _load() (a blocking open()+json.load() on first

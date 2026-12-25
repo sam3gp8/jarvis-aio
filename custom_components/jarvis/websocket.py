@@ -4148,7 +4148,7 @@ async def ws_intrusion(
     vol.Required("type"): "jarvis/faces",
     vol.Optional("action"): vol.In(
         ["list", "add_resident", "remove_resident", "set_reference", "remove_reference",
-         "set_guest", "remove_guest", "correct_llm_guess", "add_alias",
+         "clear_references", "set_guest", "remove_guest", "correct_llm_guess", "add_alias",
          "reassign"]),
     vol.Optional("name"): str,
     vol.Optional("from_name"): str,       # reassign (#717)
