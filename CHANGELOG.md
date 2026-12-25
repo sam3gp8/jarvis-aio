@@ -1,3 +1,13 @@
+## [9.345.0] — A light that won't turn off is kept, not forgotten
+
+Follow-up to v9.340.0/v9.342.0. The self-healing sweep that keeps an empty room dark marks a light **handled the moment it asks for the turn-off**, before the turn-off has actually resolved — and it threw away whether the turn-off succeeded. So a turn-off that failed or was momentarily blocked (a bulb briefly unavailable, a transient error) was treated as success: the light was dropped from JARVIS's follow scope and **never retried**, so it stayed on. With the room's follow-you re-lighting it, this is the same "turns it off once, it comes back, now it's stuck on" loop — the one Sam still saw after the earlier fixes, with presence-follow enforcing.
+
+**Fix.** The actuator seam now reports whether the turn-off was confirmed, and both empty-room sweeps drop a light from their follow scope **only on a confirmed off**. A turn-off that fails or is blocked leaves the light in scope, so the next sweep tries again until it really goes off. Nothing else changes: an occupied room, a camera-seen occupant, and a light a person switched on themselves are all still left alone.
+
+**Diagnostics.** The presence-follow diagnostics now include `on_lights`: for every follow-managed light that is on, the one reason it has not been swept off — `not_jarvis_lit` (someone else turned it on), `no_occupancy_sensor` (the room can't be read clear), `room_occupied`, `seen_present` (a camera still sees someone), or `sweep_should_darken` (JARVIS-lit, clear and vacant — so if it's still on, a turn-off is failing). A "a light is still on" report can now be settled from the device state instead of inferred.
+
+- **Tests.** `tests/unit/test_presence_follow.py` — a failed turn-off keeps the JARVIS-lit light in scope and is not counted, then darkens it once the actuator confirms the off; the departure sweep likewise keeps a room queued to retry rather than dropping it on an unconfirmed call; and the `on_lights` diagnostic classifies each on-light's reason.
+
 ## [9.344.0] — Bug audit: watchers that silently never ran, a guess that softened a stranger, settings that snapped back
 
 A full sweep of the integration for the three failure shapes that have been getting past the tests: success reported without checking the result, a watcher that only ever runs once, and a field that reads back blank. Three confirmed bugs fixed; each is covered by a new regression test.

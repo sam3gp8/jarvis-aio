@@ -312,10 +312,80 @@ def _bump(store: dict, person: Optional[str], room: Optional[str], kind: str):
     br[kind] = br.get(kind, 0) + 1
 
 
+def _explain_on_lights(hass, limit: int = 25) -> list:
+    """Diagnostics: for every follow-managed light currently ON, say WHY the
+    empty-room sweep has not turned it off — so a "a light is still on" report is
+    settled from the device state instead of guessed from the code. Read-only; it
+    never actuates and never raises.
+
+    Per light: its ``room``, whether JARVIS lit it (``jarvis_lit`` — only those the
+    sweep may ever darken), the room's occupancy reading (``room_status``:
+    ``occupied`` / ``clear`` / ``no_sensor``), whether the room is vacant by every
+    signal (``vacant``), and a one-word ``reason``:
+
+    - ``not_jarvis_lit`` — a person or another automation turned it on; left alone.
+    - ``no_occupancy_sensor`` — the room has no occupancy/presence sensor to read
+      clear, so the continuous sweep can never act (only a real departure can).
+    - ``room_occupied`` — the occupancy sensor still reads the room occupied.
+    - ``seen_present`` — the sensor reads clear but the fused model / a camera still
+      places someone there, so the fail-closed vacancy gate holds the light on.
+    - ``sweep_should_darken`` — JARVIS-lit, clear AND vacant: the sweep is turning
+      it off. If such a light is STILL on in the next report, a turn-off is failing
+      (the retry path), which this reason isolates from every other cause above.
+    """
+    out: list = []
+    try:
+        on = _all_lights_on(hass)
+    except Exception:   # pragma: no cover - defensive
+        return out
+    if not on:
+        return out
+    try:
+        from . import presence, audio_routing
+    except Exception:   # pragma: no cover - defensive
+        return out
+    try:
+        status = presence.presence_room_status(hass)
+    except Exception:   # pragma: no cover - defensive
+        status = {}
+    try:
+        loc = presence.per_person_locations(hass)
+    except Exception:   # pragma: no cover - defensive
+        loc = {}
+    for e in on[:limit]:
+        try:
+            room = presence._area_room_name(hass, audio_routing.entity_area(hass, e))
+        except Exception:   # pragma: no cover - defensive
+            room = None
+        jlit = e in _FOLLOW_LIT
+        rs = status.get(room) if room else None
+        room_status = rs if rs in ("occupied", "clear") else (
+            "no_sensor" if room else "unknown")
+        try:
+            vacant = bool(_room_is_vacant(hass, loc or {}, room)) if room else False
+        except Exception:   # pragma: no cover - defensive
+            vacant = False
+        if not jlit:
+            reason = "not_jarvis_lit"
+        elif room_status == "no_sensor":
+            reason = "no_occupancy_sensor"
+        elif room_status == "occupied":
+            reason = "room_occupied"
+        elif not vacant:
+            reason = "seen_present"
+        else:
+            reason = "sweep_should_darken"
+        out.append({"entity_id": e, "room": room, "jarvis_lit": jlit,
+                    "room_status": room_status, "vacant": vacant, "reason": reason})
+    return out
+
+
 def follow_summary(hass) -> dict:
     """The presence-follow shadow tally for diagnostics / the panel Governance tab:
     the current enforce + shadow + enabled state, plus how often a follow would have
     fired (media / lights), by person and room, and the most recent plan sample.
+    Also ``on_lights`` — why each follow-managed light that is on has not been swept
+    off (see :func:`_explain_on_lights`), so a "still on" report is conclusive.
     Mirrors :func:`authority_bridge.parity_summary`. Never raises (9.229.0)."""
     out = {
         "enforce": bool(PRESENCE_FOLLOW_ENFORCE),
@@ -340,6 +410,10 @@ def follow_summary(hass) -> dict:
                 "by_room": dict(store.get("by_room", {})),
                 "last": store.get("last"),
             })
+    except Exception:   # pragma: no cover - defensive
+        pass
+    try:
+        out["on_lights"] = _explain_on_lights(hass)
     except Exception:   # pragma: no cover - defensive
         pass
     return out
@@ -639,16 +713,30 @@ def home_off_plan(hass) -> Optional[dict]:
 
 
 async def _shadow_or_execute(hass, *, capability, entity_id, domain, service,
-                             data, action, expected):
+                             data, action, expected) -> bool:
     """SHADOW-log one follow step via the actuator seam, and execute it only under
     the owner-gated enforce flip (through execute_actuator — the universal seam,
-    never a raw service call)."""
+    never a raw service call).
+
+    Returns whether the step is handled: True for a shadow-only step (enforce off —
+    nothing is actuated, so there is nothing to retry) or an enforced actuation the
+    seam CONFIRMED (``execute_actuator`` → ``(True, …)``); False when enforcing and
+    the actuator reported the call failed or was blocked. A caller managing follow
+    scope (the vacate / clear-room sweeps) must drop a light from :data:`_FOLLOW_LIT`
+    / :data:`_PENDING_VACATE` only on True and leave it in scope to retry on False —
+    otherwise a turn-off that silently fails strands the light ON and out of scope,
+    never retried (the exact "the light stayed on" loop)."""
     from . import actuation
     actuation.plan_shadow(capability, entity_id, action, expected=expected)
-    if PRESENCE_FOLLOW_ENFORCE:
-        await actuation.execute_actuator(
+    if not PRESENCE_FOLLOW_ENFORCE:
+        return True
+    try:
+        ok, _detail = await actuation.execute_actuator(
             hass, capability=capability, entity_id=entity_id, domain=domain,
             service=service, data=dict(data), action=action)
+    except Exception:   # pragma: no cover - execute_actuator shouldn't raise for control flow
+        return False
+    return bool(ok)
 
 
 async def _run_vacate_sweep(hass, loc: dict, store: dict, mode: str) -> int:
@@ -670,22 +758,24 @@ async def _run_vacate_sweep(hass, loc: dict, store: dict, mode: str) -> int:
         except Exception:   # pragma: no cover - defensive
             vplan = None
         if vplan and vplan.get("targets"):
-            _PENDING_VACATE.pop(key, None)
-            found += 1
-            store["light_offs"] += 1
-            _bump(store, person, vplan["room"], "light_off")
-            store["last"] = {
-                "person": person, "from": vplan["room"], "to": None,
-                "kind": "light_off", "mode": mode,
-                "detail": len(vplan["targets"]), "ts": now}
             _LOGGER.info(
                 "presence-follow(%s): would turn off %d light(s) in the %s "
                 "(now empty)", mode, len(vplan["targets"]), vplan["room"])
-            await _shadow_or_execute(
+            ok = await _shadow_or_execute(
                 hass, capability="light.turn_off",
                 entity_id=vplan["targets"][0], domain="light",
                 service="turn_off", data={"entity_id": vplan["targets"]},
                 action="vacate_lights", expected=("off",))
+            if ok:
+                _PENDING_VACATE.pop(key, None)   # drop only once the turn-off is confirmed
+                found += 1
+                store["light_offs"] += 1
+                _bump(store, person, vplan["room"], "light_off")
+                store["last"] = {
+                    "person": person, "from": vplan["room"], "to": None,
+                    "kind": "light_off", "mode": mode,
+                    "detail": len(vplan["targets"]), "ts": now}
+            # not ok → leave queued; retry next tick (TTL still ages it out below)
         elif (now - float(rec.get("ts", now))) > _VACATE_TTL:
             _PENDING_VACATE.pop(key, None)   # gave up waiting for it to clear
     return found
@@ -752,8 +842,18 @@ async def _sweep_clear_rooms(hass, loc: dict, store: dict, mode: str) -> int:
             targets = [e for e in vplan["targets"] if e in _FOLLOW_LIT]
             if not targets:
                 continue
+            _LOGGER.info(
+                "presence-follow(%s): would turn off %d light(s) JARVIS lit in the "
+                "%s (empty — continuous sweep)", mode, len(targets), vplan["room"])
+            ok = await _shadow_or_execute(
+                hass, capability="light.turn_off",
+                entity_id=targets[0], domain="light",
+                service="turn_off", data={"entity_id": targets},
+                action="vacate_lights", expected=("off",))
+            if not ok:
+                continue   # turn-off failed/blocked — keep in _FOLLOW_LIT, retry next tick
             _PENDING_VACATE.pop(str(room).lower(), None)   # supersedes a queued vacate
-            _FOLLOW_LIT.difference_update(targets)
+            _FOLLOW_LIT.difference_update(targets)   # drop only once the turn-off is confirmed
             found += 1
             store["light_offs"] += 1
             _bump(store, None, vplan["room"], "light_off")
@@ -761,14 +861,6 @@ async def _sweep_clear_rooms(hass, loc: dict, store: dict, mode: str) -> int:
                 "person": None, "from": vplan["room"], "to": None,
                 "kind": "light_off", "mode": mode,
                 "detail": len(targets), "ts": now}
-            _LOGGER.info(
-                "presence-follow(%s): would turn off %d light(s) JARVIS lit in the "
-                "%s (empty — continuous sweep)", mode, len(targets), vplan["room"])
-            await _shadow_or_execute(
-                hass, capability="light.turn_off",
-                entity_id=targets[0], domain="light",
-                service="turn_off", data={"entity_id": targets},
-                action="vacate_lights", expected=("off",))
     except Exception:   # pragma: no cover - defensive
         pass
     return found
