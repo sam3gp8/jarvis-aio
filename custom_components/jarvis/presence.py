@@ -648,6 +648,34 @@ def _is_resident(name: str) -> bool:
         return False
 
 
+def _attribute_face_room(hass, cam, home_room: Optional[str],
+                         occupied_rooms: set) -> tuple:
+    """The room a face sighting on ``cam`` counts for, deciding by the FLOOR PLAN
+    first. Returns ``(room, ambiguous)``.
+
+    The floor plan records which rooms each camera's field of view covers. When a
+    camera covers a SINGLE room it frames that room and the sighting is unambiguous.
+    When it covers MORE THAN ONE room its view spans a boundary (Sam's dining-room
+    camera also looks into the living room, and is zoned to prove it), so a sighting
+    cannot be pinned to the camera's mounting area alone. We resolve such an ambiguous
+    sighting to the one covered room a live occupancy/zone sensor reads OCCUPIED (the
+    zones/sensors are the supporting detail); if none or several are occupied we fall
+    back to the camera's home room but flag it ``ambiguous`` so the lights sweep will
+    not hold a neighbouring room on a sighting that is really next door. No floor-plan
+    coverage for this camera → unchanged (home room, not ambiguous). Never raises."""
+    try:
+        from .camera_coverage import covered_rooms_for_camera
+        covered = covered_rooms_for_camera(hass, cam)
+    except Exception:
+        covered = []
+    if len(covered) <= 1:
+        return home_room, False
+    occupied = [r for r in covered if r in occupied_rooms]
+    if len(occupied) == 1:
+        return occupied[0], False
+    return home_room, True
+
+
 def per_person_locations(hass: HomeAssistant, summary: Optional[dict] = None) -> dict:
     """Best-known ROOM per identified person, fused from HA ``person.state``, recent
     face recognition (who → camera → room), and mmWave room occupancy.
@@ -671,10 +699,13 @@ def per_person_locations(hass: HomeAssistant, summary: Optional[dict] = None) ->
     people = data.get("people") or []
     rooms = data.get("rooms") or {}
     room_details = data.get("room_details") or {}
+    occupied_rooms = set(rooms.keys())   # rooms a presence/occupancy sensor reads on
 
     # Face sightings → freshest room per person; which rooms a face already claims;
-    # whether any non-resident (guest) is currently seen.
-    face_room: dict[str, dict] = {}   # name_lower -> {"room", "age_s"}
+    # whether any non-resident (guest) is currently seen. The room a camera sighting
+    # counts for is decided by the floor plan (see _attribute_face_room): a camera
+    # whose FOV spans rooms does not pin the person to its mounting area.
+    face_room: dict[str, dict] = {}   # name_lower -> {"room", "age_s", "ambiguous"}
     claimed_rooms: set = set()
     guest_sighted = False
     try:
@@ -688,6 +719,9 @@ def per_person_locations(hass: HomeAssistant, summary: Optional[dict] = None) ->
             room = _area_room_name(hass, entity_area(hass, cam))
             if not room:
                 continue
+            room, ambiguous = _attribute_face_room(hass, cam, room, occupied_rooms)
+            if not room:
+                continue
             age = None
             try:
                 ls = last_seen_at(hass, cam)
@@ -699,7 +733,7 @@ def per_person_locations(hass: HomeAssistant, summary: Optional[dict] = None) ->
             prev = face_room.get(key)
             if prev is None or (isinstance(age, int) and
                                 (prev.get("age_s") is None or age < prev["age_s"])):
-                face_room[key] = {"room": room, "age_s": age}
+                face_room[key] = {"room": room, "age_s": age, "ambiguous": ambiguous}
             claimed_rooms.add(room)
     except Exception:
         pass
@@ -712,7 +746,8 @@ def per_person_locations(hass: HomeAssistant, summary: Optional[dict] = None) ->
         name = p.get("name") or ""
         key = name.strip().lower()
         entry = {"name": name, "state": p.get("state") or "", "room": None,
-                 "basis": None, "age_s": None, "role": "resident"}
+                 "basis": None, "age_s": None, "role": "resident",
+                 "ambiguous": False}
         sp = speaker_rooms.get(key)
         fr = face_room.get(key)
         if sp:
@@ -724,6 +759,7 @@ def per_person_locations(hass: HomeAssistant, summary: Optional[dict] = None) ->
             entry["room"] = fr["room"]
             entry["basis"] = "face"
             entry["age_s"] = fr.get("age_s")
+            entry["ambiguous"] = bool(fr.get("ambiguous"))
         out["people"].append(entry)
 
     # Safe sole-occupant inference: one unlocated home resident + one unclaimed

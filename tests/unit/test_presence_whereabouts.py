@@ -20,10 +20,11 @@ def p(load):
 
 
 def _stub(monkeypatch, p, *, seen=None, area_for=None, room_for=None,
-          residents=None, ages=None):
+          residents=None, ages=None, coverage=None):
     """Stub the external signals per_person_locations fuses: face sightings
     (who_is_where), freshness (last_seen_at), camera→area (entity_area),
-    area→room (_area_room_name), and resident/guest roster (is_resident)."""
+    area→room (_area_room_name), resident/guest roster (is_resident), and the
+    floor-plan camera coverage (covered_rooms_for_camera: cam → [rooms])."""
     rec = types.ModuleType("jc.recognition")
     rec.who_is_where = lambda hass: dict(seen or {})
     rec.last_seen_at = lambda hass, cam: (
@@ -38,6 +39,10 @@ def _stub(monkeypatch, p, *, seen=None, area_for=None, room_for=None,
     fr.is_resident = lambda n: n in (residents or set())
     monkeypatch.setitem(sys.modules, "jc.face_roster", fr)
 
+    cc = types.ModuleType("jc.camera_coverage")
+    cc.covered_rooms_for_camera = lambda hass, cam: list((coverage or {}).get(cam, []))
+    monkeypatch.setitem(sys.modules, "jc.camera_coverage", cc)
+
     monkeypatch.setattr(p, "_area_room_name", lambda hass, aid: (room_for or {}).get(aid))
 
 
@@ -51,6 +56,50 @@ def test_face_sighting_pins_room(p, monkeypatch):
     assert sam["room"] == "Office" and sam["basis"] == "face" and sam["age_s"] == 120
     assert loc["unidentified_rooms"] == []
     assert "Sam in the Office (2m ago)" in p.whereabouts_clause(None, summary=summary)
+
+
+def test_face_single_room_camera_is_unambiguous(p, monkeypatch):
+    # A camera the floor plan says frames one room pins that room, not ambiguous.
+    _stub(monkeypatch, p,
+          seen={"camera.kitchen": "Sam"}, area_for={"camera.kitchen": "a_kitchen"},
+          room_for={"a_kitchen": "kitchen"}, residents={"Sam"},
+          ages={"camera.kitchen": 10}, coverage={"camera.kitchen": ["kitchen"]})
+    summary = {"people": [{"name": "Sam", "state": "home"}], "rooms": {}, "room_details": {}}
+    sam = p.per_person_locations(None, summary=summary)["people"][0]
+    assert sam["room"] == "kitchen" and sam["basis"] == "face"
+    assert sam["ambiguous"] is False
+
+
+def test_face_multiroom_camera_unresolved_is_ambiguous(p, monkeypatch):
+    """Sam's dining-room camera's FOV covers the dining AND living rooms (floor
+    plan). With neither room's occupancy sensor on, the sighting can't be pinned to
+    one: it stays on the camera's home room but is flagged ambiguous so the lights
+    sweep won't hold the dining room on a person who may be next door."""
+    _stub(monkeypatch, p,
+          seen={"camera.dining_room": "Sam"}, area_for={"camera.dining_room": "a_dining"},
+          room_for={"a_dining": "dining room"}, residents={"Sam"},
+          ages={"camera.dining_room": 10},
+          coverage={"camera.dining_room": ["dining room", "living room"]})
+    summary = {"people": [{"name": "Sam", "state": "home"}], "rooms": {}, "room_details": {}}
+    sam = p.per_person_locations(None, summary=summary)["people"][0]
+    assert sam["room"] == "dining room" and sam["basis"] == "face"
+    assert sam["ambiguous"] is True
+
+
+def test_face_multiroom_camera_resolved_by_occupied_sensor(p, monkeypatch):
+    """When one of the ambiguous camera's covered rooms has its occupancy/zone
+    sensor ON, that resolves the sighting to that room (zones/sensors as the
+    supporting detail) — and it is no longer ambiguous."""
+    _stub(monkeypatch, p,
+          seen={"camera.dining_room": "Sam"}, area_for={"camera.dining_room": "a_dining"},
+          room_for={"a_dining": "dining room"}, residents={"Sam"},
+          ages={"camera.dining_room": 10},
+          coverage={"camera.dining_room": ["dining room", "living room"]})
+    summary = {"people": [{"name": "Sam", "state": "home"}],
+               "rooms": {"living room": []}, "room_details": {}}
+    sam = p.per_person_locations(None, summary=summary)["people"][0]
+    assert sam["room"] == "living room" and sam["basis"] == "face"
+    assert sam["ambiguous"] is False
 
 
 def test_sole_occupant_inference(p, monkeypatch):

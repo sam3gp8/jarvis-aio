@@ -351,6 +351,43 @@ def test_room_is_vacant_clear_sensor_overrides_stale_placement(pf, pres, monkeyp
     assert pf._room_is_vacant(_Hass(), noage, "dining room") is True
 
 
+def test_room_is_vacant_ambiguous_camera_does_not_hold_clear_room(pf, pres, monkeypatch):
+    """Sam's dining-room camera's FOV also covers the living room (shown on the floor
+    plan), so presence flags its sightings `ambiguous`. A FRESH ambiguous face no
+    longer holds the dining room while its own radar reads clear — the person it saw
+    may be sitting next door — so the dining lights can finally sweep off. An
+    UNAMBIGUOUS fresh sighting (a single-room camera) still holds, so nobody the
+    camera genuinely frames here is left in the dark."""
+    monkeypatch.setattr(pres, "get_presence_summary", lambda hass: {"rooms": {}})
+    monkeypatch.setattr(pres, "presence_room_status", lambda hass: {"dining room": "clear"})
+    monkeypatch.setattr(pres, "people_in_room", lambda loc, room: ["Sam"])
+    ambiguous = {"people": [{"name": "Sam", "room": "dining room", "basis": "face",
+                             "age_s": 20, "ambiguous": True}]}
+    assert pf._room_is_vacant(_Hass(), ambiguous, "dining room") is True
+    unambiguous = {"people": [{"name": "Sam", "room": "dining room", "basis": "face",
+                               "age_s": 20, "ambiguous": False}]}
+    assert pf._room_is_vacant(_Hass(), unambiguous, "dining room") is False
+    # A person who SPOKE in the room holds it even if also ambiguously seen.
+    spoke = {"people": [{"name": "Sam", "room": "dining room", "basis": "spoke",
+                         "age_s": 20, "ambiguous": True}]}
+    assert pf._room_is_vacant(_Hass(), spoke, "dining room") is False
+
+
+def test_fresh_fix_skips_ambiguous_face(pf):
+    """_fresh_fix_in_room ignores an ambiguous camera sighting but still counts a
+    fresh spoke/unambiguous-face fix in the same room."""
+    amb = {"people": [{"room": "dining room", "basis": "face", "age_s": 5,
+                       "ambiguous": True}]}
+    assert pf._fresh_fix_in_room(amb, "dining room", 60.0) is False
+    ok = {"people": [{"room": "dining room", "basis": "face", "age_s": 5,
+                      "ambiguous": False}]}
+    assert pf._fresh_fix_in_room(ok, "dining room", 60.0) is True
+    # Ambiguous camera + a separate fresh spoke fix in the room → holds.
+    both = {"people": [{"room": "dining room", "basis": "face", "age_s": 5, "ambiguous": True},
+                       {"room": "dining room", "basis": "spoke", "age_s": 5}]}
+    assert pf._fresh_fix_in_room(both, "dining room", 60.0) is True
+
+
 def test_room_is_vacant_sensorless_room_still_holds_on_placement(pf, pres, monkeypatch):
     """A room with NO working occupancy sensor (absent from presence_room_status)
     keeps the fail-closed behaviour: any placement, even a stale one, holds it —

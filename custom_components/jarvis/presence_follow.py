@@ -562,11 +562,20 @@ def light_follow_plan(hass, to_room: Optional[str]) -> Optional[dict]:
 def _fresh_fix_in_room(loc: dict, room: str, max_age: float) -> bool:
     """Whether the fused whereabouts model places someone in ``room`` by a CURRENT
     fix — seen or heard there within ``max_age`` seconds. A placement with an older
-    or unknown age is treated as stale. Never raises."""
+    or unknown age is treated as stale.
+
+    An AMBIGUOUS camera sighting never counts: the floor plan says that camera's
+    field of view spans more than one room (presence flags it via
+    ``per_person_locations``), so a person it saw may be standing in the next room,
+    not this one — it must not hold this room's lights on while the room's own radar
+    reads clear. A spoke/inferred fix, or an unambiguous single-room camera, still
+    holds. Never raises."""
     try:
         for p in (loc.get("people") or []):
             if p.get("room") != room:
                 continue
+            if p.get("basis") == "face" and p.get("ambiguous"):
+                continue   # camera's FOV spans rooms — can't confirm THIS one
             age = p.get("age_s")
             if isinstance(age, (int, float)) and age <= max_age:
                 return True
@@ -590,9 +599,14 @@ def _room_is_vacant(hass, loc: dict, room: Optional[str]) -> bool:
     radar reads clear = they have left — exactly Sam's dining room: occupancy Clear,
     lights held on by a 4-minute-old sighting). A FRESH fix — someone seen or heard
     there within :data:`_CLEAR_OVERRIDE_FRESH_S` — still holds, so a person actually
-    present (e.g. briefly in a radar blind spot) is never left in the dark. A room
-    with NO working occupancy sensor (sensor absent / all unavailable) keeps the
-    old fail-closed behaviour: any placement holds it. Never raises."""
+    present (e.g. briefly in a radar blind spot) is never left in the dark. The one
+    fresh fix that does NOT hold is an AMBIGUOUS camera sighting: when the floor plan
+    shows that camera's field of view spans into another room, the person it saw may
+    be next door (Sam's dining camera also frames the living room), so it cannot keep
+    these lights on against the room's own clear radar — see :func:`_fresh_fix_in_room`
+    and :func:`presence._attribute_face_room`. A room with NO working occupancy sensor
+    (sensor absent / all unavailable) keeps the old fail-closed behaviour: any
+    placement, camera included, holds it. Never raises."""
     if not room:
         return False
     try:
