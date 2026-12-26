@@ -1,3 +1,14 @@
+## [9.350.0] — Briefings won't speak a false "all secure" or an action JARVIS never took (#868)
+
+JARVIS composes briefings but performs no actions, and it must never present invented household facts as real. Two deterministic safety guards already dropped false security claims ("the perimeter is secure" while a door is open) and invented action claims ("I've adjusted the climate") from the scheduled briefing — but two gaps let hallucinations through, reported from stored briefings on 9.344.0 (a "secured the terrace awning" claim, a "front hall climate adjusted" claim, a standalone false all-clear).
+
+- **A whole-briefing hallucination no longer survives the scrub.** When *every* sentence of the model's output was an unsafe claim, the guards previously kept the original text rather than emit nothing — so a single-sentence "I have secured the terrace awning accordingly" passed straight through. The guards now return empty in that case, and the briefing falls back to a fact-only summary read from the gathered context.
+- **Proactive briefings get the same guards.** The arrival / security / scheduled proactive path composed its own briefing and spoke it without the scrubs the scheduled briefing uses. It now runs the same false-security and unconfirmed-action guards, with the same fact-only fallback.
+- **Stronger grounding on the proactive prompt.** The proactive briefing is now told, like the scheduled one, to state only facts present in its context, invent no people / messages / appointments / deliveries / rooms / devices, claim no actions, and call the perimeter secure only when nothing is shown open.
+
+Reported by @epajfl00 (follow-up to #590). Briefing composition only — no change to device control or the safety kernel. Further grounding/provenance work (a final-delivery guard, per-announcement provenance, and a named-claim validator) is tracked for after the soak.
+
+
 ## [9.348.0] — A spoken briefing in your own language isn't mistaken for background noise (#865)
 
 A German user asked for a house briefing by voice at night and got nothing back — the log showed `GATE ignored ambient input (quiet hours)`. The relevance gate, which drops speech that isn't addressed to JARVIS (TV dialogue, overheard chatter) and tightens to strict during quiet hours or when media is playing nearby, was recognising a real request only in English. v9.336's `#554` fix had added other languages' device-control verbs ("Mach LED aus"), but not the request words people use to ask for a status or briefing, nor non-English question words or device nouns. So "Gib mir einen Briefing über den Zustand des Hauses" carried no signal the gate understood and was dropped as ambient.

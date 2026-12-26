@@ -352,6 +352,45 @@ async def test_trigger_home_awake_announces_and_pushes(pb, fake_hass, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_proactive_briefing_scrubs_hallucinated_claims_868(
+    pb, fake_hass, monkeypatch, load,
+):
+    """#868: the proactive briefing path must run the same deterministic safety
+    guards as the scheduled path. A model output that is entirely a hallucinated
+    action claim must NOT be spoken verbatim — it is scrubbed to empty and the
+    fact-only fallback is announced instead (which never claims the awning or a
+    false all-clear). The stub ``jc.briefing`` carries the REAL scrub/fallback
+    functions so this exercises the actual guards, not a mock.
+    """
+    real = load("briefing")
+    provider = _Provider("I have secured the terrace awning accordingly.")
+    announcements = _install_trigger_dependencies(pb, monkeypatch, provider=provider)
+    brief_stub = sys.modules["jc.briefing"]
+    brief_stub._scrub_false_security_claims = real._scrub_false_security_claims
+    brief_stub._scrub_unconfirmed_action_claims = real._scrub_unconfirmed_action_claims
+    brief_stub._plain_briefing = real._plain_briefing
+    brief_stub._time_greeting = real._time_greeting
+
+    pushes = []
+
+    async def push(*args):
+        pushes.append(args)
+
+    monkeypatch.setattr(pb, "_push_to_phone", push)
+    fake_hass.states.set("person.sam", "home")
+    pb._STATE.hass = fake_hass
+    pb._STATE.config = {"tts_engine": "piper", "broadcast_group": "downstairs"}
+    await pb._trigger_briefing("arrival", person_name="Sam")
+
+    assert len(announcements) == 1
+    spoken = announcements[0][0][1]
+    # The hallucinated action claim is gone; a truthful fact-only briefing is
+    # spoken instead (the stub reports the garage open).
+    assert "awning" not in spoken.lower()
+    assert "garage" in spoken.lower()
+
+
+@pytest.mark.asyncio
 async def test_trigger_sleeping_only_pushes_and_empty_output_stops(pb, fake_hass, monkeypatch):
     provider = _Provider("Briefing")
     announcements = _install_trigger_dependencies(

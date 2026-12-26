@@ -309,7 +309,16 @@ async def _trigger_briefing(
         task = (
             f"You are delivering a proactive briefing ({reason}) to {honorific}. "
             f"{_greeting_instruction(hass, honorific)}"
-            f"Cover only the important items. Under 100 words. Be direct."
+            f"Cover only the important items. Under 100 words. Be direct. "
+            # #868 grounding parity with briefing.async_briefing: anticipation
+            # must never become invented fact.
+            f"State only facts present in the context above. Never invent people, "
+            f"names, messages, appointments, reservations, deliveries, playlists, "
+            f"rooms, devices, or entity states that the context does not show. "
+            f"This briefing performs no actions, so never claim you adjusted, "
+            f"routed, locked, secured, or otherwise changed anything. Only call the "
+            f"perimeter secure when the context shows no open doors, covers, or "
+            f"unlocked locks. If a detail is not in the context, omit it."
         )
         system = build_system_prompt(hass, honorific, task)
 
@@ -345,6 +354,30 @@ async def _trigger_briefing(
         briefing_text = result.get("text", "").strip()
         if not briefing_text:
             return
+
+        # #868: the proactive path previously skipped the deterministic safety
+        # guards that briefing.async_briefing applies, so a hallucinated false
+        # "all secure" or an invented action claim ("I've secured the awning")
+        # could be spoken/pushed verbatim. Run the same scrubs here, and on an
+        # all-unsafe output fall back to a fact-only briefing rather than speaking
+        # the hallucination. Defensive: a guard import/apply must never itself
+        # drop a briefing, but if it fails the failure is logged (not silent).
+        try:
+            from .briefing import (
+                _scrub_false_security_claims,
+                _scrub_unconfirmed_action_claims,
+                _plain_briefing,
+                _time_greeting,
+            )
+            briefing_text = _scrub_false_security_claims(briefing_text, bool(open_things))
+            briefing_text = _scrub_unconfirmed_action_claims(briefing_text)
+            if not briefing_text:
+                _LOGGER.warning(
+                    "JARVIS proactive briefing (%s): empty/unsafe after scrub — "
+                    "using fact-only fallback", reason)
+                briefing_text = _plain_briefing(_time_greeting(), honorific, context_lines)
+        except Exception as exc:   # pragma: no cover - defensive
+            _LOGGER.warning("JARVIS proactive briefing: safety scrub skipped (%s)", exc)
 
         _LOGGER.info("Proactive briefing (%s): %s", reason, briefing_text[:100])
 

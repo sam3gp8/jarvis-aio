@@ -262,8 +262,9 @@ def _scrub_false_security_claims(text: str, has_open: bool) -> str:
     secure. "The perimeter is secure" while a door or garage is open is a
     safety-relevant hallucination that must not survive on the model's goodwill
     alone. Runs ONLY when something is genuinely open; otherwise the text is
-    returned unchanged, and it never returns empty (if every sentence matched, the
-    original is kept so a briefing still goes out)."""
+    returned unchanged. If EVERY sentence is a false-security claim it returns
+    empty (#868) — the caller then falls back to the fact-only `_plain_briefing`,
+    rather than reintroducing the very claim this guard removed."""
     if not text or not has_open:
         return text
     import re
@@ -285,7 +286,7 @@ def _scrub_false_security_claims(text: str, has_open: bool) -> str:
     sentences = re.split(r"(?<=[.!?])\s+", text.strip())
     kept = [s for s in sentences if not claim.search(s)]
     out = " ".join(kept).strip()
-    return out or text
+    return out
 
 
 def _scrub_unconfirmed_action_claims(text: str) -> str:
@@ -301,8 +302,11 @@ def _scrub_unconfirmed_action_claims(text: str) -> str:
     subject (so "I noted the door is open" is NOT read as "I opened it"), or a
     device subject in a completed/passive frame ("the lights have been turned
     on"). "play"/"start" are deliberately excluded — "the music has been playing"
-    reports a state, it does not claim JARVIS started it. Never returns empty: if
-    every sentence matched, the original is kept so a briefing still goes out."""
+    reports a state, it does not claim JARVIS started it. If EVERY sentence is an
+    unconfirmed-action claim it returns empty (#868) — the caller then falls back
+    to the fact-only `_plain_briefing`, rather than reintroducing a claim this
+    guard removed (a single-sentence "I have secured the terrace awning" must not
+    survive just because it was the whole output)."""
     if not text:
         return text
     import re
@@ -330,7 +334,7 @@ def _scrub_unconfirmed_action_claims(text: str) -> str:
     sentences = re.split(r"(?<=[.!?])\s+", text.strip())
     kept = [s for s in sentences if not claim.search(s)]
     out = " ".join(kept).strip()
-    return out or text
+    return out
 
 
 def _gather_calendar(hass: HomeAssistant) -> list[str]:
