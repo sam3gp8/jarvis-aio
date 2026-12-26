@@ -9,6 +9,22 @@ JARVIS composes briefings but performs no actions, and it must never present inv
 Reported by @epajfl00 (follow-up to #590). Briefing composition only — no change to device control or the safety kernel. Further grounding/provenance work (a final-delivery guard, per-announcement provenance, and a named-claim validator) is tracked for after the soak.
 
 
+## [9.349.0] — The floor plan decides which room a camera sighting counts for
+
+Follow-up to v9.347.0. Sam's dining-room lights still stayed on while the dining mmWave read **Clear** — but this time not from a *stale* sighting. His dining-room camera's field of view physically spills into the living room (it's drawn that way on the floor plan, and the camera is Frigate-zoned to prove it), so a person sitting in the **living room** was being seen by the **dining-room** camera and pinned to the dining room. A **fresh** sighting like that passed v9.347.0's staleness guard and held the dining lights on for someone who was actually next door.
+
+The fix makes the **floor plan** — the cameras and their fields of view Sam drew — the primary way to decide which room a camera sighting counts for, with the camera's zones/occupancy sensors as the supporting detail, which is what that floor-plan feature was for.
+
+- **Ambiguous cameras are recognised from the floor plan.** When the saved floor-plan coverage says a camera's view covers **more than one room** (Sam's dining-room camera covers *Dining Room* **and** *Living Room*), a sighting from it can no longer be pinned to the camera's mounting area alone. A camera that frames a **single** room is unambiguous and behaves exactly as before.
+- **Zones/sensors resolve the ambiguity.** An ambiguous sighting is attributed to the one covered room whose **occupancy/zone sensor reads occupied**; if none (or several) do, the person stays on the camera's home room for narration but the placement is flagged *ambiguous*.
+- **An ambiguous sighting no longer holds a clear room's lights.** The empty-room sweep keeps darkening a room its own radar says is clear even when an ambiguous camera saw someone — because that someone may be in the adjacent room. A spoken fix, or an unambiguous single-room camera, still holds the room, so nobody a camera genuinely frames is left in the dark.
+- **Fleet-safe.** With no floor-plan camera coverage configured, every camera is treated as single-room and behaviour is unchanged — this only engages for installs that drew cameras and fields of view on the floor plan.
+
+- **Tests.** `tests/unit/test_camera_coverage.py` — the rooms a camera's FOV covers, lowercased, for attribution. `tests/unit/test_presence_whereabouts.py` — a single-room camera is unambiguous, a multi-room camera is ambiguous unless an occupied sensor resolves it. `tests/unit/test_presence_follow.py` — an ambiguous sighting doesn't hold a clear room, an unambiguous or spoken one still does.
+
+Reported by Sam. Light-follow vacancy path and the whereabouts model only; the safety kernel is unaffected.
+
+
 ## [9.348.0] — A spoken briefing in your own language isn't mistaken for background noise (#865)
 
 A German user asked for a house briefing by voice at night and got nothing back — the log showed `GATE ignored ambient input (quiet hours)`. The relevance gate, which drops speech that isn't addressed to JARVIS (TV dialogue, overheard chatter) and tightens to strict during quiet hours or when media is playing nearby, was recognising a real request only in English. v9.336's `#554` fix had added other languages' device-control verbs ("Mach LED aus"), but not the request words people use to ask for a status or briefing, nor non-English question words or device nouns. So "Gib mir einen Briefing über den Zustand des Hauses" carried no signal the gate understood and was dropped as ambient.

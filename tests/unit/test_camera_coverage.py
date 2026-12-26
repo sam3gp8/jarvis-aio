@@ -51,3 +51,25 @@ def test_camera_for_area_matches_covered_room(cc):
     assert cc._match_camera(by_floor, "Basement") is None                 # uncovered
     assert cc._match_camera({}, "anywhere") is None
     assert cc._match_camera(by_floor, "") is None
+
+
+# ── covered rooms FOR a camera (floor-plan room attribution) ──────────────────
+
+def test_covered_rooms_for_camera_lowercased(cc):
+    """The inverse of camera_for_area: the rooms a given camera's FOV covers,
+    lowercased so presence attribution can compare them to room names. A
+    multi-room list is how presence tells an ambiguous (FOV spans rooms) camera
+    from a single-room one; an unknown camera yields []."""
+    _covered_rooms = cc._covered_rooms
+    by_floor = {"1f": [
+        {"entity": "camera.dining_room",
+         "coverage": {"covered": ["Dining Room", "Living Room"]}},
+        {"entity": "camera.kitchen", "coverage": {"covered": ["Kitchen"]}},
+        {"entity": "camera.well", "coverage": {"covered": []}},
+    ]}
+    assert _covered_rooms(by_floor, "camera.dining_room") == ["dining room", "living room"]
+    assert _covered_rooms(by_floor, "camera.KITCHEN") == ["kitchen"]   # case-insensitive
+    assert _covered_rooms(by_floor, "camera.well") == []
+    assert _covered_rooms(by_floor, "camera.unknown") == []
+    assert _covered_rooms({}, "camera.dining_room") == []
+    assert _covered_rooms(by_floor, "") == []
