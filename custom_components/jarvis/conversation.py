@@ -141,11 +141,53 @@ _COMMAND_VERBS = {
     # Italian
     "accendi", "spegni", "apri", "chiudi", "attiva", "disattiva", "suona",
     "blocca", "metti",
+    # #865: #554 added device-CONTROL verbs but not the REQUEST/INFO imperatives
+    # people use to ask for a briefing/status (the English set already has
+    # tell/show/give/list/check/read/announce/remind/ignore). Without their
+    # localized forms, a real request in another language carried no positive
+    # signal and was dropped by the STRICT gate (media nearby / quiet hours) as
+    # ambient — the reported "Gib mir … einen Briefing" / "Ignoriere die Uhrzeit".
+    # First-word only, like the rest of the set, so it stays bounded.
+    # German request/info
+    "gib", "ignoriere", "ignorier", "sag", "sage", "erzähle", "erzähl",
+    "zeig", "lies", "lese", "nenne", "nenn", "liste", "prüfe", "prüf",
+    "checke", "erinnere", "erinner", "wecke", "weck", "beende", "spiel",
+    "setze", "setz", "hol", "hole", "suche", "such", "finde", "melde",
+    "berichte", "fasse", "fass", "überprüfe", "gib's",
+    # French request/info (incl. common enclitic-pronoun imperatives)
+    "donne", "donne-moi", "dis", "dis-moi", "montre", "montre-moi", "liste",
+    "vérifie", "lis", "rappelle", "raconte", "raconte-moi", "cherche", "trouve",
+    # Spanish request/info (incl. enclitic forms)
+    "da", "dame", "di", "dime", "muestra", "muéstrame", "lista", "comprueba",
+    "revisa", "lee", "recuerda", "recuérdame", "cuenta", "cuéntame", "busca",
+    "encuentra", "ignora", "informa",
+    # Italian request/info (incl. enclitic forms)
+    "dai", "dammi", "dimmi", "mostra", "mostrami", "elenca", "controlla",
+    "verifica", "leggi", "ricorda", "ricordami", "racconta", "raccontami",
+    "cerca", "trova", "fammi",
 }
 _QUESTION_STARTS = {
     "what", "what's", "whats", "when", "when's", "where", "where's", "who",
     "who's", "why", "how", "how's", "is", "are", "can", "could", "would",
     "should", "do", "does", "did", "will", "whose", "which",
+    # #865: localized question words so a genuine non-English question (e.g.
+    # "Wie ist der Zustand des Hauses?") still passes the STRICT gate. First
+    # word only, like the English set.
+    # German
+    "was", "wann", "wo", "wer", "warum", "wieso", "weshalb", "wie", "ist",
+    "sind", "war", "kann", "kannst", "könnt", "könnte", "könntest", "soll",
+    "sollst", "sollte", "wird", "wirst", "würde", "würdest", "hast", "habt",
+    "hat", "gibt", "welche", "welcher", "welches", "wen", "wem",
+    # French
+    "que", "quoi", "quand", "où", "qui", "pourquoi", "comment", "quel",
+    "quelle", "quels", "quelles", "combien", "est", "sont", "peux", "peut",
+    "pourrais", "dois",
+    # Spanish
+    "qué", "cuándo", "dónde", "quién", "cómo", "cuál", "cuáles", "cuánto",
+    "cuánta", "cuántos", "está", "están", "puedes", "puede", "hay",
+    # Italian
+    "che", "cosa", "quando", "dove", "chi", "perché", "come", "quale",
+    "quali", "quanto", "qual", "è", "sono", "puoi", "può",
 }
 # Device/control nouns that signal a genuine home command. Deliberately EXCLUDES
 # bare room names (basement, kitchen…) — those appear in ambient speech too, and
@@ -156,6 +198,30 @@ _DOMAIN_KEYWORDS = {
     "cooling", "alarm", "scene", "fan", "blinds", "shades", "cover", "curtains",
     "volume", "plug", "outlet", "sensor", "camera", "climate", "brightness",
     "weather", "sump", "dehumidifier", "washer", "dryer", "thermostat",
+    # #865: localized device/control nouns (parity with the English set) so a
+    # non-English command that names a device anywhere in the sentence passes
+    # the STRICT gate, matching how the English nouns already behave.
+    # German
+    "licht", "lichter", "lampe", "lampen", "tür", "türen", "fenster",
+    "schloss", "schlösser", "heizung", "temperatur", "klima", "alarm",
+    "kamera", "kameras", "rollladen", "rollläden", "jalousie", "jalousien",
+    "steckdose", "steckdosen", "lüfter", "ventilator", "szene", "szenen",
+    "wetter", "helligkeit", "lautstärke", "thermostat",
+    # French
+    "lumière", "lumières", "lampe", "porte", "portes", "fenêtre", "fenêtres",
+    "serrure", "chauffage", "température", "climatisation", "alarme", "caméra",
+    "volet", "volets", "store", "stores", "prise", "ventilateur", "scène",
+    "météo", "luminosité",
+    # Spanish
+    "luz", "luces", "lámpara", "puerta", "puertas", "ventana", "ventanas",
+    "cerradura", "calefacción", "temperatura", "clima", "alarma", "cámara",
+    "persiana", "persianas", "enchufe", "ventilador", "escena", "tiempo",
+    "brillo", "volumen",
+    # Italian
+    "luce", "luci", "lampada", "porta", "porte", "finestra", "finestre",
+    "serratura", "riscaldamento", "temperatura", "allarme", "telecamera",
+    "tapparella", "tapparelle", "presa", "ventilatore", "scena", "meteo",
+    "luminosità",
 }
 _FILLER = {
     # Pure discourse markers / sentence fragments that are NEVER a valid

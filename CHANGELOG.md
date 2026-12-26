@@ -1,3 +1,15 @@
+## [9.348.0] — A spoken briefing in your own language isn't mistaken for background noise (#865)
+
+A German user asked for a house briefing by voice at night and got nothing back — the log showed `GATE ignored ambient input (quiet hours)`. The relevance gate, which drops speech that isn't addressed to JARVIS (TV dialogue, overheard chatter) and tightens to strict during quiet hours or when media is playing nearby, was recognising a real request only in English. v9.336's `#554` fix had added other languages' device-control verbs ("Mach LED aus"), but not the request words people use to ask for a status or briefing, nor non-English question words or device nouns. So "Gib mir einen Briefing über den Zustand des Hauses" carried no signal the gate understood and was dropped as ambient.
+
+- **Request/info verbs in German, French, Spanish and Italian** now pass the strict gate — the counterparts of the English give/tell/show/list/check/read/remind set (e.g. `gib`, `ignoriere`, `sag`, `zeig`; `dis-moi`, `montre`; `dame`, `dime`; `dimmi`, `mostra`), matched on the first word like the existing set.
+- **Localized question words** (e.g. `wie`, `was`, `welche`; `quel`, `comment`; `qué`, `cómo`; `qual`, `come`) so a genuine non-English question is heard during quiet hours.
+- **Localized device nouns** (light/door/camera/heating and the rest, in all four languages) so a command that names a device anywhere in the sentence passes, exactly as the English nouns already do.
+- Quiet-hours protection is unchanged: genuinely ambient, signal-less speech in any of these languages is still dropped in strict mode.
+
+Reported by @illuminaticaxt-glitch. Conversation relevance gate only; no change to device control or the safety kernel.
+
+
 ## [9.347.0] — A room its sensor says is empty goes dark, even if a camera saw you a while ago
 
 Follow-up, settled from the new `on_lights` diagnostic (v9.345.0). Sam's dining room read **occupancy Clear** on its mmWave sensor, yet three of its lights stayed **on** — the diagnostic tagged them `seen_present`. The cause was not a failing turn-off: the fused "who is where" model had pinned a person to the dining room from a **camera face it saw about four minutes earlier**, and that stale sighting vetoed the vacancy sweep indefinitely while the live sensor said the room was empty.

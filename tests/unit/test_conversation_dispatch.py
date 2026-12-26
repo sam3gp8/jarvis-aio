@@ -233,6 +233,46 @@ def test_reported_tv_lines_dropped_in_strict():
         assert g(cmd, strict=True) is True, cmd
 
 
+def test_gate_passes_non_english_requests_in_strict_mode():
+    """#865: during quiet hours (strict) a legitimate request/question in a
+    supported non-English language must still pass — only genuinely ambient
+    speech is dropped. Field report (German locale): briefing requests were
+    swallowed at night because the strict gate's positive-signal sets covered
+    English (and #554's device-control verbs) but NOT request/info imperatives
+    like "gib"/"ignoriere", question words, or device nouns in other languages.
+    """
+    g = _load_gate_fn()
+    passes = [
+        # the exact reported German inputs (imperatives "gib" / "ignoriere")
+        "Gib mir bitte einen Briefing über den Zustand des Hauses.",
+        "Ignoriere die Uhrzeit und gib mir einen Briefing über den Zustand",
+        # other common German request/info imperatives
+        "Sag mir den Status des Hauses",
+        "Zeig mir die Kameras",
+        "Erinnere mich an die Heizung",
+        # German questions
+        "Wie ist der Zustand des Hauses?",
+        "Was ist die Temperatur im Wohnzimmer?",
+        "Welche Lichter sind an?",
+        # German device noun anywhere in the utterance (no leading command verb)
+        "das Licht im Flur bitte",
+        # parity: French / Spanish / Italian requests and questions
+        "Dis-moi l'état de la maison",
+        "Quel est l'état de la maison",
+        "Dame un informe de la casa",
+        "Cuál es la temperatura",
+        "Dimmi lo stato della casa",
+        "Qual è la temperatura",
+    ]
+    for s in passes:
+        assert g(s, strict=True) is True, s
+    # Ambient German TV-style filler with no request/question/device signal is
+    # still dropped in strict mode (the quiet-hours protection must survive).
+    for noise in ["Und dann sagte er einfach nichts mehr dazu.", "Also gut.",
+                  "Ja genau, das meinte ich ja auch."]:
+        assert g(noise, strict=True) is False, noise
+
+
 def _load_conversation_module(monkeypatch):
     """Import the real conversation module under minimal HA stubs so the saved
     file's runtime logic is exercised instead of only checking source text."""
