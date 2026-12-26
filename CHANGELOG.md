@@ -1,3 +1,14 @@
+## [9.350.0] — Briefings won't speak a false "all secure" or an action JARVIS never took (#868)
+
+JARVIS composes briefings but performs no actions, and it must never present invented household facts as real. Two deterministic safety guards already dropped false security claims ("the perimeter is secure" while a door is open) and invented action claims ("I've adjusted the climate") from the scheduled briefing — but two gaps let hallucinations through, reported from stored briefings on 9.344.0 (a "secured the terrace awning" claim, a "front hall climate adjusted" claim, a standalone false all-clear).
+
+- **A whole-briefing hallucination no longer survives the scrub.** When *every* sentence of the model's output was an unsafe claim, the guards previously kept the original text rather than emit nothing — so a single-sentence "I have secured the terrace awning accordingly" passed straight through. The guards now return empty in that case, and the briefing falls back to a fact-only summary read from the gathered context.
+- **Proactive briefings get the same guards.** The arrival / security / scheduled proactive path composed its own briefing and spoke it without the scrubs the scheduled briefing uses. It now runs the same false-security and unconfirmed-action guards, with the same fact-only fallback.
+- **Stronger grounding on the proactive prompt.** The proactive briefing is now told, like the scheduled one, to state only facts present in its context, invent no people / messages / appointments / deliveries / rooms / devices, claim no actions, and call the perimeter secure only when nothing is shown open.
+
+Reported by @epajfl00 (follow-up to #590). Briefing composition only — no change to device control or the safety kernel. Further grounding/provenance work (a final-delivery guard, per-announcement provenance, and a named-claim validator) is tracked for after the soak.
+
+
 ## [9.349.0] — The floor plan decides which room a camera sighting counts for
 
 Follow-up to v9.347.0. Sam's dining-room lights still stayed on while the dining mmWave read **Clear** — but this time not from a *stale* sighting. His dining-room camera's field of view physically spills into the living room (it's drawn that way on the floor plan, and the camera is Frigate-zoned to prove it), so a person sitting in the **living room** was being seen by the **dining-room** camera and pinned to the dining room. A **fresh** sighting like that passed v9.347.0's staleness guard and held the dining lights on for someone who was actually next door.
