@@ -1580,7 +1580,7 @@ const JARVIS3D = (function () {
     if (opts.cameraCones && opts.cameraCones.length) {
       var _ex = function (pt) { var q = project(pt, theta); if (q[0] - 20 < X0) { W += X0 - (q[0] - 20); X0 = q[0] - 20; } if (q[0] + 20 > X0 + W) W = q[0] + 20 - X0; if (q[1] - 20 < Y0) { H += Y0 - (q[1] - 20); Y0 = q[1] - 20; } if (q[1] + 20 > Y0 + H) H = q[1] + 20 - Y0; };
       opts.cameraCones.forEach(function (ov) {
-        ['fp','base','arc'].forEach(function (k) { (ov[k] || []).forEach(_ex); });
+        ['fp','base','arc','corners','groundFp','nearArc'].forEach(function (k) { (ov[k] || []).forEach(_ex); });
         (ov.surf || []).forEach(function (poly) { poly.forEach(_ex); });
         (ov.edges || []).forEach(function (pts) { pts.forEach(_ex); });
         if (ov.apex) _ex(ov.apex);
@@ -1609,37 +1609,27 @@ const JARVIS3D = (function () {
         var _cc = ov.color || '#00f2fe';
         var _pp = function (pts) { return pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' '); };
 
-        // Ground footprint - main visible part (solid fill)
+        // BODEN only: ground footprint on the floor plane (apex ground
+        // point + farFloor sweep). No mantle surfaces, no lid/deckel.
         if (ov.fp && ov.fp.length >= 3) {
-          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.4) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.35) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" stroke-linejoin="round" pointer-events="none"/>';
         }
-
-        // Mantle surfaces - side walls with visible edges (like JVSG example)
-        if (ov.surf && ov.surf.length) {
-          ov.surf.forEach(function (poly) {
-            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.25) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
-          });
+        // Short near semicircle under the camera (ground plane).
+        if (ov.nearArc && ov.nearArc.length >= 2) {
+          body += '<polyline class="iso-cam-cone" points="' + _pp(ov.nearArc) + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>';
         }
-
-        // Side rays - boundary lines from apex to arc ends (like JVSG example)
-        if (ov.apex && ov.arc && ov.arc.length >= 2) {
-          // Left boundary ray: apex -> first arc point
-          body += '<line x1="' + project(ov.apex, theta)[0].toFixed(1) + '" y1="' + project(ov.apex, theta)[1].toFixed(1) + 
-                  '" x2="' + project(ov.arc[0], theta)[0].toFixed(1) + '" y2="' + project(ov.arc[0], theta)[1].toFixed(1) + 
-                  '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" pointer-events="none"/>';
-          // Right boundary ray: apex -> last arc point
-          body += '<line x1="' + project(ov.apex, theta)[0].toFixed(1) + '" y1="' + project(ov.apex, theta)[1].toFixed(1) + 
-                  '" x2="' + project(ov.arc[ov.arc.length - 1], theta)[0].toFixed(1) + '" y2="' + project(ov.arc[ov.arc.length - 1], theta)[1].toFixed(1) + 
-                  '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" pointer-events="none"/>';
-        }
-
-        // Edge rays - the far rectangle edges (visible like JVSG)
-        if (ov.edges && ov.edges.length) {
-          ov.edges.forEach(function (edgePoints) {
-            if (edgePoints && edgePoints.length >= 2) {
-              body += '<polyline class="iso-cam-cone" points="' + _pp(edgePoints) + '" fill="none" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
-            }
-          });
+        // RAND only: 4 true 3D corner rays apex -> far-rectangle corners
+        // (the Seitenstrahlen from the JVSG example) + far-rectangle outline.
+        if (ov.corners && ov.corners.length === 4 && ov.apex) {
+          var _a = project(ov.apex, theta);
+          for (var _ci = 0; _ci < 4; _ci++) {
+            var _c = project(ov.corners[_ci], theta);
+            body += '<line class="iso-cam-cone" x1="' + _a[0].toFixed(1) + '" y1="' + _a[1].toFixed(1) + '" x2="' + _c[0].toFixed(1) + '" y2="' + _c[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.2" pointer-events="none"/>';
+          }
+          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.corners) + '" fill="none" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.1" stroke-linejoin="round" pointer-events="none"/>';
+          // Top edge dashed (outer line, like the example's dashed lines)
+          var _t0 = project(ov.corners[0], theta), _t1 = project(ov.corners[1], theta);
+          body += '<line class="iso-cam-cone" x1="' + _t0[0].toFixed(1) + '" y1="' + _t0[1].toFixed(1) + '" x2="' + _t1[0].toFixed(1) + '" y2="' + _t1[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.4" stroke-dasharray="4 3" pointer-events="none"/>';
         }
 
         // Apex dot + number
@@ -5818,14 +5808,19 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const rV = hLen * Math.tan(vfov / 2 * Math.PI / 180);
         const u = [-Math.sin(angRad), Math.cos(angRad), 0]; // horizontal, ⊥ axis
         const v = [axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2], axis[0] * u[1] - axis[1] * u[0]]; // axis × u
-        const C = [apex[0] + axis[0] * hLen, apex[1] + axis[1] * hLen, apex[2] + axis[2] * hLen];
+        let C = [apex[0] + axis[0] * hLen, apex[1] + axis[1] * hLen, apex[2] + axis[2] * hLen];
         // Far-face half-height must stay between ground and ceiling: an
         // unclamped rV (60 ft for cam 2) puts perimeter points above the
         // roof / below the floor, so their rays hit neither plane and land
         // on the rectangle point itself — the spike/kink in the far face.
         // Ensure far rectangle bottom edge is BELOW ground plane so rays clip to floor
-        const maxRVDown = C[2] - planeZ + 2; // go 2ft below ground to ensure clipping
-        const rVc = Math.min(rV, Math.max(0.5, ceilClip - C[2]), Math.max(0.5, maxRVDown));
+        // Half-height fits between floor and ceiling planes (not just the
+        // distance from C to the ceiling - C sits at apex height, so that
+        // clamp collapsed top/bottom corners together). Then re-centre the
+        // far face vertically on the axis between those planes.
+        const rVc = Math.min(rV, Math.max(0.5, (ceilClip - planeZ) / 2));
+        const _cz = Math.min(Math.max(C[2], planeZ + rVc), ceilClip - rVc);
+        if (_cz !== C[2]) C = [C[0] + (_cz - C[2]) * v[0], C[1] + (_cz - C[2]) * v[1], _cz];
         const corner = function (su, sv) { return [C[0] + su * rH * u[0] + sv * rVc * v[0], C[1] + su * rH * u[1] + sv * rVc * v[1], C[2] + su * rH * u[2] + sv * rVc * v[2]]; };
         const NH = Math.max(8, Math.round(hfov / 3)), NV = Math.max(4, Math.round(vfov / 3));
         // Perimeter edges in order: top (TL→TR), right (TR→BR), bottom (BR→BL), left (BL→TL).
@@ -5866,7 +5861,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           const h = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, dNear, ceilClip, false, polys);
           nearArc.push([h[0], h[1], planeZ + 0.1]);
         }
-        const fp = [[apex[0], apex[1], planeZ + 0.1]].concat(arc);
+        // Ground footprint (BODEN): apex ground point + near sweep
+        // (downward phiNear rays hitting planeZ / walls). Floor
+        // intersection of the frustum - drawn on the ground plane only.
+        // (farFloor is the UPPER boundary - it hits the ceiling, not floor.)
+        const fp = [[apex[0], apex[1], planeZ + 0.1]].concat(near);
+        // True 3D corner rays (RAND / Seitenstrahlen): apex -> each far-
+        // rectangle corner in its TRUE 3D direction (theta+phi), wall-
+        // clipped. No horizontal recast - that collapsed all 4 edges
+        // into one identical fan floating at apex height.
+        const cornerDefs = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
+        const corners = cornerDefs.map(function (c) {
+          const dx = c[0] - apex[0], dy = c[1] - apex[1], dz = c[2] - apex[2];
+          const dist = Math.hypot(dx, dy, dz);
+          return this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, dist, ceilClip, true, polys);
+        }, this);
         // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
         const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
         // Side surfaces: triangle fan apex → clipped perimeter edge.
@@ -5874,7 +5883,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         edgePoints.forEach(function (pts) {
           for (let i = 0; i + 1 < pts.length; i++) tris.push([apex, pts[i], pts[i + 1]]);
         });
-        if (fp.length >= 2 && perimeter.length >= 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, center: C, arc });
+        if (fp.length >= 2 && corners.length === 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, center: C, arc, corners, groundFp: near });
         coneIdx++;
       });
     });
