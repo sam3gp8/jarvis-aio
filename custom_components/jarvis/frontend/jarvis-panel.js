@@ -5822,7 +5822,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const u = [-Math.sin(angRad), Math.cos(angRad), 0]; // horizontal, ⊥ axis
         const v = [axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2], axis[0] * u[1] - axis[1] * u[0]]; // axis × u
         const C = [apex[0] + axis[0] * hLen, apex[1] + axis[1] * hLen, apex[2] + axis[2] * hLen];
-        const corner = function (su, sv) { return [C[0] + su * rH * u[0] + sv * rV * v[0], C[1] + su * rH * u[1] + sv * rV * v[1], C[2] + su * rH * u[2] + sv * rV * v[2]]; };
+        // Far-face half-height must stay between ground and ceiling: an
+        // unclamped rV (60 ft for cam 2) puts perimeter points above the
+        // roof / below the floor, so their rays hit neither plane and land
+        // on the rectangle point itself — the spike/kink in the far face.
+        const rVc = Math.min(rV, Math.max(0.5, ceilClip - C[2]), Math.max(0.5, C[2] - planeZ));
+        const corner = function (su, sv) { return [C[0] + su * rH * u[0] + sv * rVc * v[0], C[1] + su * rH * u[1] + sv * rVc * v[1], C[2] + su * rH * u[2] + sv * rVc * v[2]]; };
         const NH = Math.max(8, Math.round(hfov / 3)), NV = Math.max(4, Math.round(vfov / 3));
         // Perimeter edges in order: top (TL→TR), right (TR→BR), bottom (BR→BL), left (BL→TL).
         const edges = [
