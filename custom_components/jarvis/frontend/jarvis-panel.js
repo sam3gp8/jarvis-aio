@@ -1615,7 +1615,7 @@ const JARVIS3D = (function () {
         // Mantle surfaces — the 4 side faces of the pyramid, very low alpha
         if (ov.surf && ov.surf.length) {
           ov.surf.forEach(function (poly) {
-            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.07) + '" stroke="none" pointer-events="none"/>';
+            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.15) + '" stroke="none" pointer-events="none"/>';
           });
         }
 
@@ -1625,7 +1625,7 @@ const JARVIS3D = (function () {
         }
 
         // Ground footprint — solid fill + stroke
-        body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.18) + '" stroke="' + _hexA(_cc, 0.75) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+        body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.25) + '" stroke="' + _hexA(_cc, 0.75) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
 
         // Near semicircle — dashed
         if (ov.nearArc && ov.nearArc.length >= 2) {
