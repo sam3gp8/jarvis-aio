@@ -1613,7 +1613,7 @@ const JARVIS3D = (function () {
         // Draw mantle surfaces with higher opacity for visibility
         if (ov.surf && ov.surf.length) {
           ov.surf.forEach(function (poly) {
-            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.25) + '" stroke="' + _hexA(_cc, 0.4) + '" stroke-width="0.5" stroke-linejoin="round" pointer-events="none"/>';
+            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.35) + '" stroke="' + _hexA(_cc, 0.6) + '" stroke-width="0.7" stroke-linejoin="round" pointer-events="none"/>';
           });
         }
 
