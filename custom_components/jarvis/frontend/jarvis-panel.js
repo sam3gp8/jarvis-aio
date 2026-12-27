@@ -1641,28 +1641,15 @@ const JARVIS3D = (function () {
         // distinguishable by colour + the dashed far face + apex number.
         var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
         var _cc = ov.color || '#00f2fe';
-        if (ov.surf && ov.surf.length) {
-          ov.surf.forEach(function (poly) {
-            body += '<polygon class="iso-cam-cone" points="' + poly.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="' + _hexA(_cc, 0.22) + '" stroke="none" pointer-events="none"/>';
-          });
-        }
-        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.28) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
-        // Side edges (apex -> arc ends): the cone's left/right silhouette,
-        // so it reads as a 3D cone from the apex, not as a flat fan.
-        if (ov.apex && ov.arc && ov.arc.length >= 2) {
-          [ov.arc[0], ov.arc[ov.arc.length - 1]].forEach(function (end) {
-            var a = project(ov.apex, theta), b = project(end, theta);
-            body += '<line class="iso-cam-cone" x1="' + a[0].toFixed(1) + '" y1="' + a[1].toFixed(1) + '" x2="' + b[0].toFixed(1) + '" y2="' + b[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" pointer-events="none"/>';
-          });
-        }
+        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.12) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-linejoin="round" pointer-events="none"/>';
         // Ground semicircle at sight range (the horizontal arc at rng·FT):
         // thick, on the ground plane, from the focal-length sight start.
         if (ov.arc && ov.arc.length >= 2) {
-          body += '<polyline class="iso-cam-cone" points="' + ov.arc.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.8" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polyline class="iso-cam-cone" points="' + ov.arc.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.6) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
         }
         if (ov.apex) {
           var _as = project(ov.apex, theta);
-          body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="5" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
+          body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="3.2" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
           body += '<text x="' + _as[0].toFixed(1) + '" y="' + (_as[1] - 5.5).toFixed(1) + '" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700" fill="' + _cc + '" pointer-events="none">' + (ov.idx != null ? ov.idx + 1 : '') + '</text>';
         }
       }
@@ -3985,7 +3972,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
 
   _evtIcon(tag) {
     const t = (tag || "").toUpperCase();
-    const S = (p) => `<svg class="evt-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+    const S = (p) => `<svg class="evt-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
     if (/MOTION|OBSERV|PRESENCE|OCCUP/.test(t)) return S('<circle cx="12" cy="13" r="2.5"/><path d="M6.5 13a5.5 5.5 0 0 1 11 0"/><path d="M3 13a9 9 0 0 1 18 0"/>');
     if (/DOOR|GARAGE|WINDOW|COVER|GATE/.test(t)) return S('<rect x="6" y="3" width="12" height="18" rx="1"/><circle cx="14.5" cy="12" r="1"/>');
     if (/ALARM|INTRU|SECUR|LOCK|BREACH/.test(t)) return S('<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/>');
@@ -5836,7 +5823,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // Ground footprint = the phi=0 arc sweep alone (single sweep, wall-
         // clipped, range-capped). The old inner+outer two-ring join cut a
         // diagonal across every wall corner — the visible kink on camera 2.
-        const fp = arc.map(p => [p[0], p[1], planeZ + 0.1]);
+        const fp = [apex].concat(arc.map(p => [p[0], p[1], planeZ + 0.1]));
         // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
         const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
         // Side surfaces: triangle fan apex → clipped perimeter edge.
