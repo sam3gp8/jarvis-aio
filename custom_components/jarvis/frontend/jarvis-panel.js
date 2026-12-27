@@ -1619,27 +1619,17 @@ const JARVIS3D = (function () {
         if (ov.nearArc && ov.nearArc.length >= 2) {
           body += '<polyline class="iso-cam-cone" points="' + _pp(ov.nearArc) + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>';
         }
-        // SEITEN: filled side faces apex -> left/right far-rectangle edges
-        // (translucent, outlined - the yellow side faces in the JVSG example).
-        if (ov.sides && ov.sides.length === 2 && ov.apex) {
-          ov.sides.forEach(function (pts) {
-            if (pts && pts.length >= 2) {
-              body += '<polygon class="iso-cam-cone" points="' + _pp([ov.apex].concat(pts)) + '" fill="' + _hexA(_cc, 0.18) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
-            }
-          });
-        }
-        // RAND only: 4 true 3D corner rays apex -> far-rectangle corners
-        // (the Seitenstrahlen from the JVSG example) + far-rectangle outline.
-        if (ov.corners && ov.corners.length === 4 && ov.apex) {
+        // RAND: far rim on the ground (arc) + two dashed boundary rays
+        // from the apex down to the arc ends. No side faces, no far
+        // rectangle, no tall pyramid - flat fan on the ground only.
+        if (ov.arc && ov.arc.length >= 2 && ov.apex) {
+          const _rim = ov.arc.map(function (pt) { return [pt[0], pt[1], (ov.fp && ov.fp.length ? ov.fp[0][2] : 0.1)]; });
+          body += '<polyline class="iso-cam-cone" points="' + _pp(_rim) + '" fill="none" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.1" pointer-events="none"/>';
           var _a = project(ov.apex, theta);
-          for (var _ci = 0; _ci < 4; _ci++) {
-            var _c = project(ov.corners[_ci], theta);
-            body += '<line class="iso-cam-cone" x1="' + _a[0].toFixed(1) + '" y1="' + _a[1].toFixed(1) + '" x2="' + _c[0].toFixed(1) + '" y2="' + _c[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.2" pointer-events="none"/>';
-          }
-          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.corners) + '" fill="none" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.1" stroke-linejoin="round" pointer-events="none"/>';
-          // Top edge dashed (outer line, like the example's dashed lines)
-          var _t0 = project(ov.corners[0], theta), _t1 = project(ov.corners[1], theta);
-          body += '<line class="iso-cam-cone" x1="' + _t0[0].toFixed(1) + '" y1="' + _t0[1].toFixed(1) + '" x2="' + _t1[0].toFixed(1) + '" y2="' + _t1[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.4" stroke-dasharray="4 3" pointer-events="none"/>';
+          [_rim[0], _rim[_rim.length - 1]].forEach(function (pt) {
+            var _c = project(pt, theta);
+            body += '<line class="iso-cam-cone" x1="' + _a[0].toFixed(1) + '" y1="' + _a[1].toFixed(1) + '" x2="' + _c[0].toFixed(1) + '" y2="' + _c[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.1" stroke-dasharray="4 3" pointer-events="none"/>';
+          });
         }
 
         // Apex dot + number
@@ -5871,11 +5861,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           const h = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, dNear, ceilClip, false, polys);
           nearArc.push([h[0], h[1], planeZ + 0.1]);
         }
-        // Ground footprint (BODEN): apex ground point + near sweep
-        // (downward phiNear rays hitting planeZ / walls). Floor
-        // intersection of the frustum - drawn on the ground plane only.
-        // (farFloor is the UPPER boundary - it hits the ceiling, not floor.)
-        const fp = [[apex[0], apex[1], planeZ + 0.1]].concat(near);
+        // Ground footprint (BODEN): flat sector on the ground plane -
+        // apex ground point + horizontal (phi=0) arc sweep, wall-clipped,
+        // range-capped, projected DOWN to planeZ. Like the example images:
+        // a flat fan lying on the ground, not a tall pyramid. (near/farFloor
+        // sweeps hit ceiling/floor at steep angles and made wild fans.)
+        const fp = [[apex[0], apex[1], planeZ + 0.1]].concat(arc.map(function (pt) { return [pt[0], pt[1], planeZ + 0.1]; }));
         // True 3D corner rays (RAND / Seitenstrahlen): apex -> each far-
         // rectangle corner in its TRUE 3D direction (theta+phi), wall-
         // clipped. No horizontal recast - that collapsed all 4 edges
