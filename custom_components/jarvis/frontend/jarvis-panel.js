@@ -1623,7 +1623,7 @@ const JARVIS3D = (function () {
         // (translucent, outlined - the yellow side faces in the JVSG example).
         if (ov.sides && ov.sides.length === 4) {
           ov.sides.forEach(function (quad) {
-            if (quad && quad.length === 4) {
+            if (quad && quad.length >= 4) {
               body += '<polygon class="iso-cam-cone" points="' + _pp(quad) + '" fill="' + _hexA(_cc, 0.18) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
             }
           });
@@ -5919,10 +5919,24 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const nTL = castTo.call(this, nearCorner(-1, 1)), nTR = castTo.call(this, nearCorner(1, 1));
         const nBR = castTo.call(this, nearCorner(1, -1)), nBL = castTo.call(this, nearCorner(-1, -1));
         const fTL = corners[0], fTR = corners[1], fBR = corners[2], fBL = corners[3];
-        // Side faces as quads: [nearA, nearB, farB, farA] per edge
-        const sides = [[nBL, nTL, fTL, fBL], [nTR, nBR, fBR, fTR], [nTL, nTR, fTR, fTL], [nBL, nBR, fBR, fBL]];
-        // Ground footprint: bind near bottom edge to far bottom edge
-        const fp = [[nBL[0], nBL[1], planeZ + 0.1], [nBR[0], nBR[1], planeZ + 0.1], [fBR[0], fBR[1], planeZ + 0.1], [fBL[0], fBL[1], planeZ + 0.1]];
+        // Side faces as wall-clipped strips: sample each connecting edge
+        // (near->far) with 8 raycasts so the face stops at walls instead
+        // of cutting straight through the house.
+        const edgeSamples = function (a, b) {
+          const pts = [];
+          for (let k = 1; k < 8; k++) {
+            const t = k / 8;
+            pts.push(castTo.call(this, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]));
+          }
+          return pts;
+        };
+        const face = function (nA, nB, fB, fA) {
+          return [nA, nB].concat(edgeSamples.call(this, nB, fB), [fB], edgeSamples.call(this, fB, fA), [fA], edgeSamples.call(this, fA, nA));
+        };
+        const sides = [face.call(this, nBL, nTL, fTL, fBL), face.call(this, nTR, nBR, fBR, fTR), face.call(this, nTL, nTR, fTR, fTL), face.call(this, nBL, nBR, fBR, fBL)];
+        // Ground footprint: bind near bottom edge to far bottom edge,
+        // sampled so the binding stops at walls.
+        const fp = [[nBL[0], nBL[1], planeZ + 0.1], [nBR[0], nBR[1], planeZ + 0.1]].concat(edgeSamples.call(this, nBR, fBR).map(function (pt) { return [pt[0], pt[1], planeZ + 0.1]; }), [[fBR[0], fBR[1], planeZ + 0.1], [fBL[0], fBL[1], planeZ + 0.1]]);
         const nearFace = [nTL, nTR, nBR, nBL];
         // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
         const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
