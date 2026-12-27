@@ -1605,44 +1605,39 @@ const JARVIS3D = (function () {
       for (k2 = 0; k2 < opts.cameraCones.length; k2++) {
         ov = opts.cameraCones[k2];
         if (!ov.fp || ov.fp.length < 2) continue;
-        // Per-camera colour (hex) → alpha fills; overlapping cones stay
-        // distinguishable by colour + the dashed far face + apex number.
         var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
         var _cc = ov.color || '#00f2fe';
-        // Example style only: ground fan (fp) + range arc + short nearArc.
-        // No mantles, no far face — those drew a second, separated sheet
-        // per camera. Dashed outer lines = the two side rays apex->arc ends.
-        // Dashed camera lines only apex -> near semicircle ends; from there
-        // the ground fan edges (fp polygon, solid) take over.
-        if (ov.nearArc && ov.nearArc.length >= 2 && ov.apex) {
-          [ov.nearArc[0], ov.nearArc[ov.nearArc.length - 1]].forEach(function (pt) {
-            var _a = project(ov.apex, theta), _b = project(pt, theta);
-            body += '<line x1="' + _a[0].toFixed(1) + '" y1="' + _a[1].toFixed(1) + '" x2="' + _b[0].toFixed(1) + '" y2="' + _b[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.6" stroke-dasharray="3 3" pointer-events="none"/>';
+        var _pp = function (pts) { return pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' '); };
+
+        // 3D frustum: mantle surfaces (low alpha fills), far face outline (dashed),
+        // ground footprint (solid fill + stroke), near semicircle (dashed), apex.
+
+        // Mantle surfaces — the 4 side faces of the pyramid, very low alpha
+        if (ov.surf && ov.surf.length) {
+          ov.surf.forEach(function (poly) {
+            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.07) + '" stroke="none" pointer-events="none"/>';
           });
         }
-        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
-        // Short near semicircle under the camera (phiNear sweep on ground).
+
+        // Far face — dashed outline only, no fill (the ground fan is the readable part)
+        if (ov.base && ov.base.length >= 3) {
+          body += '<polygon class="iso-cam-cont" points="' + _pp(ov.base) + '" fill="none" stroke="' + _hexA(_cc, 0.65) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
+        }
+
+        // Ground footprint — solid fill + stroke
+        body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.18) + '" stroke="' + _hexA(_cc, 0.75) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+
+        // Near semicircle — dashed
         if (ov.nearArc && ov.nearArc.length >= 2) {
-          body += '<polyline class="iso-cam-cone" points="' + ov.nearArc.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polyline class="iso-cam-cone" points="' + _pp(ov.nearArc) + '" fill="none" stroke="' + _hexA(_cc, 0.75) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
         }
-        // Side walls: vertical translucent triangles at both boundary rays
-        // (apex -> ground arc end -> same point lifted to apex height).
-        if (ov.arc && ov.arc.length >= 2 && ov.apex) {
-          [ov.arc[0], ov.arc[ov.arc.length - 1]].concat(ov.nearArc && ov.nearArc.length >= 2 ? [ov.nearArc[0], ov.nearArc[ov.nearArc.length - 1]] : []).forEach(function (pt) {
-            var lift = [pt[0], pt[1], ov.apex[2]];
-            body += '<polygon class="iso-cam-cone" points="' + [ov.apex, pt, lift].map(function (q) { var s = project(q, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="' + _hexA(_cc, 0.12) + '" stroke="none" pointer-events="none"/>';
-          });
-        }
-        // Dashed leader: apex down to its ground projection (fan start).
-        if (ov.apex && ov.fp && ov.fp.length) {
-          var _gp = project([ov.fp[0][0], ov.fp[0][1], ov.fp[0][2]], theta), _ap = project(ov.apex, theta);
-          body += '<line x1="' + _ap[0].toFixed(1) + '" y1="' + _ap[1].toFixed(1) + '" x2="' + _gp[0].toFixed(1) + '" y2="' + _gp[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.7" stroke-dasharray="3 3" pointer-events="none"/>';
-        }
-        // Ground semicircle at sight range (the horizontal arc at rng·FT):
-        // thick, on the ground plane, from the focal-length sight start.
+
+        // Range arc — solid
         if (ov.arc && ov.arc.length >= 2) {
-          body += '<polyline class="iso-cam-cone" points="' + ov.arc.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.6) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polyline class="iso-cam-cone" points="' + _pp(ov.arc) + '" fill="none" stroke="' + _hexA(_cc, 0.65) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
         }
+
+        // Apex dot + number
         if (ov.apex) {
           var _as = project(ov.apex, theta);
           body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="3.2" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
