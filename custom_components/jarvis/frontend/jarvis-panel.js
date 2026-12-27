@@ -1641,13 +1641,24 @@ const JARVIS3D = (function () {
         // distinguishable by colour + the dashed far face + apex number.
         var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
         var _cc = ov.color || '#00f2fe';
-        if (ov.surf && ov.surf.length) {
-          ov.surf.forEach(function (poly) {
-            body += '<polygon class="iso-cam-cone" points="' + poly.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="' + _hexA(_cc, 0.10) + '" stroke="none" pointer-events="none"/>';
+        // 3D depth only via the two SIDE mantles (edges[1]/[3]) at very low
+        // alpha — top/bottom mantles made flat sheets. Far face: dashed
+        // outline only, no fill (the ground fan is the readable part).
+        if (ov.surf && ov.surf.length >= 4) {
+          [ov.surf[1], ov.surf[3]].forEach(function (poly) {
+            body += '<polygon class="iso-cam-cone" points="' + poly.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="' + _hexA(_cc, 0.06) + '" stroke="none" pointer-events="none"/>';
           });
         }
         if (ov.base && ov.base.length >= 3) {
-          body += '<polygon class="iso-cam-cont" points="' + pp(ov.base) + '" fill="' + _hexA(_cc, 0.12) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polygon class="iso-cam-cont" points="' + pp(ov.base) + '" fill="none" stroke="' + _hexA(_cc, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
+        }
+        // Dashed outer lines: the 4 far-rectangle edges + axis apex->center.
+        if (ov.edges) ov.edges.forEach(function (pts) {
+          body += '<polyline class="iso-cam-cone" points="' + pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.6" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+        });
+        if (ov.center && ov.apex) {
+          var _cq = project(ov.center, theta), _aq = project(ov.apex, theta);
+          body += '<line x1="' + _aq[0].toFixed(1) + '" y1="' + _aq[1].toFixed(1) + '" x2="' + _cq[0].toFixed(1) + '" y2="' + _cq[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.5) + '" stroke-width="0.6" stroke-dasharray="3 3" pointer-events="none"/>';
         }
         if (ov.nearArc && ov.nearArc.length >= 2) {
           body += '<polyline class="iso-cam-cone" points="' + ov.nearArc.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
@@ -5848,7 +5859,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         edgePoints.forEach(function (pts) {
           for (let i = 0; i + 1 < pts.length; i++) tris.push([apex, pts[i], pts[i + 1]]);
         });
-        if (fp.length >= 2 && perimeter.length >= 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, arc });
+        if (fp.length >= 2 && perimeter.length >= 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, center: C, arc });
         coneIdx++;
       });
     });
