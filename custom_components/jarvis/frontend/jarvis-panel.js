@@ -1644,8 +1644,10 @@ const JARVIS3D = (function () {
         // Example style only: ground fan (fp) + range arc + short nearArc.
         // No mantles, no far face — those drew a second, separated sheet
         // per camera. Dashed outer lines = the two side rays apex->arc ends.
-        if (ov.arc && ov.arc.length >= 2 && ov.apex) {
-          [ov.arc[0], ov.arc[ov.arc.length - 1]].forEach(function (pt) {
+        // Dashed camera lines only apex -> near semicircle ends; from there
+        // the ground fan edges (fp polygon, solid) take over.
+        if (ov.nearArc && ov.nearArc.length >= 2 && ov.apex) {
+          [ov.nearArc[0], ov.nearArc[ov.nearArc.length - 1]].forEach(function (pt) {
             var _a = project(ov.apex, theta), _b = project(pt, theta);
             body += '<line x1="' + _a[0].toFixed(1) + '" y1="' + _a[1].toFixed(1) + '" x2="' + _b[0].toFixed(1) + '" y2="' + _b[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.6" stroke-dasharray="3 3" pointer-events="none"/>';
           });
@@ -1658,7 +1660,7 @@ const JARVIS3D = (function () {
         // Side walls: vertical translucent triangles at both boundary rays
         // (apex -> ground arc end -> same point lifted to apex height).
         if (ov.arc && ov.arc.length >= 2 && ov.apex) {
-          [ov.arc[0], ov.arc[ov.arc.length - 1]].forEach(function (pt) {
+          [ov.arc[0], ov.arc[ov.arc.length - 1]].concat(ov.nearArc && ov.nearArc.length >= 2 ? [ov.nearArc[0], ov.nearArc[ov.nearArc.length - 1]] : []).forEach(function (pt) {
             var lift = [pt[0], pt[1], ov.apex[2]];
             body += '<polygon class="iso-cam-cone" points="' + [ov.apex, pt, lift].map(function (q) { var s = project(q, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.6) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
           });
