@@ -1600,38 +1600,6 @@ const JARVIS3D = (function () {
     body += '<ellipse cx="' + gc[0].toFixed(1) + '" cy="' + (mxy + pad * 0.2).toFixed(1) + '" rx="' + ((mxx - mnx) * 0.42).toFixed(1) + '" ry="20" fill="url(#sh3)"/>';
     // glow
     for (i = 0; i < glow.length; i++) body += '<polygon points="' + pp(glow[i].p) + '" fill="' + glow[i].f + '" filter="url(#g3)"/>';
-    // faces
-    for (i = 0; i < faces.length; i++) {
-      var fc = faces[i], closed = fc.f !== 'none';
-      body += '<poly' + (closed ? 'gon' : 'line') + ' points="' + pp(fc.p) + '"' + (fc.cls ? ' class="' + fc.cls + '"' : '')
-            + ' fill="' + (closed ? fc.f : 'none') + '" stroke="' + fc.s + '" stroke-width="' + fc.w + '" stroke-linejoin="round" stroke-linecap="round"/>';
-    }
-    // room labels + occupancy pulses (upright, drawn on top)
-    for (i = 0; i < labels.length; i++) {
-      var lb = labels[i], sp = project([lb.x, lb.y, lb.z], theta);
-      if (lb.dot) {
-        var dc = lb.st === 'dom' ? '#7dffcd' : lb.st === 'mmwave' ? '#5affbe' : '#7af0ff';
-        body += '<circle cx="' + sp[0].toFixed(1) + '" cy="' + sp[1].toFixed(1) + '" r="2.4" fill="' + dc + '">'
-              + '<animate attributeName="opacity" values="0.35;1;0.35" dur="2s" repeatCount="indefinite"/></circle>';
-      } else {
-        var tc = lb.st === 'dom' ? '#9effd0' : lb.st === 'mmwave' ? '#8fffd4' : lb.st === 'on' ? '#7af0ff' : 'rgba(120,200,225,0.5)';
-        var fs = lb.small ? 6 : (lb.big ? 9 : 7.5);
-        body += '<text x="' + sp[0].toFixed(1) + '" y="' + sp[1].toFixed(1) + '" text-anchor="middle" dominant-baseline="middle"'
-              + ' font-family="JetBrains Mono, ui-monospace, monospace" font-size="' + fs + '" font-weight="600" letter-spacing="0.8"'
-              + ' paint-order="stroke" stroke="#04080c" stroke-width="0.8" stroke-linejoin="round" fill="' + tc + '">' + lb.t + '</text>';
-      }
-    }
-    // lamp hover targets (last, so labels and occupancy dots never cover them): native tooltip listing the lights on
-    var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
-    for (i = 0; i < _LAMPS.length; i++) {
-      var lp = _LAMPS[i], lq = project([lp.x, lp.y, lp.z], theta);
-      body += '<circle class="lamp-hit" data-room="' + esc(lp.room) + '" cx="' + lq[0].toFixed(1) + '" cy="' + lq[1].toFixed(1) + '" r="9" fill="transparent" pointer-events="all" style="cursor:help">'
-            + '<title>' + esc((lp.names.length ? lp.names.length + (lp.names.length > 1 ? ' lights on' : ' light on') + ':\n• ' + lp.names.join('\n• ') : 'Lights on') + '\n(click for controls)') + '</title></circle>';
-    }
-    // #676 + step 2: Residence overlay — camera coverage cones (3D surface +
-    // floor footprint, computed in _house3dCameraCones from height/tilt/FOV)
-    // and device pins, all rotating WITH the model (fixed leader lines were
-    // retired because they can't anchor on a rotatable model). Coords in feet.
     var ov, k2;
     if (opts.cameraCones && opts.cameraCones.length) {
       for (k2 = 0; k2 < opts.cameraCones.length; k2++) {
@@ -1698,6 +1666,38 @@ const JARVIS3D = (function () {
         }
       }
     }
+    // faces
+    for (i = 0; i < faces.length; i++) {
+      var fc = faces[i], closed = fc.f !== 'none';
+      body += '<poly' + (closed ? 'gon' : 'line') + ' points="' + pp(fc.p) + '"' + (fc.cls ? ' class="' + fc.cls + '"' : '')
+            + ' fill="' + (closed ? fc.f : 'none') + '" stroke="' + fc.s + '" stroke-width="' + fc.w + '" stroke-linejoin="round" stroke-linecap="round"/>';
+    }
+    // room labels + occupancy pulses (upright, drawn on top)
+    for (i = 0; i < labels.length; i++) {
+      var lb = labels[i], sp = project([lb.x, lb.y, lb.z], theta);
+      if (lb.dot) {
+        var dc = lb.st === 'dom' ? '#7dffcd' : lb.st === 'mmwave' ? '#5affbe' : '#7af0ff';
+        body += '<circle cx="' + sp[0].toFixed(1) + '" cy="' + sp[1].toFixed(1) + '" r="2.4" fill="' + dc + '">'
+              + '<animate attributeName="opacity" values="0.35;1;0.35" dur="2s" repeatCount="indefinite"/></circle>';
+      } else {
+        var tc = lb.st === 'dom' ? '#9effd0' : lb.st === 'mmwave' ? '#8fffd4' : lb.st === 'on' ? '#7af0ff' : 'rgba(120,200,225,0.5)';
+        var fs = lb.small ? 6 : (lb.big ? 9 : 7.5);
+        body += '<text x="' + sp[0].toFixed(1) + '" y="' + sp[1].toFixed(1) + '" text-anchor="middle" dominant-baseline="middle"'
+              + ' font-family="JetBrains Mono, ui-monospace, monospace" font-size="' + fs + '" font-weight="600" letter-spacing="0.8"'
+              + ' paint-order="stroke" stroke="#04080c" stroke-width="0.8" stroke-linejoin="round" fill="' + tc + '">' + lb.t + '</text>';
+      }
+    }
+    // lamp hover targets (last, so labels and occupancy dots never cover them): native tooltip listing the lights on
+    var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    for (i = 0; i < _LAMPS.length; i++) {
+      var lp = _LAMPS[i], lq = project([lp.x, lp.y, lp.z], theta);
+      body += '<circle class="lamp-hit" data-room="' + esc(lp.room) + '" cx="' + lq[0].toFixed(1) + '" cy="' + lq[1].toFixed(1) + '" r="9" fill="transparent" pointer-events="all" style="cursor:help">'
+            + '<title>' + esc((lp.names.length ? lp.names.length + (lp.names.length > 1 ? ' lights on' : ' light on') + ':\n• ' + lp.names.join('\n• ') : 'Lights on') + '\n(click for controls)') + '</title></circle>';
+    }
+    // #676 + step 2: Residence overlay — camera coverage cones (3D surface +
+    // floor footprint, computed in _house3dCameraCones from height/tilt/FOV)
+    // and device pins, all rotating WITH the model (fixed leader lines were
+    // retired because they can't anchor on a rotatable model). Coords in feet.
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(0) + '" height="' + H.toFixed(0) + '" viewBox="' + vb + '">' + body + '</svg>';
   }
 
