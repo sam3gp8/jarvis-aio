@@ -1575,6 +1575,18 @@ const JARVIS3D = (function () {
     var pad = 40, X0, Y0, W, H;
     if (opts.box) { X0 = opts.box[0]; Y0 = opts.box[1]; W = opts.box[2]; H = opts.box[3]; }
     else { X0 = mnx - pad; Y0 = mny - pad; W = (mxx - mnx) + 2 * pad; H = (mxy - mny) + 2 * pad; }
+    // Expand the frame to include camera cones (apex + far face + arc),
+    // so frustums are never clipped by a house-only box.
+    if (opts.cameraCones && opts.cameraCones.length) {
+      var _ex = function (pt) { var q = project(pt, theta); if (q[0] - 20 < X0) { W += X0 - (q[0] - 20); X0 = q[0] - 20; } if (q[0] + 20 > X0 + W) W = q[0] + 20 - X0; if (q[1] - 20 < Y0) { H += Y0 - (q[1] - 20); Y0 = q[1] - 20; } if (q[1] + 20 > Y0 + H) H = q[1] + 20 - Y0; };
+      opts.cameraCones.forEach(function (ov) {
+        ['fp','base','arc'].forEach(function (k) { (ov[k] || []).forEach(_ex); });
+        (ov.surf || []).forEach(function (poly) { poly.forEach(_ex); });
+        (ov.edges || []).forEach(function (pts) { pts.forEach(_ex); });
+        if (ov.apex) _ex(ov.apex);
+      });
+    }
+    if (opts.pan) { X0 -= opts.pan[0]; Y0 -= opts.pan[1]; }   // pan: shift frame, scene stays anchored
     var vb = X0.toFixed(1) + ' ' + Y0.toFixed(1) + ' ' + W.toFixed(1) + ' ' + H.toFixed(1);
     var pp = function (pts) { return pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' '); };
 
@@ -1630,35 +1642,31 @@ const JARVIS3D = (function () {
         var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
         var _cc = ov.color || '#00f2fe';
         if (ov.surf && ov.surf.length) {
-          // Mantle: one filled path (triangle fan apex → base ring), no
-          // stroke, so no mesh edges show between the fan triangles.
-          var sd = ov.surf.map(function (poly) {
-            return 'M' + poly.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' L') + ' Z';
-          }).join(' ');
-          body += '<path class="iso-cam-cone" d="' + sd + '" fill="' + _hexA(_cc, 0.12) + '" stroke="none" pointer-events="none"/>';
+          ov.surf.forEach(function (poly) {
+            body += '<polygon class="iso-cam-cone" points="' + poly.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="' + _hexA(_cc, 0.22) + '" stroke="none" pointer-events="none"/>';
+          });
         }
         if (ov.base && ov.base.length >= 3) {
-          // Far face (deckel): the clipped far rectangle — dashed so it
-          // reads as the far end of THIS camera, not as a wall.
-          body += '<polygon class="iso-cam-cone" points="' + pp(ov.base) + '" fill="' + _hexA(_cc, 0.15) + '" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polygon class="iso-cam-cont" points="' + pp(ov.base) + '" fill="' + _hexA(_cc, 0.35) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
         }
-        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
-        // Far semicircle at sight range: the horizontal arc at rng·FT, so
-        // the cone's far end reads as a semicircle at sight range, not as
-        // the straight far-rectangle edge past the house.
+        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.28) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
+        // Side edges (apex -> arc ends): the cone's left/right silhouette,
+        // so it reads as a 3D cone from the apex, not as a flat fan.
+        if (ov.apex && ov.arc && ov.arc.length >= 2) {
+          [ov.arc[0], ov.arc[ov.arc.length - 1]].forEach(function (end) {
+            var a = project(ov.apex, theta), b = project(end, theta);
+            body += '<line class="iso-cam-cone" x1="' + a[0].toFixed(1) + '" y1="' + a[1].toFixed(1) + '" x2="' + b[0].toFixed(1) + '" y2="' + b[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" pointer-events="none"/>';
+          });
+        }
+        // Ground semicircle at sight range (the horizontal arc at rng·FT):
+        // thick, on the ground plane, from the focal-length sight start.
         if (ov.arc && ov.arc.length >= 2) {
-          body += '<polyline class="iso-cam-cone" points="' + ov.arc.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polyline class="iso-cam-cone" points="' + ov.arc.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.8" stroke-linejoin="round" pointer-events="none"/>';
         }
-        // Side edges (apex → far-face corners): the cone's silhouette, so
-        // it reads as a cone from the apex, not as a sheet past the house.
-        if (ov.edges) ov.edges.forEach(function (pts) {
-          if (pts.length < 2) return;
-          body += '<polyline class="iso-cam-cone" points="' + pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
-        });
         if (ov.apex) {
           var _as = project(ov.apex, theta);
-          body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="3.4" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
-          body += '<text x="' + _as[0].toFixed(1) + '" y="' + (_as[1] - 5.5).toFixed(1) + '" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="6" font-weight="600" fill="' + _cc + '" pointer-events="none">' + (ov.idx != null ? ov.idx + 1 : '') + '</text>';
+          body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="5" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
+          body += '<text x="' + _as[0].toFixed(1) + '" y="' + (_as[1] - 5.5).toFixed(1) + '" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700" fill="' + _cc + '" pointer-events="none">' + (ov.idx != null ? ov.idx + 1 : '') + '</text>';
         }
       }
     }
@@ -4969,10 +4977,22 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const cx = cam.x, cy = cam.y, ang = cam.angle != null ? cam.angle : 270,
           fov = cam.fov != null ? cam.fov : 90, rng = Math.max(cam.range != null ? cam.range : 55, 5);
     const N = Math.max(24, Math.round(fov / 3)), a0 = (ang - fov / 2) * Math.PI / 180, step = (fov * Math.PI / 180) / N;
-    let d = 'M ' + cx + ' ' + cy;
-    for (let i = 0; i <= N; i++) {
-      const a = a0 + i * step, dist = this._rayCast(cx, cy, a, rng, geo);
-      d += ' L ' + (cx + dist * Math.cos(a)).toFixed(1) + ' ' + (cy + dist * Math.sin(a)).toFixed(1);
+    const pt = (a) => { const dist = this._rayCast(cx, cy, a, rng, geo); return [dist, cx + dist * Math.cos(a), cy + dist * Math.sin(a)]; };
+    let d = 'M ' + cx + ' ' + cy, prevA = a0, prev = pt(a0);
+    d += ' L ' + prev[1].toFixed(1) + ' ' + prev[2].toFixed(1);
+    for (let i = 1; i <= N; i++) {
+      const a = a0 + i * step, cur = pt(a);
+      // A jump means the ray switched walls at a corner: bisect until the
+      // polyline hugs the corner (max 3 levels) instead of cutting across.
+      let lo = prevA, hi = a, loD = prev[0], hiD = cur[0];
+      for (let k = 0; k < 3 && Math.abs(hiD - loD) > rng * 0.12; k++) {
+        const mid = (lo + hi) / 2, m = pt(mid);
+        if (Math.abs(m[0] - loD) > Math.abs(m[0] - hiD)) { hi = mid; hiD = m[0]; } else { lo = mid; loD = m[0]; }
+        d += ' L ' + (cx + m[0] * Math.cos(mid)).toFixed(1) + ' ' + (cy + m[0] * Math.sin(mid)).toFixed(1);
+      }
+      if (Math.abs(hiD - loD) > rng * 0.12) { const lp = pt(lo), hp = pt(hi); d += ' L ' + lp[1].toFixed(1) + ' ' + lp[2].toFixed(1) + ' L ' + hp[1].toFixed(1) + ' ' + hp[2].toFixed(1); }
+      d += ' L ' + cur[1].toFixed(1) + ' ' + cur[2].toFixed(1);
+      prevA = a; prev = cur;
     }
     return d + ' Z';
   }
@@ -5207,6 +5227,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         '<button class="nav-b nav-lock' + (locked ? ' on' : '') + '" data-lock="1" data-zscope="' + lockScope + '"' +
           ' title="' + (locked ? 'View fixed — click to unlock (wheel/drag work again)' : 'Fix view — click to lock (wheel/drag zoom frozen)') + '">' +
           (locked ? '🔒' : '🔓') + '</button>' +
+        b('pan', 'Pan mode — drag to shift the view (not rotate) · Shift+drag also pans', '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>') +
         b('orbl', 'Orbit left', '<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/>') +
         b('home', 'Home view', '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>') +
         '<span class="nav-sep"></span>' +
@@ -5315,9 +5336,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const a = b.getAttribute('data-nav');
         const _lk = nav.querySelector('.nav-lock');
         if (this._viewLock && this._viewLock[_lk ? _lk.getAttribute('data-zscope') : scope] && a !== 'roof') return;   // #717/r7: nav governed by its own lock key
-        if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
+        if (a === 'pan') { this._panMode = this._panMode || {}; this._panMode[scope] = !this._panMode[scope]; nav.querySelectorAll('.nav-b[data-nav="pan"]').forEach(x => x.classList.toggle('on', !!this._panMode[scope])); if (scope === 'editor') this._refreshEditorPreview(); else this._renderHouse3d(); }
+        else if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
         else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
-        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35, 30); }
+        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._pan = this._pan || {}; this._pan[scope === 'editor' ? 'editor' : 'residence'] = [0, 0]; this._animateTheta(scope, 35, 30); }
         else if (a === 'tup') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) + 15);
         else if (a === 'tdn') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) - 15);
         else if (a === 'zin') this._zoomBy(scope, 1.25);
@@ -5360,9 +5382,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     el.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.editor3d) return; e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     let dragging = false, lastX = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
-    const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
+    const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); if (e.shiftKey || (this._panMode && this._panMode.editor)) { this._pan = this._pan || {}; this._pan.editor = this._pan.editor || [0, 0]; this._pan.editor[0] += p.clientX - lastX; this._pan.editor[1] += p.clientY - (this._lastDragY == null ? p.clientY : this._lastDragY); lastX = p.clientX; this._lastDragY = p.clientY; schedule(); return; } this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
     const up = () => { dragging = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
-    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; this._lastDragY = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientY; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
     el.addEventListener('mousedown', down); el.addEventListener('touchstart', down, { passive: true });
   }
 
@@ -5373,7 +5395,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const spec = this._houseSpec();
       const garage = this._house3dGarage();
       const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage, tilt: true });
-      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(), cameraCones: this._house3dCameraCones('all', this._getEditingCameras()) });
+      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, pan: (this._pan || {}).editor || [0, 0], floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(), cameraCones: this._house3dCameraCones('all', this._getEditingCameras()) });
     } catch (e) { return '<div class="fp-3d-empty">3D preview</div>'; }
   }
   _refreshEditorPreview() {
@@ -5572,7 +5594,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dBoxKey = key;
     }
     mount.innerHTML = JARVIS3D.renderSVG({
-      theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
+      pan: (this._pan || {}).residence || [0, 0], theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
       openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(),
       devicePins: this._house3dShowDevices ? this._house3dDevicePins(floor) : null,
       cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null
@@ -5628,9 +5650,29 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     (storeys || []).forEach(fk => {
       const zr = JARVIS3D.planZ(fk);
       const geo = this._planGeometrySaved(fk === 'b' ? 'bsmt' : fk);
-      (geo.walls || []).forEach(w => walls.push({ x0: w.x0 * FT, y0: w.y0 * FT, x1: w.x1 * FT, y1: w.y1 * FT, z0: zr[0], z1: zr[1] }));
+      const plan = (this._getFloorPlan() || {})[fk === 'b' ? 'bsmt' : fk];
+      ((plan && plan.rooms) || []).forEach(r => {
+        if (r.type === 'stairs' || r.type === 'door' || r.type === 'outdoor') return;
+        const pts = this._zonePoints(r), top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? zr[0] + r.height_ft : zr[1]);
+        for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; walls.push({ x0: a[0] * FT, y0: a[1] * FT, x1: b[0] * FT, y1: b[1] * FT, z0: zr[0], z1: top }); }
+      });
       (geo.gaps || []).forEach(g => gaps.push({ x0: g.x0 * FT, y0: g.y0 * FT, x1: g.x1 * FT, y1: g.y1 * FT, z0: zr[0] + (g.kind === 'window' ? 3 : 0), z1: zr[0] + 7 }));
     });
+    // Spec-model buildings (garden houses etc. rendered by build(), not
+    // plan rooms): add every unique XY edge of the built faces as a wall,
+    // so cones clip against them in 3D exactly like in 2D.
+    try {
+      const built = JARVIS3D.build({ floor: 'all' });
+      const seen = {};
+      (built.faces || []).forEach(f => {
+        for (let i = 0; i < f.p.length; i++) {
+          const a = f.p[i], b = f.p[(i + 1) % f.p.length];
+          const key = [a[0], a[1], b[0], b[1]].join(',');
+          if (seen[key]) continue; seen[key] = 1;
+          walls.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1], z0: Math.min(a[2], b[2]), z1: Math.max(a[2], b[2]) });
+        }
+      });
+    } catch (e) {}
     const res = { walls, gaps };
     this._walls3dCache[cacheKey] = res;
     return res;
@@ -5643,19 +5685,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // wallZCheck=false: treat walls as 2D obstacles (ignore their z-range) —
   // used for the floor footprint, so it stops at walls in the ground plane
   // exactly like the 2D editor, instead of flying over them.
-  _rayCast3d(apex, theta, phi, walls, gaps, planeZ, rangeFt, ceilZ, wallZCheck) {
+  _rayCast3d(apex, theta, phi, walls, gaps, planeZ, rangeFt, ceilZ, wallZCheck, polys) {
     const cf = Math.cos(phi), sf = Math.sin(phi);
     const d = [cf * Math.cos(theta), cf * Math.sin(theta), sf];
     const tMax = rangeFt / Math.max(cf, 0.05);
     let best = tMax;
-    if (sf < -0.001) { // footprint plane (only when the ray goes down)
-      const t = (planeZ - apex[2]) / sf;
-      if (t > 0.05 && t < best) best = t;
-    }
-    if (sf > 0.001 && ceilZ != null) { // ceiling plane (only when the ray goes up)
-      const t = (ceilZ - apex[2]) / sf;
-      if (t > 0.05 && t < best) best = t;
-    }
+    const inFootprint = (t) => !polys || polys.some(p => this._pointInPoly(apex[0] + t * d[0], apex[1] + t * d[1], p));
+    if (sf < -0.001) { const t = (planeZ - apex[2]) / sf; if (t > 0.05 && t < best && inFootprint(t)) best = t; }
+    if (sf > 0.001 && ceilZ != null) { const t = (ceilZ - apex[2]) / sf; if (t > 0.05 && t < best && inFootprint(t)) best = t; }
     const ex = apex[0] + tMax * cf * Math.cos(theta), ey = apex[1] + tMax * cf * Math.sin(theta);
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
@@ -5731,18 +5768,19 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // storey's ceiling (roof plane) — otherwise the upper boundary ray
         // flies off to the range cap and the cone looks like a wild sheet.
         const ceilClip = indoor ? ceilZ : Math.max.apply(null, ORDER.map(fk => JARVIS3D.planZ(fk)[1]));
+        const polys = indoor ? (((this._getFloorPlan() || {})[fk] || {}).rooms || []).filter(r => r.type !== 'stairs' && r.type !== 'door' && r.type !== 'outdoor').map(r => this._zonePoints(r).map(p => [p[0] * FT, p[1] * FT])) : null;
         // Footprint: near + far boundary sweeps projected to the floor plane.
         // Both sweeps use the same ceiling clip AND the 3D wall z-check
         // (wallZCheck=true), so a boundary ray passes OVER a low wall (the
         // garage) instead of stopping at it in 2D — the ceiling plane still
         // bounds the upper sweep, so nothing flies over the roof.
+        const hLen = rng * FT;
         const near = [], farFloor = [];
         for (let i = 0; i <= N; i++) {
           const th = a0 + i * step;
-          near.push(this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, rng * FT, ceilClip, true));
-          farFloor.push(this._rayCast3d(apex, th, phiFar, walls, gaps, planeZ, rng * FT, ceilClip, true));
+          near.push(this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, hLen, ceilClip, false, polys));
+          farFloor.push(this._rayCast3d(apex, th, phiFar, walls, gaps, planeZ, hLen, ceilClip, false, polys));
         }
-        const fp = near.map(p => [p[0], p[1], planeZ + 0.1]).concat(farFloor.slice().reverse().map(p => [p[0], p[1], planeZ + 0.1]));
         // Far semicircle at sight range (the 3D form of the 2D cone arc): a
         // horizontal sweep at phi=0, capped at rng·FT, against the same walls.
         // Without it the cone has no arc at range at all — only the thin
@@ -5752,9 +5790,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const arc = [];
         for (let i = 0; i <= N; i++) {
           const th = a0 + i * step;
-          const hit = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, rng * FT, ceilClip, true);
+          const hit = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, hLen, ceilClip, false, polys);
           arc.push([hit[0], hit[1], planeZ + 0.1]);
         }
+        // Ground cone = sector apex -> arc (phi=0 sweep, wall-clipped,
+        // range-capped). The near/far vertical-FOV ring was only a thin
+        // annulus (37-40 ft) and read as a detached fan, not a ground cone.
         // Frustum: a real camera FOV is a rectangular pyramid (HFOV × VFOV),
         // not a cone — the far face is a RECTANGLE at range h along the axis
         // (half-width rH = h·tan(hfov/2), half-height rV = h·tan(vfov/2)),
@@ -5765,7 +5806,6 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // perimeter edge, and the far face is the clipped perimeter polygon.
         const angRad = ang * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
         const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
-        const hLen = rng * FT;
         const rH = hLen * Math.tan(hfov / 2 * Math.PI / 180);
         const rV = hLen * Math.tan(vfov / 2 * Math.PI / 180);
         const u = [-Math.sin(angRad), Math.cos(angRad), 0]; // horizontal, ⊥ axis
@@ -5787,18 +5827,32 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             const t = k / e.n;
             const P = [e.a[0] + (e.b[0] - e.a[0]) * t, e.a[1] + (e.b[1] - e.a[1]) * t, e.a[2] + (e.b[2] - e.a[2]) * t];
             const dx = P[0] - apex[0], dy = P[1] - apex[1], dz = P[2] - apex[2];
-            const hit = this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy), ceilClip);
+            const hit = this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy, dz), ceilClip, false, polys);
             pts.push(hit);
             if (k > 0) perimeter.push(hit); // skip duplicate corner, shared with previous edge
           }
           edgePoints.push(pts);
         }, this);
+        // Ground footprint (JVSG): inner ring = bottom-edge rays hitting
+        // the ground plane; outer ring = far-face bottom edge raycast.
+        const inner = [], outer = [];
+        for (let i = 0; i <= N; i++) {
+          const th = a0 + i * step;
+          const t = -1 + (2 * i / N); // across the bottom edge
+          const B = [C[0] + t * rH * u[0] - rV * v[0], C[1] + t * rH * u[1] - rV * v[1], C[2] + t * rH * u[2] - rV * v[2]];
+          const dx = B[0] - apex[0], dy = B[1] - apex[1], dz = B[2] - apex[2];
+          outer.push(this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy, dz), ceilClip, false, polys));
+          inner.push(this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, hLen / Math.max(Math.cos(phiNear), 0.05), ceilClip, false, polys));
+        }
+        const fp = inner.map(p => [p[0], p[1], planeZ + 0.1]).concat(outer.slice().reverse().map(p => [p[0], p[1], planeZ + 0.1]));
+        // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
+        const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
         // Side surfaces: triangle fan apex → clipped perimeter edge.
         const tris = [];
         edgePoints.forEach(function (pts) {
           for (let i = 0; i + 1 < pts.length; i++) tris.push([apex, pts[i], pts[i + 1]]);
         });
-        if (fp.length >= 2 && perimeter.length >= 4) out.push({ surf: tris, base: perimeter, fp, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, arc });
+        if (fp.length >= 2 && perimeter.length >= 4) out.push({ surf: surf, base: perimeter, fp, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, arc });
         coneIdx++;
       });
     });
@@ -6156,6 +6210,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         if (axis === 'y' && e.touches) { dragging = false; return; }  // touch: release to the page scroller
       }
       if (e.cancelable) e.preventDefault();    // horizontal → keep the page from scrolling
+      if (e.shiftKey || (this._panMode && this._panMode.residence)) { this._pan = this._pan || {}; this._pan.residence = this._pan.residence || [0, 0]; this._pan.residence[0] += p.clientX - lastX; this._pan.residence[1] += p.clientY - (this._lastDragY == null ? p.clientY : this._lastDragY); lastX = p.clientX; this._lastDragY = p.clientY; schedule(); return; }
       this._house3dTheta -= (p.clientX - lastX) * 0.5;
       lastX = p.clientX;
       if (!e.touches) {                         // mouse: up/down tilts the camera
