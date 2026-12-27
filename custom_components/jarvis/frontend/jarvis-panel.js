@@ -1621,12 +1621,15 @@ const JARVIS3D = (function () {
         }
         // SEITEN: filled side faces apex -> left/right far-rectangle edges
         // (translucent, outlined - the yellow side faces in the JVSG example).
-        if (ov.sides && ov.sides.length === 2 && ov.apex) {
-          ov.sides.forEach(function (pts) {
-            if (pts && pts.length >= 2) {
-              body += '<polygon class="iso-cam-cone" points="' + _pp([ov.apex].concat(pts)) + '" fill="' + _hexA(_cc, 0.18) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+        if (ov.sides && ov.sides.length === 4) {
+          ov.sides.forEach(function (quad) {
+            if (quad && quad.length === 4) {
+              body += '<polygon class="iso-cam-cone" points="' + _pp(quad) + '" fill="' + _hexA(_cc, 0.18) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
             }
           });
+        }
+        if (ov.nearFace && ov.nearFace.length === 4) {
+          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.nearFace) + '" fill="' + _hexA(_cc, 0.25) + '" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.9" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
         }
         // RAND only: 4 true 3D corner rays apex -> far-rectangle corners
         // (the Seitenstrahlen from the JVSG example) + far-rectangle outline.
@@ -5877,11 +5880,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           const h = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, dNear, ceilClip, false, polys);
           nearArc.push([h[0], h[1], planeZ + 0.1]); nearColl.push(_isWall(h, dNear));
         }
-        // Ground footprint (BODEN): apex ground point + near sweep
-        // (downward phiNear rays hitting planeZ / walls). Floor
-        // intersection of the frustum - drawn on the ground plane only.
-        // (farFloor is the UPPER boundary - it hits the ceiling, not floor.)
-        const fp = [[apex[0], apex[1], planeZ + 0.1]].concat(near);
+        // Ground footprint (BODEN) is defined below: near bottom edge
+        // bound to far bottom edge on the ground plane.
         // True 3D corner rays (RAND / Seitenstrahlen): apex -> each far-
         // rectangle corner in its TRUE 3D direction (theta+phi), wall-
         // clipped. No horizontal recast - that collapsed all 4 edges
@@ -5905,7 +5905,25 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           }
           return pts;
         };
-        const sides = [castEdge.call(this, corner(-1, -1), corner(-1, 1)), castEdge.call(this, corner(1, 1), corner(1, -1))];
+        // BINDUNGEN: near rectangle at dNear + far rectangle at hLen,
+        // both vertical, bottom on ground, top at ceiling. Side faces
+        // connect near edge -> far edge (left/right/top/bottom) - the
+        // yellow faces in the JVSG example. Ground footprint binds the
+        // two bottom edges on the ground plane.
+        const Cn = [apex[0] + axis[0] * dNear, apex[1] + axis[1] * dNear, apex[2] + axis[2] * dNear];
+        const rHn = dNear * Math.tan(hfov / 2 * Math.PI / 180);
+        const rVn = Math.min(dNear * Math.tan(vfov / 2 * Math.PI / 180), Math.max(0.5, (ceilClip - planeZ) / 2));
+        const _czn = Math.min(Math.max(Cn[2], planeZ + rVn), ceilClip - rVn);
+        const CnC = [_czn === Cn[2] ? Cn[0] : Cn[0] + (_czn - Cn[2]) * v[0], _czn === Cn[2] ? Cn[1] : Cn[1] + (_czn - Cn[2]) * v[1], _czn];
+        const nearCorner = function (su, sv) { return [CnC[0] + su * rHn * u[0] + sv * rVn * v[0], CnC[1] + su * rHn * u[1] + sv * rVn * v[1], CnC[2] + su * rHn * u[2] + sv * rVn * v[2]]; };
+        const nTL = castTo.call(this, nearCorner(-1, 1)), nTR = castTo.call(this, nearCorner(1, 1));
+        const nBR = castTo.call(this, nearCorner(1, -1)), nBL = castTo.call(this, nearCorner(-1, -1));
+        const fTL = corners[0], fTR = corners[1], fBR = corners[2], fBL = corners[3];
+        // Side faces as quads: [nearA, nearB, farB, farA] per edge
+        const sides = [[nBL, nTL, fTL, fBL], [nTR, nBR, fBR, fTR], [nTL, nTR, fTR, fTL], [nBL, nBR, fBR, fBL]];
+        // Ground footprint: bind near bottom edge to far bottom edge
+        const fp = [[nBL[0], nBL[1], planeZ + 0.1], [nBR[0], nBR[1], planeZ + 0.1], [fBR[0], fBR[1], planeZ + 0.1], [fBL[0], fBL[1], planeZ + 0.1]];
+        const nearFace = [nTL, nTR, nBR, nBL];
         // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
         const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
         // Side surfaces: triangle fan apex → clipped perimeter edge.
@@ -5913,7 +5931,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         edgePoints.forEach(function (pts) {
           for (let i = 0; i + 1 < pts.length; i++) tris.push([apex, pts[i], pts[i + 1]]);
         });
-        if (fp.length >= 2 && corners.length === 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, center: C, arc, corners, groundFp: near, sides, arcColl, nearColl });
+        if (fp.length >= 2 && corners.length === 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, center: C, arc, corners, groundFp: near, sides, arcColl, nearColl, nearFace });
         coneIdx++;
       });
     });
