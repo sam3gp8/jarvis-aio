@@ -1581,6 +1581,7 @@ const JARVIS3D = (function () {
       var _ex = function (pt) { var q = project(pt, theta); if (q[0] - 20 < X0) { W += X0 - (q[0] - 20); X0 = q[0] - 20; } if (q[0] + 20 > X0 + W) W = q[0] + 20 - X0; if (q[1] - 20 < Y0) { H += Y0 - (q[1] - 20); Y0 = q[1] - 20; } if (q[1] + 20 > Y0 + H) H = q[1] + 20 - Y0; };
       opts.cameraCones.forEach(function (ov) {
         ['fp','base','arc','corners','groundFp','nearArc'].forEach(function (k) { (ov[k] || []).forEach(_ex); });
+        (ov.sides || []).forEach(function (pts) { pts.forEach(_ex); });
         (ov.surf || []).forEach(function (poly) { poly.forEach(_ex); });
         (ov.edges || []).forEach(function (pts) { pts.forEach(_ex); });
         if (ov.apex) _ex(ov.apex);
@@ -1617,6 +1618,15 @@ const JARVIS3D = (function () {
         // Short near semicircle under the camera (ground plane).
         if (ov.nearArc && ov.nearArc.length >= 2) {
           body += '<polyline class="iso-cam-cone" points="' + _pp(ov.nearArc) + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>';
+        }
+        // SEITEN: filled side faces apex -> left/right far-rectangle edges
+        // (translucent, outlined - the yellow side faces in the JVSG example).
+        if (ov.sides && ov.sides.length === 2 && ov.apex) {
+          ov.sides.forEach(function (pts) {
+            if (pts && pts.length >= 2) {
+              body += '<polygon class="iso-cam-cone" points="' + _pp([ov.apex].concat(pts)) + '" fill="' + _hexA(_cc, 0.18) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+            }
+          });
         }
         // RAND only: 4 true 3D corner rays apex -> far-rectangle corners
         // (the Seitenstrahlen from the JVSG example) + far-rectangle outline.
@@ -5871,11 +5881,25 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // clipped. No horizontal recast - that collapsed all 4 edges
         // into one identical fan floating at apex height.
         const cornerDefs = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
-        const corners = cornerDefs.map(function (c) {
+        // _rayCast3d takes rangeFt as HORIZONTAL distance (tMax=rangeFt/cos(phi))
+        const castTo = function (c) {
           const dx = c[0] - apex[0], dy = c[1] - apex[1], dz = c[2] - apex[2];
-          const dist = Math.hypot(dx, dy, dz);
-          return this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, dist, ceilClip, true, polys);
-        }, this);
+          return this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy), ceilClip, true, polys);
+        };
+        const corners = cornerDefs.map(castTo, this);
+        // SEITEN: left edge (BL->TL) and right edge (TR->BR) of the far
+        // rectangle, sampled in TRUE 3D direction (theta+phi), wall-clipped.
+        // These are the side faces of the frustum - the yellow faces in the
+        // JVSG example. No top/bottom faces (no deckel).
+        const castEdge = function (a, b) {
+          const pts = [];
+          for (let k = 0; k <= 8; k++) {
+            const t = k / 8;
+            pts.push(castTo.call(this, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]));
+          }
+          return pts;
+        };
+        const sides = [castEdge.call(this, corner(-1, -1), corner(-1, 1)), castEdge.call(this, corner(1, 1), corner(1, -1))];
         // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
         const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
         // Side surfaces: triangle fan apex → clipped perimeter edge.
@@ -5883,7 +5907,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         edgePoints.forEach(function (pts) {
           for (let i = 0; i + 1 < pts.length; i++) tris.push([apex, pts[i], pts[i + 1]]);
         });
-        if (fp.length >= 2 && corners.length === 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, center: C, arc, corners, groundFp: near });
+        if (fp.length >= 2 && corners.length === 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, center: C, arc, corners, groundFp: near, sides });
         coneIdx++;
       });
     });
