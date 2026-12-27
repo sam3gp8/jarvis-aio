@@ -5857,7 +5857,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           const h = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, dNear, ceilClip, false, polys);
           nearArc.push([h[0], h[1], planeZ + 0.1]);
         }
-        const fp = [nearArc[0]].concat(arc).concat([nearArc[nearArc.length - 1]]);
+        const fp = [[apex[0], apex[1], planeZ + 0.1]].concat(arc);
         // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
         const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
         // Side surfaces: triangle fan apex → clipped perimeter edge.
