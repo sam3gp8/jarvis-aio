@@ -5835,16 +5835,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         }, this);
         // Ground footprint (JVSG): inner ring = bottom-edge rays hitting
         // the ground plane; outer ring = far-face bottom edge raycast.
-        const inner = [], outer = [];
-        for (let i = 0; i <= N; i++) {
-          const th = a0 + i * step;
-          const t = -1 + (2 * i / N); // across the bottom edge
-          const B = [C[0] + t * rH * u[0] - rV * v[0], C[1] + t * rH * u[1] - rV * v[1], C[2] + t * rH * u[2] - rV * v[2]];
-          const dx = B[0] - apex[0], dy = B[1] - apex[1], dz = B[2] - apex[2];
-          outer.push(this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy, dz), ceilClip, false, polys));
-          inner.push(this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, hLen / Math.max(Math.cos(phiNear), 0.05), ceilClip, false, polys));
-        }
-        const fp = inner.map(p => [p[0], p[1], planeZ + 0.1]).concat(outer.slice().reverse().map(p => [p[0], p[1], planeZ + 0.1]));
+        // Ground footprint = the phi=0 arc sweep alone (single sweep, wall-
+        // clipped, range-capped). The old inner+outer two-ring join cut a
+        // diagonal across every wall corner — the visible kink on camera 2.
+        const fp = arc.map(p => [p[0], p[1], planeZ + 0.1]);
         // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
         const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
         // Side surfaces: triangle fan apex → clipped perimeter edge.
