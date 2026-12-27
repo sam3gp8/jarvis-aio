@@ -1614,10 +1614,31 @@ const JARVIS3D = (function () {
           body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.4) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" stroke-linejoin="round" pointer-events="none"/>';
         }
 
-        // Mantle surfaces - side walls of the frustum (semi-transparent)
+        // Mantle surfaces - side walls with visible edges (like JVSG example)
         if (ov.surf && ov.surf.length) {
           ov.surf.forEach(function (poly) {
-            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.2) + '" stroke="none" pointer-events="none"/>';
+            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.25) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+          });
+        }
+
+        // Side rays - boundary lines from apex to arc ends (like JVSG example)
+        if (ov.apex && ov.arc && ov.arc.length >= 2) {
+          // Left boundary ray: apex -> first arc point
+          body += '<line x1="' + project(ov.apex, theta)[0].toFixed(1) + '" y1="' + project(ov.apex, theta)[1].toFixed(1) + 
+                  '" x2="' + project(ov.arc[0], theta)[0].toFixed(1) + '" y2="' + project(ov.arc[0], theta)[1].toFixed(1) + 
+                  '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" pointer-events="none"/>';
+          // Right boundary ray: apex -> last arc point
+          body += '<line x1="' + project(ov.apex, theta)[0].toFixed(1) + '" y1="' + project(ov.apex, theta)[1].toFixed(1) + 
+                  '" x2="' + project(ov.arc[ov.arc.length - 1], theta)[0].toFixed(1) + '" y2="' + project(ov.arc[ov.arc.length - 1], theta)[1].toFixed(1) + 
+                  '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" pointer-events="none"/>';
+        }
+
+        // Edge rays - the far rectangle edges (visible like JVSG)
+        if (ov.edges && ov.edges.length) {
+          ov.edges.forEach(function (edgePoints) {
+            if (edgePoints && edgePoints.length >= 2) {
+              body += '<polyline class="iso-cam-cone" points="' + _pp(edgePoints) + '" fill="none" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+            }
           });
         }
 
