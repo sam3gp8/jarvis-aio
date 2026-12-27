@@ -1610,25 +1610,44 @@ const JARVIS3D = (function () {
         var _cc = ov.color || '#00f2fe';
         var _pp = function (pts) { return pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' '); };
 
-        // BODEN only: ground footprint on the floor plane (apex ground
-        // point + farFloor sweep). No mantle surfaces, no lid/deckel.
-        if (ov.fp && ov.fp.length >= 3) {
-          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.35) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" stroke-linejoin="round" pointer-events="none"/>';
+        // BODEN: ring sector between near semicircle and far arc (filled).
+        // Inner region (apex -> semicircle) stays BLANK - only the thicker
+        // semicircle marks it as calculated.
+        var _gz = (ov.fp && ov.fp.length) ? ov.fp[0][2] : 0.1;
+        if (ov.nearArc && ov.nearArc.length >= 2 && ov.arc && ov.arc.length >= 2) {
+          const _ring = ov.nearArc.concat(ov.arc.map(function (pt) { return [pt[0], pt[1], _gz]; }));
+          body += '<polygon class="iso-cam-cone" points="' + _pp(_ring) + '" fill="' + _hexA(_cc, 0.35) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" stroke-linejoin="round" pointer-events="none"/>';
         }
-        // Short near semicircle under the camera (ground plane).
+        // Near semicircle - thicker (calculation indicator, no fill inside).
         if (ov.nearArc && ov.nearArc.length >= 2) {
-          body += '<polyline class="iso-cam-cone" points="' + _pp(ov.nearArc) + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polyline class="iso-cam-cone" points="' + _pp(ov.nearArc) + '" fill="none" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.8" stroke-linejoin="round" pointer-events="none"/>';
         }
-        // RAND: far rim on the ground (arc) + two dashed boundary rays
-        // from the apex down to the arc ends. No side faces, no far
-        // rectangle, no tall pyramid - flat fan on the ground only.
+        // SEITENFLÄCHEN: boundary planes apex -> nearArc end -> arc end.
+        if (ov.apex && ov.nearArc && ov.nearArc.length >= 2 && ov.arc && ov.arc.length >= 2) {
+          [[ov.nearArc[0], ov.arc[0]], [ov.arc[ov.arc.length - 1], ov.nearArc[ov.nearArc.length - 1]]].forEach(function (pair) {
+            const _g = [pair[0][0], pair[0][1], _gz], _f = [pair[1][0], pair[1][1], _gz];
+            body += '<polygon class="iso-cam-cone" points="' + _pp([ov.apex, _g, _f]) + '" fill="' + _hexA(_cc, 0.18) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+          });
+        }
+        // RAND: far rim on the ground (arc) + two dashed boundary rays.
         if (ov.arc && ov.arc.length >= 2 && ov.apex) {
-          const _rim = ov.arc.map(function (pt) { return [pt[0], pt[1], (ov.fp && ov.fp.length ? ov.fp[0][2] : 0.1)]; });
+          const _rim = ov.arc.map(function (pt) { return [pt[0], pt[1], _gz]; });
           body += '<polyline class="iso-cam-cone" points="' + _pp(_rim) + '" fill="none" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.1" pointer-events="none"/>';
           var _a = project(ov.apex, theta);
           [_rim[0], _rim[_rim.length - 1]].forEach(function (pt) {
             var _c = project(pt, theta);
             body += '<line class="iso-cam-cone" x1="' + _a[0].toFixed(1) + '" y1="' + _a[1].toFixed(1) + '" x2="' + _c[0].toFixed(1) + '" y2="' + _c[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.1" stroke-dasharray="4 3" pointer-events="none"/>';
+          });
+        }
+        // KOLLISION: dots where a ray hit an object (wall), not the range cap.
+        if (ov.arcColl && ov.arc && ov.arc.length === ov.arcColl.length) {
+          ov.arc.forEach(function (pt, idx) {
+            if (ov.arcColl[idx]) { var _d = project([pt[0], pt[1], _gz], theta); body += '<circle class="iso-cam-cone" cx="' + _d[0].toFixed(1) + '" cy="' + _d[1].toFixed(1) + '" r="2.2" fill="#ffffff" stroke="' + _cc + '" stroke-width="0.8" pointer-events="none"/>'; }
+          });
+        }
+        if (ov.nearColl && ov.nearArc && ov.nearArc.length === ov.nearColl.length) {
+          ov.nearArc.forEach(function (pt, idx) {
+            if (ov.nearColl[idx]) { var _d = project(pt, theta); body += '<circle class="iso-cam-cone" cx="' + _d[0].toFixed(1) + '" cy="' + _d[1].toFixed(1) + '" r="2.6" fill="#ffffff" stroke="' + _cc + '" stroke-width="0.8" pointer-events="none"/>'; }
           });
         }
 
@@ -5774,10 +5793,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // near/far ring (floor/ceiling plane) and the far rectangle, whose
         // corners fly to √(h²+rH²) — so the far end read as a straight
         // edge, not as a semicircle at sight range.
-        const arc = [];
+        const arc = [], arcColl = [];
         const _arcHit = (th) => { const h = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, hLen, ceilClip, false, polys); return [h[0], h[1], planeZ + 0.1]; };
+        const _isWall = (pt, cap) => Math.hypot(pt[0] - apex[0], pt[1] - apex[1]) < cap * 0.999;
         let _prevTh = a0, _prevHit = _arcHit(a0);
-        arc.push(_prevHit);
+        arc.push(_prevHit); arcColl.push(_isWall(_prevHit, hLen));
         for (let i = 1; i <= N; i++) {
           const th = a0 + i * step, hit = _arcHit(th);
           // Wall-corner jump (wall -> range cap): bisect until the sweep
@@ -5786,9 +5806,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           for (let k = 0; k < 4 && Math.abs(hiD - loD) > hLen * 0.12; k++) {
             const mid = (lo + hi) / 2, m = _arcHit(mid), md = Math.hypot(m[0] - apex[0], m[1] - apex[1]);
             if (Math.abs(md - loD) > Math.abs(md - hiD)) { hi = mid; hiD = md; } else { lo = mid; loD = md; }
-            arc.push(m);
+            arc.push(m); arcColl.push(_isWall(m, hLen));
           }
-          arc.push(hit);
+          arc.push(hit); arcColl.push(_isWall(hit, hLen));
           _prevTh = th; _prevHit = hit;
         }
         // Ground cone = sector apex -> arc (phi=0 sweep, wall-clipped,
@@ -5855,11 +5875,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // camera) — NOT the phiNear sweep, whose range cap (~range/cos)
         // made it coincide with the far arc.
         const dNear = Math.min(8, hLen * 0.15);
-        const nearArc = [];
+        const nearArc = [], nearColl = [];
         for (let i = 0; i <= N; i++) {
           const th = a0 + i * step;
           const h = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, dNear, ceilClip, false, polys);
-          nearArc.push([h[0], h[1], planeZ + 0.1]);
+          nearArc.push([h[0], h[1], planeZ + 0.1]); nearColl.push(_isWall(h, dNear));
         }
         // Ground footprint (BODEN): flat sector on the ground plane -
         // apex ground point + horizontal (phi=0) arc sweep, wall-clipped,
@@ -5898,7 +5918,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         edgePoints.forEach(function (pts) {
           for (let i = 0; i + 1 < pts.length; i++) tris.push([apex, pts[i], pts[i + 1]]);
         });
-        if (fp.length >= 2 && corners.length === 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, center: C, arc, corners, groundFp: near, sides });
+        if (fp.length >= 2 && corners.length === 4) out.push({ surf: surf, base: perimeter, fp, nearArc, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints, center: C, arc, corners, groundFp: near, sides, arcColl, nearColl });
         coneIdx++;
       });
     });
