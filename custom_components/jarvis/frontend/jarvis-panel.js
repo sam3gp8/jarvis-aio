@@ -1646,9 +1646,6 @@ const JARVIS3D = (function () {
             body += '<polygon class="iso-cam-cone" points="' + poly.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="' + _hexA(_cc, 0.22) + '" stroke="none" pointer-events="none"/>';
           });
         }
-        if (ov.base && ov.base.length >= 3) {
-          body += '<polygon class="iso-cam-cont" points="' + pp(ov.base) + '" fill="' + _hexA(_cc, 0.35) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
-        }
         body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.28) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
         // Side edges (apex -> arc ends): the cone's left/right silhouette,
         // so it reads as a 3D cone from the apex, not as a flat fan.
