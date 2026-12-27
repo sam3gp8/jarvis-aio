@@ -1650,7 +1650,16 @@ const JARVIS3D = (function () {
             body += '<line x1="' + _a[0].toFixed(1) + '" y1="' + _a[1].toFixed(1) + '" x2="' + _b[0].toFixed(1) + '" y2="' + _b[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.6" stroke-dasharray="3 3" pointer-events="none"/>';
           });
         }
-        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.12) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-linejoin="round" pointer-events="none"/>';
+        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+        // Short near semicircle under the camera (phiNear sweep on ground).
+        if (ov.nearArc && ov.nearArc.length >= 2) {
+          body += '<polyline class="iso-cam-cone" points="' + ov.nearArc.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+        }
+        // Dashed leader: apex down to its ground projection (fan start).
+        if (ov.apex && ov.fp && ov.fp.length) {
+          var _gp = project([ov.fp[0][0], ov.fp[0][1], ov.fp[0][2]], theta), _ap = project(ov.apex, theta);
+          body += '<line x1="' + _ap[0].toFixed(1) + '" y1="' + _ap[1].toFixed(1) + '" x2="' + _gp[0].toFixed(1) + '" y2="' + _gp[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.7" stroke-dasharray="3 3" pointer-events="none"/>';
+        }
         // Ground semicircle at sight range (the horizontal arc at rng·FT):
         // thick, on the ground plane, from the focal-length sight start.
         if (ov.arc && ov.arc.length >= 2) {
