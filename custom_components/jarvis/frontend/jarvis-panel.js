@@ -5655,21 +5655,6 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       });
       (geo.gaps || []).forEach(g => gaps.push({ x0: g.x0 * FT, y0: g.y0 * FT, x1: g.x1 * FT, y1: g.y1 * FT, z0: zr[0] + (g.kind === 'window' ? 3 : 0), z1: zr[0] + 7 }));
     });
-    // Spec-model buildings (garden houses etc. rendered by build(), not
-    // plan rooms): add every unique XY edge of the built faces as a wall,
-    // so cones clip against them in 3D exactly like in 2D.
-    try {
-      const built = JARVIS3D.build({ floor: 'all' });
-      const seen = {};
-      (built.faces || []).forEach(f => {
-        for (let i = 0; i < f.p.length; i++) {
-          const a = f.p[i], b = f.p[(i + 1) % f.p.length];
-          const key = [a[0], a[1], b[0], b[1]].join(',');
-          if (seen[key]) continue; seen[key] = 1;
-          walls.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1], z0: Math.min(a[2], b[2]), z1: Math.max(a[2], b[2]) });
-        }
-      });
-    } catch (e) {}
     const res = { walls, gaps };
     this._walls3dCache[cacheKey] = res;
     return res;
