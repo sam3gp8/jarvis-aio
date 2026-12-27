@@ -5788,10 +5788,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // corners fly to √(h²+rH²) — so the far end read as a straight
         // edge, not as a semicircle at sight range.
         const arc = [];
-        for (let i = 0; i <= N; i++) {
-          const th = a0 + i * step;
-          const hit = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, hLen, ceilClip, false, polys);
-          arc.push([hit[0], hit[1], planeZ + 0.1]);
+        const _arcHit = (th) => { const h = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, hLen, ceilClip, false, polys); return [h[0], h[1], planeZ + 0.1]; };
+        let _prevTh = a0, _prevHit = _arcHit(a0);
+        arc.push(_prevHit);
+        for (let i = 1; i <= N; i++) {
+          const th = a0 + i * step, hit = _arcHit(th);
+          // Wall-corner jump (wall -> range cap): bisect until the sweep
+          // hugs the corner instead of cutting a diagonal across it.
+          let lo = _prevTh, hi = th, loD = Math.hypot(_prevHit[0] - apex[0], _prevHit[1] - apex[1]), hiD = Math.hypot(hit[0] - apex[0], hit[1] - apex[1]);
+          for (let k = 0; k < 4 && Math.abs(hiD - loD) > hLen * 0.12; k++) {
+            const mid = (lo + hi) / 2, m = _arcHit(mid), md = Math.hypot(m[0] - apex[0], m[1] - apex[1]);
+            if (Math.abs(md - loD) > Math.abs(md - hiD)) { hi = mid; hiD = md; } else { lo = mid; loD = md; }
+            arc.push(m);
+          }
+          arc.push(hit);
+          _prevTh = th; _prevHit = hit;
         }
         // Ground cone = sector apex -> arc (phi=0 sweep, wall-clipped,
         // range-capped). The near/far vertical-FOV ring was only a thin
