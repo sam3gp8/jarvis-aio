@@ -1641,27 +1641,14 @@ const JARVIS3D = (function () {
         // distinguishable by colour + the dashed far face + apex number.
         var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
         var _cc = ov.color || '#00f2fe';
-        // 3D depth only via the two SIDE mantles (edges[1]/[3]) at very low
-        // alpha — top/bottom mantles made flat sheets. Far face: dashed
-        // outline only, no fill (the ground fan is the readable part).
-        if (ov.surf && ov.surf.length >= 4) {
-          [ov.surf[1], ov.surf[3]].forEach(function (poly) {
-            body += '<polygon class="iso-cam-cone" points="' + poly.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="' + _hexA(_cc, 0.06) + '" stroke="none" pointer-events="none"/>';
+        // Example style only: ground fan (fp) + range arc + short nearArc.
+        // No mantles, no far face — those drew a second, separated sheet
+        // per camera. Dashed outer lines = the two side rays apex->arc ends.
+        if (ov.arc && ov.arc.length >= 2 && ov.apex) {
+          [ov.arc[0], ov.arc[ov.arc.length - 1]].forEach(function (pt) {
+            var _a = project(ov.apex, theta), _b = project(pt, theta);
+            body += '<line x1="' + _a[0].toFixed(1) + '" y1="' + _a[1].toFixed(1) + '" x2="' + _b[0].toFixed(1) + '" y2="' + _b[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.6" stroke-dasharray="3 3" pointer-events="none"/>';
           });
-        }
-        if (ov.base && ov.base.length >= 3) {
-          body += '<polygon class="iso-cam-cont" points="' + pp(ov.base) + '" fill="none" stroke="' + _hexA(_cc, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
-        }
-        // Dashed outer lines: the 4 far-rectangle edges + axis apex->center.
-        if (ov.edges) ov.edges.forEach(function (pts) {
-          body += '<polyline class="iso-cam-cone" points="' + pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.6" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
-        });
-        if (ov.center && ov.apex) {
-          var _cq = project(ov.center, theta), _aq = project(ov.apex, theta);
-          body += '<line x1="' + _aq[0].toFixed(1) + '" y1="' + _aq[1].toFixed(1) + '" x2="' + _cq[0].toFixed(1) + '" y2="' + _cq[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.5) + '" stroke-width="0.6" stroke-dasharray="3 3" pointer-events="none"/>';
-        }
-        if (ov.nearArc && ov.nearArc.length >= 2) {
-          body += '<polyline class="iso-cam-cone" points="' + ov.nearArc.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
         }
         body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.12) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-linejoin="round" pointer-events="none"/>';
         // Ground semicircle at sight range (the horizontal arc at rng·FT):
@@ -5851,7 +5838,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           const h = this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, hLen / Math.max(Math.cos(phiNear), 0.05), ceilClip, false, polys);
           nearArc.push([h[0], h[1], planeZ + 0.1]);
         }
-        const fp = [apex].concat(arc.map(p => [p[0], p[1], planeZ + 0.1]));
+        const fp = [[apex[0], apex[1], planeZ + 0.1]].concat(arc.map(p => [p[0], p[1], planeZ + 0.1]));
         // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
         const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
         // Side surfaces: triangle fan apex → clipped perimeter edge.
