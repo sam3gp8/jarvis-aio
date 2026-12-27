@@ -1609,32 +1609,22 @@ const JARVIS3D = (function () {
         var _cc = ov.color || '#00f2fe';
         var _pp = function (pts) { return pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' '); };
 
-        // 3D frustum: mantle surfaces (low alpha fills), far face outline (dashed),
-        // ground footprint (solid fill + stroke), near semicircle (dashed), apex.
-
-        // Mantle surfaces — the 4 side faces of the pyramid, very low alpha
+        // Unified 3D frustum: complete pyramid from apex to ground
+        // Draw mantle surfaces with higher opacity for visibility
         if (ov.surf && ov.surf.length) {
           ov.surf.forEach(function (poly) {
-            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.15) + '" stroke="none" pointer-events="none"/>';
+            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.25) + '" stroke="' + _hexA(_cc, 0.4) + '" stroke-width="0.5" stroke-linejoin="round" pointer-events="none"/>';
           });
         }
 
-        // Far face — dashed outline only, no fill (the ground fan is the readable part)
+        // Ground footprint where frustum touches floor
+        if (ov.fp && ov.fp.length >= 3) {
+          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.35) + '" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
+        }
+
+        // Far face outline (dashed) to show the pyramid's end
         if (ov.base && ov.base.length >= 3) {
-          body += '<polygon class="iso-cam-cont" points="' + _pp(ov.base) + '" fill="none" stroke="' + _hexA(_cc, 0.65) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
-        }
-
-        // Ground footprint — solid fill + stroke
-        body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.25) + '" stroke="' + _hexA(_cc, 0.75) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
-
-        // Near semicircle — dashed
-        if (ov.nearArc && ov.nearArc.length >= 2) {
-          body += '<polyline class="iso-cam-cone" points="' + _pp(ov.nearArc) + '" fill="none" stroke="' + _hexA(_cc, 0.75) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
-        }
-
-        // Range arc — solid
-        if (ov.arc && ov.arc.length >= 2) {
-          body += '<polyline class="iso-cam-cone" points="' + _pp(ov.arc) + '" fill="none" stroke="' + _hexA(_cc, 0.65) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polygon class="iso-cam-cont" points="' + _pp(ov.base) + '" fill="none" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
         }
 
         // Apex dot + number
