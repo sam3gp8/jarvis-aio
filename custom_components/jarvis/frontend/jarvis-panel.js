@@ -1655,6 +1655,14 @@ const JARVIS3D = (function () {
         if (ov.nearArc && ov.nearArc.length >= 2) {
           body += '<polyline class="iso-cam-cone" points="' + ov.nearArc.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
         }
+        // Side walls: vertical translucent triangles at both boundary rays
+        // (apex -> ground arc end -> same point lifted to apex height).
+        if (ov.arc && ov.arc.length >= 2 && ov.apex) {
+          [ov.arc[0], ov.arc[ov.arc.length - 1]].forEach(function (pt) {
+            var lift = [pt[0], pt[1], ov.apex[2]];
+            body += '<polygon class="iso-cam-cone" points="' + [ov.apex, pt, lift].map(function (q) { var s = project(q, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.6) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+          });
+        }
         // Dashed leader: apex down to its ground projection (fan start).
         if (ov.apex && ov.fp && ov.fp.length) {
           var _gp = project([ov.fp[0][0], ov.fp[0][1], ov.fp[0][2]], theta), _ap = project(ov.apex, theta);
@@ -5841,10 +5849,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // Ground footprint = the phi=0 arc sweep alone (single sweep, wall-
         // clipped, range-capped). The old inner+outer two-ring join cut a
         // diagonal across every wall corner — the visible kink on camera 2.
+        // Short near semicircle: fixed short distance from the apex on the
+        // ground plane (like the example's short half-circle under the
+        // camera) — NOT the phiNear sweep, whose range cap (~range/cos)
+        // made it coincide with the far arc.
+        const dNear = Math.min(8, hLen * 0.15);
         const nearArc = [];
         for (let i = 0; i <= N; i++) {
           const th = a0 + i * step;
-          const h = this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, hLen / Math.max(Math.cos(phiNear), 0.05), ceilClip, false, polys);
+          const h = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, dNear, ceilClip, false, polys);
           nearArc.push([h[0], h[1], planeZ + 0.1]);
         }
         const fp = [[apex[0], apex[1], planeZ + 0.1]].concat(arc.map(p => [p[0], p[1], planeZ + 0.1]));
