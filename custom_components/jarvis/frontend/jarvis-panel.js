@@ -1639,7 +1639,7 @@ const JARVIS3D = (function () {
             var _c = project(ov.corners[_ci], theta);
             body += '<line class="iso-cam-cone" x1="' + _a[0].toFixed(1) + '" y1="' + _a[1].toFixed(1) + '" x2="' + _c[0].toFixed(1) + '" y2="' + _c[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.2" pointer-events="none"/>';
           }
-          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.corners) + '" fill="none" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.1" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+          // Far face (wall at the long end) removed - only corner rays remain.
         }
 
         // KOLLISION: tiny dots where a ray hit an object (wall), not range.
