@@ -5823,7 +5823,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             const t = k / e.n;
             const P = [e.a[0] + (e.b[0] - e.a[0]) * t, e.a[1] + (e.b[1] - e.a[1]) * t, e.a[2] + (e.b[2] - e.a[2]) * t];
             const dx = P[0] - apex[0], dy = P[1] - apex[1], dz = P[2] - apex[2];
-            const hit = this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy, dz), ceilClip, false, polys);
+            const hit = this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, null, Math.hypot(dx, dy, dz), null, false, polys);   // no plane clip: ends at far rectangle / walls only
             pts.push(hit);
             if (k > 0) perimeter.push(hit); // skip duplicate corner, shared with previous edge
           }
