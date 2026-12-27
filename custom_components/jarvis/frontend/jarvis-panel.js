@@ -5837,8 +5837,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // distance from C to the ceiling - C sits at apex height, so that
         // clamp collapsed top/bottom corners together). Then re-centre the
         // far face vertically on the axis between those planes.
-        const rVc = Math.min(rV, Math.max(0.5, (ceilClip - planeZ) / 2));
-        const _cz = Math.min(Math.max(C[2], planeZ + rVc), ceilClip - rVc);
+        // JVSG: far face is a vertical rectangle on the ground, top at
+        // apex height (not ceiling) - half-height = (apex.z - planeZ)/2.
+        const rVc = Math.max(0.5, (apex[2] - planeZ) / 2);
+        const _cz = planeZ + rVc;
         if (_cz !== C[2]) C = [C[0] + (_cz - C[2]) * v[0], C[1] + (_cz - C[2]) * v[1], _cz];
         const corner = function (su, sv) { return [C[0] + su * rH * u[0] + sv * rVc * v[0], C[1] + su * rH * u[1] + sv * rVc * v[1], C[2] + su * rH * u[2] + sv * rVc * v[2]]; };
         const NH = Math.max(8, Math.round(hfov / 3)), NV = Math.max(4, Math.round(vfov / 3));
@@ -5912,8 +5914,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // two bottom edges on the ground plane.
         const Cn = [apex[0] + axis[0] * dNear, apex[1] + axis[1] * dNear, apex[2] + axis[2] * dNear];
         const rHn = dNear * Math.tan(hfov / 2 * Math.PI / 180);
-        const rVn = Math.min(dNear * Math.tan(vfov / 2 * Math.PI / 180), Math.max(0.5, (ceilClip - planeZ) / 2));
-        const _czn = Math.min(Math.max(Cn[2], planeZ + rVn), ceilClip - rVn);
+        const rVn = Math.max(0.5, (apex[2] - planeZ) / 2);
+        const _czn = planeZ + rVn;
         const CnC = [_czn === Cn[2] ? Cn[0] : Cn[0] + (_czn - Cn[2]) * v[0], _czn === Cn[2] ? Cn[1] : Cn[1] + (_czn - Cn[2]) * v[1], _czn];
         const nearCorner = function (su, sv) { return [CnC[0] + su * rHn * u[0] + sv * rVn * v[0], CnC[1] + su * rHn * u[1] + sv * rVn * v[1], CnC[2] + su * rHn * u[2] + sv * rVn * v[2]]; };
         const nTL = castTo.call(this, nearCorner(-1, 1)), nTR = castTo.call(this, nearCorner(1, 1));
