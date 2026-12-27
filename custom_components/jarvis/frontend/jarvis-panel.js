@@ -5938,7 +5938,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const sides = [face.call(this, nBL, nTL, fTL, fBL), face.call(this, nTR, nBR, fBR, fTR), face.call(this, nBL, nBR, fBR, fBL)]; // top face (deckel) removed
         // Ground footprint: bind near bottom edge to far bottom edge,
         // sampled so the binding stops at walls.
-        const fp = [[nBL[0], nBL[1], planeZ + 0.1], [nBR[0], nBR[1], planeZ + 0.1]].concat(edgeSamples.call(this, nBR, fBR).map(function (pt) { return [pt[0], pt[1], planeZ + 0.1]; }), [[fBR[0], fBR[1], planeZ + 0.1], [fBL[0], fBL[1], planeZ + 0.1]]);
+        // Ground footprint: all four edges sampled + wall-clipped, projected
+        // to the ground plane - no straight far edge through walls.
+        const _g = function (pt) { return [pt[0], pt[1], planeZ + 0.1]; };
+        const fp = [_g(nBL)].concat(edgeSamples.call(this, nBL, nBR).map(_g), [_g(nBR)], edgeSamples.call(this, nBR, fBR).map(_g), [_g(fBR)], edgeSamples.call(this, fBR, fBL).map(_g), [_g(fBL)], edgeSamples.call(this, fBL, nBL).map(_g));
         const nearFace = [nTL, nTR, nBR, nBL];
         // 3D mantle: quads apex -> far-rectangle edges (top/right/bottom/left)
         const surf = edgePoints.map(function (pts) { return [apex].concat(pts); });
