@@ -1609,22 +1609,16 @@ const JARVIS3D = (function () {
         var _cc = ov.color || '#00f2fe';
         var _pp = function (pts) { return pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' '); };
 
-        // Unified 3D frustum: complete pyramid from apex to ground
-        // Draw mantle surfaces with higher opacity for visibility
+        // Ground footprint - main visible part (solid fill)
+        if (ov.fp && ov.fp.length >= 3) {
+          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.4) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.2" stroke-linejoin="round" pointer-events="none"/>';
+        }
+
+        // Mantle surfaces - side walls of the frustum (semi-transparent)
         if (ov.surf && ov.surf.length) {
           ov.surf.forEach(function (poly) {
-            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.35) + '" stroke="' + _hexA(_cc, 0.6) + '" stroke-width="0.7" stroke-linejoin="round" pointer-events="none"/>';
+            body += '<polygon class="iso-cam-cone" points="' + _pp(poly) + '" fill="' + _hexA(_cc, 0.2) + '" stroke="none" pointer-events="none"/>';
           });
-        }
-
-        // Ground footprint where frustum touches floor
-        if (ov.fp && ov.fp.length >= 3) {
-          body += '<polygon class="iso-cam-cone" points="' + _pp(ov.fp) + '" fill="' + _hexA(_cc, 0.35) + '" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
-        }
-
-        // Far face outline (dashed) to show the pyramid's end
-        if (ov.base && ov.base.length >= 3) {
-          body += '<polygon class="iso-cam-cont" points="' + _pp(ov.base) + '" fill="none" stroke="' + _hexA(_cc, 0.7) + '" stroke-width="0.8" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
         }
 
         // Apex dot + number
