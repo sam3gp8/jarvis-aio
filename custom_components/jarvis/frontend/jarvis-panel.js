@@ -5826,8 +5826,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           for (let k = 0; k <= e.n; k++) {
             const t = k / e.n;
             const P = [e.a[0] + (e.b[0] - e.a[0]) * t, e.a[1] + (e.b[1] - e.a[1]) * t, e.a[2] + (e.b[2] - e.a[2]) * t];
-            const dx = P[0] - apex[0], dy = P[1] - apex[1], dz = P[2] - apex[2];
-            const hit = this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy, dz), ceilClip, false, polys);   // clip to ground plane so mantle touches floor
+            const dx = P[0] - apex[0], dy = P[1] - apex[1];
+            // Cast ray HORIZONTALLY toward the far rectangle point's horizontal direction
+            // This ensures the ray hits the ground plane and mantle touches floor
+            const hit = this._rayCast3d(apex, Math.atan2(dy, dx), 0, walls, gaps, planeZ, hLen, ceilClip, false, polys);
             pts.push(hit);
             if (k > 0) perimeter.push(hit); // skip duplicate corner, shared with previous edge
           }
