@@ -1641,11 +1641,15 @@ const JARVIS3D = (function () {
         // side surfaces + ground footprint only, no far/near face rectangle
         // (base/near data stay on the cone object for tests/geometry).
         body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
-        // Side edges (apex -> far-face corners): the cone's silhouette, so
-        // it reads as a cone from the apex, not as a sheet past the house.
-        if (ov.edges) ov.edges.forEach(function (pts) {
+        // Outline: the near (lens-plane) perimeter plus the 4 corner rays
+        // near->far. The far end stays OPEN (no far-perimeter rectangle) and
+        // the corner rays read as the wedge's side walls.
+        if (ov.near && ov.near.length >= 2) {
+          body += '<polygon class="iso-cam-cone" points="' + pp(ov.near) + '" fill="none" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.2" stroke-linejoin="round" pointer-events="none"/>';
+        }
+        if (ov.rays) ov.rays.forEach(function (pts) {
           if (pts.length < 2) return;
-          body += '<polyline class="iso-cam-cone" points="' + pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+          body += '<polyline class="iso-cam-cone" points="' + pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.95) + '" stroke-width="1.2" stroke-linejoin="round" pointer-events="none"/>';
         });
         if (ov.apex) {
           var _as = project(ov.apex, theta);
@@ -6377,7 +6381,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           for (let j = 0; j + 1 < run.length; j++) fpSplit.push(run[j]);
         }
         const fpPts = fpSplit.map(function (p) { return [p[0], p[1], planeZ + 0.1]; });
-        if (fpPts.length >= 2 && base.length >= 3) out.push({ surf: surf, base: base, near: near, fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut });
+        // Corner rays: near corner -> far corner for each of the 4 rectangle
+        // corners (edge start points). These are the wedge's side borders —
+        // drawn instead of the far-perimeter loop, so the far end stays open.
+        const rays = farEdges.map(function (fe, ei) { return [nearEdges[ei][0].p, fe[0].p]; });
+        if (fpPts.length >= 2 && base.length >= 3) out.push({ surf: surf, base: base, near: near, fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut, rays: rays });
         coneIdx++;
       });
     });
