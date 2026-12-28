@@ -21,7 +21,7 @@ function grab(name) {
   return rest.slice(0, j + 4);
 }
 const S = {};
-for (const k of ['_segIntersect', '_rayCast3d', '_house3dWalls3d', '_house3dCameraCones', '_camVfov', '_splitChord']) {
+for (const k of ['_segIntersect', '_rayCast3d', '_house3dWalls3d', '_house3dCameraCones', '_camVfov', '_camNearDistFt', '_splitChord', '_camNearDistFt']) {
   eval('S.' + k + ' = ' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ';');
 }
 const ctx0 = { _segIntersect: S._segIntersect };
@@ -65,7 +65,7 @@ const CAMS = {
 };
 const ctx = {
   _segIntersect: S._segIntersect, _rayCast3d: S._rayCast3d, _house3dWalls3d: S._house3dWalls3d,
-  _house3dCameraCones: S._house3dCameraCones, _camVfov: S._camVfov, _splitChord: S._splitChord,
+  _house3dCameraCones: S._house3dCameraCones, _camVfov: S._camVfov, _splitChord: S._splitChord, _camNearDistFt: S._camNearDistFt,
   _getFloorCameras: () => CAMS, _getFloorPlan: () => LIVE_PLAN, _getFloorElements: () => ({}),
   _planGeometrySaved(floor) {
     const rooms = (LIVE_PLAN[floor] || {}).rooms || [];
@@ -103,8 +103,14 @@ function crossingsBetween(a, b) {
 }
 let badRadial = 0, badChord = 0;
 cones.forEach((c, ci) => {
+  // Radial edges: apex -> surf quad vertices (raycast samples; chord-split
+  // display points are NOT raycast-clean, so they no longer belong here).
+  const seen = new Set();
+  c.surf.forEach(poly => poly.forEach(P => {
+    const key = P[0].toFixed(4) + ',' + P[1].toFixed(4) + ',' + P[2].toFixed(4);
+    if (!seen.has(key)) { seen.add(key); if (crossingsBetween(c.apex, P) > 0) badRadial++; }
+  }));
   c.edges.forEach(e => {
-    e.forEach(P => { if (crossingsBetween(c.apex, P) > 0) badRadial++; });
     for (let i = 0; i + 1 < e.length; i++) if (crossingsBetween(e[i], e[i + 1]) > 0) badChord++;
   });
   // far face at SET range: unclipped corner horizontal radius ~ hLen/cos(hfov/2)
@@ -115,11 +121,32 @@ cones.forEach((c, ci) => {
 });
 check('no radial edge (apex->sample) crosses a wall', badRadial === 0, badRadial + ' bad');
 check('no perimeter chord crosses a wall', badChord === 0, badChord + ' bad');
+// A far-face point on a slab plane is legitimate when it lies ON the far
+// face (axial distance ~ hLen) or ON a wall (raycast-clipped). The old bug
+// pulled points onto floor/ceiling planes at short axial distance.
 let okPlane = true;
-cones.forEach(c => c.base.forEach(p => {
-  const R = Math.hypot(p[0] - c.apex[0], p[1] - c.apex[1]);
-  if ((Math.abs(p[2]) < 0.05 || Math.abs(p[2] - 19) < 0.05) && R < 100) okPlane = false;
-}));
+cones.forEach((c, ci) => {
+  const cam = CAMS['1f'][ci];
+  const hLen = cam.range * 0.2;
+  const angRad = (cam.angle != null ? cam.angle : 270) * Math.PI / 180;
+  const tiltRad = Math.max(-60, Math.min(30, cam.tilt != null ? cam.tilt : 0)) * Math.PI / 180;
+  const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
+  c.base.forEach(p => {
+    if (!(Math.abs(p[2]) < 0.05 || Math.abs(p[2] - 19) < 0.05)) return;
+    const axial = (p[0] - c.apex[0]) * axis[0] + (p[1] - c.apex[1]) * axis[1] + (p[2] - c.apex[2]) * axis[2];
+    if (axial >= 0.95 * hLen) return; // on the far face: cross-section line
+    // wall-clipped? plan position on any wall segment (within 0.05 ft)
+    const onWall = walls3d.walls.some(w => {
+      const dx = w.x1 - w.x0, dy = w.y1 - w.y0;
+      const L2 = dx * dx + dy * dy;
+      if (L2 < 1e-9) return false;
+      let t = ((p[0] - w.x0) * dx + (p[1] - w.y0) * dy) / L2;
+      t = Math.max(0, Math.min(1, t));
+      return Math.hypot(p[0] - (w.x0 + t * dx), p[1] - (w.y0 + t * dy)) < 0.05;
+    });
+    if (!onWall) okPlane = false;
+  });
+});
 check('far faces not plane-pulled near apex (cam1 regression)', okPlane);
 const FT = 0.2;
 const feetPlan = {};

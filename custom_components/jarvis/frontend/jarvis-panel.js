@@ -1637,6 +1637,11 @@ const JARVIS3D = (function () {
           }).join(' ');
           body += '<path class="iso-cam-cone" d="' + sd + '" fill="' + _hexA(_cc, 0.12) + '" stroke="none" pointer-events="none"/>';
         }
+        if (ov.near && ov.near.length >= 3) {
+          // Near face (lens plane): dashed like the far face, lighter, so the
+          // cone visibly starts at the focal-length distance, not at a point.
+          body += '<polygon class="iso-cam-cone" points="' + pp(ov.near) + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+        }
         if (ov.base && ov.base.length >= 3) {
           // Far face (deckel): the clipped far rectangle — dashed so it
           // reads as the far end of THIS camera, not as a wall.
@@ -6192,6 +6197,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // upper boundary rays swept across hfov, wall-clipped, chords split,
   // projected to the floor plane — no ceiling projection.
   // Returns { surf (apex fan triangles), base (clipped far perimeter), fp } in feet.
+  _camNearDistFt(cam) {
+    const f = cam && cam.fov_lens;
+    return (isFinite(f) && f > 0) ? Math.min(10, Math.max(1, 3.28 * f / 2.8)) : 3.28;
+  }
+
   _house3dCameraCones(floor, camsSrc) {
     const FT = 0.2, cams = camsSrc || this._getFloorCameras();
     // Per-camera identity for the 3D overlay: distinct palette colour + index
@@ -6231,89 +6241,150 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const angRad = ang * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
         const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
         const hLen = rng * FT; // far face at the SET range (sight distance)
-        const rH = hLen * Math.tan(hfov / 2 * Math.PI / 180);
-        const rV = hLen * Math.tan(vfov / 2 * Math.PI / 180);
+        const dNear = Math.min(this._camNearDistFt(cam), hLen * 0.5); // near face at the lens plane
         const u = [-Math.sin(angRad), Math.cos(angRad), 0]; // horizontal, ⊥ axis
         const v = [axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2], axis[0] * u[1] - axis[1] * u[0]]; // axis × u
-        const C = [apex[0] + axis[0] * hLen, apex[1] + axis[1] * hLen, apex[2] + axis[2] * hLen];
-        const corner = function (su, sv) { return [C[0] + su * rH * u[0] + sv * rV * v[0], C[1] + su * rH * u[1] + sv * rV * v[1], C[2] + su * rH * u[2] + sv * rV * v[2]]; };
-        const NH = Math.max(12, Math.round(hfov / 1.5)), NV = Math.max(8, Math.round(vfov / 1.5));
-        // Perimeter edges in order: top (TL→TR), right (TR→BR), bottom (BR→BL), left (BL→TL).
-        const edges = [
-          { a: corner(-1, 1), b: corner(1, 1), n: NH },
-          { a: corner(1, 1), b: corner(1, -1), n: NV },
-          { a: corner(1, -1), b: corner(-1, -1), n: NH },
-          { a: corner(-1, -1), b: corner(-1, 1), n: NV }
-        ];
-        // Clip each rectangle edge to the slab [planeZ, ceilClip] FIRST: the
-        // far face is the rectangle ∩ slab, so its top/bottom edges sit on
-        // the ceiling/ground planes at range h — not where a ray from the
-        // apex hits those planes near the camera (that zigzagged the side
-        // edges 28 ft -> 222 ft -> 22 ft on camera 1). Only then raycast
-        // against walls (noPlanes), so walls still occlude the far face.
-        const clipSlab = function (a, b) {
-          const dz = b[2] - a[2];
-          if (Math.abs(dz) < 1e-9) return (a[2] >= planeZ && a[2] <= ceilClip) ? [a, b] : null;
-          const t0 = (planeZ - a[2]) / dz, t1 = (ceilClip - a[2]) / dz;
-          const lo = Math.max(0, Math.min(t0, t1)), hi = Math.min(1, Math.max(t0, t1));
-          if (lo > hi) return null; // edge entirely above ceiling / below ground
-          return [[a[0] + (b[0] - a[0]) * lo, a[1] + (b[1] - a[1]) * lo, a[2] + dz * lo],
-                  [a[0] + (b[0] - a[0]) * hi, a[1] + (b[1] - a[1]) * hi, a[2] + dz * hi]];
+        const rectAt = function (d) {
+          const rH = d * Math.tan(hfov / 2 * Math.PI / 180), rV = d * Math.tan(vfov / 2 * Math.PI / 180);
+          const C = [apex[0] + axis[0] * d, apex[1] + axis[1] * d, apex[2] + axis[2] * d];
+          return { rH: rH, rV: rV, C: C, corner: function (su, sv) {
+            return [C[0] + su * rH * u[0] + sv * rV * v[0], C[1] + su * rH * u[1] + sv * rV * v[1], C[2] + su * rH * u[2] + sv * rV * v[2]];
+          } };
         };
-        const perimeter = [], edgePoints = [];
-        edges.forEach(function (e) {
-          const seg = clipSlab(e.a, e.b);
-          if (!seg) return; // boundary comes from the neighbouring edges' crossings
-          const pts = [];
-          for (let k = 0; k <= e.n; k++) {
-            const t = k / e.n;
-            const P = [seg[0][0] + (seg[1][0] - seg[0][0]) * t, seg[0][1] + (seg[1][1] - seg[0][1]) * t, seg[0][2] + (seg[1][2] - seg[0][2]) * t];
-            const dx = P[0] - apex[0], dy = P[1] - apex[1], dz = P[2] - apex[2];
-            pts.push(this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy), ceilClip, undefined, true));
+        const NH = Math.max(12, Math.round(hfov / 1.5)), NV = Math.max(8, Math.round(vfov / 1.5));
+        // Perimeter edges in order: top (TL->TR), right (TR->BR), bottom (BR->BL), left (BL->TL).
+        const edgeDefs = [
+          { a: [-1, 1], b: [1, 1], n: NH },
+          { a: [1, 1], b: [1, -1], n: NV },
+          { a: [1, -1], b: [-1, -1], n: NH },
+          { a: [-1, -1], b: [-1, 1], n: NV }
+        ];
+        const raycastPt = function (P) {
+          const dx = P[0] - apex[0], dy = P[1] - apex[1], dz = P[2] - apex[2];
+          return this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy), ceilClip, undefined, true);
+        };
+        // Sample one face (rectangle ∩ slab [planeZ, ceilClip]): each edge's
+        // samples are slab-clipped along the edge, then raycast from the apex
+        // against walls (noPlanes). An edge lying entirely outside the slab
+        // contributes the face plane's cross-section line at the slab plane
+        // instead of being dropped. Returns per-edge lists of {p, t} (t = edge
+        // parameter), chords split at wall crossings.
+        const sampleFace = function (d) {
+          const face = rectAt(d), C = face.C;
+          return edgeDefs.map(function (e) {
+            const A = face.corner(e.a[0], e.a[1]), B = face.corner(e.b[0], e.b[1]);
+            let seg = null, refA = A, refB = B;
+            const dz = B[2] - A[2];
+            if (Math.abs(dz) < 1e-9) {
+              if (A[2] >= planeZ && A[2] <= ceilClip) seg = [A, B];
+            } else {
+              const t0 = (planeZ - A[2]) / dz, t1 = (ceilClip - A[2]) / dz;
+              const lo = Math.max(0, Math.min(t0, t1)), hi = Math.min(1, Math.max(t0, t1));
+              if (lo <= hi) {
+                seg = [[A[0] + (B[0] - A[0]) * lo, A[1] + (B[1] - A[1]) * lo, A[2] + dz * lo],
+                       [A[0] + (B[0] - A[0]) * hi, A[1] + (B[1] - A[1]) * hi, A[2] + dz * hi]];
+              }
+            }
+            const raw = [];
+            if (seg) {
+              for (let k = 0; k <= e.n; k++) {
+                const t = k / e.n;
+                raw.push({ p: raycastPt.call(this, [seg[0][0] + (seg[1][0] - seg[0][0]) * t, seg[0][1] + (seg[1][1] - seg[0][1]) * t, seg[0][2] + (seg[1][2] - seg[0][2]) * t]), t: t });
+              }
+            } else {
+              // Cross-section line of the face plane at the slab boundary.
+              const slabZ = A[2] > ceilClip ? ceilClip : planeZ;
+              const beta = (slabZ - C[2]) / v[2];
+              refA = [C[0] - face.rH * u[0] + beta * v[0], C[1] - face.rH * u[1] + beta * v[1], slabZ];
+              refB = [C[0] + face.rH * u[0] + beta * v[0], C[1] + face.rH * u[1] + beta * v[1], slabZ];
+              for (let k = 0; k <= e.n; k++) {
+                const t = k / e.n, s = -1 + 2 * t;
+                raw.push({ p: raycastPt.call(this, [C[0] + s * face.rH * u[0] + beta * v[0], C[1] + s * face.rH * u[1] + beta * v[1], slabZ]), t: t });
+              }
+            }
+            // NO chord splitting here: the mantle pairs near/far samples by
+            // index (same ray from the apex), so inserted chord points would
+            // break the radial correspondence. Face loops split chords via
+            // splitLoop instead.
+            return raw;
+          }, this);
+        };
+        const nearEdges = sampleFace.call(this, dNear);
+        const farEdges = sampleFace.call(this, hLen);
+        // Face loops: concatenate the split per-edge samples and split every
+        // consecutive pair INCLUDING the closing pair, so no face edge cuts
+        // a wall (previously the implicit close of the far face cut diagonally
+        // across the plan when an edge fell outside the slab).
+        const splitLoop = function (edges) {
+          const loop = [];
+          edges.forEach(function (pts) { pts.forEach(function (q) { loop.push(q.p); }); });
+          const out = [];
+          for (let i = 0; i < loop.length; i++) {
+            const a = loop[i], b = loop[(i + 1) % loop.length];
+            if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) < 1e-9) { out.push(a); continue; }
+            const run = this._splitChord(a, b, walls, gaps);
+            for (let j = 0; j + 1 < run.length; j++) out.push(run[j]);
           }
-          // Split every chord between samples at wall crossings so the fan
-          // surface and the edge polylines stop exactly at walls.
-          const split = [];
+          return out;
+        };
+        const base = splitLoop.call(this, farEdges);
+        const near = splitLoop.call(this, nearEdges);
+        // Side surfaces: quad strips between corresponding near/far samples
+        // (same index = same ray from the apex). Both endpoints of every
+        // connecting edge are raycast-clipped on that ray, so the mantle
+        // stops exactly at walls instead of fanning from the apex point
+        // through wall corners.
+        const surf = [];
+        for (let ei = 0; ei < 4; ei++) {
+          const ne = nearEdges[ei], fe = farEdges[ei];
+          for (let k = 0; k + 1 < ne.length && k + 1 < fe.length; k++) {
+            surf.push([ne[k].p, ne[k + 1].p, fe[k + 1].p, fe[k].p]);
+          }
+        }
+        // Edge polylines: split chords at wall crossings too (display-only,
+        // no ray pairing needed here).
+        const edgesOut = farEdges.map(function (pts) {
+          const out = [];
           for (let k = 0; k + 1 < pts.length; k++) {
-            const run = this._splitChord(pts[k], pts[k + 1], walls, gaps);
-            for (let j = 0; j + 1 < run.length; j++) split.push(run[j]);
+            const run = this._splitChord(pts[k].p, pts[k + 1].p, walls, gaps);
+            for (let j = 0; j + 1 < run.length; j++) out.push(run[j]);
           }
-          split.push(pts[pts.length - 1]);
-          edgePoints.push(split);
-          split.forEach(function (p, k) { if (k > 0) perimeter.push(p); }); // skip duplicate corner, shared with previous edge
+          out.push(pts[pts.length - 1].p);
+          return out;
         }, this);
-        // Side surfaces: triangle fan apex -> clipped perimeter edge.
-        const tris = [];
-        edgePoints.forEach(function (pts) {
-          for (let i = 0; i + 1 < pts.length; i++) tris.push([apex, pts[i], pts[i + 1]]);
-        });
-        // Footprint: FOV wedge's ground section — lower + upper boundary
-        // rays swept across hfov, wall- and ceiling-clipped (ceilClip, so
-        // up-going rays stop at the ceiling instead of flying to range cap
-        // and projecting past walls), chords split at wall crossings,
-        // then projected to the floor plane.
+        // Footprint: the frustum's ground section — lower-boundary arc (wall-
+        // and floor-clipped), far-face ∩ floor line, side chords. Split at
+        // z = planeZ + 0.45 so wall bands actually contain the chords (at
+        // planeZ + 0.1 they fall below every wall's z0), then draw at
+        // planeZ + 0.1. No ceiling projection: up-going boundary rays do not
+        // bound the ground section.
         const N = Math.max(24, Math.round(hfov / 1.5));
         const a0 = (ang - hfov / 2) * Math.PI / 180, step = (hfov * Math.PI / 180) / N;
         const phiNear = Math.max(-89, Math.min(89, (tilt - vfov / 2) * Math.PI / 180));
-        const phiFar = Math.max(-89, Math.min(89, (tilt + vfov / 2) * Math.PI / 180));
-        const loRaw = [], hiRaw = [];
+        const loArc = [];
         for (let i = 0; i <= N; i++) {
-          const th = a0 + i * step;
-          loRaw.push(this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, hLen, ceilClip, true));
-          hiRaw.push(this._rayCast3d(apex, th, phiFar, walls, gaps, planeZ, hLen, ceilClip, true));
+          const p = this._rayCast3d(apex, a0 + i * step, phiNear, walls, gaps, planeZ, hLen, ceilClip, true);
+          loArc.push([p[0], p[1], planeZ + 0.45]);
         }
-        const fpLoop = loRaw.concat(hiRaw.slice().reverse());
-        const fpPts = [];
-        for (let i = 0; i + 1 < fpLoop.length; i++) {
-          const run = this._splitChord(fpLoop[i], fpLoop[i + 1], walls, gaps);
-          for (let j = 0; j + 1 < run.length; j++) fpPts.push([run[j][0], run[j][1], planeZ + 0.1]);
+        const faceFar = rectAt(hLen);
+        const betaFloor = (planeZ - faceFar.C[2]) / v[2];
+        const outerArc = [];
+        for (let k = 0; k <= N; k++) {
+          const s = -1 + 2 * k / N;
+          const Q = [faceFar.C[0] + s * faceFar.rH * u[0] + betaFloor * v[0], faceFar.C[1] + s * faceFar.rH * u[1] + betaFloor * v[1], planeZ];
+          const p = raycastPt.call(this, Q);
+          outerArc.push([p[0], p[1], planeZ + 0.45]);
         }
-        fpPts.push([fpLoop[fpLoop.length - 1][0], fpLoop[fpLoop.length - 1][1], planeZ + 0.1]);
-        // Closing edge (last -> first, same azimuth): split it too — the
-        // polygon renderer closes implicitly, so it must not cut a wall.
-        const closeRun = this._splitChord(fpLoop[fpLoop.length - 1], fpLoop[0], walls, gaps);
-        for (let j = 1; j + 1 < closeRun.length; j++) fpPts.push([closeRun[j][0], closeRun[j][1], planeZ + 0.1]);
-        if (fpPts.length >= 2 && perimeter.length >= 4) out.push({ surf: tris, base: perimeter, fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints });
+        const fpLoop = loArc.concat(outerArc.slice().reverse());
+        const fpSplit = [];
+        for (let i = 0; i < fpLoop.length; i++) {
+          const a = fpLoop[i], b = fpLoop[(i + 1) % fpLoop.length];
+          if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-9) { fpSplit.push(a); continue; }
+          const run = this._splitChord(a, b, walls, gaps);
+          for (let j = 0; j + 1 < run.length; j++) fpSplit.push(run[j]);
+        }
+        const fpPts = fpSplit.map(function (p) { return [p[0], p[1], planeZ + 0.1]; });
+        if (fpPts.length >= 2 && base.length >= 3) out.push({ surf: surf, base: base, near: near, fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut });
         coneIdx++;
       });
     });

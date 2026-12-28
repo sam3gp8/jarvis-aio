@@ -26,7 +26,7 @@ function grab(name) {
 }
 const METHODS = ['_segIntersect', '_zonePoints', '_polyWinding', '_edgeNormal', '_wallFromNormal', '_edgeForWall',
   '_anchorPts', '_openingAnchorRooms', '_planGeometrySaved', '_rayCast3d', '_splitChord',
-  '_house3dWalls3d', '_house3dCameraCones', '_camVfov'];
+  '_house3dWalls3d', '_house3dCameraCones', '_camVfov', '_camNearDistFt'];
 const S = {};
 for (const k of METHODS) eval('S.' + k + ' = ' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ';');
 const ctx = {};
@@ -67,8 +67,14 @@ Object.keys(FIX.cameras).forEach(fk => {
     if (!cones || !cones.length) { console.log('NO CONE for', cam.entity); totalBad++; return; }
     const c = cones[0];
     let badRadial = 0, badChord = 0, badFp = 0;
+    // Radial: apex -> surf quad vertices (raycast samples only; chord-split
+    // display points are not raycast-clean radially).
+    const seenR = new Set();
+    c.surf.forEach(poly => poly.forEach(P => {
+      const key = P[0].toFixed(4) + ',' + P[1].toFixed(4) + ',' + P[2].toFixed(4);
+      if (!seenR.has(key)) { seenR.add(key); if (crossings(c.apex, P, walls, gaps).length) badRadial++; }
+    }));
     c.edges.forEach(e => {
-      e.forEach(P => { if (crossings(c.apex, P, walls, gaps).length) badRadial++; });
       for (let i = 0; i + 1 < e.length; i++) if (crossings(e[i], e[i + 1], walls, gaps).length) badChord++;
     });
     for (let i = 0; i < c.fp.length; i++) {
