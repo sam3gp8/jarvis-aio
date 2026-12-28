@@ -6125,7 +6125,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const t = Math.hypot(ip.x - apex[0], ip.y - apex[1]) / Math.max(cf, 0.05);
       if (t <= 0.05 || t >= best) continue;
       const z = apex[2] + t * sf;
-      if (wallZCheck !== false && (z < w.z0 || z > w.z1)) continue;
+      if (wallZCheck !== false && (z < w.z0 - 1e-6 || z > w.z1 + 1e-6)) continue;
       let inOpening = false; // door/window: pass through inside the opening's z-range
       for (let gi = 0; gi < gaps.length; gi++) {
         const g = gaps[gi];
@@ -6158,7 +6158,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const t = Math.hypot(ip.x - a[0], ip.y - a[1]) / dH;
         if (t <= 1e-6 || t >= 1) continue; // at start, or at q (already raycasted)
         const z = a[2] + (q[2] - a[2]) * t;
-        if (z < w.z0 || z > w.z1) continue;
+        if (z < w.z0 - 1e-6 || z > w.z1 + 1e-6) continue;
         let inGap = false;
         for (let gi = 0; gi < gaps.length; gi++) {
           const g = gaps[gi];
@@ -6288,9 +6288,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           for (let i = 0; i + 1 < pts.length; i++) tris.push([apex, pts[i], pts[i + 1]]);
         });
         // Footprint: FOV wedge's ground section — lower + upper boundary
-        // rays swept across hfov, wall-clipped (no ceiling clip: the ray's
-        // floor section is bounded by walls/range only), chords split at
-        // wall crossings, then projected to the floor plane.
+        // rays swept across hfov, wall- and ceiling-clipped (ceilClip, so
+        // up-going rays stop at the ceiling instead of flying to range cap
+        // and projecting past walls), chords split at wall crossings,
+        // then projected to the floor plane.
         const N = Math.max(24, Math.round(hfov / 1.5));
         const a0 = (ang - hfov / 2) * Math.PI / 180, step = (hfov * Math.PI / 180) / N;
         const phiNear = Math.max(-89, Math.min(89, (tilt - vfov / 2) * Math.PI / 180));
@@ -6298,8 +6299,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const loRaw = [], hiRaw = [];
         for (let i = 0; i <= N; i++) {
           const th = a0 + i * step;
-          loRaw.push(this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, hLen, null, true));
-          hiRaw.push(this._rayCast3d(apex, th, phiFar, walls, gaps, planeZ, hLen, null, true));
+          loRaw.push(this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, hLen, ceilClip, true));
+          hiRaw.push(this._rayCast3d(apex, th, phiFar, walls, gaps, planeZ, hLen, ceilClip, true));
         }
         const fpLoop = loRaw.concat(hiRaw.slice().reverse());
         const fpPts = [];
@@ -6308,6 +6309,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           for (let j = 0; j + 1 < run.length; j++) fpPts.push([run[j][0], run[j][1], planeZ + 0.1]);
         }
         fpPts.push([fpLoop[fpLoop.length - 1][0], fpLoop[fpLoop.length - 1][1], planeZ + 0.1]);
+        // Closing edge (last -> first, same azimuth): split it too — the
+        // polygon renderer closes implicitly, so it must not cut a wall.
+        const closeRun = this._splitChord(fpLoop[fpLoop.length - 1], fpLoop[0], walls, gaps);
+        for (let j = 1; j + 1 < closeRun.length; j++) fpPts.push([closeRun[j][0], closeRun[j][1], planeZ + 0.1]);
         if (fpPts.length >= 2 && perimeter.length >= 4) out.push({ surf: tris, base: perimeter, fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints });
         coneIdx++;
       });
