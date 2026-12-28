@@ -1637,16 +1637,9 @@ const JARVIS3D = (function () {
           }).join(' ');
           body += '<path class="iso-cam-cone" d="' + sd + '" fill="' + _hexA(_cc, 0.12) + '" stroke="none" pointer-events="none"/>';
         }
-        if (ov.near && ov.near.length >= 3) {
-          // Near face (lens plane): dashed like the far face, lighter, so the
-          // cone visibly starts at the focal-length distance, not at a point.
-          body += '<polygon class="iso-cam-cone" points="' + pp(ov.near) + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
-        }
-        if (ov.base && ov.base.length >= 3) {
-          // Far face (deckel): the clipped far rectangle — dashed so it
-          // reads as the far end of THIS camera, not as a wall.
-          body += '<polygon class="iso-cam-cone" points="' + pp(ov.base) + '" fill="' + _hexA(_cc, 0.15) + '" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
-        }
+        // No end caps: the cone renders as an open wedge (shovel shape) —
+        // side surfaces + ground footprint only, no far/near face rectangle
+        // (base/near data stay on the cone object for tests/geometry).
         body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
         // Side edges (apex -> far-face corners): the cone's silhouette, so
         // it reads as a cone from the apex, not as a sheet past the house.
