@@ -6313,10 +6313,13 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // are cast on the SAME ray, so mantel quads are radial by
         // construction and stop at the first wall / storey slab on that ray.
         const tanH = Math.tan(hfov / 2 * Math.PI / 180), tanV = Math.tan(vfov / 2 * Math.PI / 180);
+        // Vertical extent mirrored about the axis line (user request:
+        // FOVs read upside-down): the filled lower-boundary plane now rises
+        // from the apex instead of diving to the ground; aiming is unchanged.
         const dirFor = function (su, sv) {
-          const px = axis[0] + su * tanH * u[0] + sv * tanV * v[0];
-          const py = axis[1] + su * tanH * u[1] + sv * tanV * v[1];
-          const pz = axis[2] + su * tanH * u[2] + sv * tanV * v[2];
+          const px = axis[0] + su * tanH * u[0] - sv * tanV * v[0];
+          const py = axis[1] + su * tanH * u[1] - sv * tanV * v[1];
+          const pz = axis[2] + su * tanH * u[2] - sv * tanV * v[2];
           const len = Math.hypot(px, py, pz);
           return [px / len, py / len, pz / len];
         };
