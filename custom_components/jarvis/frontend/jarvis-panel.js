@@ -6271,7 +6271,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // storey's ceiling (roof plane) — otherwise the upper boundary ray
         // flies off to the range cap and the cone looks like a wild sheet.
         const ceilClip = indoor ? ceilZ : Math.max.apply(null, ORDER.map(fk => JARVIS3D.planZ(fk)[1]));
-        const angRad = ang * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
+        // User request: rotate the frustum 180 degrees from the stored aim.
+        const angRad = (ang + 180) * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
         const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
         const hLen = rng * FT; // far face at the SET range (sight distance)
         const dNear = Math.min(this._camNearDistFt(cam), hLen * 0.5); // near face at the lens plane
@@ -6313,13 +6314,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // are cast on the SAME ray, so mantel quads are radial by
         // construction and stop at the first wall / storey slab on that ray.
         const tanH = Math.tan(hfov / 2 * Math.PI / 180), tanV = Math.tan(vfov / 2 * Math.PI / 180);
-        // Vertical extent mirrored about the axis line (user request:
-        // FOVs read upside-down): the filled lower-boundary plane now rises
-        // from the apex instead of diving to the ground; aiming is unchanged.
         const dirFor = function (su, sv) {
-          const px = axis[0] + su * tanH * u[0] - sv * tanV * v[0];
-          const py = axis[1] + su * tanH * u[1] - sv * tanV * v[1];
-          const pz = axis[2] + su * tanH * u[2] - sv * tanV * v[2];
+          const px = axis[0] + su * tanH * u[0] + sv * tanV * v[0];
+          const py = axis[1] + su * tanH * u[1] + sv * tanV * v[1];
+          const pz = axis[2] + su * tanH * u[2] + sv * tanV * v[2];
           const len = Math.hypot(px, py, pz);
           return [px / len, py / len, pz / len];
         };

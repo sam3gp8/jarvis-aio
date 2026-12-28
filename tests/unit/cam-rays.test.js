@@ -112,7 +112,7 @@ cones.forEach((c, ci) => {
   check('cone ' + ci + ' is a full frustum (surf + near + far face)', Array.isArray(c.surf) && c.surf.length > 0 && c.near.length >= 3 && c.base.length >= 3, 'surf ' + (c.surf || []).length + ' near ' + (c.near || []).length + ' base ' + (c.base || []).length);
   // Face points lie on a plane at axis-distance d: invariant is the
   // projection onto the camera axis (corners are farther in Euclidean terms).
-  const ax = [Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.cos(cam.angle * Math.PI / 180), Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.sin(cam.angle * Math.PI / 180), Math.sin((cam.tilt || 0) * Math.PI / 180)];
+  const ax = [Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.cos((cam.angle + 180) * Math.PI / 180), Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.sin((cam.angle + 180) * Math.PI / 180), Math.sin((cam.tilt || 0) * Math.PI / 180)];
   const proj = p => (p[0] - c.apex[0]) * ax[0] + (p[1] - c.apex[1]) * ax[1] + (p[2] - c.apex[2]) * ax[2];
   const nearP = c.near.map(proj);
   check('cone ' + ci + ' near face at focal distance (axis projection <= dNear, some unclipped reach it)', Math.max(...nearP) >= 0.7 * dNear && Math.max(...nearP) <= dNear + 0.01, 'maxNearProj ' + Math.max(...nearP).toFixed(2) + ' expect ' + dNear.toFixed(2));
