@@ -1629,31 +1629,47 @@ const JARVIS3D = (function () {
         // distinguishable by colour + the dashed far face + apex number.
         var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
         var _cc = ov.color || '#00f2fe';
+        // Open-ended frustum: only the side surfaces and the floor section
+        // are coloured (filled). Near and far faces are outlines only.
+        // Lines are dashed, except segments that hit an object (hit flag
+        // from _house3dCameraCones) which are drawn solid.
+        var _segRuns = function (segs) {
+          // Group consecutive segments by hit flag -> runs of point lists.
+          var runs = [], cur = null;
+          segs.forEach(function (sg) {
+            if (!cur || cur.hit !== sg.hit) { cur = { hit: sg.hit, pts: [sg.a] }; runs.push(cur); }
+            cur.pts.push(sg.b);
+          });
+          return runs;
+        };
+        var _drawSegs = function (segs, closed) {
+          if (!segs || !segs.length) return '';
+          var out = '';
+          _segRuns(segs).forEach(function (run) {
+            var pts = run.pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ');
+            if (closed && run.hit) pts += ' ' + pts.split(' ')[0]; // close solid runs
+            out += '<polyline class="iso-cam-cone" points="' + pts + '" fill="none" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-linejoin="round"' + (run.hit ? '' : ' stroke-dasharray="4 3"') + ' pointer-events="none"/>';
+          });
+          return out;
+        };
         if (ov.surf && ov.surf.length) {
-          // Mantle: one filled path (triangle fan apex -> base ring), no
-          // stroke, so no mesh edges show between the fan triangles.
+          // Side surfaces: coloured fill, no stroke.
           var sd = ov.surf.map(function (poly) {
-            return 'M' + poly.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' L') + ' Z';
+            return 'M' + poly.map(function (p) { var s2 = project(p, theta); return s2[0].toFixed(1) + ',' + s2[1].toFixed(1); }).join(' L') + ' Z';
           }).join(' ');
           body += '<path class="iso-cam-cone" d="' + sd + '" fill="' + _hexA(_cc, 0.12) + '" stroke="none" pointer-events="none"/>';
         }
         if (ov.near && ov.near.length >= 3) {
-          // Near face (lens plane): dashed like the far face, lighter, so the
-          // cone visibly starts at the focal-length distance, not at a point.
-          body += '<polygon class="iso-cam-cone" points="' + pp(ov.near) + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+          // Near face (lens plane): dashed outline only, no fill.
+          body += '<polyline class="iso-cam-cone" points="' + pp(ov.near) + ' ' + pp([ov.near[0]]) + '" fill="none" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
         }
-        if (ov.base && ov.base.length >= 3) {
-          // Far face (deckel): the clipped far rectangle — dashed so it
-          // reads as the far end of THIS camera, not as a wall.
-          body += '<polygon class="iso-cam-cone" points="' + pp(ov.base) + '" fill="' + _hexA(_cc, 0.15) + '" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
-        }
-        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
-        // Side edges (apex -> far-face corners): the cone's silhouette, so
-        // it reads as a cone from the apex, not as a sheet past the house.
-        if (ov.edges) ov.edges.forEach(function (pts) {
-          if (pts.length < 2) return;
-          body += '<polyline class="iso-cam-cone" points="' + pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
-        });
+        // Far face: open end — outline only, dashed unless a segment hits.
+        body += _drawSegs(ov.baseSegs, true);
+        // Floor section: coloured fill + dashed/solid outline.
+        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="none" pointer-events="none"/>';
+        body += _drawSegs(ov.fpSegs, true);
+        // Side edges: dashed unless a segment hits an object.
+        if (ov.edgeSegs) ov.edgeSegs.forEach(function (segs) { body += _drawSegs(segs, false); });
         if (ov.apex) {
           var _as = project(ov.apex, theta);
           body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="3.4" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
@@ -6316,21 +6332,35 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // samples, insert a raycasted midpoint into BOTH lists. Pairing by
         // index (same ray from the apex) is preserved, and the shorter
         // chords stop exactly at walls instead of slicing wall corners.
+        // Refine both face-edge lists together at the SAME parameter: when a
+        // chord would cut through a wall between two samples, insert the
+        // exact wall-hit point (from _splitChord) into the affected list
+        // and the interpolated point at the same parameter into the other
+        // list. The sub-chords end/start exactly on the wall, so the next
+        // pass finds no crossing there — this converges in one step per
+        // crossing, unlike bisection.
         for (let ei = 0; ei < 4; ei++) {
-          for (let guard = 0; guard < 400; guard++) {
-            let splitAt = -1;
+          for (let guard = 0; guard < 200; guard++) {
+            let splitAt = -1, hitPt = null, hitT = 0, hitNear = true;
             for (let k = 0; k + 1 < nearEdges[ei].length; k++) {
-              if (this._splitChord(nearEdges[ei][k].p, nearEdges[ei][k + 1].p, walls, gaps).length > 2 ||
-                  this._splitChord(farEdges[ei][k].p, farEdges[ei][k + 1].p, walls, gaps).length > 2) { splitAt = k; break; }
+              const rn = this._splitChord(nearEdges[ei][k].p, nearEdges[ei][k + 1].p, walls, gaps);
+              const rf = this._splitChord(farEdges[ei][k].p, farEdges[ei][k + 1].p, walls, gaps);
+              if (rn.length > 2) { splitAt = k; hitPt = rn[1]; hitNear = true; }
+              else if (rf.length > 2) { splitAt = k; hitPt = rf[1]; hitNear = false; }
+              if (splitAt >= 0) {
+                const src = hitNear ? nearEdges[ei] : farEdges[ei];
+                const d3 = Math.hypot(src[k + 1].p[0] - src[k].p[0], src[k + 1].p[1] - src[k].p[1], src[k + 1].p[2] - src[k].p[2]);
+                hitT = d3 > 1e-9 ? Math.hypot(hitPt[0] - src[k].p[0], hitPt[1] - src[k].p[1], hitPt[2] - src[k].p[2]) / d3 : 0.5;
+                break;
+              }
             }
             if (splitAt < 0) break;
-            const mk = function (list) {
-              const a = list[splitAt], b = list[splitAt + 1];
-              const mid = raycastPt.call(this, [(a.p[0] + b.p[0]) / 2, (a.p[1] + b.p[1]) / 2, (a.p[2] + b.p[2]) / 2]);
-              return { p: mid, t: (a.t + b.t) / 2 };
-            };
-            nearEdges[ei].splice(splitAt + 1, 0, mk.call(this, nearEdges[ei]));
-            farEdges[ei].splice(splitAt + 1, 0, mk.call(this, farEdges[ei]));
+            const insHit = { p: hitPt, t: (hitNear ? nearEdges[ei] : farEdges[ei])[splitAt].t + (((hitNear ? nearEdges[ei] : farEdges[ei])[splitAt + 1].t - (hitNear ? nearEdges[ei] : farEdges[ei])[splitAt].t) * hitT) };
+            const other = hitNear ? farEdges[ei] : nearEdges[ei];
+            const oa = other[splitAt], ob = other[splitAt + 1];
+            const insOther = { p: [oa.p[0] + (ob.p[0] - oa.p[0]) * hitT, oa.p[1] + (ob.p[1] - oa.p[1]) * hitT, oa.p[2] + (ob.p[2] - oa.p[2]) * hitT], t: oa.t + (ob.t - oa.t) * hitT };
+            (hitNear ? nearEdges[ei] : farEdges[ei]).splice(splitAt + 1, 0, insHit);
+            other.splice(splitAt + 1, 0, insOther);
           }
         }
         // Face loops: concatenate the split per-edge samples and split every
@@ -6406,7 +6436,41 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           for (let j = 0; j + 1 < run.length; j++) fpSplit.push(run[j]);
         }
         const fpPts = fpSplit.map(function (p) { return [p[0], p[1], planeZ + 0.1]; });
-        if (fpPts.length >= 2 && base.length >= 3) out.push({ surf: surf, base: base, near: near, fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut });
+        // Hit flags for the dashed/solid line style: a segment touching an
+        // object (endpoint on a wall, or a split point inserted at a wall
+        // crossing) is drawn solid, all other segments dashed.
+        const onWall = function (p) {
+          for (let wi = 0; wi < walls.length; wi++) {
+            const w = walls[wi];
+            if (p[2] < w.z0 - 1e-6 || p[2] > w.z1 + 1e-6) continue;
+            const dx = w.x1 - w.x0, dy = w.y1 - w.y0, len2 = dx * dx + dy * dy;
+            if (len2 < 1e-12) continue;
+            let tt = ((p[0] - w.x0) * dx + (p[1] - w.y0) * dy) / len2;
+            tt = Math.max(0, Math.min(1, tt));
+            if (Math.hypot(p[0] - (w.x0 + tt * dx), p[1] - (w.y0 + tt * dy)) > 0.05) continue;
+            let inGap = false;
+            for (let gi = 0; gi < gaps.length; gi++) {
+              const g = gaps[gi];
+              if (p[0] >= Math.min(g.x0, g.x1) - 0.5 && p[0] <= Math.max(g.x0, g.x1) + 0.5 &&
+                  p[1] >= Math.min(g.y0, g.y1) - 0.5 && p[1] <= Math.max(g.y0, g.y1) + 0.5 &&
+                  p[2] >= g.z0 && p[2] <= g.z1) { inGap = true; break; }
+            }
+            if (!inGap) return true;
+          }
+          return false;
+        };
+        const segList = function (pts, closed) {
+          const out = [];
+          const nSeg = closed ? pts.length : pts.length - 1;
+          for (let i = 0; i < nSeg; i++) {
+            const a = pts[i], b = pts[(i + 1) % pts.length];
+            out.push({ a: a, b: b, hit: onWall(a) || onWall(b) });
+          }
+          return out;
+        };
+        if (fpPts.length >= 2 && base.length >= 3) out.push({ surf: surf, base: base, near: near, fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut,
+          fpSegs: segList(fpPts, true), baseSegs: segList(base, true),
+          edgeSegs: edgesOut.map(function (pts) { return segList(pts, false); }) });
         coneIdx++;
       });
     });
