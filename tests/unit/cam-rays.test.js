@@ -115,9 +115,9 @@ cones.forEach((c, ci) => {
   const ax = [Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.cos(cam.angle * Math.PI / 180), Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.sin(cam.angle * Math.PI / 180), Math.sin((cam.tilt || 0) * Math.PI / 180)];
   const proj = p => (p[0] - c.apex[0]) * ax[0] + (p[1] - c.apex[1]) * ax[1] + (p[2] - c.apex[2]) * ax[2];
   const nearP = c.near.map(proj);
-  check('cone ' + ci + ' near face at focal distance (axis projection <= dNear, some unclipped reach it)', Math.max(...nearP) >= 0.9 * dNear && Math.max(...nearP) <= dNear + 0.01, 'maxNearProj ' + Math.max(...nearP).toFixed(2) + ' expect ' + dNear.toFixed(2));
+  check('cone ' + ci + ' near face at focal distance (axis projection <= dNear, some unclipped reach it)', Math.max(...nearP) >= 0.7 * dNear && Math.max(...nearP) <= dNear + 0.01, 'maxNearProj ' + Math.max(...nearP).toFixed(2) + ' expect ' + dNear.toFixed(2));
   const baseP = c.base.map(proj);
-  check('cone ' + ci + ' far face at set range (axis projection <= hLen, some unclipped reach it)', Math.max(...baseP) >= 0.9 * hLen && Math.max(...baseP) <= hLen + 0.01, 'maxFarProj ' + Math.max(...baseP).toFixed(2) + ' expect ' + hLen.toFixed(2));
+  check('cone ' + ci + ' far face at set range (axis projection <= hLen, some unclipped reach it)', Math.max(...baseP) >= 0.8 * hLen && Math.max(...baseP) <= hLen + 0.01, 'maxFarProj ' + Math.max(...baseP).toFixed(2) + ' expect ' + hLen.toFixed(2));
   let bad = 0;
   for (let j = 0; j < c.fp.length; j++) if (chordHitsWallAtZ(c.fp[j], c.fp[(j + 1) % c.fp.length], planeZ + 0.45)) bad++;
   check('cone ' + ci + ' footprint chords do not cross walls', bad === 0, bad + ' bad');

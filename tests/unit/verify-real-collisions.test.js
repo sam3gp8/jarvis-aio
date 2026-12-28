@@ -81,7 +81,7 @@ Object.keys(FIX.cameras).forEach(fk => {
     const dNear = Math.min(S._camNearDistFt(cam), hLen * 0.5);
     const nearD = (c.near || []).map(proj);
     const baseD = (c.base || []).map(proj);
-    const nearOk = nearD.length && Math.max(...nearD) >= 0.9 * dNear && Math.max(...nearD) <= dNear + 0.01;
+    const nearOk = nearD.length && Math.max(...nearD) >= 0.7 * dNear && Math.max(...nearD) <= dNear + 0.01;
     const rangeOk = baseD.length && Math.max(...baseD) <= hLen + 0.01 && (c.surf || []).length > 0;
     console.log(cam.entity, fk, 'indoor=' + (cam.indoor !== false), 'fov=' + cam.fov, 'range=' + cam.range,
       '| apex', c.apex.map(v => v.toFixed(1)).join(','), '| fpPts', c.fp.length,
