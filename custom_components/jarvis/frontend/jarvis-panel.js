@@ -1616,21 +1616,23 @@ const JARVIS3D = (function () {
       body += '<circle class="lamp-hit" data-room="' + esc(lp.room) + '" cx="' + lq[0].toFixed(1) + '" cy="' + lq[1].toFixed(1) + '" r="9" fill="transparent" pointer-events="all" style="cursor:help">'
             + '<title>' + esc((lp.names.length ? lp.names.length + (lp.names.length > 1 ? ' lights on' : ' light on') + ':\n• ' + lp.names.join('\n• ') : 'Lights on') + '\n(click for controls)') + '</title></circle>';
     }
-    // #676 + step 2: Residence overlay — camera coverage cones (3D surface +
-    // floor footprint, computed in _house3dCameraCones from height/tilt/FOV)
+    // #676 + step 2: Residence overlay — camera coverage frustums (rectangular
+    // pyramid: left/right/bottom planes filled, open far end, computed in
+    // _house3dCameraCones from height/tilt/FOV)
     // and device pins, all rotating WITH the model (fixed leader lines were
     // retired because they can't anchor on a rotatable model). Coords in feet.
     var ov, k2;
     if (opts.cameraCones && opts.cameraCones.length) {
       for (k2 = 0; k2 < opts.cameraCones.length; k2++) {
         ov = opts.cameraCones[k2];
-        if (!ov.fp || ov.fp.length < 2) continue;
+        if (!ov.base || ov.base.length < 3) continue;
         // Per-camera colour (hex) → alpha fills; overlapping cones stay
         // distinguishable by colour + the dashed far face + apex number.
         var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
         var _cc = ov.color || '#00f2fe';
-        // Open-ended frustum: only the side surfaces and the floor section
-        // are coloured (filled). Near and far faces are outlines only.
+        // Open-ended rectangular frustum: only the left/right FOV-border
+        // planes and the bottom plane are coloured (filled). Top plane,
+        // near and far faces are outlines only.
         // Lines are dashed, except segments that hit an object (hit flag
         // from _house3dCameraCones) which are drawn solid.
         var _segRuns = function (segs) {
@@ -1657,7 +1659,7 @@ const JARVIS3D = (function () {
           var sd = ov.surf.map(function (poly) {
             return 'M' + poly.map(function (p) { var s2 = project(p, theta); return s2[0].toFixed(1) + ',' + s2[1].toFixed(1); }).join(' L') + ' Z';
           }).join(' ');
-          body += '<path class="iso-cam-cone" d="' + sd + '" fill="' + _hexA(_cc, 0.12) + '" stroke="none" pointer-events="none"/>';
+          body += '<path class="iso-cam-cone" d="' + sd + '" fill="' + _hexA(_cc, 0.30) + '" stroke="none" pointer-events="none"/>';
         }
         if (ov.near && ov.near.length >= 3) {
           // Near face (lens plane): dashed outline only, no fill.
@@ -1665,9 +1667,6 @@ const JARVIS3D = (function () {
         }
         // Far face: open end — outline only, dashed unless a segment hits.
         body += _drawSegs(ov.baseSegs, true);
-        // Floor section: coloured fill + dashed/solid outline.
-        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="none" pointer-events="none"/>';
-        body += _drawSegs(ov.fpSegs, true);
         // Side edges: dashed unless a segment hits an object.
         if (ov.edgeSegs) ov.edgeSegs.forEach(function (segs) { body += _drawSegs(segs, false); });
         if (ov.apex) {
@@ -6228,9 +6227,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // floor / ceiling exactly where the view is blocked. Side surfaces are
   // triangle fans apex -> perimeter edge, with every chord between samples
   // split at wall crossings (_splitChord) so no surface cuts through a
-  // wall corner. The footprint is the FOV wedge's ground section: lower +
-  // upper boundary rays swept across hfov, wall-clipped, chords split,
-  // projected to the floor plane — no ceiling projection.
+  // wall corner. Only the left, right and bottom planes are filled; the
+  // top plane and both end faces are outlines only (open-ended frustum).
   // Returns { surf (apex fan triangles), base (clipped far perimeter), fp } in feet.
   _camNearDistFt(cam) {
     const f = cam && cam.fov_lens;
@@ -6378,13 +6376,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         };
         const base = splitLoop.call(this, farEdges);
         const near = splitLoop.call(this, nearEdges);
-        // Side surfaces: quad strips between corresponding near/far samples
+        // Filled surfaces: ONLY the left (su=-1), right (su=+1) and bottom
+        // (sv=-1) planes — the FOV borders and the frustum floor. The top
+        // plane (ei 0, sv=+1) gets no fill, only its outline; the far end
+        // stays open. Quad strips between corresponding near/far samples
         // (same index = same ray from the apex). Both endpoints of every
         // connecting edge are raycast-clipped on that ray, so the mantle
         // stops exactly at walls instead of fanning from the apex point
         // through wall corners.
         const surf = [];
-        for (let ei = 0; ei < 4; ei++) {
+        for (let ei = 1; ei < 4; ei++) { // ei 0 = top plane: outline only
           const ne = nearEdges[ei], fe = farEdges[ei];
           for (let k = 0; k + 1 < ne.length && k + 1 < fe.length; k++) {
             surf.push([ne[k].p, ne[k + 1].p, fe[k + 1].p, fe[k].p]);
@@ -6401,39 +6402,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           out.push(pts[pts.length - 1].p);
           return out;
         }, this);
-        // Footprint: the frustum's ground section — lower-boundary arc (wall-
-        // and floor-clipped), far-face ∩ floor line, side chords. Split at
-        // z = planeZ + 0.45 so wall bands actually contain the chords (at
-        // planeZ + 0.1 they fall below every wall's z0), then draw at
-        // planeZ + 0.1. No ceiling projection: up-going boundary rays do not
-        // bound the ground section.
-        const N = Math.max(24, Math.round(hfov / 1.5));
-        const a0 = (ang - hfov / 2) * Math.PI / 180, step = (hfov * Math.PI / 180) / N;
-        const phiNear = Math.max(-89, Math.min(89, (tilt - vfov / 2) * Math.PI / 180));
-        const loArc = [];
-        for (let i = 0; i <= N; i++) {
-          const p = this._rayCast3d(apex, a0 + i * step, phiNear, walls, gaps, planeZ, hLen, ceilClip, true, planes);
-          loArc.push([p[0], p[1], planeZ + 0.45]);
-        }
-        const faceFar = rectAt(hLen);
-        const betaFloor = (planeZ - faceFar.C[2]) / v[2];
-        const outerArc = [];
-        for (let k = 0; k <= N; k++) {
-          const s = -1 + 2 * k / N;
-          const Q = [faceFar.C[0] + s * faceFar.rH * u[0] + betaFloor * v[0], faceFar.C[1] + s * faceFar.rH * u[1] + betaFloor * v[1], planeZ];
-          const _dq = Math.hypot(Q[0] - apex[0], Q[1] - apex[1], Q[2] - apex[2]);
-          const p = castDir.call(this, [(_dq ? (Q[0] - apex[0]) / _dq : 1), (_dq ? (Q[1] - apex[1]) / _dq : 0), (_dq ? (Q[2] - apex[2]) / _dq : 0)], _dq);
-          outerArc.push([p[0], p[1], planeZ + 0.45]);
-        }
-        const fpLoop = loArc.concat(outerArc.slice().reverse());
-        const fpSplit = [];
-        for (let i = 0; i < fpLoop.length; i++) {
-          const a = fpLoop[i], b = fpLoop[(i + 1) % fpLoop.length];
-          if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-9) { fpSplit.push(a); continue; }
-          const run = this._splitChord(a, b, walls, gaps);
-          for (let j = 0; j + 1 < run.length; j++) fpSplit.push(run[j]);
-        }
-        const fpPts = fpSplit.map(function (p) { return [p[0], p[1], planeZ + 0.1]; });
+        // No separate ground footprint: the frustum floor is the bottom
+        // plane (sv=-1, filled above), clipped by rays to the ground.
         // Hit flags for the dashed/solid line style: a segment touching an
         // object (endpoint on a wall, or a split point inserted at a wall
         // crossing) is drawn solid, all other segments dashed.
@@ -6466,8 +6436,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           }
           return out;
         };
-        if (fpPts.length >= 2 && base.length >= 3) out.push({ surf: surf, base: base, near: near, fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut,
-          fpSegs: segList(fpPts, true), baseSegs: segList(base, true),
+        if (base.length >= 3 && surf.length) out.push({ surf: surf, base: base, near: near, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut,
+          baseSegs: segList(base, true),
           edgeSegs: edgesOut.map(function (pts) { return segList(pts, false); }) });
         coneIdx++;
       });

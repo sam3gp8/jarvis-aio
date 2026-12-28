@@ -118,9 +118,6 @@ cones.forEach((c, ci) => {
   check('cone ' + ci + ' near face at focal distance (axis projection <= dNear, some unclipped reach it)', Math.max(...nearP) >= 0.7 * dNear && Math.max(...nearP) <= dNear + 0.01, 'maxNearProj ' + Math.max(...nearP).toFixed(2) + ' expect ' + dNear.toFixed(2));
   const baseP = c.base.map(proj);
   check('cone ' + ci + ' far face at set range (axis projection <= hLen, some unclipped reach it)', Math.max(...baseP) >= 0.8 * hLen && Math.max(...baseP) <= hLen + 0.01, 'maxFarProj ' + Math.max(...baseP).toFixed(2) + ' expect ' + hLen.toFixed(2));
-  let bad = 0;
-  for (let j = 0; j < c.fp.length; j++) if (chordHitsWallAtZ(c.fp[j], c.fp[(j + 1) % c.fp.length], planeZ + 0.45)) bad++;
-  check('cone ' + ci + ' footprint chords do not cross walls', bad === 0, bad + ' bad');
   // Mantel: every quad edge (near-near, far-far) must not cross a wall
   // (z interpolated along the edge, openings pass).
   const gaps3d = walls3d.gaps || [];

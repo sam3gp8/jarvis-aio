@@ -92,31 +92,34 @@ function firstWallBefore(apex, P) {
 }
 let bad = 0;
 cones.forEach((c, ci) => {
-  // Footprint chords only (near/far arcs + side rays), evaluated at the
-  // split height planeZ+0.45 against walls whose band contains that height.
+  // Filled-surface quad edges (left/right/bottom planes), z interpolated
+  // along the edge, openings pass; 0.05 ft endpoint tolerance = grazing
+  // contact with a wall corner (same rule as _splitChord).
   let nBad = 0;
-  for (let i = 0; i < c.fp.length; i++) {
-    const a = c.fp[i], b = c.fp[(i + 1) % c.fp.length];
-    const dH = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (dH < 1e-9) continue;
-    for (const w of walls3d.walls) {
-      const ip = S._segIntersect(a[0], a[1], b[0], b[1], w.x0, w.y0, w.x1, w.y1);
-      if (!ip) continue;
-      const t = Math.hypot(ip.x - a[0], ip.y - a[1]) / dH;
-      if (t <= 1e-6 || t >= 1 - 1e-6) continue;
-      const zc = a[2] + 0.35; // split height above the drawn floor level
-      if (zc < w.z0 || zc > w.z1) continue;
-      let inGap = false;
-      for (const g of walls3d.gaps) {
-        if (ip.x >= Math.min(g.x0, g.x1) - 0.5 && ip.x <= Math.max(g.x0, g.x1) + 0.5 &&
-            ip.y >= Math.min(g.y0, g.y1) - 0.5 && ip.y <= Math.max(g.y0, g.y1) + 0.5 &&
-            zc >= g.z0 && zc <= g.z1) { inGap = true; break; }
+  (c.surf || []).forEach(q => {
+    for (let e = 0; e < 4; e++) {
+      const a = q[e], b = q[(e + 1) % 4];
+      const dH = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (dH < 1e-9) continue;
+      for (const w of walls3d.walls) {
+        const ip = S._segIntersect(a[0], a[1], b[0], b[1], w.x0, w.y0, w.x1, w.y1);
+        if (!ip) continue;
+        const t = Math.hypot(ip.x - a[0], ip.y - a[1]) / dH;
+        if (t <= 1e-6 || t >= 1 - 1e-6 || t * dH < 0.05 || (1 - t) * dH < 0.05) continue;
+        const z = a[2] + (b[2] - a[2]) * t;
+        if (z < w.z0 - 1e-6 || z > w.z1 + 1e-6) continue;
+        let inGap = false;
+        for (const g of walls3d.gaps) {
+          if (ip.x >= Math.min(g.x0, g.x1) - 0.5 && ip.x <= Math.max(g.x0, g.x1) + 0.5 &&
+              ip.y >= Math.min(g.y0, g.y1) - 0.5 && ip.y <= Math.max(g.y0, g.y1) + 0.5 &&
+              z >= g.z0 && z <= g.z1) { inGap = true; break; }
+        }
+        if (!inGap) { nBad++; break; }
       }
-      if (!inGap) { nBad++; break; }
     }
-  }
-  console.log('cone', ci, c.color, 'apex', c.apex.map(v => v.toFixed(1)).join(','), '| fp pts', c.fp.length, '| wall-crossing chords:', nBad);
+  });
+  console.log('cone', ci, c.color, 'apex', c.apex.map(v => v.toFixed(1)).join(','), '| surf quads', (c.surf || []).length, '| wall-crossing edges:', nBad);
   bad += nBad;
 });
-console.log(bad ? 'BUG: ' + bad + ' footprint chord(s) cross a wall' : 'ALL OCCLUSION OK');
+console.log(bad ? 'BUG: ' + bad + ' filled-surface edge(s) cross a wall' : 'ALL OCCLUSION OK');
 process.exit(bad ? 1 : 0);

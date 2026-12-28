@@ -19,7 +19,7 @@ function grab(name) {
   return rest.slice(0, j + 4);
 }
 const S = {};
-for (const k of ['_segIntersect', '_zonePoints', '_polyWinding', '_edgeNormal', '_wallFromNormal', '_edgeForWall', '_anchorPts', '_openingAnchorRooms', '_planGeometrySaved', '_rayCast3d', '_splitChord', '_house3dWalls3d', '_house3dCameraCones', '_camVfov']) {
+for (const k of ['_segIntersect', '_zonePoints', '_polyWinding', '_edgeNormal', '_wallFromNormal', '_edgeForWall', '_anchorPts', '_openingAnchorRooms', '_planGeometrySaved', '_rayCast3d', '_splitChord', '_house3dWalls3d', '_house3dCameraCones', '_camVfov', '_camNearDistFt']) {
   eval('S.' + k + ' = ' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ';');
 }
 const FIX = JSON.parse(fs.readFileSync('../real-plan.json', 'utf8'));

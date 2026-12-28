@@ -1,9 +1,9 @@
 // Rigorous collision verification against the REAL saved plan + cameras
 // (fixture ../real-plan.json, extracted from jarvis/config.json — not committed).
-// For EVERY camera: every fan edge apex->sample and every chord between
-// consecutive perimeter samples must not cross a wall (z in band, openings
-// excluded); fp chords are checked in plan view against ground-level walls;
-// the far face must reach the camera's SET range where unclipped.
+// For EVERY camera: every filled surface quad (left/right/bottom planes)
+// and every chord between consecutive perimeter samples must not cross a
+// wall (z in band, openings excluded); the far face must reach the
+// camera's SET range where unclipped.
 'use strict';
 const fs = require('fs');
 const fixturePath = process.argv[2] || '../real-plan.json';
@@ -44,7 +44,9 @@ function crossings(a, b, walls, gaps) {
     const ip = S._segIntersect(a[0], a[1], b[0], b[1], w.x0, w.y0, w.x1, w.y1);
     if (!ip) continue;
     const t = Math.hypot(ip.x - a[0], ip.y - a[1]) / dH;
-    if (t <= 1e-6 || t >= 1 - 1e-6) continue;
+    // Same grazing tolerance as _splitChord: a crossing within 0.05 ft of
+    // an endpoint is contact with a wall corner, not a cut through a wall.
+    if (t <= 1e-6 || t >= 1 - 1e-6 || t * dH < 0.05 || (1 - t) * dH < 0.05) continue;
     const z = a[2] + (b[2] - a[2]) * t;
     if (z < w.z0 || z > w.z1) continue;
     let inGap = false;
@@ -66,14 +68,11 @@ Object.keys(FIX.cameras).forEach(fk => {
     const cones = S._house3dCameraCones.call(ctx, 'all', { [fk]: [cam] });
     if (!cones || !cones.length) { console.log('NO CONE for', cam.entity); totalBad++; return; }
     const c = cones[0];
-    // Footprint-only cone: check fp chords against walls whose band
-    // contains the split z (planeZ + 0.45), plus the near-arc start radius.
-    const planeZv = cam.indoor !== false ? JARVIS3D.planZ(fk)[0] : 0;
-    const groundWalls = walls.filter(w => w.z0 <= planeZv + 0.45 && w.z1 >= planeZv + 0.45);
-    let badFp = 0;
-    for (let i = 0; i < c.fp.length; i++) {
-      const j = (i + 1) % c.fp.length; // include the closing edge
-      if (crossings(c.fp[i], c.fp[j], groundWalls, gaps).length) badFp++;
+    // Filled surfaces (left/right/bottom planes): every quad edge must not
+    // cross a wall (z in band, openings excluded).
+    let badSurf = 0;
+    for (const q of (c.surf || [])) {
+      for (let e = 0; e < 4; e++) if (crossings(q[e], q[(e + 1) % 4], walls, gaps).length) badSurf++;
     }
     const ax = [Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.cos(cam.angle * Math.PI / 180), Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.sin(cam.angle * Math.PI / 180), Math.sin((cam.tilt || 0) * Math.PI / 180)];
     const proj = p => (p[0] - c.apex[0]) * ax[0] + (p[1] - c.apex[1]) * ax[1] + (p[2] - c.apex[2]) * ax[2];
@@ -84,10 +83,10 @@ Object.keys(FIX.cameras).forEach(fk => {
     const nearOk = nearD.length && Math.max(...nearD) >= 0.7 * dNear && Math.max(...nearD) <= dNear + 0.01;
     const rangeOk = baseD.length && Math.max(...baseD) <= hLen + 0.01 && (c.surf || []).length > 0;
     console.log(cam.entity, fk, 'indoor=' + (cam.indoor !== false), 'fov=' + cam.fov, 'range=' + cam.range,
-      '| apex', c.apex.map(v => v.toFixed(1)).join(','), '| fpPts', c.fp.length,
-      '| fpBad', badFp, '| nearOk', nearOk ? 'OK' : ('maxNear=' + (nearD.length ? Math.max(...nearD).toFixed(2) : '-') + ' expect ' + dNear.toFixed(2)),
+      '| apex', c.apex.map(v => v.toFixed(1)).join(','), '| surfQuads', (c.surf || []).length,
+      '| surfBad', badSurf, '| nearOk', nearOk ? 'OK' : ('maxNear=' + (nearD.length ? Math.max(...nearD).toFixed(2) : '-') + ' expect ' + dNear.toFixed(2)),
       '| maxFar', baseD.length ? Math.max(...baseD).toFixed(1) : '-', 'range', hLen.toFixed(1), rangeOk ? 'OK' : 'FRUSTUM-BAD');
-    if (badFp || !rangeOk || !nearOk) totalBad++;
+    if (badSurf || !rangeOk || !nearOk) totalBad++;
   });
 });
 console.log(totalBad ? '\nCOLLISION PROBLEMS: ' + totalBad + ' camera(s)' : '\nALL COLLISIONS OK (real data)');
