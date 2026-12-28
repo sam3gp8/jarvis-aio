@@ -6294,20 +6294,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           { a: [1, -1], b: [-1, -1], n: NH },
           { a: [-1, -1], b: [-1, 1], n: NV }
         ];
-        // Storey slabs: floor/ceiling of each storey, blocking rays only
-        // over that storey's room rectangles (feet space).
+        // Storey slabs: ONLY the camera's own storey floor/ceiling block
+        // rays (over that storey's room rectangles). Other storeys' floor
+        // planes are interior floors, not roofs — stopping rays there made
+        // frustum surfaces drape over the house like a tent. Outdoor rays
+        // are stopped by walls (all storeys) and the ground plane only.
         const planes = [];
         const planAll = this._getFloorPlan() || {};
-        storeys.forEach(function (fk2) {
-          const zr2 = JARVIS3D.planZ(fk2);
-          const rects = ((planAll[fk2 === 'b' ? 'bsmt' : fk2] || {}).rooms || [])
+        {
+          const zr2 = JARVIS3D.planZ(fk);
+          const rects = ((planAll[fk === 'bsmt' ? 'bsmt' : fk] || {}).rooms || [])
             .filter(function (r) { return r && r.type !== 'outdoor' && r.type !== 'stairs'; })
             .map(function (r) { return [r.x * FT, r.y * FT, r.w * FT, r.h * FT]; });
-          if (!rects.length) return;
-          [zr2[0], zr2[1]].forEach(function (z) {
-            if (!planes.some(function (pl) { return pl.z === z; })) planes.push({ z: z, rects: rects });
-          });
-        });
+          if (rects.length) [zr2[0], zr2[1]].forEach(function (z) { planes.push({ z: z, rects: rects }); });
+        }
         // Ground plane blocks downward rays everywhere.
         planes.push({ z: planeZ, rects: [[-1e9, -1e9, 2e9, 2e9]] });
         // Ray-based perimeter sampling: every sample is one ray from the apex
