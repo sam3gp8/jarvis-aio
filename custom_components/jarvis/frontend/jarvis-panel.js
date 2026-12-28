@@ -1588,12 +1588,32 @@ const JARVIS3D = (function () {
     body += '<ellipse cx="' + gc[0].toFixed(1) + '" cy="' + (mxy + pad * 0.2).toFixed(1) + '" rx="' + ((mxx - mnx) * 0.42).toFixed(1) + '" ry="20" fill="url(#sh3)"/>';
     // glow
     for (i = 0; i < glow.length; i++) body += '<polygon points="' + pp(glow[i].p) + '" fill="' + glow[i].f + '" filter="url(#g3)"/>';
-    // faces
+    // faces — house faces and camera-cone FILLS are merged into ONE
+    // depth-sorted stream (farthest first) so cone fills are occluded by
+    // walls/floors in front of them instead of always drawing on top of the
+    // model. (Cone outlines stay on top, below, as before.)
+    var drawables = [];
     for (i = 0; i < faces.length; i++) {
       var fc = faces[i], closed = fc.f !== 'none';
-      body += '<poly' + (closed ? 'gon' : 'line') + ' points="' + pp(fc.p) + '"' + (fc.cls ? ' class="' + fc.cls + '"' : '')
-            + ' fill="' + (closed ? fc.f : 'none') + '" stroke="' + fc.s + '" stroke-width="' + fc.w + '" stroke-linejoin="round" stroke-linecap="round"/>';
+      drawables.push({ d: faceDepth(fc, theta),
+        html: '<poly' + (closed ? 'gon' : 'line') + ' points="' + pp(fc.p) + '"' + (fc.cls ? ' class="' + fc.cls + '"' : '')
+            + ' fill="' + (closed ? fc.f : 'none') + '" stroke="' + fc.s + '" stroke-width="' + fc.w + '" stroke-linejoin="round" stroke-linecap="round"/>' });
     }
+    if (opts.cameraCones && opts.cameraCones.length) {
+      var _hexA2 = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
+      for (var ci = 0; ci < opts.cameraCones.length; ci++) {
+        var cv = opts.cameraCones[ci];
+        if (!cv.surf || !cv.surf.length) continue;
+        var cc2 = cv.color || '#00f2fe';
+        for (var qi = 0; qi < cv.surf.length; qi++) {
+          var qd = cv.surf[qi];
+          drawables.push({ d: faceDepth({ p: qd }, theta),
+            html: '<polygon class="iso-cam-cone" points="' + pp(qd) + '" fill="' + _hexA2(cc2, 0.30) + '" stroke="none" pointer-events="none"/>' });
+        }
+      }
+    }
+    drawables.sort(function (a, b) { return b.d - a.d; });
+    for (i = 0; i < drawables.length; i++) body += drawables[i].html;
     // room labels + occupancy pulses (upright, drawn on top)
     for (i = 0; i < labels.length; i++) {
       var lb = labels[i], sp = project([lb.x, lb.y, lb.z], theta);
@@ -1654,16 +1674,12 @@ const JARVIS3D = (function () {
           });
           return out;
         };
-        if (ov.surf && ov.surf.length) {
-          // Side surfaces: coloured fill, no stroke.
-          var sd = ov.surf.map(function (poly) {
-            return 'M' + poly.map(function (p) { var s2 = project(p, theta); return s2[0].toFixed(1) + ',' + s2[1].toFixed(1); }).join(' L') + ' Z';
-          }).join(' ');
-          body += '<path class="iso-cam-cone" d="' + sd + '" fill="' + _hexA(_cc, 0.30) + '" stroke="none" pointer-events="none"/>';
-        }
+        // (Side-surface fills are drawn depth-sorted with the house faces
+        // above, so they are occluded by walls in front of them.)
         if (ov.near && ov.near.length >= 3) {
-          // Near face (lens plane): dashed outline only, no fill.
-          body += '<polyline class="iso-cam-cone" points="' + pp(ov.near) + ' ' + pp([ov.near[0]]) + '" fill="none" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+          // Near face (lens plane): light fill + dashed outline, so the cap
+          // at the beginning of the frustum is visible at house scale.
+          body += '<polygon class="iso-cam-cone" points="' + pp(ov.near) + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
         }
         // Far face: open end — outline only, dashed unless a segment hits.
         body += _drawSegs(ov.baseSegs, true);
