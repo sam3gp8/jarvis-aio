@@ -6271,8 +6271,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // storey's ceiling (roof plane) — otherwise the upper boundary ray
         // flies off to the range cap and the cone looks like a wild sheet.
         const ceilClip = indoor ? ceilZ : Math.max.apply(null, ORDER.map(fk => JARVIS3D.planZ(fk)[1]));
-        // User request: rotate the frustum 180 degrees from the stored aim.
-        const angRad = (ang + 180) * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
+        const angRad = ang * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
         const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
         const hLen = rng * FT; // far face at the SET range (sight distance)
         const dNear = Math.min(this._camNearDistFt(cam), hLen * 0.5); // near face at the lens plane

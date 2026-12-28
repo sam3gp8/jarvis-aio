@@ -74,15 +74,13 @@ Object.keys(FIX.cameras).forEach(fk => {
     for (const q of (c.surf || [])) {
       for (let e = 0; e < 4; e++) if (crossings(q[e], q[(e + 1) % 4], walls, gaps).length) badSurf++;
     }
-    const ax = [Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.cos((cam.angle + 180) * Math.PI / 180), Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.sin((cam.angle + 180) * Math.PI / 180), Math.sin((cam.tilt || 0) * Math.PI / 180)];
+    const ax = [Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.cos(cam.angle * Math.PI / 180), Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.sin(cam.angle * Math.PI / 180), Math.sin((cam.tilt || 0) * Math.PI / 180)];
     const proj = p => (p[0] - c.apex[0]) * ax[0] + (p[1] - c.apex[1]) * ax[1] + (p[2] - c.apex[2]) * ax[2];
     const hLen = cam.range * 0.2;
     const dNear = Math.min(S._camNearDistFt(cam), hLen * 0.5);
     const nearD = (c.near || []).map(proj);
     const baseD = (c.base || []).map(proj);
-    // Rotated 180 deg, a frustum may point at a wall behind the camera:
-    // the near face is then legitimately wall-clipped below focal distance.
-    const nearOk = nearD.length && Math.max(...nearD) <= dNear + 0.01;
+    const nearOk = nearD.length && Math.max(...nearD) >= 0.7 * dNear && Math.max(...nearD) <= dNear + 0.01;
     const rangeOk = baseD.length && Math.max(...baseD) <= hLen + 0.01 && (c.surf || []).length > 0;
     console.log(cam.entity, fk, 'indoor=' + (cam.indoor !== false), 'fov=' + cam.fov, 'range=' + cam.range,
       '| apex', c.apex.map(v => v.toFixed(1)).join(','), '| surfQuads', (c.surf || []).length,
