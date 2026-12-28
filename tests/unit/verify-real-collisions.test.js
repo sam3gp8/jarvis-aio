@@ -75,16 +75,18 @@ Object.keys(FIX.cameras).forEach(fk => {
       const j = (i + 1) % c.fp.length; // include the closing edge
       if (crossings(c.fp[i], c.fp[j], groundWalls, gaps).length) badFp++;
     }
+    const ax = [Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.cos(cam.angle * Math.PI / 180), Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.sin(cam.angle * Math.PI / 180), Math.sin((cam.tilt || 0) * Math.PI / 180)];
+    const proj = p => (p[0] - c.apex[0]) * ax[0] + (p[1] - c.apex[1]) * ax[1] + (p[2] - c.apex[2]) * ax[2];
     const hLen = cam.range * 0.2;
-    const maxR = Math.max(...c.fp.map(p => Math.hypot(p[0] - c.apex[0], p[1] - c.apex[1])));
-    const rangeOk = maxR <= hLen + 0.01;
-    const dNear = S._camNearDistFt(cam);
-    const d0 = Math.hypot(c.fp[0][0] - c.apex[0], c.fp[0][1] - c.apex[1]);
-    const nearOk = Math.abs(d0 - dNear) <= 0.01;
+    const dNear = Math.min(S._camNearDistFt(cam), hLen * 0.5);
+    const nearD = (c.near || []).map(proj);
+    const baseD = (c.base || []).map(proj);
+    const nearOk = nearD.length && Math.max(...nearD) >= 0.9 * dNear && Math.max(...nearD) <= dNear + 0.01;
+    const rangeOk = baseD.length && Math.max(...baseD) <= hLen + 0.01 && (c.surf || []).length > 0;
     console.log(cam.entity, fk, 'indoor=' + (cam.indoor !== false), 'fov=' + cam.fov, 'range=' + cam.range,
       '| apex', c.apex.map(v => v.toFixed(1)).join(','), '| fpPts', c.fp.length,
-      '| fpBad', badFp, '| nearOk', nearOk ? 'OK' : ('d0=' + d0.toFixed(2) + ' expect ' + dNear),
-      '| maxR', maxR.toFixed(1), 'range', hLen.toFixed(1), rangeOk ? 'OK' : 'RANGE-EXCEEDED');
+      '| fpBad', badFp, '| nearOk', nearOk ? 'OK' : ('maxNear=' + (nearD.length ? Math.max(...nearD).toFixed(2) : '-') + ' expect ' + dNear.toFixed(2)),
+      '| maxFar', baseD.length ? Math.max(...baseD).toFixed(1) : '-', 'range', hLen.toFixed(1), rangeOk ? 'OK' : 'FRUSTUM-BAD');
     if (badFp || !rangeOk || !nearOk) totalBad++;
   });
 });

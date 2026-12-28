@@ -99,24 +99,55 @@ function chordHitsWallAtZ(a, b, zCheck) {
   }
   return false;
 }
+// Frustum invariants: near face at focal distance dNear (3D), far face at
+// the SET range hLen (3D, wall-clipped), side surfaces as quad strips
+// between corresponding near/far samples on the same ray from the apex.
+const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 cones.forEach((c, ci) => {
   const cam = CAMS['1f'][ci];
   const indoor = cam.indoor !== false;
   const planeZ = indoor ? JARVIS3D.planZ('1f')[0] : 0;
   const dNear = Math.min(S._camNearDistFt.call({}, cam), cam.range * 0.2 * 0.5);
-  // Near arc: fp[0] is the first near-arc sample, at distance dNear along ang-hfov/2.
-  const d0 = Math.hypot(c.fp[0][0] - c.apex[0], c.fp[0][1] - c.apex[1]);
-  const az0 = Math.atan2(c.fp[0][1] - c.apex[1], c.fp[0][0] - c.apex[0]) * 180 / Math.PI;
-  const expectAz = ((cam.angle != null ? cam.angle : 270) - cam.fov / 2 + 360) % 360;
-  const dAz = Math.abs(((az0 - expectAz + 540) % 360) - 180);
-  check('cone ' + ci + ' footprint starts at focal distance (half-circle)', Math.abs(d0 - dNear) <= 0.01 && dAz <= 0.5, 'd0 ' + d0.toFixed(3) + ' expect ' + dNear.toFixed(3) + ' az ' + az0.toFixed(2) + ' expect ' + expectAz);
-  // Every fp chord is wall-safe when evaluated at the split z (planeZ+0.45).
+  const hLen = cam.range * 0.2;
+  check('cone ' + ci + ' is a full frustum (surf + near + far face)', Array.isArray(c.surf) && c.surf.length > 0 && c.near.length >= 3 && c.base.length >= 3, 'surf ' + (c.surf || []).length + ' near ' + (c.near || []).length + ' base ' + (c.base || []).length);
+  // Face points lie on a plane at axis-distance d: invariant is the
+  // projection onto the camera axis (corners are farther in Euclidean terms).
+  const ax = [Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.cos(cam.angle * Math.PI / 180), Math.cos((cam.tilt || 0) * Math.PI / 180) * Math.sin(cam.angle * Math.PI / 180), Math.sin((cam.tilt || 0) * Math.PI / 180)];
+  const proj = p => (p[0] - c.apex[0]) * ax[0] + (p[1] - c.apex[1]) * ax[1] + (p[2] - c.apex[2]) * ax[2];
+  const nearP = c.near.map(proj);
+  check('cone ' + ci + ' near face at focal distance (axis projection <= dNear, some unclipped reach it)', Math.max(...nearP) >= 0.9 * dNear && Math.max(...nearP) <= dNear + 0.01, 'maxNearProj ' + Math.max(...nearP).toFixed(2) + ' expect ' + dNear.toFixed(2));
+  const baseP = c.base.map(proj);
+  check('cone ' + ci + ' far face at set range (axis projection <= hLen, some unclipped reach it)', Math.max(...baseP) >= 0.9 * hLen && Math.max(...baseP) <= hLen + 0.01, 'maxFarProj ' + Math.max(...baseP).toFixed(2) + ' expect ' + hLen.toFixed(2));
   let bad = 0;
   for (let j = 0; j < c.fp.length; j++) if (chordHitsWallAtZ(c.fp[j], c.fp[(j + 1) % c.fp.length], planeZ + 0.45)) bad++;
   check('cone ' + ci + ' footprint chords do not cross walls', bad === 0, bad + ' bad');
-  const maxR = Math.max(...c.fp.map(p => Math.hypot(p[0] - c.apex[0], p[1] - c.apex[1])));
-  check('cone ' + ci + ' footprint within set range', maxR <= cam.range * 0.2 + 0.01, 'maxR ' + maxR.toFixed(1) + ' range ' + (cam.range * 0.2).toFixed(1));
-  check('cone ' + ci + ' footprint is a wedge (many points)', c.fp.length >= 40, 'pts ' + c.fp.length);
+  // Mantel: every quad edge (near-near, far-far) must not cross a wall
+  // (z interpolated along the edge, openings pass).
+  const gaps3d = walls3d.gaps || [];
+  function quadCrosses(a, b) {
+    const dH = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (dH < 1e-9) return false;
+    for (const w of walls3d.walls) {
+      const ip = S._segIntersect(a[0], a[1], b[0], b[1], w.x0, w.y0, w.x1, w.y1);
+      if (!ip) continue;
+      const t = Math.hypot(ip.x - a[0], ip.y - a[1]) / dH;
+      if (t <= 1e-6 || t >= 1 - 1e-6) continue;
+      const z = a[2] + (b[2] - a[2]) * t;
+      if (z < w.z0 - 1e-6 || z > w.z1 + 1e-6) continue;
+      let inGap = false;
+      for (const g of gaps3d) {
+        if (ip.x >= Math.min(g.x0, g.x1) - 0.5 && ip.x <= Math.max(g.x0, g.x1) + 0.5 &&
+            ip.y >= Math.min(g.y0, g.y1) - 0.5 && ip.y <= Math.max(g.y0, g.y1) + 0.5 && z >= g.z0 && z <= g.z1) { inGap = true; break; }
+      }
+      if (!inGap) return true;
+    }
+    return false;
+  }
+  let badQ = 0;
+  c.surf.forEach(q => {
+    if (quadCrosses(q[0], q[1]) || quadCrosses(q[3], q[2])) badQ++;
+  });
+  check('cone ' + ci + ' mantel quads wall-safe', badQ === 0, 'badQuads ' + badQ);
 });
 const FT = 0.2;
 const feetPlan = {};

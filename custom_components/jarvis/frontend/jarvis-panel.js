@@ -1629,10 +1629,31 @@ const JARVIS3D = (function () {
         // distinguishable by colour + the dashed far face + apex number.
         var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
         var _cc = ov.color || '#00f2fe';
-        // Floor-bound footprint wedge only: subtle fill, outline stops at
-        // wall hits (chords are split at wall crossings in _house3dCameraCones).
-        // No ceiling, no side walls, no far rectangle.
-        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.15) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
+        if (ov.surf && ov.surf.length) {
+          // Mantle: one filled path (triangle fan apex -> base ring), no
+          // stroke, so no mesh edges show between the fan triangles.
+          var sd = ov.surf.map(function (poly) {
+            return 'M' + poly.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' L') + ' Z';
+          }).join(' ');
+          body += '<path class="iso-cam-cone" d="' + sd + '" fill="' + _hexA(_cc, 0.12) + '" stroke="none" pointer-events="none"/>';
+        }
+        if (ov.near && ov.near.length >= 3) {
+          // Near face (lens plane): dashed like the far face, lighter, so the
+          // cone visibly starts at the focal-length distance, not at a point.
+          body += '<polygon class="iso-cam-cone" points="' + pp(ov.near) + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+        }
+        if (ov.base && ov.base.length >= 3) {
+          // Far face (deckel): the clipped far rectangle — dashed so it
+          // reads as the far end of THIS camera, not as a wall.
+          body += '<polygon class="iso-cam-cone" points="' + pp(ov.base) + '" fill="' + _hexA(_cc, 0.15) + '" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
+        }
+        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
+        // Side edges (apex -> far-face corners): the cone's silhouette, so
+        // it reads as a cone from the apex, not as a sheet past the house.
+        if (ov.edges) ov.edges.forEach(function (pts) {
+          if (pts.length < 2) return;
+          body += '<polyline class="iso-cam-cone" points="' + pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
+        });
         if (ov.apex) {
           var _as = project(ov.apex, theta);
           body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="3.4" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
@@ -6219,34 +6240,164 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const ceilClip = indoor ? ceilZ : Math.max.apply(null, ORDER.map(fk => JARVIS3D.planZ(fk)[1]));
         const angRad = ang * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
         const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
-        const hLen = rng * FT; // set range (sight distance)
-        const dNear = Math.min(this._camNearDistFt(cam), hLen * 0.5); // sight field starts at the focal-length distance
-        // Floor-bound footprint wedge — rectangular FOV, cone formulas
-        // (r = d * tan(alpha)): the ground section of the rectangular pyramid.
-        //   near arc : radius dNear from the camera — the subtle half-circle
-        //              strip at the start of the sight field.
-        //   side rays : azimuths ang ± hfov/2, floor-bound, wall-clipped.
-        //   far arc   : lower boundary plane (tilt - vfov/2) ∩ floor, wall-
-        //              clipped — the outline stops exactly at wall hits.
-        // No ceiling ("decke"), no side walls, no far rectangle: only the
-        // ground polygon.
+        const hLen = rng * FT; // far face at the SET range (sight distance)
+        const dNear = Math.min(this._camNearDistFt(cam), hLen * 0.5); // near face at the lens plane
+        const u = [-Math.sin(angRad), Math.cos(angRad), 0]; // horizontal, ⊥ axis
+        const v = [axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2], axis[0] * u[1] - axis[1] * u[0]]; // axis × u
+        const rectAt = function (d) {
+          const rH = d * Math.tan(hfov / 2 * Math.PI / 180), rV = d * Math.tan(vfov / 2 * Math.PI / 180);
+          const C = [apex[0] + axis[0] * d, apex[1] + axis[1] * d, apex[2] + axis[2] * d];
+          return { rH: rH, rV: rV, C: C, corner: function (su, sv) {
+            return [C[0] + su * rH * u[0] + sv * rV * v[0], C[1] + su * rH * u[1] + sv * rV * v[1], C[2] + su * rH * u[2] + sv * rV * v[2]];
+          } };
+        };
+        const NH = Math.max(12, Math.round(hfov / 1.5)), NV = Math.max(8, Math.round(vfov / 1.5));
+        // Perimeter edges in order: top (TL->TR), right (TR->BR), bottom (BR->BL), left (BL->TL).
+        const edgeDefs = [
+          { a: [-1, 1], b: [1, 1], n: NH },
+          { a: [1, 1], b: [1, -1], n: NV },
+          { a: [1, -1], b: [-1, -1], n: NH },
+          { a: [-1, -1], b: [-1, 1], n: NV }
+        ];
+        const raycastPt = function (P) {
+          const dx = P[0] - apex[0], dy = P[1] - apex[1], dz = P[2] - apex[2];
+          return this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy), ceilClip, undefined, true);
+        };
+        // Sample one face (rectangle ∩ slab [planeZ, ceilClip]): each edge's
+        // samples are slab-clipped along the edge, then raycast from the apex
+        // against walls (noPlanes). An edge lying entirely outside the slab
+        // contributes the face plane's cross-section line at the slab plane
+        // instead of being dropped. Returns per-edge lists of {p, t} (t = edge
+        // parameter), chords split at wall crossings.
+        const sampleFace = function (d) {
+          const face = rectAt(d), C = face.C;
+          return edgeDefs.map(function (e) {
+            const A = face.corner(e.a[0], e.a[1]), B = face.corner(e.b[0], e.b[1]);
+            let seg = null, refA = A, refB = B;
+            const dz = B[2] - A[2];
+            if (Math.abs(dz) < 1e-9) {
+              if (A[2] >= planeZ && A[2] <= ceilClip) seg = [A, B];
+            } else {
+              const t0 = (planeZ - A[2]) / dz, t1 = (ceilClip - A[2]) / dz;
+              const lo = Math.max(0, Math.min(t0, t1)), hi = Math.min(1, Math.max(t0, t1));
+              if (lo <= hi) {
+                seg = [[A[0] + (B[0] - A[0]) * lo, A[1] + (B[1] - A[1]) * lo, A[2] + dz * lo],
+                       [A[0] + (B[0] - A[0]) * hi, A[1] + (B[1] - A[1]) * hi, A[2] + dz * hi]];
+              }
+            }
+            const raw = [];
+            if (seg) {
+              for (let k = 0; k <= e.n; k++) {
+                const t = k / e.n;
+                raw.push({ p: raycastPt.call(this, [seg[0][0] + (seg[1][0] - seg[0][0]) * t, seg[0][1] + (seg[1][1] - seg[0][1]) * t, seg[0][2] + (seg[1][2] - seg[0][2]) * t]), t: t });
+              }
+            } else {
+              // Cross-section line of the face plane at the slab boundary.
+              const slabZ = A[2] > ceilClip ? ceilClip : planeZ;
+              const beta = (slabZ - C[2]) / v[2];
+              refA = [C[0] - face.rH * u[0] + beta * v[0], C[1] - face.rH * u[1] + beta * v[1], slabZ];
+              refB = [C[0] + face.rH * u[0] + beta * v[0], C[1] + face.rH * u[1] + beta * v[1], slabZ];
+              for (let k = 0; k <= e.n; k++) {
+                const t = k / e.n, s = -1 + 2 * t;
+                raw.push({ p: raycastPt.call(this, [C[0] + s * face.rH * u[0] + beta * v[0], C[1] + s * face.rH * u[1] + beta * v[1], slabZ]), t: t });
+              }
+            }
+            // NO chord splitting here: the mantle pairs near/far samples by
+            // index (same ray from the apex), so inserted chord points would
+            // break the radial correspondence. Face loops split chords via
+            // splitLoop instead.
+            return raw;
+          }, this);
+        };
+        const nearEdges = sampleFace.call(this, dNear);
+        const farEdges = sampleFace.call(this, hLen);
+        // Refine both face-edge lists together at the SAME parameter: when a
+        // near or far chord would cut through a wall between two raycasted
+        // samples, insert a raycasted midpoint into BOTH lists. Pairing by
+        // index (same ray from the apex) is preserved, and the shorter
+        // chords stop exactly at walls instead of slicing wall corners.
+        for (let ei = 0; ei < 4; ei++) {
+          for (let guard = 0; guard < 400; guard++) {
+            let splitAt = -1;
+            for (let k = 0; k + 1 < nearEdges[ei].length; k++) {
+              if (this._splitChord(nearEdges[ei][k].p, nearEdges[ei][k + 1].p, walls, gaps).length > 2 ||
+                  this._splitChord(farEdges[ei][k].p, farEdges[ei][k + 1].p, walls, gaps).length > 2) { splitAt = k; break; }
+            }
+            if (splitAt < 0) break;
+            const mk = function (list) {
+              const a = list[splitAt], b = list[splitAt + 1];
+              const mid = raycastPt.call(this, [(a.p[0] + b.p[0]) / 2, (a.p[1] + b.p[1]) / 2, (a.p[2] + b.p[2]) / 2]);
+              return { p: mid, t: (a.t + b.t) / 2 };
+            };
+            nearEdges[ei].splice(splitAt + 1, 0, mk.call(this, nearEdges[ei]));
+            farEdges[ei].splice(splitAt + 1, 0, mk.call(this, farEdges[ei]));
+          }
+        }
+        // Face loops: concatenate the split per-edge samples and split every
+        // consecutive pair INCLUDING the closing pair, so no face edge cuts
+        // a wall (previously the implicit close of the far face cut diagonally
+        // across the plan when an edge fell outside the slab).
+        const splitLoop = function (edges) {
+          const loop = [];
+          edges.forEach(function (pts) { pts.forEach(function (q) { loop.push(q.p); }); });
+          const out = [];
+          for (let i = 0; i < loop.length; i++) {
+            const a = loop[i], b = loop[(i + 1) % loop.length];
+            if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) < 1e-9) { out.push(a); continue; }
+            const run = this._splitChord(a, b, walls, gaps);
+            for (let j = 0; j + 1 < run.length; j++) out.push(run[j]);
+          }
+          return out;
+        };
+        const base = splitLoop.call(this, farEdges);
+        const near = splitLoop.call(this, nearEdges);
+        // Side surfaces: quad strips between corresponding near/far samples
+        // (same index = same ray from the apex). Both endpoints of every
+        // connecting edge are raycast-clipped on that ray, so the mantle
+        // stops exactly at walls instead of fanning from the apex point
+        // through wall corners.
+        const surf = [];
+        for (let ei = 0; ei < 4; ei++) {
+          const ne = nearEdges[ei], fe = farEdges[ei];
+          for (let k = 0; k + 1 < ne.length && k + 1 < fe.length; k++) {
+            surf.push([ne[k].p, ne[k + 1].p, fe[k + 1].p, fe[k].p]);
+          }
+        }
+        // Edge polylines: split chords at wall crossings too (display-only,
+        // no ray pairing needed here).
+        const edgesOut = farEdges.map(function (pts) {
+          const out = [];
+          for (let k = 0; k + 1 < pts.length; k++) {
+            const run = this._splitChord(pts[k].p, pts[k + 1].p, walls, gaps);
+            for (let j = 0; j + 1 < run.length; j++) out.push(run[j]);
+          }
+          out.push(pts[pts.length - 1].p);
+          return out;
+        }, this);
+        // Footprint: the frustum's ground section — lower-boundary arc (wall-
+        // and floor-clipped), far-face ∩ floor line, side chords. Split at
+        // z = planeZ + 0.45 so wall bands actually contain the chords (at
+        // planeZ + 0.1 they fall below every wall's z0), then draw at
+        // planeZ + 0.1. No ceiling projection: up-going boundary rays do not
+        // bound the ground section.
         const N = Math.max(24, Math.round(hfov / 1.5));
         const a0 = (ang - hfov / 2) * Math.PI / 180, step = (hfov * Math.PI / 180) / N;
         const phiNear = Math.max(-89, Math.min(89, (tilt - vfov / 2) * Math.PI / 180));
-        const nearArc = [], farArc = [];
+        const loArc = [];
         for (let i = 0; i <= N; i++) {
-          const th = a0 + i * step;
-          // Near arc: horizontal (floor-bound) ray, stopped at wall or dNear.
-          const pn = this._rayCast3d(apex, th, 0, walls, gaps, planeZ, dNear, ceilClip, true);
-          nearArc.push([pn[0], pn[1], planeZ + 0.45]);
-          // Far arc: lower-boundary ray to floor plane / wall / range cap.
-          const pf = this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, hLen, ceilClip, true);
-          let fx = pf[0], fy = pf[1];
-          const dh = Math.hypot(fx - apex[0], fy - apex[1]);
-          if (dh > hLen) { const s = hLen / dh; fx = apex[0] + (fx - apex[0]) * s; fy = apex[1] + (fy - apex[1]) * s; }
-          farArc.push([fx, fy, planeZ + 0.45]);
+          const p = this._rayCast3d(apex, a0 + i * step, phiNear, walls, gaps, planeZ, hLen, ceilClip, true);
+          loArc.push([p[0], p[1], planeZ + 0.45]);
         }
-        const fpLoop = nearArc.concat(farArc.slice().reverse());
+        const faceFar = rectAt(hLen);
+        const betaFloor = (planeZ - faceFar.C[2]) / v[2];
+        const outerArc = [];
+        for (let k = 0; k <= N; k++) {
+          const s = -1 + 2 * k / N;
+          const Q = [faceFar.C[0] + s * faceFar.rH * u[0] + betaFloor * v[0], faceFar.C[1] + s * faceFar.rH * u[1] + betaFloor * v[1], planeZ];
+          const p = raycastPt.call(this, Q);
+          outerArc.push([p[0], p[1], planeZ + 0.45]);
+        }
+        const fpLoop = loArc.concat(outerArc.slice().reverse());
         const fpSplit = [];
         for (let i = 0; i < fpLoop.length; i++) {
           const a = fpLoop[i], b = fpLoop[(i + 1) % fpLoop.length];
@@ -6255,7 +6406,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           for (let j = 0; j + 1 < run.length; j++) fpSplit.push(run[j]);
         }
         const fpPts = fpSplit.map(function (p) { return [p[0], p[1], planeZ + 0.1]; });
-        if (fpPts.length >= 2) out.push({ fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex });
+        if (fpPts.length >= 2 && base.length >= 3) out.push({ surf: surf, base: base, near: near, fp: fpPts, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut });
         coneIdx++;
       });
     });
