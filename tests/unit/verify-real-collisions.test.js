@@ -66,33 +66,26 @@ Object.keys(FIX.cameras).forEach(fk => {
     const cones = S._house3dCameraCones.call(ctx, 'all', { [fk]: [cam] });
     if (!cones || !cones.length) { console.log('NO CONE for', cam.entity); totalBad++; return; }
     const c = cones[0];
-    let badRadial = 0, badChord = 0, badFp = 0;
-    // Radial: apex -> surf quad vertices (raycast samples only; chord-split
-    // display points are not raycast-clean radially).
-    const seenR = new Set();
-    c.surf.forEach(poly => poly.forEach(P => {
-      const key = P[0].toFixed(4) + ',' + P[1].toFixed(4) + ',' + P[2].toFixed(4);
-      if (!seenR.has(key)) { seenR.add(key); if (crossings(c.apex, P, walls, gaps).length) badRadial++; }
-    }));
-    c.edges.forEach(e => {
-      for (let i = 0; i + 1 < e.length; i++) if (crossings(e[i], e[i + 1], walls, gaps).length) badChord++;
-    });
+    // Footprint-only cone: check fp chords against walls whose band
+    // contains the split z (planeZ + 0.45), plus the near-arc start radius.
+    const planeZv = cam.indoor !== false ? JARVIS3D.planZ(fk)[0] : 0;
+    const groundWalls = walls.filter(w => w.z0 <= planeZv + 0.45 && w.z1 >= planeZv + 0.45);
+    let badFp = 0;
     for (let i = 0; i < c.fp.length; i++) {
-      // fp lives on the floor plane: only walls whose band contains that z can block it
       const j = (i + 1) % c.fp.length; // include the closing edge
-      const zc = c.fp[i][2];
-      const groundWalls = walls.filter(w => zc >= w.z0 && zc <= w.z1);
       if (crossings(c.fp[i], c.fp[j], groundWalls, gaps).length) badFp++;
     }
     const hLen = cam.range * 0.2;
-    const expect = hLen / Math.cos(cam.fov / 2 * Math.PI / 180);
-    const maxR = Math.max(...c.base.map(p => Math.hypot(p[0] - c.apex[0], p[1] - c.apex[1])));
-    const rangeOk = maxR <= expect + 0.01;
+    const maxR = Math.max(...c.fp.map(p => Math.hypot(p[0] - c.apex[0], p[1] - c.apex[1])));
+    const rangeOk = maxR <= hLen + 0.01;
+    const dNear = S._camNearDistFt(cam);
+    const d0 = Math.hypot(c.fp[0][0] - c.apex[0], c.fp[0][1] - c.apex[1]);
+    const nearOk = Math.abs(d0 - dNear) <= 0.01;
     console.log(cam.entity, fk, 'indoor=' + (cam.indoor !== false), 'fov=' + cam.fov, 'range=' + cam.range,
-      '| apex', c.apex.map(v => v.toFixed(1)).join(','), '| edges', c.edges.map(e => e.length).join('/'),
-      '| radialBad', badRadial, '| chordBad', badChord, '| fpBad', badFp,
-      '| farMaxR', maxR.toFixed(1), 'expect~' + expect.toFixed(1), rangeOk ? 'OK' : 'RANGE-EXCEEDED');
-    if (badRadial || badChord || badFp || !rangeOk) totalBad++;
+      '| apex', c.apex.map(v => v.toFixed(1)).join(','), '| fpPts', c.fp.length,
+      '| fpBad', badFp, '| nearOk', nearOk ? 'OK' : ('d0=' + d0.toFixed(2) + ' expect ' + dNear),
+      '| maxR', maxR.toFixed(1), 'range', hLen.toFixed(1), rangeOk ? 'OK' : 'RANGE-EXCEEDED');
+    if (badFp || !rangeOk || !nearOk) totalBad++;
   });
 });
 console.log(totalBad ? '\nCOLLISION PROBLEMS: ' + totalBad + ' camera(s)' : '\nALL COLLISIONS OK (real data)');

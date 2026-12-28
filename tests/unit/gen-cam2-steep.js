@@ -31,7 +31,7 @@ for (const f of Object.keys(FIX.cameras)) { const c = FIX.cameras[f].find(x => x
 ctx._getFloorCameras = () => ({ [fk]: [cam] });
 const cones = S._house3dCameraCones.call(ctx, 'all');
 const c = cones[0];
-console.log('apex', c.apex, 'surf polys', c.surf.length, 'rays lens', JSON.stringify(c.rays.map(r => r.length)), 'near pts', c.near.length, 'fp', c.fp.length);
+console.log('apex', c.apex, 'fp pts', c.fp.length, 'keys', Object.keys(c));
 const FT = 0.2;
 const feetPlan = {};
 Object.keys(FIX.rooms).forEach(f => {

@@ -83,71 +83,41 @@ const ctx = {
 };
 const cones = S._house3dCameraCones.call(ctx, 'all');
 check('cones computed', Array.isArray(cones) && cones.length === 3, cones && cones.length);
-// --- independent wall-crossing check between two points (strictly inside) ---
+// --- floor-bound footprint wedge checks ---
 const ORDER = ['b', '1f', '2f', 'attic'];
 const walls3d = S._house3dWalls3d.call(ctx, ORDER);
-function crossingsBetween(a, b) {
-  let n = 0;
+function chordHitsWallAtZ(a, b, zCheck) {
   const dH = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  if (dH < 1e-9) return 0;
+  if (dH < 1e-9) return false;
   for (const w of walls3d.walls) {
+    if (zCheck < w.z0 - 1e-6 || zCheck > w.z1 + 1e-6) continue;
     const ip = S._segIntersect(a[0], a[1], b[0], b[1], w.x0, w.y0, w.x1, w.y1);
     if (!ip) continue;
     const t = Math.hypot(ip.x - a[0], ip.y - a[1]) / dH;
     if (t <= 1e-6 || t >= 1 - 1e-6) continue;
-    const z = a[2] + (b[2] - a[2]) * t;
-    if (z < w.z0 || z > w.z1) continue;
-    n++;
+    return true;
   }
-  return n;
+  return false;
 }
-let badRadial = 0, badChord = 0;
-cones.forEach((c, ci) => {
-  // Radial edges: apex -> surf quad vertices (raycast samples; chord-split
-  // display points are NOT raycast-clean, so they no longer belong here).
-  const seen = new Set();
-  c.surf.forEach(poly => poly.forEach(P => {
-    const key = P[0].toFixed(4) + ',' + P[1].toFixed(4) + ',' + P[2].toFixed(4);
-    if (!seen.has(key)) { seen.add(key); if (crossingsBetween(c.apex, P) > 0) badRadial++; }
-  }));
-  c.edges.forEach(e => {
-    for (let i = 0; i + 1 < e.length; i++) if (crossingsBetween(e[i], e[i + 1]) > 0) badChord++;
-  });
-  // far face at SET range: unclipped corner horizontal radius ~ hLen/cos(hfov/2)
-  const cam = CAMS['1f'][ci];
-  const expect = cam.range * 0.2 / Math.cos(cam.fov / 2 * Math.PI / 180);
-  const maxR = Math.max(...c.base.map(p => Math.hypot(p[0] - c.apex[0], p[1] - c.apex[1])));
-  check('cone ' + ci + ' far face reaches set range', maxR <= expect + 0.01 && maxR > expect * 0.5, 'maxR ' + maxR.toFixed(1) + ' expect ~' + expect.toFixed(1));
-});
-check('no radial edge (apex->sample) crosses a wall', badRadial === 0, badRadial + ' bad');
-check('no perimeter chord crosses a wall', badChord === 0, badChord + ' bad');
-// A far-face point on a slab plane is legitimate when it lies ON the far
-// face (axial distance ~ hLen) or ON a wall (raycast-clipped). The old bug
-// pulled points onto floor/ceiling planes at short axial distance.
-let okPlane = true;
 cones.forEach((c, ci) => {
   const cam = CAMS['1f'][ci];
-  const hLen = cam.range * 0.2;
-  const angRad = (cam.angle != null ? cam.angle : 270) * Math.PI / 180;
-  const tiltRad = Math.max(-60, Math.min(30, cam.tilt != null ? cam.tilt : 0)) * Math.PI / 180;
-  const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
-  c.base.forEach(p => {
-    if (!(Math.abs(p[2]) < 0.05 || Math.abs(p[2] - 19) < 0.05)) return;
-    const axial = (p[0] - c.apex[0]) * axis[0] + (p[1] - c.apex[1]) * axis[1] + (p[2] - c.apex[2]) * axis[2];
-    if (axial >= 0.95 * hLen) return; // on the far face: cross-section line
-    // wall-clipped? plan position on any wall segment (within 0.05 ft)
-    const onWall = walls3d.walls.some(w => {
-      const dx = w.x1 - w.x0, dy = w.y1 - w.y0;
-      const L2 = dx * dx + dy * dy;
-      if (L2 < 1e-9) return false;
-      let t = ((p[0] - w.x0) * dx + (p[1] - w.y0) * dy) / L2;
-      t = Math.max(0, Math.min(1, t));
-      return Math.hypot(p[0] - (w.x0 + t * dx), p[1] - (w.y0 + t * dy)) < 0.05;
-    });
-    if (!onWall) okPlane = false;
-  });
+  const indoor = cam.indoor !== false;
+  const planeZ = indoor ? JARVIS3D.planZ('1f')[0] : 0;
+  const dNear = Math.min(S._camNearDistFt.call({}, cam), cam.range * 0.2 * 0.5);
+  // Near arc: fp[0] is the first near-arc sample, at distance dNear along ang-hfov/2.
+  const d0 = Math.hypot(c.fp[0][0] - c.apex[0], c.fp[0][1] - c.apex[1]);
+  const az0 = Math.atan2(c.fp[0][1] - c.apex[1], c.fp[0][0] - c.apex[0]) * 180 / Math.PI;
+  const expectAz = ((cam.angle != null ? cam.angle : 270) - cam.fov / 2 + 360) % 360;
+  const dAz = Math.abs(((az0 - expectAz + 540) % 360) - 180);
+  check('cone ' + ci + ' footprint starts at focal distance (half-circle)', Math.abs(d0 - dNear) <= 0.01 && dAz <= 0.5, 'd0 ' + d0.toFixed(3) + ' expect ' + dNear.toFixed(3) + ' az ' + az0.toFixed(2) + ' expect ' + expectAz);
+  // Every fp chord is wall-safe when evaluated at the split z (planeZ+0.45).
+  let bad = 0;
+  for (let j = 0; j < c.fp.length; j++) if (chordHitsWallAtZ(c.fp[j], c.fp[(j + 1) % c.fp.length], planeZ + 0.45)) bad++;
+  check('cone ' + ci + ' footprint chords do not cross walls', bad === 0, bad + ' bad');
+  const maxR = Math.max(...c.fp.map(p => Math.hypot(p[0] - c.apex[0], p[1] - c.apex[1])));
+  check('cone ' + ci + ' footprint within set range', maxR <= cam.range * 0.2 + 0.01, 'maxR ' + maxR.toFixed(1) + ' range ' + (cam.range * 0.2).toFixed(1));
+  check('cone ' + ci + ' footprint is a wedge (many points)', c.fp.length >= 40, 'pts ' + c.fp.length);
 });
-check('far faces not plane-pulled near apex (cam1 regression)', okPlane);
 const FT = 0.2;
 const feetPlan = {};
 Object.keys(LIVE_PLAN).forEach(fk => {
@@ -157,6 +127,6 @@ Object.keys(LIVE_PLAN).forEach(fk => {
   }));
 });
 const svg = global.JARVIS3D.renderSVG({ theta: 35, pitch: 30, floor: 'all', lit: {}, spec: {}, plan: feetPlan, elements: {}, garage: [], openings: {}, hideRoof: false, lights: {}, cameraCones: cones });
-check('SVG renders cone elements', svg.split('iso-cam-cone').length - 1 >= 6);
+check('SVG renders cone footprints (one polygon per cone)', svg.split('iso-cam-cone').length - 1 >= 3);
 console.log(fails ? '\n' + fails + ' FAILURE(S)' : '\nALL PASS');
 process.exit(fails ? 1 : 0);

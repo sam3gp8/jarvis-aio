@@ -92,19 +92,31 @@ function firstWallBefore(apex, P) {
 }
 let bad = 0;
 cones.forEach((c, ci) => {
-  const checkPts = [];
-  c.edges.forEach((e, ei) => e.forEach(p => checkPts.push(['edge' + ei, p])));
-  c.fp.forEach(p => checkPts.push(['fp', p]));
+  // Footprint chords only (near/far arcs + side rays), evaluated at the
+  // split height planeZ+0.45 against walls whose band contains that height.
   let nBad = 0;
-  checkPts.forEach(([kind, P]) => {
-    const w = firstWallBefore(c.apex, P);
-    if (w) {
-      nBad++;
-      if (nBad <= 5) console.log('  THROUGH-WALL cone', ci, kind, 'P=', P.map(v => v.toFixed(1)).join(','), 'wall at dh=', w.dh.toFixed(1), 'z=', w.z.toFixed(1), 'band', w.w.z0.toFixed(1), '..', w.w.z1.toFixed(1));
+  for (let i = 0; i < c.fp.length; i++) {
+    const a = c.fp[i], b = c.fp[(i + 1) % c.fp.length];
+    const dH = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (dH < 1e-9) continue;
+    for (const w of walls3d.walls) {
+      const ip = S._segIntersect(a[0], a[1], b[0], b[1], w.x0, w.y0, w.x1, w.y1);
+      if (!ip) continue;
+      const t = Math.hypot(ip.x - a[0], ip.y - a[1]) / dH;
+      if (t <= 1e-6 || t >= 1 - 1e-6) continue;
+      const zc = a[2] + 0.35; // split height above the drawn floor level
+      if (zc < w.z0 || zc > w.z1) continue;
+      let inGap = false;
+      for (const g of walls3d.gaps) {
+        if (ip.x >= Math.min(g.x0, g.x1) - 0.5 && ip.x <= Math.max(g.x0, g.x1) + 0.5 &&
+            ip.y >= Math.min(g.y0, g.y1) - 0.5 && ip.y <= Math.max(g.y0, g.y1) + 0.5 &&
+            zc >= g.z0 && zc <= g.z1) { inGap = true; break; }
+      }
+      if (!inGap) { nBad++; break; }
     }
-  });
-  console.log('cone', ci, c.color, 'apex', c.apex.map(v => v.toFixed(1)).join(','), '| points', checkPts.length, '| through-wall:', nBad);
+  }
+  console.log('cone', ci, c.color, 'apex', c.apex.map(v => v.toFixed(1)).join(','), '| fp pts', c.fp.length, '| wall-crossing chords:', nBad);
   bad += nBad;
 });
-console.log(bad ? '\nBUG: ' + bad + ' point(s) behind a wall' : '\nALL OCCLUSION OK');
+console.log(bad ? 'BUG: ' + bad + ' footprint chord(s) cross a wall' : 'ALL OCCLUSION OK');
 process.exit(bad ? 1 : 0);
