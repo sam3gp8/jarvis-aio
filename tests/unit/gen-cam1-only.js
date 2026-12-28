@@ -29,7 +29,7 @@ ctx._getFloorElements = () => FIX.elements;
 const cam = FIX.cameras['1f'].find(c => c.entity === 'camera.kamera_1');
 ctx._getFloorCameras = () => ({ '1f': [cam] });
 const cones = S._house3dCameraCones.call(ctx, 'all');
-console.log('cam1 apex', cones[0].apex, 'edges', cones[0].edges.map(e => e.length).join('/'), 'fp', cones[0].fp.length, 'base', cones[0].base.length);
+console.log('cam1 apex', cones[0].apex, 'edges', cones[0].edges.map(e => e.length).join('/'), 'base', cones[0].base.length);
 const FT = 0.2;
 const feetPlan = {};
 Object.keys(FIX.rooms).forEach(fk => {

@@ -6322,7 +6322,13 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         };
         const castDir = function (dir, dist3d) {
           const phi = Math.asin(Math.max(-1, Math.min(1, dir[2])));
-          return this._rayCast3d(apex, Math.atan2(dir[1], dir[0]), phi, walls, gaps, planeZ, dist3d * Math.cos(phi), ceilClip, undefined, true, planes);
+          // noPlanes=false: the ceiling (ceilClip) and ground (planeZ) planes
+          // MUST clip rays — with noPlanes=true the upper boundary rays of
+          // outdoor cameras flew past the roof to the range cap (top edge at
+          // z 38-64 ft for an apex at 8.4 ft), making the frustum look upside
+          // down with dashed arcs in the sky. The `planes` storey slabs still
+          // apply on top of this.
+          return this._rayCast3d(apex, Math.atan2(dir[1], dir[0]), phi, walls, gaps, planeZ, dist3d * Math.cos(phi), ceilClip, undefined, false, planes);
         };
         const sampleEdge = function (e) {
           const nearL = [], farL = [];

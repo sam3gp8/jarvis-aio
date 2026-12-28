@@ -117,7 +117,12 @@ cones.forEach((c, ci) => {
   const nearP = c.near.map(proj);
   check('cone ' + ci + ' near face at focal distance (axis projection <= dNear, some unclipped reach it)', Math.max(...nearP) >= 0.7 * dNear && Math.max(...nearP) <= dNear + 0.01, 'maxNearProj ' + Math.max(...nearP).toFixed(2) + ' expect ' + dNear.toFixed(2));
   const baseP = c.base.map(proj);
-  check('cone ' + ci + ' far face at set range (axis projection <= hLen, some unclipped reach it)', Math.max(...baseP) >= 0.8 * hLen && Math.max(...baseP) <= hLen + 0.01, 'maxFarProj ' + Math.max(...baseP).toFixed(2) + ' expect ' + hLen.toFixed(2));
+  // Far face: hard cap at hLen (never overshoot the set range), and the cone
+  // extends meaningfully. The lower bound is deliberately loose: with the
+  // ceiling/ground planes clipping rays (noPlanes=false), wide-FOV outdoor
+  // cameras legitimately stop at the roof/walls well short of hLen — requiring
+  // 0.8*hLen encoded the old bug where upper rays flew through the roof.
+  check('cone ' + ci + ' far face at set range (axis projection <= hLen, extends outward)', Math.max(...baseP) >= 0.5 * hLen && Math.max(...baseP) <= hLen + 0.01, 'maxFarProj ' + Math.max(...baseP).toFixed(2) + ' expect ' + hLen.toFixed(2));
   // Mantel: every quad edge (near-near, far-far) must not cross a wall
   // (z interpolated along the edge, openings pass).
   const gaps3d = walls3d.gaps || [];
