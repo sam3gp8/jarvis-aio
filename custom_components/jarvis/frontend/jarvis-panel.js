@@ -1059,6 +1059,15 @@ const JARVIS3D = (function () {
     if (garageRoom) {
       var g = garageRoom;
       var gy = Math.abs(g.y - miny) < TOL ? miny : (Math.abs(g.y + g.d - maxy) < TOL ? maxy : g.y);
+      // Honor a placed garage door element: bay doors go on the wall the user
+      // anchored it to in the editor, not the footprint-extremes heuristic
+      // (which ignores the placement entirely — the bays landed on the
+      // opposite edge whenever the garage didn't touch miny/maxy).
+      var _gdEl = ((opts.elements && opts.elements['1f']) || []).find(function (e) {
+        return e.type === 'door' && String(e.room || '').toLowerCase() === String(g.name).toLowerCase() && e.kind !== 'interior' && e.kind !== 'cased';
+      });
+      if (_gdEl && _gdEl.wall === 'front') gy = g.y;
+      else if (_gdEl && _gdEl.wall === 'back') gy = g.y + g.d;
       // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
       // garageDoorsOn keeps a 1.8 ft jamb gap each side: widen by it so the door itself spans door_span
       var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? [g.door_span[0] - 1.8, g.door_span[1] + 1.8] : [g.x + 0.5, g.x + g.w - 0.5];
