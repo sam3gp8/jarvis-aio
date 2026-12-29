@@ -50,5 +50,10 @@ const c5 = cones[5];
 const gh = (c5.occl || []).find(oc => Math.abs(Math.min(...oc.pts.map(p => p[0])) + 137) < 0.01);
 console.log('cone5 greenhouse entry:', gh ? JSON.stringify(gh.edges) : 'MISSING');
 if (!gh || !gh.edges.includes(1)) { console.log('FAIL: greenhouse east wall (edge 1) not marked for cone 5'); fails++; }
+// Gartenhaus: only the south wall (edge 0) peeks out west of the Holz
+// Schuppen; the east wall (edge 1) is plan-view-hidden behind it.
+const garten = (c5.occl || []).find(oc => Math.abs(Math.min(...oc.pts.map(p => p[0])) + 166.8) < 0.01);
+console.log('cone5 gartenhaus entry:', garten ? JSON.stringify(garten.edges) : 'MISSING');
+if (!garten || !garten.edges.includes(0) || garten.edges.includes(1)) { console.log('FAIL: gartenhaus must be edge 0 only'); fails++; }
 console.log(fails ? 'OCCL FAIL' : 'OCCL OK');
 process.exit(fails ? 1 : 0);

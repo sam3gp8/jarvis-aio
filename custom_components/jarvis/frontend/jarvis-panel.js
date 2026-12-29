@@ -6727,6 +6727,36 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
                 const atCamHeight = p[2] <= apex[2] + 0.5;
                 const inBand = atCamHeight && p[2] >= rr.z0 - 0.05 && p[2] <= rr.top + 0.05;
                 const onSlope = atCamHeight && p[0] >= rr.x0 && p[0] <= rr.x1 && p[1] >= rr.y0 && p[1] <= rr.y1 && p[2] > rr.top + 0.05 && p[2] <= rr.ridge + 0.05;
+                // Plan-view occlusion: the ground rim belongs to the FIRST
+                // building the ray reaches in plan view. If the ray's xy path
+                // enters another room's footprint before the hit point (e.g.
+                // it flies over the lower Holz Schuppen roof onto the
+                // Gartenhaus east wall), suppress — at ground level that
+                // wall is hidden behind the intervening building.
+                let planBlocked = false;
+                if ((bestEi >= 0 && inBand) || onSlope) {
+                  const ddx = p[0] - apex[0], ddy = p[1] - apex[1];
+                  const LL = Math.hypot(ddx, ddy);
+                  if (LL > 1e-9) {
+                    const nSteps = Math.max(4, Math.ceil(LL / 0.5));
+                    outer: for (let s2 = 1; s2 < nSteps; s2++) { // strictly before the hit point
+                      const t = s2 / nSteps;
+                      const qx = apex[0] + ddx * t, qy = apex[1] + ddy * t;
+                      for (const o of occRooms) {
+                        if (o === rr) continue;
+                        if (apex[0] >= o.x0 && apex[0] <= o.x1 && apex[1] >= o.y0 && apex[1] <= o.y1 && apex[2] < o.top) continue; // camera's own room
+                        if (qx < o.x0 || qx > o.x1 || qy < o.y0 || qy > o.y1) continue;
+                        let inside = false;
+                        for (let a2 = 0, b2 = o.pts.length - 1; a2 < o.pts.length; b2 = a2++) {
+                          const xi = o.pts[a2][0], yi = o.pts[a2][1], xj = o.pts[b2][0], yj = o.pts[b2][1];
+                          if ((yi > qy) !== (yj > qy) && qx < (xj - xi) * (qy - yi) / (yj - yi) + xi) inside = !inside;
+                        }
+                        if (inside) { planBlocked = true; break outer; }
+                      }
+                    }
+                  }
+                }
+                if (planBlocked) continue;
                 if ((bestEi >= 0 && inBand) || onSlope) {
                   if (bestEi < 0) { // slope hit: nearest edge
                     let bd = Infinity;
