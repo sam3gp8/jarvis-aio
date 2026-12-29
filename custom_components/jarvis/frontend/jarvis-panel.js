@@ -1666,6 +1666,16 @@ const JARVIS3D = (function () {
           drawables.push({ d: _nearDepth(cv.fpShadow),
             html: '<polygon class="iso-cam-shadow" points="' + pp(cv.fpShadow) + '" fill="rgba(0,0,0,0.35)" stroke="' + _hexA2(cc2, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>' });
         }
+        // Occluder ground rims: buildings whose wall/roof the cone actually
+        // stops at get a dashed camera-coloured outline on z=0 — the
+        // stylistic "this object is in the FOV and blocks what is behind it".
+        if (cv.occl && cv.occl.length) {
+          for (var oi = 0; oi < cv.occl.length; oi++) {
+            var gpts = cv.occl[oi].map(function (p) { return [p[0], p[1], 0]; });
+            drawables.push({ d: _nearDepth(gpts),
+              html: '<polygon class="iso-cam-occl" points="' + pp(gpts) + '" fill="none" stroke="' + _hexA2(cc2, 0.95) + '" stroke-width="1.3" stroke-dasharray="7 4" stroke-linejoin="round" pointer-events="none"/>' });
+          }
+        }
       }
     }
     drawables.sort(function (a, b) { return b.d - a.d; });
@@ -6500,6 +6510,32 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
               top: top, ridge: top + (Math.min(wFt, dFt) / 2) * 0.9 * Math.max(_pitch, 0.08), axis: wFt >= dFt ? 'x' : 'y' });
           });
         });
+        // Occluder footprints (OUTDOOR cameras only): every room whose wall
+        // or roof a far sample actually hits becomes a camera-coloured ground
+        // outline, so it is obvious WHICH building blocks the view — and
+        // what lies behind it is not seen. Indoor cameras clip at their own
+        // walls constantly, so they get none (would be pure noise).
+        const occRooms = [];
+        if (!indoor) {
+          const self = this;
+          const zonePts = function (r) {
+            if (typeof this._zonePoints === 'function') return this._zonePoints(r);
+            const h = r.h || r.d || 0;
+            return [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + h], [r.x, r.y + h]];
+          };
+          ORDER.forEach(function (rfk) {
+            const rsz = JARVIS3D.planZ(rfk);
+            ((planAll[rfk === 'b' ? 'bsmt' : rfk] || {}).rooms || []).forEach(function (r) {
+              if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
+              const pts = zonePts.call(self, r).map(function (p) { return [p[0] * FT, p[1] * FT]; });
+              let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+              pts.forEach(function (p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); });
+              const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? rsz[0] + r.height_ft : rsz[1]);
+              occRooms.push({ pts: pts, x0: x0, y0: y0, x1: x1, y1: y1, z0: rsz[0], top: top,
+                ridge: top + (Math.min(x1 - x0, y1 - y0) / 2) * 0.9 * Math.max(_pitch, 0.08) });
+            });
+          }, this);
+        }
         // Ray-based perimeter sampling: every sample is one ray from the apex
         // through a rectangle-perimeter point (su, sv). Near and far points
         // are cast on the SAME ray, so mantel quads are radial by
@@ -6652,8 +6688,37 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           }
           return out;
         };
+        // Which buildings do the far samples actually stop at? A sample on a
+        // room's wall band (on an edge, z within [z0, top]) or inside its
+        // roof band (xy inside, z within [top, ridge]) marks the room.
+        const occl = [];
+        if (!indoor && occRooms.length) {
+          const segDist = function (px, py, a, b) {
+            const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+            if (L2 < 1e-12) return Math.hypot(px - a[0], py - a[1]);
+            const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / L2));
+            return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+          };
+          for (const edge of farEdges) {
+            for (const q of edge) {
+              const p = q.p;
+              for (const rr of occRooms) {
+                if (occl.includes(rr)) continue;
+                if (apex[0] >= rr.x0 && apex[0] <= rr.x1 && apex[1] >= rr.y0 && apex[1] <= rr.y1 && apex[2] < rr.top) continue; // own room
+                let onWall = false;
+                for (let ei = 0; ei < rr.pts.length; ei++) {
+                  if (segDist(p[0], p[1], rr.pts[ei], rr.pts[(ei + 1) % rr.pts.length]) < 0.15) { onWall = true; break; }
+                }
+                const inBand = p[2] >= rr.z0 - 0.05 && p[2] <= rr.top + 0.05;
+                const inRoof = p[0] >= rr.x0 && p[0] <= rr.x1 && p[1] >= rr.y0 && p[1] <= rr.y1 && p[2] >= rr.top - 0.05 && p[2] <= rr.ridge + 0.05;
+                if ((onWall && inBand) || inRoof) occl.push(rr);
+              }
+            }
+          }
+        }
         if (base.length >= 3 && surf.length) out.push({ surf: surf, base: base, near: near, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut,
           fp: fpPts.length >= 3 ? fpPts : null, fpShadow: fpShadow.length >= 3 ? fpShadow : null,
+          occl: occl.map(function (rr) { return rr.pts; }),
           baseSegs: segList(base, true),
           edgeSegs: edgesOut.map(function (pts) { return segList(pts, false); }) });
         coneIdx++;
