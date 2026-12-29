@@ -1720,7 +1720,7 @@ const JARVIS3D = (function () {
     // _house3dCameraCones from height/tilt/FOV)
     // and device pins, all rotating WITH the model (fixed leader lines were
     // retired because they can't anchor on a rotatable model). Coords in feet.
-    var ov, k2;
+    var ov, k2, oz;
     if (opts.cameraCones && opts.cameraCones.length) {
       for (k2 = 0; k2 < opts.cameraCones.length; k2++) {
         ov = opts.cameraCones[k2];
