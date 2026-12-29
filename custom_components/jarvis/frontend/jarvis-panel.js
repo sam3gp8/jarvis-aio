@@ -6521,7 +6521,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // had slabs, so rays sailed through every other floor.)
         const planes = [];
         const planAll = this._getFloorPlan() || {};
-        ORDER.forEach(function (sfk) {
+        ORDER.forEach((sfk) => {
           const sz = this._storeyZ(sfk, _specC);
           ((planAll[sfk === 'b' ? 'bsmt' : sfk] || {}).rooms || []).forEach(function (r) {
             if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
@@ -6543,7 +6543,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         let _pitch = 1, _specRoof = 'gable';
         try { const _sp = this._houseSpec(); if (_sp && _sp.pitch > 0) _pitch = _sp.pitch; if (_sp && _sp.roof) _specRoof = _sp.roof; } catch (e) {}
         const _higher = fk => fk === '1f' ? '2f' : (fk === '2f' ? 'attic' : null);
-        ['1f', '2f', 'attic'].forEach(function (rfk) {
+        ['1f', '2f', 'attic'].forEach((rfk) => {
           const rsz = this._storeyZ(rfk, _specC);
           ((planAll[rfk] || {}).rooms || []).forEach(function (r) {
             if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
