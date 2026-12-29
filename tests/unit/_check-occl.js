@@ -20,16 +20,30 @@ for (const k of ['_segIntersect', '_rayCast3d', '_house3dWalls3d', '_house3dCame
 const LIVE = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'fresh-plan.json'), 'utf8'));
 const ctx = { ...S, _getFloorPlan: () => LIVE.floor_plan_rooms, _getFloorElements: () => LIVE.floor_plan_elements, _getFloorCameras: () => LIVE.floor_plan_cameras };
 const cones = ctx._house3dCameraCones('all');
-let fails = 0, sawOutdoorHit = false;
+let fails = 0;
 cones.forEach(cv => {
   const cam = Object.values(LIVE.floor_plan_cameras).flat().find(c => Math.abs(c.x * 0.2 - cv.apex[0]) < 0.01 && Math.abs(c.y * 0.2 - cv.apex[1]) < 0.01);
   const indoor = cam ? cam.indoor !== false : true;
-  console.log('cone', cv.idx, 'indoor=' + indoor, 'occl outlines:', (cv.occl || []).length);
-  if (indoor && (cv.occl || []).length) { console.log('FAIL: indoor cone has occluder outlines'); fails++; }
-  // Outdoor cones may legitimately have 0 (clear view); but at least one
-  // outdoor cone in this plan must outline buildings it actually stops at.
-  if (!indoor && (cv.occl || []).length) sawOutdoorHit = true;
+  const desc = (cv.occl || []).map(oc => {
+    // Identify room by matching pts bbox
+    const xs = oc.pts.map(p => p[0]), ys = oc.pts.map(p => p[1]);
+    let name = '?';
+    outer: for (const fk of Object.keys(LIVE.floor_plan_rooms)) {
+      for (const r of LIVE.floor_plan_rooms[fk].rooms || []) {
+        if (Math.abs(r.x * 0.2 - Math.min(...xs)) < 0.01 && Math.abs(r.y * 0.2 - Math.min(...ys)) < 0.01 &&
+            Math.abs((r.x + r.w) * 0.2 - Math.max(...xs)) < 0.01 && Math.abs((r.y + (r.h || r.d || 0)) * 0.2 - Math.max(...ys)) < 0.01) { name = fk + ':' + r.name; break outer; }
+      }
+    }
+    return name + '[' + oc.edges.join(',') + ']' + (oc.edges.length === oc.pts.length ? ' FULL-FOOTPRINT!' : '');
+  });
+  console.log('cone', cv.idx, 'indoor=' + indoor, 'occl edges:', desc.join(' '));
+  if (indoor && (cv.occl || []).length) { console.log('FAIL: indoor cone has occluder edges'); fails++; }
+  for (const oc of cv.occl || []) if (oc.edges.length === oc.pts.length) { console.log('FAIL: full footprint drawn for a room'); fails++; }
 });
-if (!sawOutdoorHit) { console.log('FAIL: no outdoor cone outlined any occluder'); fails++; }
+// Greenhouse (east wall x=-120.4, edge index 1 in _zonePoints order) must be hit by cone 5 (camera at -234,92 angle 171).
+const c5 = cones[5];
+const gh = (c5.occl || []).find(oc => Math.abs(Math.min(...oc.pts.map(p => p[0])) + 137) < 0.01);
+console.log('cone5 greenhouse entry:', gh ? JSON.stringify(gh.edges) : 'MISSING');
+if (!gh || !gh.edges.includes(1)) { console.log('FAIL: greenhouse east wall (edge 1) not marked for cone 5'); fails++; }
 console.log(fails ? 'OCCL FAIL' : 'OCCL OK');
 process.exit(fails ? 1 : 0);
