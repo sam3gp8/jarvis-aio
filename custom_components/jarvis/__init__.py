@@ -587,50 +587,65 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # tokens exist and this handler never matches anything.
     async def _handle_owner_confirm_action(event):
         try:
-            from . import owner_confirm
-            verdict, token = owner_confirm.parse_action(event.data.get("action"))
-            if not verdict or not token:
-                return
+            from . import jarvis_config, owner_confirm
+            raw_action = event.data.get("action")
             ctx = getattr(event, "context", None)
             user_id = str(getattr(ctx, "user_id", None) or "")
-            outcome, proposal = owner_confirm.take_action(
-                verdict, token, user_id=user_id)
-            if outcome == "invalid":
-                return
-            msg = None
-            if outcome == "run" and proposal is not None:
-                try:
-                    _ok, msg = await proposal.run()
-                except Exception:
-                    _LOGGER.exception(
-                        "Owner-confirm push action failed: %s",
-                        getattr(proposal, "label", ""))
-                    msg = "That didn't go through."
-                try:
-                    from .websocket import jarvis_log
-                    jarvis_log("CONFIRM", "push %s → %s (%s)" % (
-                        verdict, getattr(proposal, "label", "")[:60],
-                        "done" if _ok else "failed"))
-                except Exception:
-                    pass
-            elif outcome == "declined":
-                msg = "Alright, I won't."
+            ack_msg = None
+            ack_tag = None
+
+            verdict, token = owner_confirm.parse_action(raw_action)
+            if verdict and token:
+                outcome, proposal = owner_confirm.take_action(
+                    verdict, token, user_id=user_id)
+                if outcome == "invalid":
+                    return
+                if outcome == "run" and proposal is not None:
+                    _ok = False
+                    try:
+                        _ok, ack_msg = await proposal.run()
+                    except Exception:
+                        _LOGGER.exception(
+                            "Owner-confirm push action failed: %s",
+                            getattr(proposal, "label", ""))
+                        ack_msg = "That didn't go through."
+                    try:
+                        from .websocket import jarvis_log
+                        jarvis_log("CONFIRM", "push %s → %s (%s)" % (
+                            verdict, getattr(proposal, "label", "")[:60],
+                            "done" if _ok else "failed"))
+                    except Exception:
+                        pass
+                elif outcome == "declined":
+                    ack_msg = "Alright, I won't."
+                ack_tag = owner_confirm.CONFIRM_TAG
+            else:
+                # Fall through to proactive offer Yes/No taps (#867).
+                from . import cognitive_core
+                ack_msg = await cognitive_core.handle_offer_push_action(
+                    hass, raw_action, user_id=user_id, entry=entry
+                )
+                ack_tag = cognitive_core.OFFER_TAG
+
             # Acknowledge the tap on the same device, best-effort.
-            if msg:
+            if ack_msg and ack_tag:
                 try:
-                    from . import jarvis_config
-                    svc = str(jarvis_config.get("notify_service", "") or "").strip()
+                    svc = str(
+                        jarvis_config.runtime_get(
+                            hass, entry, "notify_service", ""
+                        ) or ""
+                    ).strip()
                     if svc and "." in svc:
                         _d, _s = svc.split(".", 1)
                         await hass.services.async_call(
                             _d, _s,
-                            {"title": "JARVIS", "message": str(msg),
-                             "data": {"tag": owner_confirm.CONFIRM_TAG}},
+                            {"title": "JARVIS", "message": str(ack_msg),
+                             "data": {"tag": ack_tag}},
                             blocking=False)
                 except Exception:
                     pass
         except Exception as exc:
-            _LOGGER.debug("Owner-confirm action handler error: %s", exc)
+            _LOGGER.debug("Owner-confirm/offer action handler error: %s", exc)
 
     try:
         camera_unsubs.append(hass.bus.async_listen(
