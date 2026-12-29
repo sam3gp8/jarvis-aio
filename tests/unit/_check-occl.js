@@ -6,7 +6,12 @@ const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'custom_components', 'jarvis', 'frontend', 'jarvis-panel.js'), 'utf8');
 const _s = src.indexOf('const JARVIS3D = (function () {');
 const _e = src.indexOf('})();', _s);
-global.JARVIS3D = eval(src.slice(_s, _e + 5) + '\n;JARVIS3D;');
+// The live plan is a European-style house: _houseSpec() overrides FLOOR_Z
+// with the EZ heights (see the 'european' branch). Patch the IIFE default so
+// the harness apexes / wall bands match the browser exactly.
+const _fz = "{ '1f': [0, 9.0], '2f': [10.0, 19.0], 'attic': [20.0, 27.0], 'b': [-8.2, -0.4] }";
+const _src = src.slice(_s, _e + 5).replace(/var DEFAULT_FLOOR_Z = \{[^}]*\};/, 'var DEFAULT_FLOOR_Z = ' + _fz + ';');
+global.JARVIS3D = eval(_src + '\n;JARVIS3D;');
 function grab(name) {
   const m = new RegExp('^  ' + name + '\\(.*$', 'm').exec(src);
   if (!m) throw new Error('method not found: ' + name);
