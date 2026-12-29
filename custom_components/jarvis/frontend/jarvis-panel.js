@@ -1575,6 +1575,8 @@ const JARVIS3D = (function () {
     var pad = 40, X0, Y0, W, H;
     if (opts.box) { X0 = opts.box[0]; Y0 = opts.box[1]; W = opts.box[2]; H = opts.box[3]; }
     else { X0 = mnx - pad; Y0 = mny - pad; W = (mxx - mnx) + 2 * pad; H = (mxy - mny) + 2 * pad; }
+    // Pan: shift the window so the model moves with the drag (grab behaviour).
+    if (opts.pan) { X0 -= opts.pan[0]; Y0 -= opts.pan[1]; }
     var vb = X0.toFixed(1) + ' ' + Y0.toFixed(1) + ' ' + W.toFixed(1) + ' ' + H.toFixed(1);
     var pp = function (pts) { return pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' '); };
 
@@ -1609,6 +1611,19 @@ const JARVIS3D = (function () {
           var qd = cv.surf[qi];
           drawables.push({ d: faceDepth({ p: qd }, theta),
             html: '<polygon class="iso-cam-cone" points="' + pp(qd) + '" fill="' + _hexA2(cc2, 0.30) + '" stroke="none" pointer-events="none"/>' });
+        }
+        // Ground footprint (visible ground) + shadow (ground behind
+        // buildings the camera cannot see), both on z=0, depth-sorted with
+        // the rest: footprint = camera-coloured outline + light fill;
+        // shadow = dark fill + dashed outline. Pushed footprint-first so
+        // the stable sort draws the shadow over it.
+        if (cv.fp && cv.fp.length >= 3) {
+          drawables.push({ d: faceDepth({ p: cv.fp }, theta),
+            html: '<polygon class="iso-cam-fp" points="' + pp(cv.fp) + '" fill="' + _hexA2(cc2, 0.12) + '" stroke="' + _hexA2(cc2, 0.85) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>' });
+        }
+        if (cv.fpShadow && cv.fpShadow.length >= 3) {
+          drawables.push({ d: faceDepth({ p: cv.fpShadow }, theta),
+            html: '<polygon class="iso-cam-shadow" points="' + pp(cv.fpShadow) + '" fill="rgba(0,0,0,0.35)" stroke="' + _hexA2(cc2, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>' });
         }
       }
     }
@@ -1784,6 +1799,7 @@ class JarvisPanel extends HTMLElement {
     this._zoomAuto = true;         // auto-fit house to column until user zooms
     this._viewLock = { residence: false, editor: false, editor3d: false };  // #717 + r7: 3D preview lock is independent of the 2D editor lock
     this._fpEditMode = false;      // Grundriss r7: default = Pan (drag pans the map, click selects); orange button = edit (drag moves objects)
+    this._fpGhostFloors = true;   // dashed ghost outlines of other storeys in the 2D editor (red below / yellow above) — opt-in toggle
     try {
       const _vl = JSON.parse(window.localStorage.getItem('jarvis_view_lock') || '{}');
       this._viewLock.residence = !!(_vl && _vl.residence);
@@ -1793,6 +1809,7 @@ class JarvisPanel extends HTMLElement {
     try {
       const _em = window.localStorage.getItem('jarvis_fp_edit_mode');
       this._fpEditMode = _em === null ? window.localStorage.getItem('jarvis_fp_pan_mode') === '0' : _em === '1';  // default Pan; migrate legacy pan='0' -> edit active
+      this._fpGhostFloors = window.localStorage.getItem('jarvis_fp_ghost_floors') !== '0';  // default ON (below ghost was always drawn); toggle hides both
     } catch (_) {}
     this._pendingRender = false;   // owed full render deferred during editing
     this._lastLogSig = null;       // signature of currently-rendered log
@@ -5169,6 +5186,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _setProperty(pts) { this._editingProperty = pts; }
   _propPathD(pts) { return pts.map((p, k) => (k ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ') + ' Z'; }
   _floorBelow(floor) { return ({ 'attic': '2f', '2f': '1f', '1f': 'bsmt' })[floor] || null; }
+  _floorsAbove(floor) { const ORDER = ['bsmt', '1f', '2f', 'attic']; const i = ORDER.indexOf(floor); return i < 0 ? [] : ORDER.slice(i + 1); }
 
   // ---------- opening anchors: a window/door sits on a wall EDGE ----------
   // An opening anchors to an edge of a room's polygon — or, with no room
@@ -5713,6 +5731,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         b('zout', 'Zoom out', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/>') +
         b('zin', 'Zoom in', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4-4"/>') +
         b('fit', 'Fit', '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>') +
+        b('pan', 'Pan — drag moves the view (instead of orbiting); Shift-drag or right-drag always pans', '<path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/>') +
         '<span class="nav-sep"></span>' +
         b('roof', 'Show / hide roof', '<path d="M3 12l9-7 9 7"/><path d="M6 10.5V19h12v-8.5"/><path d="M15 6V4h2v3.5"/>') +
         '<span class="nav-sep"></span>' +
@@ -5813,16 +5832,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         if (t) { const dp = t.getAttribute('data-p'); return this._animateTheta(scope, parseFloat(t.getAttribute('data-t')), dp == null ? null : parseFloat(dp)); }
         if (!b) return;
         const a = b.getAttribute('data-nav');
+        if (a === 'pan') { this._panOn = this._panOn || {}; this._panOn[scope] = !this._panOn[scope]; b.classList.toggle('on', this._panOn[scope]); return; }
         const _lk = nav.querySelector('.nav-lock');
         if (this._viewLock && this._viewLock[_lk ? _lk.getAttribute('data-zscope') : scope] && a !== 'roof') return;   // #717/r7: nav governed by its own lock key
         if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
         else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
-        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35, 30); }
+        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; if (scope === 'editor') this._editorPan = [0, 0]; else this._house3dPan = [0, 0]; this._animateTheta(scope, 35, 30); }
         else if (a === 'tup') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) + 15);
         else if (a === 'tdn') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) - 15);
         else if (a === 'zin') this._zoomBy(scope, 1.25);
         else if (a === 'zout') this._zoomBy(scope, 0.8);
-        else if (a === 'fit') this._zoomBy(scope, 0);
+        else if (a === 'fit') { if (scope === 'editor') this._editorPan = [0, 0]; else this._house3dPan = [0, 0]; this._zoomBy(scope, 0); }
         else if (a === 'roof') {
           this._hideRoof = !this._hideRoof;
           this.shadowRoot.querySelectorAll('.nav-b[data-nav="roof"]').forEach(x => x.classList.toggle('off', this._hideRoof));
@@ -5858,11 +5878,25 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (!el || el._dragWired) return;
     el._dragWired = true;
     el.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.editor3d) return; e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
-    let dragging = false, lastX = 0, raf = null;
+    let dragging = false, lastX = 0, lastY = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
-    const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
+    const panScale = () => { const svg = el.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && vb[2]) ? vb[2] / r.width : 1; };
+    const move = (e) => {
+      if (!dragging) return;
+      const p = (e.touches && e.touches[0]) ? e.touches[0] : e;
+      if ((this._panOn && this._panOn.editor) || e.shiftKey || e.button === 2) {   // pan mode: translate, don't orbit
+        if (e.cancelable) e.preventDefault();
+        const k = panScale();
+        this._editorPan = this._editorPan || [0, 0];
+        this._editorPan[0] += (p.clientX - lastX) * k;
+        this._editorPan[1] += (p.clientY - lastY) * k;
+        lastX = p.clientX; lastY = p.clientY; schedule(); return;
+      }
+      if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; lastY = p.clientY; schedule();
+    };
     const up = () => { dragging = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
-    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; const p0 = ((e.touches && e.touches[0]) ? e.touches[0] : e); lastX = p0.clientX; lastY = p0.clientY; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    el.addEventListener('contextmenu', (e) => e.preventDefault());   // right-drag pans
     el.addEventListener('mousedown', down); el.addEventListener('touchstart', down, { passive: true });
   }
 
@@ -5873,7 +5907,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const spec = this._houseSpec();
       const garage = this._house3dGarage();
       const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage, tilt: true });
-      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights() });
+      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(), pan: this._editorPan || [0, 0] });
     } catch (e) { return '<div class="fp-3d-empty">3D preview</div>'; }
   }
   _refreshEditorPreview() {
@@ -6074,6 +6108,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     mount.innerHTML = JARVIS3D.renderSVG({
       theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
       openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(),
+      pan: this._house3dPan || [0, 0],
       devicePins: this._house3dShowDevices ? this._house3dDevicePins(floor) : null,
       cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null
     });
@@ -6126,7 +6161,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     (storeys || []).forEach(fk => {
       const zr = JARVIS3D.planZ(fk);
       const geo = this._planGeometrySaved(fk === 'b' ? 'bsmt' : fk);
-      (geo.walls || []).forEach(w => walls.push({ x0: w.x0 * FT, y0: w.y0 * FT, x1: w.x1 * FT, y1: w.y1 * FT, z0: zr[0], z1: zr[1] }));
+      (geo.walls || []).forEach(w => walls.push({ x0: w.x0 * FT, y0: w.y0 * FT, x1: w.x1 * FT, y1: w.y1 * FT, z0: zr[0], z1: w.z1 != null ? w.z1 : zr[1] }));
       (geo.gaps || []).forEach(g => gaps.push({ x0: g.x0 * FT, y0: g.y0 * FT, x1: g.x1 * FT, y1: g.y1 * FT, z0: zr[0] + (g.kind === 'window' ? 3 : 0), z1: zr[0] + 7 }));
     });
     const res = { walls, gaps };
@@ -6274,12 +6309,32 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const rng = Math.max(cam.range != null ? cam.range : 55, 5);
         const tilt = Math.max(-60, Math.min(30, cam.tilt != null ? cam.tilt : 0));
         const hFt = (cam.height != null ? cam.height : 43) * FT;
-        const apex = [cam.x * FT, cam.y * FT, Math.max(floorZ + 0.2, Math.min(floorZ + hFt, ceilZ - 0.2))];
+        // Apex height: clamp to the CONTAINING room's own top (z1_ft /
+        // height_ft), not just the storey ceiling — a camera taller than its
+        // room would otherwise sit above its ceiling slab and every downward
+        // near ray would be clipped instantly by that slab.
+        let apexTop = ceilZ;
+        {
+          const rooms = ((this._getFloorPlan() || {})[fk === 'bsmt' ? 'bsmt' : fk] || {}).rooms || [];
+          for (const r of rooms) {
+            if (r && r.type !== 'outdoor' && r.type !== 'stairs' && cam.x >= r.x && cam.x <= r.x + r.w && cam.y >= r.y && cam.y <= r.y + (r.h || r.d || 0)) {
+              apexTop = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? floorZ + r.height_ft : ceilZ);
+              break;
+            }
+          }
+        }
+        const apex = [cam.x * FT, cam.y * FT, Math.max(floorZ + 0.2, Math.min(floorZ + hFt, apexTop - 0.2))];
         const indoor = cam.indoor !== false;
-        const planeZ = indoor ? floorZ : 0;
-        // Outdoor: ALL storeys — rays going up must be blocked by the floors
-        // above the camera too, not just the floors below it.
-        const storeys = indoor ? [fk] : ORDER.slice();
+        // Real ground for EVERY camera: downward rays must reach z=0 (a 2nd-
+        // floor camera's FOV casts down through the storeys below to the ground,
+        // stopped only by walls/slabs it actually meets). The old indoor
+        // planeZ=floorZ froze the frustum bottom at the camera's own floor.
+        const planeZ = 0;
+        // ALL storeys for every camera: rays going up or down must be
+        // blocked by the floors above and below too, not just the camera's
+        // own storey (previously indoor cameras ignored lower-storey walls,
+        // so rays passed straight through the house).
+        const storeys = ORDER.slice();
         const { walls, gaps } = this._house3dWalls3d(storeys);
         const _asp = (cam.fov_aspect || '16:9').split(':').map(Number);
         const vfov = this._camVfov(hfov, _asp[0], _asp[1]);
@@ -6308,20 +6363,25 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           { a: [1, -1], b: [-1, -1], n: NH },
           { a: [-1, -1], b: [-1, 1], n: NV }
         ];
-        // Storey slabs: ONLY the camera's own storey floor/ceiling block
-        // rays (over that storey's room rectangles). Other storeys' floor
-        // planes are interior floors, not roofs — stopping rays there made
-        // frustum surfaces drape over the house like a tent. Outdoor rays
-        // are stopped by walls (all storeys) and the ground plane only.
+        // Storey slabs for EVERY storey: each room contributes a floor
+        // plane at its storey's floor and a ceiling plane at its OWN top
+        // (z1_ft / height_ft, else the storey default). A ray crossing any
+        // floor or ceiling over that room stops there — so no ray passes
+        // through the 'between-storeys' plane, and low rooms block only up
+        // to their real height. (Previously only the camera's own storey
+        // had slabs, so rays sailed through every other floor.)
         const planes = [];
         const planAll = this._getFloorPlan() || {};
-        {
-          const zr2 = JARVIS3D.planZ(fk);
-          const rects = ((planAll[fk === 'bsmt' ? 'bsmt' : fk] || {}).rooms || [])
-            .filter(function (r) { return r && r.type !== 'outdoor' && r.type !== 'stairs'; })
-            .map(function (r) { return [r.x * FT, r.y * FT, r.w * FT, r.h * FT]; });
-          if (rects.length) [zr2[0], zr2[1]].forEach(function (z) { planes.push({ z: z, rects: rects }); });
-        }
+        ORDER.forEach(function (sfk) {
+          const sz = JARVIS3D.planZ(sfk);
+          ((planAll[sfk === 'b' ? 'bsmt' : sfk] || {}).rooms || []).forEach(function (r) {
+            if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
+            const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? sz[0] + r.height_ft : sz[1]);
+            const rect = [[r.x * FT, r.y * FT, r.w * FT, r.h * FT]];
+            planes.push({ z: sz[0], rects: rect });
+            planes.push({ z: top, rects: rect });
+          });
+        });
         // Ground plane blocks downward rays everywhere.
         planes.push({ z: planeZ, rects: [[-1e9, -1e9, 2e9, 2e9]] });
         // Ray-based perimeter sampling: every sample is one ray from the apex
@@ -6398,6 +6458,24 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         };
         const base = splitLoop.call(this, farEdges);
         const near = splitLoop.call(this, nearEdges);
+        // Ground footprint + shadow (OUTDOOR cameras only — an indoor
+        // camera's bottom boundary stops at its own room floor, not the
+        // ground): sample the bottom-boundary rays (sv=-1) across the full
+        // FOV. A ray that reaches the ground plane (z=0) marks a VISIBLE
+        // footprint vertex; one stopped by a wall or slab before the ground
+        // marks the SHADOW — ground behind a building that the camera
+        // cannot see (projected to z=0). This is what makes low buildings
+        // like the greenhouse visibly occlude the ground.
+        const fpPts = [], fpShadow = [];
+        if (!indoor) {
+          const NF = Math.max(12, Math.round(hfov / 1.5));
+          for (let k = 0; k <= NF; k++) {
+            const su = -1 + 2 * (k / NF);
+            const p = castDir.call(this, dirFor(su, -1), hLen);
+            if (Math.abs(p[2]) < 0.05) fpPts.push(p);
+            else fpShadow.push([p[0], p[1], 0]);
+          }
+        }
         // Filled surfaces: ONLY the left (su=-1), right (su=+1) and bottom
         // (sv=-1) planes — the FOV borders and the frustum floor. The top
         // plane (ei 0, sv=+1) gets no fill, only its outline; the far end
@@ -6459,6 +6537,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           return out;
         };
         if (base.length >= 3 && surf.length) out.push({ surf: surf, base: base, near: near, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut,
+          fp: fpPts.length >= 3 ? fpPts : null, fpShadow: fpShadow.length >= 3 ? fpShadow : null,
           baseSegs: segList(base, true),
           edgeSegs: edgesOut.map(function (pts) { return segList(pts, false); }) });
         coneIdx++;
@@ -6491,10 +6570,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const plan = (this._getFloorPlan() || {})[floor];
     const rooms = (plan && plan.rooms) || [];
     const walls = [], gaps = [];
+    // Per-room top (feet): explicit z1_ft wins, then height_ft above the
+    // storey floor, then the storey default ceiling — same rule as the 3D
+    // renderer (_roomTop). Walls carry their room's top so low buildings
+    // (greenhouse, sheds) block rays only up to their real height instead of
+    // the full storey ceiling.
+    const zr = JARVIS3D.planZ(floor);
     rooms.forEach(r => {
       if (r.type === 'stairs' || r.type === 'door' || r.type === 'outdoor') return;
+      const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? zr[0] + r.height_ft : zr[1]);
       const rp = this._zonePoints(r);
-      for (let i = 0; i < rp.length; i++) { const a = rp[i], b = rp[(i + 1) % rp.length]; walls.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1] }); }
+      for (let i = 0; i < rp.length; i++) { const a = rp[i], b = rp[(i + 1) % rp.length]; walls.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1], z1: top }); }
     });
     ((this._getFloorElements() || {})[floor] || []).forEach(e => {
       if (e.type !== 'door' && e.type !== 'window') return;
@@ -6808,9 +6894,23 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     let dragging = false, lastX = 0, startX = 0, startY = 0, axis = null, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._renderHouse3d(); }); };
     const pt = (e) => (e.touches && e.touches[0] ? e.touches[0] : e);
+    // Cursor px -> viewBox units, so a pan drag tracks the pointer 1:1
+    // regardless of zoom / element size.
+    const panScale = () => { const svg = scene.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && vb[2]) ? vb[2] / r.width : 1; };
     const move = (e) => {
       if (!dragging) return;
       const p = pt(e);
+      // Pan mode (toolbar toggle), Shift-drag, or right-drag: translate the
+      // view instead of orbiting.
+      if ((this._panOn && this._panOn.residence) || e.shiftKey || e.button === 2) {
+        if (e.cancelable) e.preventDefault();
+        const k = panScale();
+        this._house3dPan = this._house3dPan || [0, 0];
+        this._house3dPan[0] += (p.clientX - lastX) * k;
+        this._house3dPan[1] += (p.clientY - (this._lastDragY == null ? p.clientY : this._lastDragY)) * k;
+        lastX = p.clientX; this._lastDragY = p.clientY;
+        schedule(); return;
+      }
       // On touch, decide the gesture's axis once: horizontal rotates the model,
       // vertical is a page scroll — so dragging up/down the phone never fights
       // the model, and a sideways drag never scrolls the page mid-rotation.
@@ -6844,6 +6944,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       window.addEventListener('touchmove', move, { passive: false });   // non-passive: rotation can block scroll
       window.addEventListener('touchend', up);
     };
+    scene.addEventListener('contextmenu', (e) => e.preventDefault());   // right-drag pans
     scene.addEventListener('mousedown', (e) => { down(e); e.preventDefault(); });
     scene.addEventListener('touchstart', (e) => down(e), { passive: true });
   }
@@ -6920,6 +7021,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
       + '<button class="ctrl' + (this._fpEditMode ? ' warn' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
+      + '<button class="ctrl' + (this._fpGhostFloors !== false ? ' warn' : '') + '" id="fp-ghost-floors" style="padding:4px 10px;font-size:9px;" title="Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle">\u2191\u2193 Floors</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Edit (orange) = move objects</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas">';
     html += this._renderEditableSVG(plan, floor);
@@ -8013,18 +8115,27 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       }
     }
 
-    // Ghost of the floor directly below — a red footprint reference so this floor's
-    // rooms can be kept within it (v7.94.0). Enclosed rooms only (not outdoor zones).
-    var _below = this._floorBelow(floor), _belowRooms = [];
-    if (_below) { try { _belowRooms = ((this._getEditingPlan()[_below] || {}).rooms || []).filter(function (r) { return r.type !== 'outdoor'; }); } catch (_) { _belowRooms = []; } }
-    if (_belowRooms.length) {
-      var _gbx = 1e9, _gby = 1e9;
-      _belowRooms.forEach(function (r) {
-        var gp = (r.points && r.points.length >= 3) ? r.points : [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
-        gp.forEach(function (p) { if (p[0] < _gbx) _gbx = p[0]; if (p[1] < _gby) _gby = p[1]; });
-        svg += '<path d="' + gp.map(function (p, k) { return (k ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + ' Z" fill="none" stroke="rgba(255,90,90,0.45)" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"/>';
-      });
-      svg += '<text x="' + _gbx.toFixed(1) + '" y="' + (_gby - 3).toFixed(1) + '" fill="rgba(255,120,120,0.85)" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">\u2193 ' + _below.toUpperCase() + ' BELOW (stay within)</text>';
+    // Ghosts of the OTHER storeys — dashed footprint references so this floor's
+    // rooms can be kept within / aligned to the floors around them. Red = the
+    // floor directly below; yellow = every floor above. Opt-in via the
+    // "Floors ↑↓" toggle (default ON, matching the old always-on below ghost).
+    // Enclosed rooms only (not outdoor zones).
+    if (this._fpGhostFloors !== false) {
+      const _ghostDraw = (fk, stroke, label, labelFill) => {
+        var rooms = [];
+        try { rooms = ((this._getEditingPlan()[fk] || {}).rooms || []).filter(function (r) { return r.type !== 'outdoor'; }); } catch (_) { rooms = []; }
+        if (!rooms.length) return;
+        var _gbx = 1e9, _gby = 1e9;
+        rooms.forEach(function (r) {
+          var gp = (r.points && r.points.length >= 3) ? r.points : [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
+          gp.forEach(function (p) { if (p[0] < _gbx) _gbx = p[0]; if (p[1] < _gby) _gby = p[1]; });
+          svg += '<path d="' + gp.map(function (p, k) { return (k ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + ' Z" fill="none" stroke="' + stroke + '" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"/>';
+        });
+        svg += '<text x="' + _gbx.toFixed(1) + '" y="' + (_gby - 3).toFixed(1) + '" fill="' + labelFill + '" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">' + label + '</text>';
+      };
+      var _belowGhost = this._floorBelow(floor);
+      if (_belowGhost) _ghostDraw(_belowGhost, 'rgba(255,90,90,0.45)', '\u2193 ' + _belowGhost.toUpperCase() + ' BELOW (stay within)', 'rgba(255,120,120,0.85)');
+      this._floorsAbove(floor).forEach(function (afk) { _ghostDraw(afk, 'rgba(255,207,90,0.55)', '\u2191 ' + afk.toUpperCase() + ' ABOVE', 'rgba(255,220,120,0.9)'); });
     }
 
     // Rooms
@@ -11664,6 +11775,13 @@ ${this._renderExcludedEntities(d)}
       try { window.localStorage.setItem('jarvis_fp_edit_mode', this._fpEditMode ? '1' : '0'); } catch (_) {}
       this._rerenderFloorEditor();
       this._toast(this._fpEditMode ? 'Edit mode: drag moves objects' : 'Pan mode: drag pans the map, click selects', 'ok');
+    });
+    const fpGhost = this.shadowRoot.querySelector("#fp-ghost-floors");
+    if (fpGhost) fpGhost.addEventListener("click", () => {
+      this._fpGhostFloors = !(this._fpGhostFloors !== false);
+      try { window.localStorage.setItem('jarvis_fp_ghost_floors', this._fpGhostFloors ? '1' : '0'); } catch (_) {}
+      this._rerenderFloorEditor();
+      this._toast(this._fpGhostFloors ? 'Other storeys shown as dashed outlines (red below / yellow above)' : 'Other-storey outlines hidden', 'ok');
     });
     // Collapsible side sections persist their open state.
     this.shadowRoot.querySelectorAll('.fp-side-sec').forEach(d => {
@@ -16340,6 +16458,7 @@ ${this._renderExcludedEntities(d)}
     box-shadow: 0 6px 18px rgba(0,0,0,0.4); pointer-events: auto; }
   .nav-b { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: rgba(160,235,250,0.85); cursor: pointer; transition: background .15s, color .15s; }
   .nav-b:hover { background: rgba(0,242,254,0.14); color: var(--cyan, #00f2fe); }
+  .nav-b.on { background: rgba(255,170,60,0.18); color: #ffaa3c; }   /* pan mode active */
   .nav-b:active { transform: scale(0.94); }
   .nav-b.off { color: rgba(160,235,250,0.3); }
   .nav-b.off svg { stroke-dasharray: 2 2; }
