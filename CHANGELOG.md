@@ -1,3 +1,16 @@
+## [9.351.0] — Actionable Yes/No buttons for proactive offer push notifications (#867)
+
+Extends the opt-in `confirm_push_actions` toggle (v9.343.0, `#857`) from owner-confirmation pushes to proactive offer notifications (stale lights, dark-room lights, HVAC eco offers — "Dining light has been on for 300 minutes… Shall I turn it off?"):
+
+- **Per-offer single-use tokens + TTL.** Each proactive offer mints a random `offer_token` (`secrets.token_urlsafe`) and monotonic `asked_at` timestamp (expiring after `PROACTIVE_OFFER_COOLDOWN`, 30 min) validated in constant time, so stale or replaced taps can never answer a newer offer or clobber its notification buttons.
+- **State revalidation before acting.** Before executing a tapped Yes, JARVIS rechecks that the offer still applies (light still on / room still dark / thermostat not already in `eco`), reporting "That's already taken care of." instead of acting on stale state.
+- **Graduated autonomy preserved.** Tapping Yes on a notification executes the offer without earning graduated autonomy credit (a convenience tap isn't treated as a trust signal); chat acceptance keeps its existing autonomy behavior, and No records a rejection as usual.
+- **Mobile-app notification cleanup without races.** Resolving or expiring a pushed offer clears the stale `jarvis_offer_confirm` tag on `notify.mobile_app_*` services only (never sending literal `"clear_notification"` text to Telegram/Pushover/email), while a tap replaces the notification directly on the same tag to avoid clear/answer races.
+- **Listener fall-through.** `__init__.py`'s `mobile_app_notification_action` handler now handles `owner_confirm` actions and falls through cleanly to proactive offer taps.
+
+Proposed and field-tested by @epajfl00, refined with review from @murtazox04. Off by default unless `confirm_push_actions` is enabled; no change to the safety kernel or device-control seam.
+
+
 ## [9.350.0] — Briefings won't speak a false "all secure" or an action JARVIS never took (#868)
 
 JARVIS composes briefings but performs no actions, and it must never present invented household facts as real. Two deterministic safety guards already dropped false security claims ("the perimeter is secure" while a door is open) and invented action claims ("I've adjusted the climate") from the scheduled briefing — but two gaps let hallucinations through, reported from stored briefings on 9.344.0 (a "secured the terrace awning" claim, a "front hall climate adjusted" claim, a standalone false all-clear).

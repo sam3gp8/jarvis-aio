@@ -1503,6 +1503,8 @@ class JarvisAgent(conversation.ConversationEntity):
                                 " (A couple more times and I'll handle this "
                                 "automatically.)"
                             )
+                    elif res.get("reason") == "stale_state":
+                        offer_reply = f"That's already taken care of, {honorific}."
                     else:
                         offer_reply = f"I wasn't able to complete that, {honorific}."
                     jarvis_log("OFFER", f"accepted: {offer_reply[:60]}")
