@@ -113,12 +113,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
-      - name: Panel syntax check
-        run: node --check custom_components/jarvis/frontend/jarvis-panel.js
-      - name: Panel smoke test
+      - name: Panel & kiosk syntax check
+        run: |
+          node --check custom_components/jarvis/frontend/jarvis-panel.js
+          node --check custom_components/jarvis/frontend/jarvis-kiosk.js
+      - name: Panel & kiosk smoke tests
         run: |
           mkdir -p /tmp/jsdomtest && cd /tmp/jsdomtest
           npm init -y >/dev/null 2>&1
           npm install jsdom >/dev/null 2>&1
           cd "$GITHUB_WORKSPACE"
           NODE_PATH=/tmp/jsdomtest/node_modules node scripts/smoke_panel.js
+          NODE_PATH=/tmp/jsdomtest/node_modules node scripts/smoke_kiosk.js

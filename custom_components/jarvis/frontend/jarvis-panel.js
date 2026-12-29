@@ -7843,6 +7843,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <div class="time" id="clock-time">${hh}:${mm}:${ss}</div>
         <div class="date" id="clock-date">${days[now.getDay()]} · ${String(now.getDate()).padStart(2,"0")} · ${mons[now.getMonth()]} · ${now.getFullYear()}</div>
       </div>
+      <button class="kiosk-launch-btn" id="kiosk-btn" type="button" title="Open full-screen Kiosk view (/jarvis-kiosk)" aria-label="Open Kiosk view">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
+        <span>KIOSK</span>
+      </button>
       <button class="lockdown-toggle ${this._liveData?.lockdown?.active ? 'on' : ''}" id="lockdown-btn"
         role="switch" aria-checked="${this._liveData?.lockdown?.active ? 'true' : 'false'}" aria-label="Lockdown"
         title="${this._liveData?.lockdown?.active ? 'Lockdown engaged — tap to lift' : 'Tap to engage lockdown'}">
@@ -9789,6 +9793,15 @@ ${this._renderExcludedEntities(d)}
     if (mBtn) {
       mBtn.addEventListener("click", () => {
         this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }));
+      });
+    }
+
+    // Kiosk launch button — navigates to the hidden /jarvis-kiosk route
+    const kioskBtn = this.shadowRoot.querySelector("#kiosk-btn");
+    if (kioskBtn) {
+      kioskBtn.addEventListener("click", () => {
+        window.history.pushState(null, "", "/jarvis-kiosk");
+        window.dispatchEvent(new CustomEvent("location-changed"));
       });
     }
 
@@ -15381,6 +15394,20 @@ ${this._renderExcludedEntities(d)}
   }
   .brand span { color: var(--text-dim); font-weight: 400; }
 
+  /* Kiosk screen launch pill */
+  .kiosk-launch-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(0,242,254,0.08);
+    border: 1px solid rgba(0,242,254,0.32);
+    color: var(--cyan, #00f2fe);
+    font-family: var(--font-mono, monospace); font-size: 11px; font-weight: 600; letter-spacing: 0.14em;
+    padding: 6px 11px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+    transition: border-color .2s ease, background .2s ease, box-shadow .2s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .kiosk-launch-btn:hover { background: rgba(0,242,254,0.16); border-color: var(--cyan, #00f2fe); box-shadow: 0 0 12px rgba(0,242,254,0.22); }
+  .kiosk-launch-btn:focus-visible { outline: none; border-color: var(--cyan, #00f2fe); box-shadow: 0 0 0 2px rgba(0,242,254,0.35); }
+
   /* Lockdown toggle switch */
   .lockdown-toggle {
     display: inline-flex; align-items: center; gap: 8px;
@@ -18577,6 +18604,9 @@ ${this._renderExcludedEntities(d)}
 // Register the custom element — must match webcomponent_name in panel registration
 if (!customElements.get("jarvis-panel")) {
   customElements.define("jarvis-panel", JarvisPanel);
+}
+if (typeof window !== "undefined") {
+  window.JarvisPanel = JarvisPanel;
 }
 
 console.info(
