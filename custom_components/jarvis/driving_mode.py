@@ -1,9 +1,10 @@
-"""JARVIS — Driving Mode (v7.89.0).
+"""JARVIS — Driving Mode (v7.89.0 / #872 iPhone & CarPlay).
 
-When the phone is projecting to the car (Android Auto), JARVIS's proactive
-heads-ups are useless spoken to an empty house — and the car head unit is a
-closed projection sink, so the only way onto its screen is a mobile-app
-notification the companion app renders in the Android Auto UI (``car_ui: true``).
+When the phone is connected to the car (Android Auto, iPhone CarPlay, or a
+configured driving sensor), JARVIS's proactive heads-ups are useless spoken to
+an empty house — route them to the phone/car instead: Android Auto receives
+``car_ui: true`` head-unit cards, while iOS receives the canonical mobile_app
+``push.interruption-level: "time-sensitive"`` delivery hint.
 
 This module is the single decision point for that behaviour. It answers three
 questions for any outgoing proactive notification:
@@ -12,10 +13,10 @@ questions for any outgoing proactive notification:
   2. Is this *kind* of alert one the user wants routed?  per-category flags
   3. Is the car actually connected right now?            :func:`is_car_connected`
 
-Only when all three hold does :func:`augment_data` fold the ``car_ui`` fields
-into the notification's ``data`` block. Everything is driven by config keys and
-live entity state — no hard-coded entity IDs, no assumption about the user's
-phone or car — so it behaves for any household, not just one deployment.
+Only when all three hold does :func:`augment_data` fold the Android Auto and
+iOS push fields into the notification's ``data`` block. Everything is driven by
+config keys and live entity state — no hard-coded entity IDs, no assumption
+about the user's phone or car — so it behaves for any household.
 
 Pure module: it takes ``hass`` and the resolved ``config`` dict as parameters
 and reads only ``hass.states``. No Home Assistant import at load time, so it is
@@ -182,23 +183,43 @@ _ON_STATES = {"on", "home", "connected", "true", "1"}
 
 
 def discover_car_sensors(hass) -> list[str]:
-    """Best-effort auto-discovery of the HA companion app's Android-Auto
-    "connected to head unit" binary sensor(s). Matches any household's phones
-    without configuration — the companion app names it ``*_android_auto``."""
+    """Best-effort auto-discovery of companion app car-connection sensors.
+
+    Android: HA companion app Android Auto ``binary_sensor`` (``*android_auto*``).
+    iPhone / CarPlay: ``binary_sensor`` or ``input_boolean`` entities containing
+    ``carplay`` or ``car_play``. Intentionally conservative (does not match
+    generic ``car`` or ``driving`` to avoid EV charger / garage false
+    positives); custom sensors such as ``binary_sensor.phone_driving`` or
+    ``input_boolean.driving`` can be set explicitly via ``driving_car_sensor``.
+    """
     out: list[str] = []
+    seen: set[str] = set()
     try:
         for st in hass.states.async_all("binary_sensor"):
             eid = getattr(st, "entity_id", "") or ""
             low = eid.lower()
-            if low.endswith("_android_auto") or "android_auto" in low:
-                out.append(eid)
+            if (
+                "android_auto" in low
+                or "carplay" in low
+                or "car_play" in low
+            ):
+                if low not in seen:
+                    seen.add(low)
+                    out.append(eid)
+        for st in hass.states.async_all("input_boolean"):
+            eid = getattr(st, "entity_id", "") or ""
+            low = eid.lower()
+            if "carplay" in low or "car_play" in low:
+                if low not in seen:
+                    seen.add(low)
+                    out.append(eid)
     except Exception:
         pass
     return out
 
 
 def car_sensors(hass, config) -> list[str]:
-    """Configured head-unit sensor(s), or auto-discovered ones when unset."""
+    """Configured head-unit / driving sensor(s), or auto-discovered ones when unset."""
     ids = _as_list(_cfg(config, CONF_DRIVING_CAR_SENSOR, ""))
     if ids:
         return ids
@@ -206,7 +227,7 @@ def car_sensors(hass, config) -> list[str]:
 
 
 def is_car_connected(hass, config) -> bool:
-    """True if any resolved head-unit sensor currently reads connected/on."""
+    """True if any resolved head-unit / driving sensor currently reads connected/on."""
     for eid in car_sensors(hass, config):
         try:
             st = hass.states.get(eid)
@@ -228,25 +249,48 @@ def should_route(hass, config, category: str) -> bool:
 
 
 def car_ui_fields() -> dict:
-    """The mobile_app ``data`` keys that surface a notification on the Android
-    Auto screen. A dedicated high-importance channel is what lets it pop over
-    the car UI (the companion app requires a poppable channel for AA)."""
+    """Mobile_app ``data`` keys for driving notifications (#872).
+
+    Android Auto: ``car_ui`` + a high-importance channel lets the notification
+    pop over the car UI (companion app requires a poppable channel for AA).
+    iOS / CarPlay: there is no Android-Auto-style ``car_ui`` card; include the
+    canonical HA mobile_app ``push.interruption-level: "time-sensitive"`` hint
+    so driving alerts break through promptly on iOS. Each platform ignores the
+    other's keys. Returns fresh dicts on every call.
+    """
     return {
         "car_ui": True,
         "channel": DRIVING_CHANNEL,
         "importance": "high",
         "ttl": 0,
         "priority": "high",
+        "push": {
+            "interruption-level": "time-sensitive",
+        },
     }
 
 
 def augment_data_for_category(hass, config, category: str, base_data: dict | None = None) -> dict:
-    """Merge the car_ui fields into ``base_data`` when this category should be
-    routed to the car; otherwise return ``base_data`` unchanged. Any existing
-    image/attachment keys are preserved."""
+    """Merge driving notification fields into ``base_data`` when this category
+    should be routed; otherwise return ``base_data`` unchanged.
+
+    Preserves existing image/attachment/push keys without mutating ``base_data``
+    or its nested ``push`` dict, and applies driving ``push`` hints as defaults
+    so an explicit caller ``interruption-level`` (e.g. ``"critical"``) is never
+    downgraded while empty/None placeholders still receive the default.
+    """
     data = dict(base_data or {})
     if should_route(hass, config, category):
-        data.update(car_ui_fields())
+        car = car_ui_fields()
+        car_push = car.pop("push", None)
+        existing_push = data.get("push")
+        if isinstance(car_push, dict):
+            merged_push = dict(existing_push) if isinstance(existing_push, dict) else {}
+            for key, val in car_push.items():
+                if not merged_push.get(key):
+                    merged_push[key] = val
+            data["push"] = merged_push
+        data.update(car)
     return data
 
 

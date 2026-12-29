@@ -5043,6 +5043,8 @@ async def request_lockdown(on: bool, reason: str = "requested", hass: HomeAssist
 def _attach_notify_actions(merged: Optional[dict], notify_actions) -> dict:
     """Return a fresh mobile_app notification ``data`` dict with offer actions/tag."""
     extra = dict(merged) if merged else {}
+    if isinstance(extra.get("push"), dict):
+        extra["push"] = dict(extra["push"])
     if notify_actions:
         extra["actions"] = list(notify_actions)
         extra["tag"] = OFFER_TAG

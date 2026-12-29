@@ -1244,6 +1244,32 @@ setTimeout(async () => {
       !!el.shadowRoot.querySelector('select[data-cfg-key="driving_car_sensor"]')],
     ["driving car-sensor builder tolerates a stale selected entity",
       (() => { try { el._carSensorOptions("binary_sensor.gone_xyz"); return true; } catch (_e) { return false; } })()],
+    ["driving car-sensor builder surfaces CarPlay, driving, and car input_boolean entities (#872)",
+      (() => {
+        const orig = el._hass.states;
+        try {
+          el._hass.states = {
+            "binary_sensor.pixel_android_auto": { state: "off", attributes: { friendly_name: "Pixel Android Auto" } },
+            "binary_sensor.iphone_carplay": { state: "on", attributes: { friendly_name: "iPhone CarPlay" } },
+            "binary_sensor.phone_driving": { state: "on", attributes: { friendly_name: "Phone Driving" } },
+            "binary_sensor.hyphen_link": { state: "off", attributes: { friendly_name: "iPhone Car-Play" } },
+            "input_boolean.carplay_active": { state: "on", attributes: { friendly_name: "CarPlay Active" } },
+            "input_boolean.in_car": { state: "off", attributes: { friendly_name: "In Car" } },
+            "input_boolean.card_reader": { state: "off", attributes: { friendly_name: "Card Reader" } },
+            "input_boolean.guest_mode": { state: "off", attributes: { friendly_name: "Guest Mode" } },
+          };
+          const html = el._carSensorOptions("");
+          return /binary_sensor\.pixel_android_auto/.test(html)
+            && /binary_sensor\.iphone_carplay/.test(html)
+            && /binary_sensor\.phone_driving/.test(html)
+            && /binary_sensor\.hyphen_link/.test(html)
+            && /input_boolean\.carplay_active/.test(html)
+            && /input_boolean\.in_car/.test(html)
+            && !/input_boolean\.card_reader/.test(html)
+            && !/input_boolean\.guest_mode/.test(html);
+        } catch (_e) { return false; }
+        finally { el._hass.states = orig; }
+      })()],
     ["hazard card has three feed toggles",
       !!el.shadowRoot.querySelector('[data-cfg-key="hazard_quakes_on"]') &&
       !!el.shadowRoot.querySelector('[data-cfg-key="hazard_weather_on"]') &&

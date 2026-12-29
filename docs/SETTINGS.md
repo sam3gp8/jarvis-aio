@@ -369,11 +369,15 @@ estimates the drive home from where they are now and when to set off — the
 needed; it honours the same OSRM URL and `departure_local_only` switch. Opt‑in;
 one heads‑up per person per day; stays quiet if routing isn't available.
 
-### …alerts to my car screen (Android Auto)?
-Turn on **`driving_mode_enabled`** and pick the head‑unit sensor
-(**`driving_car_sensor`**, blank = auto‑detect). Choose what routes to the car
+### …alerts while driving (Android Auto / iPhone CarPlay)?
+Turn on **`driving_mode_enabled`** and pick the car/driving sensor
+(**`driving_car_sensor`**, blank = auto‑detect `*_android_auto` / `*carplay*`,
+or pick a custom `binary_sensor`/`input_boolean` driving sensor for iPhone
+Shortcuts/webhooks). Choose what routes while driving
 (`driving_notify_briefings/travel/security`) and whether to mute the home audio
-for routed alerts (`driving_suppress_home_audio`).
+for routed alerts (`driving_suppress_home_audio`). Android Auto receives
+`car_ui` head‑unit cards; iOS receives `push.interruption-level: time-sensitive`
+delivery hints.
 
 ### …read‑only email?
 **Settings → Email**: enable **`imap_enabled`**, set host/port/user/folder/SSL.
@@ -518,8 +522,8 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `arrival_greeting_enabled`, `arrival_min_away_minutes`, `arrival_greeting_start/end` | Welcome‑home greeting on arrival + its window. |
 | `greeting_follow_presence` | Greet the arriver on the speakers in the room they walked into (via `person_whereabouts`), not house‑wide; falls back to broadcast when their room is unknown. On by default. |
 | `arrival_push_enabled` | Also push the "heading home" anticipation alert to phones. |
-| `driving_mode_enabled`, `driving_car_sensor` | Route proactive alerts to the car (Android Auto) screen. |
-| `driving_notify_briefings/travel/security`, `driving_suppress_home_audio` | What routes to the car, and whether to mute home audio for it. |
+| `driving_mode_enabled`, `driving_car_sensor` | Route proactive alerts while driving (Android Auto / iPhone CarPlay / custom driving sensor). |
+| `driving_notify_briefings/travel/security`, `driving_suppress_home_audio` | What routes while driving, and whether to mute home audio for it. |
 
 ### Observer, proactive & briefings
 | Setting | What it does |
