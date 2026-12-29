@@ -1,3 +1,15 @@
+## [9.352.0] — Briefing delivery-boundary guard, grounded-fact validator, and provenance (#868)
+
+Completes the remaining briefing hallucination hardening tracked in `#868` (Fix C + Fix D) after `v9.350.0` shipped the core whole-briefing scrub and proactive briefing guards:
+
+- **Leaf guard & provenance module (`briefing_guard.py`).** Unifies deterministic briefing guards and per-announcement provenance across scheduled/manual briefings (`briefing.py`), proactive briefings (`proactive_briefing.py`), conversation summaries (`summary.py`), and the final delivery boundaries (`tts_helper.py` and `_push_to_phone`) without upward or circular imports.
+- **Final delivery-boundary guard (Fix C).** `tts_helper.async_announce` (for `briefing` / `proactive_briefing` contexts with no `executed_actions`) and `proactive_briefing._push_to_phone` run a fail-closed final guard before speaking or pushing, substituting any fact-only fallback when scrubbing empties the text and leaving non-briefing action confirmations (`reply`, `chat`, `sentinel`) untouched. Deterministic `_plain_briefing` fallbacks bypass re-scrubbing so historical passive-voice events survive intact.
+- **Per-announcement provenance (`announcement_provenance` table).** Records timestamp, context, subsystem, trigger (`scheduled_morning`/`scheduled_evening`/`service`/`arrival`/etc.), SHA-256 context hash, secret-redacted context lines, raw/final text, scrub reasons, delivery channel, TTS entity, targets, and delivery outcome in `conversations.db` (subject to existing `db_retention_days` / `jarvis.database_purge` retention) alongside a structured `JARVIS announce:` info log.
+- **Grounded-fact validator (Fix D).** Deterministically drops high-risk ungrounded named claims absent from gathered briefing context — invented "mobile telemetry/tracking sensors", ungrounded upkeep/offline/battery/update/backup statuses, ungrounded room/opening claims ("kitchen window left unlatched") checked per context line, invented courier/package deliveries, dinner reservations / "usual establishment" / messages, playlist offers, awnings / indoor climate claims, and invented named-person arrivals — using word-boundary grounding and broad negation/paraphrase/non-English tolerances so genuine security alerts and grounded facts survive untouched.
+
+Reported by @epajfl00. Briefing/summary announcement paths only — no change to device control or the safety kernel.
+
+
 ## [9.351.0] — Actionable Yes/No buttons for proactive offer push notifications (#867)
 
 Extends the opt-in `confirm_push_actions` toggle (v9.343.0, `#857`) from owner-confirmation pushes to proactive offer notifications (stale lights, dark-room lights, HVAC eco offers — "Dining light has been on for 300 minutes… Shall I turn it off?"):

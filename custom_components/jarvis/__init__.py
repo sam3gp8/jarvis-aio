@@ -1246,6 +1246,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             spk = _get_speakers(hass, entry)
             call = _SchedCall({
                 "announce": True,
+                "trigger": f"scheduled_{kind}",
                 "include_weather": bool(_brief_cfg("briefing_include_weather", True)),
                 "include_calendar": bool(_brief_cfg("briefing_include_calendar", True)),
                 "include_presence": bool(_brief_cfg("briefing_include_presence", True)),

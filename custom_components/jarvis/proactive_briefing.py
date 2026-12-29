@@ -355,29 +355,40 @@ async def _trigger_briefing(
         if not briefing_text:
             return
 
-        # #868: the proactive path previously skipped the deterministic safety
-        # guards that briefing.async_briefing applies, so a hallucinated false
-        # "all secure" or an invented action claim ("I've secured the awning")
-        # could be spoken/pushed verbatim. Run the same scrubs here, and on an
-        # all-unsafe output fall back to a fact-only briefing rather than speaking
-        # the hallucination. Defensive: a guard import/apply must never itself
-        # drop a briefing, but if it fails the failure is logged (not silent).
+        raw_text = briefing_text
+        scrub_reasons: list[str] = []
+        fallback_text = ""
+        used_fallback = False
+
+        # #868: run the full briefing safety & grounding guards (false-security,
+        # unconfirmed-action, and Fix D grounded-fact validator) via leaf module
+        # briefing_guard (no jc.briefing attribute pinning) and fall back to the
+        # fact-only summary when scrubbed empty.
         try:
-            from .briefing import (
-                _scrub_false_security_claims,
-                _scrub_unconfirmed_action_claims,
-                _plain_briefing,
-                _time_greeting,
+            from .briefing import _plain_briefing, _time_greeting
+            fallback_text = _plain_briefing(_time_greeting(), honorific, context_lines)
+        except Exception:
+            fallback_text = ""
+
+        try:
+            from .briefing_guard import _apply_briefing_guards
+            briefing_text, scrub_reasons = _apply_briefing_guards(
+                briefing_text, context_lines, bool(open_things)
             )
-            briefing_text = _scrub_false_security_claims(briefing_text, bool(open_things))
-            briefing_text = _scrub_unconfirmed_action_claims(briefing_text)
             if not briefing_text:
                 _LOGGER.warning(
-                    "JARVIS proactive briefing (%s): empty/unsafe after scrub — "
-                    "using fact-only fallback", reason)
-                briefing_text = _plain_briefing(_time_greeting(), honorific, context_lines)
+                    "JARVIS proactive briefing (%s): empty/unsafe after scrub (%s) — "
+                    "using fact-only fallback", reason, ",".join(scrub_reasons) or "empty")
+                briefing_text = fallback_text
+                used_fallback = bool(fallback_text)
         except Exception as exc:   # pragma: no cover - defensive
-            _LOGGER.warning("JARVIS proactive briefing: safety scrub skipped (%s)", exc)
+            _LOGGER.warning("JARVIS proactive briefing: safety scrub error (failing closed): %s", exc)
+            scrub_reasons.append("guard_error")
+            briefing_text = fallback_text
+            used_fallback = bool(fallback_text)
+
+        if not briefing_text:
+            return
 
         _LOGGER.info("Proactive briefing (%s): %s", reason, briefing_text[:100])
 
@@ -391,7 +402,23 @@ async def _trigger_briefing(
         except Exception as exc:
             _LOGGER.debug("briefing persist failed: %s", exc)
 
+        notify_svc = str(config.get("notify_service", "") or "").strip()
+        prov = {
+            "subsystem": "proactive_briefing",
+            "trigger": str(reason or "proactive"),
+            "context_lines": list(context_lines or ()),
+            "has_open": bool(open_things),
+            "raw_text": raw_text,
+            "scrub_reasons": list(scrub_reasons),
+            "fallback_text": fallback_text,
+            "is_fallback": used_fallback,
+            "notify_target": notify_svc,
+            "executed_actions": [],
+        }
+
         # Route: speak at home, push notification when away
+        tts_attempted = False
+        push_delivered = False
         if anyone_home:
             # Check sleep
             bedroom_areas = config.get("bedroom_areas", []) or []
@@ -404,7 +431,8 @@ async def _trigger_briefing(
 
             if sleeping:
                 # Push to phone instead of speaking
-                await _push_to_phone(hass, config, briefing_text, reason)
+                push_res = await _push_to_phone(hass, config, briefing_text, reason)
+                push_delivered = bool(notify_svc) if push_res is None else bool(push_res)
             else:
                 # Speak via announcement speakers
                 tts_entity = resolve_tts_for_context(
@@ -418,15 +446,40 @@ async def _trigger_briefing(
                     hass, urgency="medium", broadcast_group=broadcast_group,
                 )
                 if tts_entity and targets:
+                    tts_attempted = True
                     await async_announce(
                         hass, briefing_text, tts_entity, targets,
                         context="briefing",
+                        provenance=prov,
                     )
                 # Also push to phone for record
-                await _push_to_phone(hass, config, briefing_text, reason)
+                push_res = await _push_to_phone(hass, config, briefing_text, reason)
+                push_delivered = bool(notify_svc) if push_res is None else bool(push_res)
         else:
             # Everyone away — push only
-            await _push_to_phone(hass, config, briefing_text, reason)
+            push_res = await _push_to_phone(hass, config, briefing_text, reason)
+            push_delivered = bool(notify_svc) if push_res is None else bool(push_res)
+
+        if not tts_attempted:
+            from .briefing_guard import AnnouncementProvenance, async_record_provenance
+            await async_record_provenance(
+                hass,
+                AnnouncementProvenance(
+                    context="briefing",
+                    subsystem=prov["subsystem"],
+                    trigger=prov["trigger"],
+                    context_lines=tuple(prov["context_lines"]),
+                    raw_text=raw_text,
+                    final_text=briefing_text,
+                    scrubbed=bool(scrub_reasons),
+                    scrub_reasons=tuple(scrub_reasons),
+                    delivery_channel="notify" if notify_svc else "stored_only",
+                    tts_entity="",
+                    targets=(notify_svc,) if notify_svc else (),
+                    executed_actions=(),
+                    delivered=push_delivered,
+                ),
+            )
 
     except Exception as exc:
         _LOGGER.warning("Proactive briefing failed: %s", exc)
@@ -437,12 +490,32 @@ async def _push_to_phone(
     config: dict,
     message: str,
     reason: str,
-) -> None:
-    """Push briefing to phone via configured notify service."""
+) -> bool:
+    """Push briefing to phone via configured notify service.
+
+    Applies a final fail-closed delivery-boundary guard (#868 Fix C) so
+    unconfirmed-action or invented-sensor claims cannot leak over push even if
+    an upstream guard failed. Returns True when the notify service call
+    succeeded, False when unconfigured, blocked, or failed.
+    """
     notify_svc = config.get("notify_service", "")
     if not notify_svc:
         _LOGGER.debug("Proactive: no notify_service configured, skipping push")
-        return
+        return False
+
+    try:
+        from .briefing_guard import guard_briefing_delivery
+        safe_msg, push_reasons, _ = guard_briefing_delivery(message, None, False)
+        if not safe_msg:
+            _LOGGER.warning(
+                "Proactive push boundary guard blocked unsafe briefing (%s)",
+                ",".join(push_reasons) or "empty",
+            )
+            return False
+        message = safe_msg
+    except Exception as exc:
+        _LOGGER.warning("Proactive push boundary guard error (failing closed): %s", exc)
+        return False
 
     try:
         svc_domain, svc_name = notify_svc.split(".", 1)
@@ -455,14 +528,18 @@ async def _push_to_phone(
 
         payload = {"message": message, "title": title}
         try:
-            from . import driving_mode
+            from .driving_mode import (
+                CAT_BRIEFING,
+                CAT_SECURITY,
+                augment_data_for_category,
+            )
             reason_cat = {
-                "arrival": driving_mode.CAT_BRIEFING,
-                "scheduled": driving_mode.CAT_BRIEFING,
-                "security": driving_mode.CAT_SECURITY,
-                "camera": driving_mode.CAT_SECURITY,
-            }.get(reason, driving_mode.CAT_BRIEFING)
-            merged = driving_mode.augment_data_for_category(hass, config, reason_cat)
+                "arrival": CAT_BRIEFING,
+                "scheduled": CAT_BRIEFING,
+                "security": CAT_SECURITY,
+                "camera": CAT_SECURITY,
+            }.get(reason, CAT_BRIEFING)
+            merged = augment_data_for_category(hass, config, reason_cat)
             if merged:
                 payload["data"] = merged
         except Exception:
@@ -472,8 +549,10 @@ async def _push_to_phone(
             svc_domain, svc_name, payload, blocking=False,
         )
         _LOGGER.info("Proactive: pushed to phone via %s", notify_svc)
+        return True
     except Exception as exc:
         _LOGGER.warning("Proactive: phone push failed: %s", exc)
+        return False
 
 
 # ── Start / Stop ────────────────────────────────────────────────────────────
