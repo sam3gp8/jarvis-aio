@@ -99,10 +99,15 @@ const JARVIS3D = (function () {
     return [-r[0] * SCALE, -(r[1] * Math.sin(PITCH) + r[2] * Math.cos(PITCH)) * SCALE];
   }
   function faceDepth(face, thetaDeg) {
-    var t = thetaDeg * Math.PI / 180, cy = 0, cz = 0, n = face.p.length, i, r;
-    for (i = 0; i < n; i++) { r = rot(face.p[i], t); cy += r[1]; cz += r[2]; }
-    cy /= n; cz /= n;
-    return cy * Math.cos(PITCH) - cz * Math.sin(PITCH); // larger = farther from camera
+    // Nearest-vertex depth (not centroid): a polygon must be drawn by the
+    // depth of its CLOSEST point. With centroid keys, long cone quads
+    // painted over every wall they overlapped in projection — the fills
+    // visibly bled through buildings even though every ray was clipped
+    // at the first wall. Nearest-vertex for BOTH house faces and cone
+    // fills keeps the painter's order consistent.
+    var t = thetaDeg * Math.PI / 180, best = Infinity, i, r;
+    for (i = 0; i < face.p.length; i++) { r = rot(face.p[i], t); best = Math.min(best, r[1] * Math.cos(PITCH) - r[2] * Math.sin(PITCH)); }
+    return best; // larger = farther from camera
   }
 
   // ---------- face helpers ----------
@@ -1629,16 +1634,14 @@ const JARVIS3D = (function () {
     }
     if (opts.cameraCones && opts.cameraCones.length) {
       var _hexA2 = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
-      // Cone quads are radial (apex -> wall): their CENTROID depth is a bad
-      // painter's-algorithm key — a quad spanning a large depth range got
-      // drawn on top of walls that are actually in front of its far end,
-      // so fills visibly bled through buildings even though every ray was
-      // clipped at the first wall. Sort cone fills by their FARTHEST vertex
-      // instead: a quad is then only ever drawn after faces that are truly
-      // behind its far end.
-      var _farDepth = function (pts) {
-        var t = theta * Math.PI / 180, best = -Infinity;
-        for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); best = Math.max(best, r[1] * Math.cos(PITCH) - r[2] * Math.sin(PITCH)); }
+      // Cone fills use the SAME nearest-vertex depth key as house faces
+      // (faceDepth): a quad is drawn by its closest point, so a sheet whose
+      // near end is in front of a wall paints over it, and one whose near
+      // end is behind a wall is painted under it — instead of every long
+      // radial quad painting over everything it overlaps.
+      var _nearDepth = function (pts) {
+        var t = theta * Math.PI / 180, best = Infinity;
+        for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); best = Math.min(best, r[1] * Math.cos(PITCH) - r[2] * Math.sin(PITCH)); }
         return best;
       };
       for (var ci = 0; ci < opts.cameraCones.length; ci++) {
@@ -1647,7 +1650,7 @@ const JARVIS3D = (function () {
         var cc2 = cv.color || '#00f2fe';
         for (var qi = 0; qi < cv.surf.length; qi++) {
           var qd = cv.surf[qi];
-          drawables.push({ d: _farDepth(qd),
+          drawables.push({ d: _nearDepth(qd),
             html: '<polygon class="iso-cam-cone" points="' + pp(qd) + '" fill="' + _hexA2(cc2, 0.30) + '" stroke="none" pointer-events="none"/>' });
         }
         // Ground footprint (visible ground) + shadow (ground behind
@@ -1656,11 +1659,11 @@ const JARVIS3D = (function () {
         // shadow = dark fill + dashed outline. Pushed footprint-first so
         // the stable sort draws the shadow over it.
         if (cv.fp && cv.fp.length >= 3) {
-          drawables.push({ d: _farDepth(cv.fp),
+          drawables.push({ d: _nearDepth(cv.fp),
             html: '<polygon class="iso-cam-fp" points="' + pp(cv.fp) + '" fill="' + _hexA2(cc2, 0.12) + '" stroke="' + _hexA2(cc2, 0.85) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>' });
         }
         if (cv.fpShadow && cv.fpShadow.length >= 3) {
-          drawables.push({ d: _farDepth(cv.fpShadow),
+          drawables.push({ d: _nearDepth(cv.fpShadow),
             html: '<polygon class="iso-cam-shadow" points="' + pp(cv.fpShadow) + '" fill="rgba(0,0,0,0.35)" stroke="' + _hexA2(cc2, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>' });
         }
       }
@@ -6213,11 +6216,55 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // Returns the 3D hit point in feet — the 3D form of _rayCast.
   // wallZCheck=false: treat walls as 2D obstacles (ignore their z-range).
   // noPlanes=true: ignore ground/ceiling planes (target point already slab-clipped).
-  _rayCast3d(apex, theta, phi, walls, gaps, planeZ, rangeFt, ceilZ, wallZCheck, noPlanes, planes) {
+  _rayCast3d(apex, theta, phi, walls, gaps, planeZ, rangeFt, ceilZ, wallZCheck, noPlanes, planes, roofs) {
     const cf = Math.cos(phi), sf = Math.sin(phi);
     const d = [cf * Math.cos(theta), cf * Math.sin(theta), sf];
     const tMax = rangeFt / Math.max(cf, 0.05);
     let best = tMax;
+    // Sloped gable/hip roofs of topmost rooms: a ray entering the roof
+    // volume must stop at the slope surface (or the gable-end triangle),
+    // not fly through it — the horizontal ceiling plane alone only stops
+    // rays crossing z=top, so rays from an apex ABOVE the eave sailed
+    // through low buildings' roofs. Roof = {x0,y0,x1,y1,top,ridge,axis}
+    // with the ridge along the longer dimension; slope height across the
+    // short span rises linearly from top (eave) to ridge.
+    if (roofs && roofs.length) {
+      for (let ri2 = 0; ri2 < roofs.length; ri2++) {
+        const rf = roofs[ri2];
+        const alongX = rf.axis === 'x';
+        const s0 = alongX ? rf.y0 : rf.x0, s1 = alongX ? rf.y1 : rf.x1;
+        const l0 = alongX ? rf.x0 : rf.y0, l1 = alongX ? rf.x1 : rf.y1;
+        const span = s1 - s0, rise = rf.ridge - rf.top;
+        if (span <= 0.01 || rise <= 0.01) continue;
+        const ds = alongX ? d[1] : d[0], dl = alongX ? d[0] : d[1];
+        const as = alongX ? apex[1] : apex[0], al = alongX ? apex[0] : apex[1];
+        const surfZ = function (s) { const v = (s - s0) / span; return rf.top + rise * (1 - Math.abs(2 * v - 1)); };
+        // Slope surfaces: solve z(t) = top + rise*(2v or 2(1-v)) on each half.
+        for (let half = 0; half < 2; half++) {
+          const slopeK = (half === 0 ? 2 : -2) * rise / span; // dzSurf/ds
+          const denom = sf - slopeK * ds;
+          if (Math.abs(denom) < 1e-9) continue;
+          const t = (rf.top + (half === 0 ? rise * 2 * (as - s0) / span : rise * 2 * (s1 - as) / span) - apex[2]) / denom;
+          if (t <= 0.05 || t >= best) continue;
+          const s = as + t * ds, l = al + t * dl;
+          if (s < s0 - 1e-6 || s > s1 + 1e-6 || l < l0 - 1e-6 || l > l1 + 1e-6) continue;
+          const v = (s - s0) / span;
+          if (half === 0 && v > 0.5 + 1e-6) continue;
+          if (half === 1 && v < 0.5 - 1e-6) continue;
+          best = t;
+        }
+        // Gable-end triangles: vertical planes at l=l0 / l=l1.
+        if (Math.abs(dl) > 1e-9) {
+          for (let ei = 0; ei < 2; ei++) {
+            const t = ((ei === 0 ? l0 : l1) - al) / dl;
+            if (t <= 0.05 || t >= best) continue;
+            const s = as + t * ds, z = apex[2] + t * sf;
+            if (s < s0 - 1e-6 || s > s1 + 1e-6) continue;
+            if (z > rf.top + 0.01 && z < surfZ(s) - 0.01) best = t;
+          }
+        }
+      }
+    }
     // Horizontal storey slabs (floor/ceiling planes of every storey in
     // scope): a ray stops at the first slab it crosses. Without this,
     // noPlanes face samples flew straight through floors and roofs, turning
@@ -6422,6 +6469,37 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         });
         // Ground plane blocks downward rays everywhere.
         planes.push({ z: planeZ, rects: [[-1e9, -1e9, 2e9, 2e9]] });
+        // Sloped roofs of TOPMOST rooms only (a room with a storey above
+        // it has no roof — its ceiling plane is the floor of the storey
+        // above). Flat roofs need no entry: the lid sits at z=top and the
+        // ceiling plane already stops crossings there. Gable/hip roofs
+        // get slope surfaces (rise = span/2 * 0.9 * pitch, as in
+        // gableRoofOver/_roofRise) so rays stop AT the slope.
+        const roofs = [];
+        let _pitch = 1, _specRoof = 'gable';
+        try { const _sp = this._houseSpec(); if (_sp && _sp.pitch > 0) _pitch = _sp.pitch; if (_sp && _sp.roof) _specRoof = _sp.roof; } catch (e) {}
+        const _higher = fk => fk === '1f' ? '2f' : null;
+        ['1f', '2f'].forEach(function (rfk) {
+          const rsz = JARVIS3D.planZ(rfk);
+          ((planAll[rfk] || {}).rooms || []).forEach(function (r) {
+            if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
+            const hAbove = _higher(rfk);
+            if (hAbove) {
+              for (const hr of (planAll[hAbove] || {}).rooms || []) {
+                if (!hr) continue;
+                const ox = Math.max(0, Math.min(r.x + r.w, hr.x + hr.w) - Math.max(r.x, hr.x));
+                const oy = Math.max(0, Math.min(r.y + (r.h || r.d || 0), hr.y + (hr.h || hr.d || 0)) - Math.max(r.y, hr.y));
+                if (ox * oy > 0.5 * r.w * (r.h || r.d || 0)) return; // storey above -> no roof
+              }
+            }
+            const rt = r.roof || _specRoof;
+            if (rt === 'flat') return;
+            const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? rsz[0] + r.height_ft : rsz[1]);
+            const wFt = r.w * FT, dFt = (r.h || r.d || 0) * FT;
+            roofs.push({ x0: r.x * FT, y0: r.y * FT, x1: (r.x + r.w) * FT, y1: (r.y + (r.h || r.d || 0)) * FT,
+              top: top, ridge: top + (Math.min(wFt, dFt) / 2) * 0.9 * Math.max(_pitch, 0.08), axis: wFt >= dFt ? 'x' : 'y' });
+          });
+        });
         // Ray-based perimeter sampling: every sample is one ray from the apex
         // through a rectangle-perimeter point (su, sv). Near and far points
         // are cast on the SAME ray, so mantel quads are radial by
@@ -6442,7 +6520,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           // z 38-64 ft for an apex at 8.4 ft), making the frustum look upside
           // down with dashed arcs in the sky. The `planes` storey slabs still
           // apply on top of this.
-          return this._rayCast3d(apex, Math.atan2(dir[1], dir[0]), phi, walls, gaps, planeZ, dist3d * Math.cos(phi), ceilClip, undefined, false, planes);
+          return this._rayCast3d(apex, Math.atan2(dir[1], dir[0]), phi, walls, gaps, planeZ, dist3d * Math.cos(phi), ceilClip, undefined, false, planes, roofs);
         };
         const sampleEdge = function (e) {
           const nearL = [], farL = [];
