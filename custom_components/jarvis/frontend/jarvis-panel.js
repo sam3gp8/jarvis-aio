@@ -801,9 +801,13 @@ const JARVIS3D = (function () {
     }
   }
 
-  function garageDoorsOn(L, GL, x0, x1, yF, state, baysState) {
+  function garageDoorsOn(L, GL, x0, x1, yF, state, baysState, side) {
     var bays = SPEC.garageBays > 0 ? SPEC.garageBays : 3, gap = 1.8;
-    var W = x1 - x0, dw = (W - gap * (bays + 1)) / bays, z0 = 0.4, z1 = 7.2, n = -0.06, i, gx, k;
+    var W = x1 - x0, dw = (W - gap * (bays + 1)) / bays, z0 = 0.4, z1 = 7.2, i, gx, k;
+    // Offset is OUTWARD from the wall face: -0.06 on the front (min-y)
+    // wall, +0.06 on the back (max-y) wall — a fixed -0.06 buried the
+    // doors inside the wall on 'back'.
+    var n = side === 'back' ? 0.06 : -0.06;
     if (dw <= 1) { gap = 0.6; dw = (W - gap * (bays + 1)) / bays; }
     if (dw <= 0) return;
     var litD = state === 'on' || state === 'dom';
@@ -1065,15 +1069,21 @@ const JARVIS3D = (function () {
       // anchored it to in the editor, not the footprint-extremes heuristic
       // (which ignores the placement entirely — the bays landed on the
       // opposite edge whenever the garage didn't touch miny/maxy).
-      var _gdEl = ((opts.elements && opts.elements['1f']) || []).find(function (e) {
+      // Only a BAY door may steer the bays: pick the WIDEST door on the
+      // garage room and require a bay width (>25 editor units; pedestrian
+      // doors are ~20). Matching any exterior door let a rear man-door
+      // drag all bays onto the back wall, overlapping itself.
+      var _gdCands = ((opts.elements && opts.elements['1f']) || []).filter(function (e) {
         return e.type === 'door' && String(e.room || '').toLowerCase() === String(g.name).toLowerCase() && e.kind !== 'interior' && e.kind !== 'cased';
-      });
-      if (_gdEl && _gdEl.wall === 'front') gy = g.y;
-      else if (_gdEl && _gdEl.wall === 'back') gy = g.y + g.d;
+      }).sort(function (a, b) { return (b.w || 0) - (a.w || 0); });
+      var _gdEl = _gdCands.length && (_gdCands[0].w || 0) > 25 ? _gdCands[0] : null;
+      var _gSide = null;
+      if (_gdEl && _gdEl.wall === 'front') { gy = g.y; _gSide = 'front'; }
+      else if (_gdEl && _gdEl.wall === 'back') { gy = g.y + g.d; _gSide = 'back'; }
       // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
       // garageDoorsOn keeps a 1.8 ft jamb gap each side: widen by it so the door itself spans door_span
       var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? [g.door_span[0] - 1.8, g.door_span[1] + 1.8] : [g.x + 0.5, g.x + g.w - 0.5];
-      garageDoorsOn(L, GL, gds[0], gds[1], gy, wOf(g.name), opts.garage);
+      garageDoorsOn(L, GL, gds[0], gds[1], gy, wOf(g.name), opts.garage, _gSide);
     }
 
     var roof, gLow = ((rt === 'gable' || rt === 'gambrel') && garageRoom && garageRoom.w > 8);
@@ -6425,7 +6435,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // split at wall crossings (_splitChord) so no surface cuts through a
   // wall corner. Only the left, right and bottom planes are filled; the
   // top plane and both end faces are outlines only (open-ended frustum).
-  // Returns { surf (apex fan triangles), base (clipped far perimeter), fp } in feet.
+  // Returns { surf (side-surface quads), base (clipped far perimeter), near, corners } in feet.
   _camNearDistFt(cam) {
     const f = cam && cam.fov_lens;
     return (isFinite(f) && f > 0) ? Math.min(10, Math.max(1, 3.28 * f / 2.8)) : 3.28;
@@ -6497,13 +6507,6 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const dNear = Math.min(this._camNearDistFt(cam), hLen * 0.5); // near face at the lens plane
         const u = [-Math.sin(angRad), Math.cos(angRad), 0]; // horizontal, ⊥ axis
         const v = [axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2], axis[0] * u[1] - axis[1] * u[0]]; // axis × u
-        const rectAt = function (d) {
-          const rH = d * Math.tan(hfov / 2 * Math.PI / 180), rV = d * Math.tan(vfov / 2 * Math.PI / 180);
-          const C = [apex[0] + axis[0] * d, apex[1] + axis[1] * d, apex[2] + axis[2] * d];
-          return { rH: rH, rV: rV, C: C, corner: function (su, sv) {
-            return [C[0] + su * rH * u[0] + sv * rV * v[0], C[1] + su * rH * u[1] + sv * rV * v[1], C[2] + su * rH * u[2] + sv * rV * v[2]];
-          } };
-        };
         const NH = Math.max(12, Math.round(hfov / 1.5)), NV = Math.max(8, Math.round(vfov / 1.5));
         // Perimeter edges in order: top (TL->TR), right (TR->BR), bottom (BR->BL), left (BL->TL).
         const edgeDefs = [
@@ -6806,8 +6809,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
                 // Plan-view occlusion: the ground rim belongs to the FIRST
                 // building the ray reaches in plan view. If the ray's xy path
                 // enters another room's footprint before the hit point (e.g.
-                // it flies over the lower Holz Schuppen roof onto the
-                // Gartenhaus east wall), suppress — at ground level that
+                // it flies over a lower intervening roof onto a detached
+                // outbuilding's east wall), suppress — at ground level that
                 // wall is hidden behind the intervening building.
                 let planBlocked = false;
                 if ((bestEi >= 0 && inBand) || onSlope) {
@@ -7555,7 +7558,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const lens = (c.fov_lens != null && isFinite(c.fov_lens)) ? c.fov_lens : 2.8;
     const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '7.7';
     const hLens = this._camFovFromLens(lens, parseFloat(sensor));
-    const hDiag = this._camFovDiagToHorizontal(110, 16, 9);
+    const _asp = c.fov_aspect || '16:9';
+    const hDiag = this._camFovDiagToHorizontal(110, ..._asp.split(':').map(Number));
     return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
       + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens fp-num" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
@@ -7566,7 +7570,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl cam-fh-preset" data-mm="3.6" data-ci="' + i + '">Standard 3.6mm</button>'
       + '<button class="ctrl cam-fh-preset" data-mm="6" data-ci="' + i + '">Tele 6mm</button></div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal <input class="cam-fh-diag fp-num" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">\u00b0</label>'
-      + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9">16:9</option><option value="4:3">4:3</option></select></label>'
+      + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9"' + (_asp === '16:9' ? ' selected' : '') + '>16:9</option><option value="4:3"' + (_asp === '4:3' ? ' selected' : '') + '>4:3</option></select></label>'
       + '<span class="cam-fh-diag-out">\u2192 <b>' + (hDiag != null ? Math.round(hDiag * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
       + '<button class="ctrl cam-fh-apply-diag" data-ci="' + i + '">Apply</button></div>'
       + '<div class="fp-bg-row"><button class="ctrl cam-fh-default" data-ci="' + i + '">No idea? Use default 100\u00b0 (estimated)</button></div>'
@@ -12653,7 +12657,9 @@ ${this._renderExcludedEntities(d)}
       const parts = aEl.value.split(':').map(Number);
       const h = this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]);
       out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
-      _fhLive(ci, h, 'diagonal');
+      // Persist the aspect so non-16:9 sensors take effect in the 3D
+      // cone's vertical-FOV derivation (_house3dCameraCones).
+      _fhLive(ci, h, 'diagonal', { fov_aspect: aEl.value });
     };
     this.shadowRoot.querySelectorAll('.cam-fh-lens, .cam-fh-sensor').forEach(el => el.addEventListener('input', () => _fhLensOut(el.getAttribute('data-ci'))));
     this.shadowRoot.querySelectorAll('.cam-fh-diag, .cam-fh-aspect').forEach(el => el.addEventListener('input', () => _fhDiagOut(el.getAttribute('data-ci'))));
@@ -12679,7 +12685,7 @@ ${this._renderExcludedEntities(d)}
       const dEl = panel.querySelector('.cam-fh-diag'), aEl = panel.querySelector('.cam-fh-aspect');
       if (!dEl || !aEl) return;
       const parts = aEl.value.split(':').map(Number);
-      _fhApply(_fhCam(ci), this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]), 'diagonal');
+      _fhApply(_fhCam(ci), this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]), 'diagonal', { fov_aspect: aEl.value });
     }));
     this.shadowRoot.querySelectorAll('.cam-fh-default').forEach(b => b.addEventListener('click', () => {
       _fhApply(_fhCam(b.getAttribute('data-ci')), 100, 'default');

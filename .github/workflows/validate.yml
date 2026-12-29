@@ -117,6 +117,13 @@ jobs:
         run: |
           node --check custom_components/jarvis/frontend/jarvis-panel.js
           node --check custom_components/jarvis/frontend/jarvis-kiosk.js
+      - name: 3D cone unit tests (synthetic, household-agnostic)
+        # Extract the real geometry methods from jarvis-panel.js and assert
+        # wall clipping, window sill bands and chord splitting on generic
+        # fixtures — no personal plan data involved.
+        run: |
+          node tests/unit/cam-3d-cone.test.js
+          node tests/unit/cam-3d-chords.test.js
       - name: Panel & kiosk smoke tests
         run: |
           mkdir -p /tmp/jsdomtest && cd /tmp/jsdomtest

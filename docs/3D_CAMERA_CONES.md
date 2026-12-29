@@ -1,8 +1,7 @@
 # 3D Camera Cones & Residence View
 
-Manual for the 3D house view (Zuhause → Kameras) and how camera field-of-view
-cones are computed and rendered. Everything described here landed on
-`feat/camera-rays-old-style-fixed` (Dec 2026); the authoritative code is in
+Manual for the 3D house view and how camera field-of-view cones are computed
+and rendered. The authoritative code is in
 `custom_components/jarvis/frontend/jarvis-panel.js` (`_house3dCameraCones`,
 `_rayCast3d`, `buildExteriorFromPlan`).
 
@@ -46,10 +45,8 @@ cones are computed and rendered. Everything described here landed on
   one.
 - Storey slab planes apply to **all** storeys for every camera, so rays going
   up or down are blocked by floors above and below too.
-- The European-style house overrides storey heights via `_houseSpec`
-  (`floorZ`: b −8.2…−0.4, 1f 0…9, 2f 10…19, attic 20…27 ft); the test
-  harness patches `DEFAULT_FLOOR_Z` to these EZ values so it matches the
-  browser exactly.
+- Storey heights come from `_houseSpec().floorZ` (European-style houses
+  override the defaults), read directly by the cone/wall builders.
 - Garage bay doors honour the **placed garage door element's wall**
   (`front` → g.y, `back` → g.y+d) instead of a footprint-extremes heuristic
   that ignored the editor placement.
@@ -58,7 +55,9 @@ cones are computed and rendered. Everything described here landed on
 
 - **Pan**: drag in the 3D view (and the editor preview) to shift the model;
   "home"/"fit" reset the pan offset. Zoom, rotate and pitch work as before.
-- **Floor filter**: ALL / Erdgeschoss / Obergeschoss / Keller chips select
+  Right-drag or Shift-drag always pans; the pan toggle is guarded by the view
+  lock.
+- **Floor filter**: ALL / ground floor / upper floor / basement chips select
   which storey the cones and the model show; cameras on other floors are
   hidden. The residence view is built from the same plan data as the 2D
   editor, so edits there appear here after save.
@@ -77,25 +76,15 @@ cones are computed and rendered. Everything described here landed on
 
 ## Tests
 
-All checks run against the real plan data (fetched from the live HA
-`config.json`):
+Synthetic, household-agnostic unit tests extract the real geometry methods
+from `jarvis-panel.js` and assert behaviour on generic fixtures (no personal
+plan data). They run in CI in the `frontend` job of
+`.github/workflows/validate.yml`:
 
 | Test | Covers |
 |---|---|
-| `tests/unit/cam-3d-cone.test.js` | frustum geometry, near/far faces, wall clipping |
-| `tests/unit/cam-rays.test.js` | ray casting, gaps, footprints |
-| `tests/unit/cam-occlusion-diag.test.js` | no wall-crossing edges |
-| `tests/unit/_check-occl.js` | occluder edges (incl. greenhouse + gartenhaus regressions) |
-| `tests/unit/_check-garage-door.js` | bay doors on the placed element's wall |
-| `tests/unit/_check-roofpass.js`, `_check-fresh-collision.js`, `_check-draworder2.js` | roof pass-through, collision, draw order |
+| `tests/unit/cam-3d-cone.test.js` | FOV/aspect math, `_rayCast3d` wall clipping, ceiling/ground planes, opening gaps |
+| `tests/unit/cam-3d-chords.test.js` | `_splitChord` wall/gap handling, window sill band (3–7 ft) |
 
-## History (this branch)
-
-The branch iterates through several frustum shapes before settling on the
-rectangular, ray-sampled frustum above: apex-fan cones → open wedges →
-storey-plane-only clipping → radial ray sampling → ceiling/ground clipping
-restored → per-room heights + ground footprints/shadows + pan → depth keys
-→ occluder rims (perimeter detection → interior-ray edge detection → plan-view
-first-building rule) → garage-door wall fix. Two 180°/vertical-flip attempts
-were reverted (`4b593ab`) — the frustum orientation is now exactly the
-stored aim, nothing else.
+`scripts/smoke_panel.js` additionally checks the frustum shape (`base`/`surf`/
+`apex`) end-to-end in jsdom.
