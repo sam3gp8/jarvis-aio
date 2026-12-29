@@ -1629,13 +1629,25 @@ const JARVIS3D = (function () {
     }
     if (opts.cameraCones && opts.cameraCones.length) {
       var _hexA2 = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
+      // Cone quads are radial (apex -> wall): their CENTROID depth is a bad
+      // painter's-algorithm key — a quad spanning a large depth range got
+      // drawn on top of walls that are actually in front of its far end,
+      // so fills visibly bled through buildings even though every ray was
+      // clipped at the first wall. Sort cone fills by their FARTHEST vertex
+      // instead: a quad is then only ever drawn after faces that are truly
+      // behind its far end.
+      var _farDepth = function (pts) {
+        var t = theta * Math.PI / 180, best = -Infinity;
+        for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); best = Math.max(best, r[1] * Math.cos(PITCH) - r[2] * Math.sin(PITCH)); }
+        return best;
+      };
       for (var ci = 0; ci < opts.cameraCones.length; ci++) {
         var cv = opts.cameraCones[ci];
         if (!cv.surf || !cv.surf.length) continue;
         var cc2 = cv.color || '#00f2fe';
         for (var qi = 0; qi < cv.surf.length; qi++) {
           var qd = cv.surf[qi];
-          drawables.push({ d: faceDepth({ p: qd }, theta),
+          drawables.push({ d: _farDepth(qd),
             html: '<polygon class="iso-cam-cone" points="' + pp(qd) + '" fill="' + _hexA2(cc2, 0.30) + '" stroke="none" pointer-events="none"/>' });
         }
         // Ground footprint (visible ground) + shadow (ground behind
@@ -1644,11 +1656,11 @@ const JARVIS3D = (function () {
         // shadow = dark fill + dashed outline. Pushed footprint-first so
         // the stable sort draws the shadow over it.
         if (cv.fp && cv.fp.length >= 3) {
-          drawables.push({ d: faceDepth({ p: cv.fp }, theta),
+          drawables.push({ d: _farDepth(cv.fp),
             html: '<polygon class="iso-cam-fp" points="' + pp(cv.fp) + '" fill="' + _hexA2(cc2, 0.12) + '" stroke="' + _hexA2(cc2, 0.85) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>' });
         }
         if (cv.fpShadow && cv.fpShadow.length >= 3) {
-          drawables.push({ d: faceDepth({ p: cv.fpShadow }, theta),
+          drawables.push({ d: _farDepth(cv.fpShadow),
             html: '<polygon class="iso-cam-shadow" points="' + pp(cv.fpShadow) + '" fill="rgba(0,0,0,0.35)" stroke="' + _hexA2(cc2, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>' });
         }
       }
