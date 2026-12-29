@@ -623,7 +623,10 @@ const JARVIS3D = (function () {
     }
     return rects;
   }
-  function extWallsPoly(L, rooms, z0, z1) {
+  // topOf(room) -> wall-top override for a room's segments (null = use z1).
+  // A detached single-storey building must stop at its own room top, not
+  // at the global eave (which is the top storey's ceiling).
+  function extWallsPoly(L, rooms, z0, z1, topOf) {
     var encl = (rooms || []).filter(function (r) { return r.type !== 'outdoor' && r.type !== 'stairs' && r.type !== 'door'; });
     var corners = [];
     encl.forEach(function (r) { _roomCorners(r).forEach(function (c) { corners.push(c); }); });
@@ -651,7 +654,7 @@ const JARVIS3D = (function () {
           var t0 = ts[k], t1 = ts[k + 1]; if (t1 - t0 < 0.001) continue;
           var tm = (t0 + t1) / 2, smx = a[0] + dx * tm, smy = a[1] + dy * tm;
           if (inAny(smx + nx * 1.5, smy + ny * 1.5, r)) continue;
-          segs.push({ a: [a[0] + dx * t0, a[1] + dy * t0], b: [a[0] + dx * t1, a[1] + dy * t1], front: front });
+          segs.push({ a: [a[0] + dx * t0, a[1] + dy * t0], b: [a[0] + dx * t1, a[1] + dy * t1], front: front, z1: (topOf && topOf(r)) || z1 });
         }
       }
     });
@@ -663,11 +666,11 @@ const JARVIS3D = (function () {
     for (var s = 0; s < segs.length; s++) {
       if (used[s]) continue;
       used[s] = true;
-      var A = segs[s].a, B = segs[s].b, fr = segs[s].front, grew = true;
+      var A = segs[s].a, B = segs[s].b, fr = segs[s].front, z1s = segs[s].z1, grew = true;
       while (grew) {
         grew = false;
         for (var j = 0; j < segs.length; j++) {
-          if (used[j] || segs[j].front !== fr) continue;
+          if (used[j] || segs[j].front !== fr || segs[j].z1 !== z1s) continue;   // only merge equal-height runs
           var ta = segs[j].a, tb = segs[j].b;
           if (!coll(A, B, ta) || !coll(A, B, tb)) continue;
           if (nr(tb, A)) { A = ta; used[j] = true; grew = true; }
@@ -676,7 +679,7 @@ const JARVIS3D = (function () {
           else if (nr(tb, B)) { B = ta; used[j] = true; grew = true; }
         }
       }
-      F(L, [[A[0], A[1], z0], [B[0], B[1], z0], [B[0], B[1], z1], [A[0], A[1], z1]], fr ? C.wallF : C.wallDk, fr ? C.wallS : C.wallSdk, 0.7);
+      F(L, [[A[0], A[1], z0], [B[0], B[1], z0], [B[0], B[1], z1s], [A[0], A[1], z1s]], fr ? C.wallF : C.wallDk, fr ? C.wallS : C.wallSdk, 0.7);
     }
   }
   // ----- generalized roofs over the derived footprint (v7.94.0) -----
@@ -944,15 +947,36 @@ const JARVIS3D = (function () {
     // runs across its short side). Each 1f room belongs to the roof over its centre.
     var _xr = (plan.roof || []).slice().sort(function (a, b) { return b.w * b.d - a.w * a.d; });
     var _xrOf = function (r) { var cx = r.x + r.w / 2, cy = r.y + r.d / 2; for (var i = 0; i < _xr.length; i++) { var q = _xr[i]; if (cx >= q.x && cx <= q.x + q.w && cy >= q.y && cy <= q.y + q.d) return q; } return null; };
+    // A 1f room has a storey above it when a 2f/attic room overlaps its
+    // footprint — then its exterior wall runs to the global eave. A detached
+    // single-storey building (greenhouse, sheds) stops at its OWN room top.
+    var _hasAbove = function (r) {
+      var above = (plan['2f'] || []).concat(plan.attic || []);
+      return above.some(function (a) { return r.x < a.x + a.w - 0.5 && r.x + r.w > a.x + 0.5 && r.y < a.y + a.d - 0.5 && r.y + r.d > a.y + 0.5; });
+    };
+    var _wallTop = function (r) { return _hasAbove(r) ? null : _roomTop(r, _planZ('1f')); };
+    // Per-mass eave for roofs: same rule over the mass's rooms — a mass
+    // with nothing above it gets the max room top, never the global ztop.
+    var _massEave = function (m) {
+      var tops = [], anyAbove = false;
+      (plan['1f'] || []).forEach(function (r) {
+        var pts = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.d], [r.x, r.y + r.d], [r.x + r.w / 2, r.y + r.d / 2]];
+        (r.points || []).forEach(function (p) { pts.push(p); });
+        var inside = pts.some(function (p) { return p[0] >= m.x0 - 0.01 && p[0] <= m.x1 + 0.01 && p[1] >= m.y0 - 0.01 && p[1] <= m.y1 + 0.01; });
+        if (!inside) return;
+        if (_hasAbove(r)) anyAbove = true; else tops.push(_roomTop(r, _planZ('1f')));
+      });
+      return (anyAbove || !tops.length) ? eave : Math.max.apply(null, tops);
+    };
     if (_xr.length && (plan['1f'] || []).length) {
       _xr.forEach(function (q) {
         var grp = (plan['1f'] || []).filter(function (r) { return _xrOf(r) === q; });
         if (grp.length) extWallsPoly(L, grp, 0, q.eave_ft != null ? q.eave_ft : eave);
       });
       var _orph = (plan['1f'] || []).filter(function (r) { return !_xrOf(r); });
-      if (_orph.length) extWallsPoly(L, _orph, 0, eave);
+      if (_orph.length) extWallsPoly(L, _orph, 0, eave, _wallTop);
     }
-    else if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave);
+    else if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave, _wallTop);
     else extWalls(L, minx, miny, maxx, maxy, 0, eave);
 
     var TOL = 1.5, EDGE = 3, z0 = 3, z1 = 7, garageRoom = null;
@@ -1170,8 +1194,8 @@ const JARVIS3D = (function () {
       if (!_fm.length) _fm = [{ x0: minx, y0: miny, x1: maxx, y1: maxy }];
       _fm.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
       _fm.forEach(function (m, mi) {
-        var _rs = _roofExt(m, mi === 0);
-        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, eave, minRise, ztop);
+        var _rs = _roofExt(m, mi === 0), _me = _massEave(m);
+        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me, minRise, _me);
         if (mi === 0) roof = _r;
       });
     }
@@ -1186,27 +1210,29 @@ const JARVIS3D = (function () {
       if (!houseRect) {
         var hmasses = _footprintMasses(houseRooms);
         hmasses.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
-        hmasses.forEach(function (m, mi) { var _rs = _roofExt(m, mi === 0); var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, eave, minRise, ztop); if (mi === 0) roof = _r; });
+        hmasses.forEach(function (m, mi) { var _rs = _roofExt(m, mi === 0), _me = _massEave(m); var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me, minRise, _me); if (mi === 0) roof = _r; });
       } else {
-        var _rsh = _roofExt({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }, true);
-        roof = roofOver(L, GL, _roomRoof({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }), _rsh.x0, _rsh.y0, _rsh.x1, _rsh.y1, eave, minRise, ztop);
+        var _rsh = _roofExt({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }, true), _meh = _massEave({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 });
+        roof = roofOver(L, GL, _roomRoof({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }), _rsh.x0, _rsh.y0, _rsh.x1, _rsh.y1, _meh, minRise, _meh);
       }
       // attached garage: low, shallow-pitch roof over its ACTUAL bbox (spans its real depth)
-      // — honor a per-room roof override when the user set one.
-      if (garageRoom.roof) roofOver(L, GL, garageRoom.roof, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _oneFloorTop(), 0, ztop);
-      else gableRoofOver(L, GL, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _oneFloorTop(), 0, 0.20);
+      // — honor a per-room roof override when the user set one; eave = the
+      // garage's OWN room top, not the storey default.
+      var _ge = _roomTop(garageRoom, _planZ('1f'));
+      if (garageRoom.roof) roofOver(L, GL, garageRoom.roof, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _ge, 0, _ge);
+      else gableRoofOver(L, GL, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _ge, 0, 0.20);
     } else {
       var _masses = _footprintMasses(plan['1f'] || []);
       if (_masses.length > 1) {   // irregular footprint (L/T) -> a gable per rectangular mass
         _masses.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
         _masses.forEach(function (m, mi) {
-          var _rs = _roofExt(m, mi === 0);
-          var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, eave, minRise, ztop);
+          var _rs = _roofExt(m, mi === 0), _me = _massEave(m);
+          var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me, minRise, _me);
           if (mi === 0) roof = _r;   // largest mass is the dormer reference
         });
       } else {
-        var _rs2 = _roofExt({ x0: minx, y0: miny, x1: maxx, y1: maxy }, _mCnt <= 1);
-        roof = roofOver(L, GL, _roomRoof({ x0: minx, y0: miny, x1: maxx, y1: maxy }), _rs2.x0, _rs2.y0, _rs2.x1, _rs2.y1, eave, minRise, ztop);
+        var _rs2 = _roofExt({ x0: minx, y0: miny, x1: maxx, y1: maxy }, _mCnt <= 1), _me2 = _massEave({ x0: minx, y0: miny, x1: maxx, y1: maxy });
+        roof = roofOver(L, GL, _roomRoof({ x0: minx, y0: miny, x1: maxx, y1: maxy }), _rs2.x0, _rs2.y0, _rs2.x1, _rs2.y1, _me2, minRise, _me2);
       }
     }
 
