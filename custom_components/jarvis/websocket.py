@@ -1831,11 +1831,11 @@ PANEL_WRITABLE_KEYS = {
     "departure_local_only",      # bool: never contact public OSM/OSRM — self-hosted only, else fall back to a fixed lead
     "commute_travel_enabled",    # bool: routine commute ETA (drive home from your current location near the usual return time)
     "departure_travel_sensor",
-    "driving_mode_enabled",          # bool: route proactive alerts to the car (Android Auto) screen
-    "driving_car_sensor",            # str: head-unit-connected binary_sensor (blank = auto-detect *_android_auto)
-    "driving_notify_briefings",      # bool: route proactive briefings to the car screen
-    "driving_notify_travel",         # bool: route departure / leave-now heads-ups to the car screen
-    "driving_notify_security",       # bool: route security / hazard / camera alerts to the car screen
+    "driving_mode_enabled",          # bool: route proactive alerts to phone/car (Android Auto / CarPlay) while driving
+    "driving_car_sensor",            # str: car/driving binary_sensor or input_boolean (blank = auto-detect *android_auto* / *carplay* / *car_play*)
+    "driving_notify_briefings",      # bool: route proactive briefings while driving
+    "driving_notify_travel",         # bool: route departure / leave-now heads-ups while driving
+    "driving_notify_security",       # bool: route security / hazard / camera alerts while driving
     "driving_suppress_home_audio",   # bool: while driving, skip the home spoken announcement for routed alerts
     "memory_threading_enabled",
     "memory_threading_hours",

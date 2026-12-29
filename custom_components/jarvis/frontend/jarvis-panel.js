@@ -6294,14 +6294,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
 
   _carSensorOptions(selected) {
-    // Candidate "car / head-unit connected" binary sensors. The HA companion
-    // app exposes an Android Auto sensor (binary_sensor.<phone>_android_auto);
-    // also surface generic connectivity/car sensors so any setup can pick one.
+    // Candidate "car / head-unit / driving" entities. The HA companion app
+    // exposes Android Auto (*android_auto*) and iOS CarPlay (*carplay*) binary
+    // sensors; iPhone Shortcuts/webhooks also commonly drive an input_boolean
+    // or custom binary_sensor (e.g. binary_sensor.phone_driving).
     const states = this._hass?.states || {};
+    const carTokenRe = /android[_\s-]?auto|car[_\s-]?play|head[_\s-]?unit|driving|(?:^|[._\s-])car(?:$|[._\s-])/i;
     const cands = Object.keys(states).filter(eid => {
-      if (eid.split('.')[0] !== 'binary_sensor') return false;
+      const dom = eid.split('.')[0];
+      if (dom !== 'binary_sensor' && dom !== 'input_boolean') return false;
       const a = states[eid].attributes || {}, dc = a.device_class || '', fn = a.friendly_name || '';
-      return /android[_ ]?auto|head[_ ]?unit|\bcar\b/i.test(eid) || dc === 'connectivity' || /android auto|head unit|\bcar\b/i.test(fn);
+      return carTokenRe.test(eid) || carTokenRe.test(fn) || (dom === 'binary_sensor' && dc === 'connectivity');
     }).sort();
     if (selected && !cands.includes(selected)) cands.unshift(selected);
     const opts = cands.map(eid => `<option value="${this._esc(eid)}"${eid === selected ? ' selected' : ''}>${this._esc(this._entName(eid))}</option>`).join('');

@@ -1,3 +1,14 @@
+## [9.353.0] — Driving Mode: iPhone / CarPlay support (#872)
+
+Extends JARVIS Driving Mode (introduced in v7.89.0 for Android Auto) so iPhone / CarPlay users get the same automatic routing and home-TTS suppression while driving:
+
+- **CarPlay auto-discovery (`driving_mode.discover_car_sensors`).** Broadens conservative auto-detection from Android Auto (`*android_auto*`) to also detect CarPlay `binary_sensor` and `input_boolean` entities (`*carplay*`, `*car_play*`) with case-insensitive, order-preserving deduplication — without matching generic `car`/`driving` entities (avoiding EV charger or garage-door false positives). Manual `driving_car_sensor` configuration still wins for any `binary_sensor` or `input_boolean`.
+- **iOS-safe notification payload merge (`car_ui_fields`, `augment_data_for_category`).** Adds the canonical HA iOS Companion App `push.interruption-level: "time-sensitive"` hint alongside existing Android Auto `car_ui` fields, merging nested `push` payloads non-destructively without mutating caller dicts or downgrading explicit `"critical"` interruption levels (and isolating per-device nested `push` dicts in `cognitive_core._notify_all_devices`).
+- **Settings picker & clearable sensor.** Broadens the panel's Driving Mode car-sensor dropdown (`_carSensorOptions`) to surface CarPlay, driving, underscore-delimited `car` tokens, and matching `input_boolean` entities (while excluding unrelated booleans), and adds `driving_car_sensor` to `jarvis_config.CLEARABLE_KEYS` so users can cleanly switch back from a manual override to auto-detect.
+
+Proposed by @epajfl00. Off by default unless `driving_mode_enabled` is turned on; Android Auto behavior is unchanged.
+
+
 ## [9.352.0] — Briefing delivery-boundary guard, grounded-fact validator, and provenance (#868)
 
 Completes the remaining briefing hallucination hardening tracked in `#868` (Fix C + Fix D) after `v9.350.0` shipped the core whole-briefing scrub and proactive briefing guards:
