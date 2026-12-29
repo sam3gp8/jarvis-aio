@@ -1,8 +1,11 @@
 """JARVIS — Conversation database (SQLite)."""
 from __future__ import annotations
 
-import sqlite3
+import hashlib
+import json
 import logging
+import re
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -44,6 +47,26 @@ CREATE TABLE IF NOT EXISTS activity_log (
     source      TEXT    NOT NULL DEFAULT 'observer'
 );
 CREATE INDEX IF NOT EXISTS idx_activity_ts ON activity_log(timestamp);
+
+CREATE TABLE IF NOT EXISTS announcement_provenance (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp        TEXT    NOT NULL,
+    context          TEXT    NOT NULL DEFAULT '',
+    subsystem        TEXT    NOT NULL DEFAULT '',
+    trigger          TEXT    NOT NULL DEFAULT '',
+    context_hash     TEXT    NOT NULL DEFAULT '',
+    context_lines    TEXT    NOT NULL DEFAULT '[]',
+    raw_text         TEXT    NOT NULL DEFAULT '',
+    final_text       TEXT    NOT NULL DEFAULT '',
+    scrubbed         INTEGER NOT NULL DEFAULT 0,
+    scrub_reasons    TEXT    NOT NULL DEFAULT '[]',
+    delivery_channel TEXT    NOT NULL DEFAULT 'tts',
+    tts_entity       TEXT    NOT NULL DEFAULT '',
+    targets          TEXT    NOT NULL DEFAULT '[]',
+    executed_actions TEXT    NOT NULL DEFAULT '[]',
+    delivered        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ann_prov_ts ON announcement_provenance(timestamp);
 """
 
 
@@ -186,7 +209,7 @@ def purge_old_records(days: int = 30) -> int:
         cutoff = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)).isoformat()
         deleted = 0
         with _connect() as conn:
-            for tbl in ("conversations", "sentinel_events", "activity_log"):
+            for tbl in ("conversations", "sentinel_events", "activity_log", "announcement_provenance"):
                 cur = conn.execute(f"DELETE FROM {tbl} WHERE timestamp < ?", (cutoff,))
                 deleted += cur.rowcount or 0
         if deleted:
@@ -265,3 +288,108 @@ def get_activity_count_today() -> int:
             return row[0] if row else 0
     except Exception:
         return 0
+
+
+# ── Announcement provenance (#868 Fix C) ─────────────────────────────────────
+
+_PROV_MAX_TEXT = 4000
+_PROV_MAX_CTX_LINES = 50
+_PROV_SECRET_PATTERNS = (
+    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+:[^/\s@]+)@"), r"\1***@"),
+    (re.compile(r"(?i)([?&]authSig=)[^&\s\"']+"), r"\1**REDACTED**"),
+    (re.compile(r"(?i)([?&](?:api_key|access_token|refresh_token|token|password|secret|key)=)[^&\s\"']+"), r"\1**REDACTED**"),
+    (re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1**REDACTED**"),
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})\b"), "**REDACTED**"),
+)
+
+
+def _redact_provenance_text(text: str) -> str:
+    """Scrub embedded URL creds, authSig, Bearer tokens, and raw API keys (#868)."""
+    out = str(text or "")
+    for pat, repl in _PROV_SECRET_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+def _coerce_prov_seq(value) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value else []
+    try:
+        return [str(x) for x in value if x is not None and str(x) != ""]
+    except TypeError:
+        return [str(value)]
+
+
+def save_announcement_provenance(
+    *,
+    context: str = "",
+    subsystem: str = "",
+    trigger: str = "",
+    context_lines=None,
+    raw_text: str = "",
+    final_text: str = "",
+    scrubbed: bool = False,
+    scrub_reasons=None,
+    delivery_channel: str = "tts",
+    tts_entity: str = "",
+    targets=None,
+    executed_actions=None,
+    delivered: bool = False,
+) -> None:
+    """Persist structured per-announcement provenance for briefing diagnosis (#868)."""
+    try:
+        ctx_list = [
+            _redact_provenance_text(x)[:400]
+            for x in _coerce_prov_seq(context_lines)[:_PROV_MAX_CTX_LINES]
+        ]
+        ctx_hash = hashlib.sha256("\n".join(ctx_list).encode("utf-8", errors="ignore")).hexdigest()[:16]
+        safe_raw = _redact_provenance_text(raw_text)[:_PROV_MAX_TEXT]
+        safe_final = _redact_provenance_text(final_text)[:_PROV_MAX_TEXT]
+        with _connect() as conn:
+            conn.execute(
+                "INSERT INTO announcement_provenance ("
+                "timestamp, context, subsystem, trigger, context_hash, context_lines, "
+                "raw_text, final_text, scrubbed, scrub_reasons, delivery_channel, "
+                "tts_entity, targets, executed_actions, delivered"
+                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+                    str(context or "")[:64],
+                    str(subsystem or "")[:64],
+                    str(trigger or "")[:64],
+                    ctx_hash,
+                    json.dumps(ctx_list, ensure_ascii=False),
+                    safe_raw,
+                    safe_final,
+                    1 if scrubbed else 0,
+                    json.dumps(_coerce_prov_seq(scrub_reasons)[:32]),
+                    str(delivery_channel or "tts")[:32],
+                    str(tts_entity or "")[:128],
+                    json.dumps(_coerce_prov_seq(targets)[:32]),
+                    json.dumps(_coerce_prov_seq(executed_actions)[:32]),
+                    1 if delivered else 0,
+                ),
+            )
+    except Exception as exc:
+        _LOGGER.warning("JARVIS announcement provenance write error: %s", exc)
+
+
+def get_recent_announcement_provenance(
+    hours: int = 24,
+    limit: int = 50,
+) -> list[dict]:
+    """Return recent announcement provenance rows, newest first."""
+    try:
+        since = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)).isoformat()
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM announcement_provenance WHERE timestamp > ? "
+                "ORDER BY timestamp DESC LIMIT ?",
+                (since, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception as exc:
+        _LOGGER.warning("JARVIS announcement provenance read error: %s", exc)
+        return []

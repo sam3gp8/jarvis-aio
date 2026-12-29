@@ -347,7 +347,8 @@ async def test_trigger_home_awake_announces_and_pushes(pb, fake_hass, monkeypatc
     assert len(announcements) == 1
     args, kwargs = announcements[0]
     assert args[1:4] == ("Hello", "tts.house", ["media_player.kitchen"])
-    assert kwargs == {"context": "briefing"}
+    assert kwargs.get("context") == "briefing"
+    assert (kwargs.get("provenance") or {}).get("subsystem") == "proactive_briefing"
     assert len(pushes) == 1
 
 

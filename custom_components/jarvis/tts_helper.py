@@ -30,6 +30,7 @@ _LOGGER = logging.getLogger(__name__)
 KNOWN_CONTEXTS = {
     "chat",        # normal conversation
     "briefing",    # morning / on-demand briefing
+    "proactive_briefing",  # arrival / security / scheduled proactive briefing
     "camera",      # camera analysis (doorbell included)
     "doorbell",    # explicitly a doorbell event
     "sentinel",    # proactive alerts
@@ -581,6 +582,9 @@ def voice_language(hass, tts_entity, runtime_configs=None):
     return None
 
 
+BRIEFING_GUARD_CONTEXTS = frozenset({"briefing", "proactive_briefing"})
+
+
 async def async_announce(
     hass: HomeAssistant,
     text: str,
@@ -590,6 +594,8 @@ async def async_announce(
     context: str = "chat",
     voice: str | None = None,
     language: str | None = None,
+    provenance: dict | None = None,
+    executed_actions: Sequence[str] | None = None,
 ) -> bool:
     """
     Speak text via tts_entity to the given speaker list. No-op if either empty.
@@ -620,9 +626,96 @@ async def async_announce(
     `context` is accepted for logging; callers resolve the entity beforehand.
     `voice`/`language`, when given (not None), replace the JARVIS voice pick;
     ``voice=""`` means the engine's own default voice (#718).
+
+    `provenance` / `executed_actions` (#868 Fix C): when ``context`` is in
+    ``BRIEFING_GUARD_CONTEXTS`` and no ``executed_actions`` are declared, a
+    final delivery-boundary scrub ensures unconfirmed action / false-security /
+    ungrounded claims cannot reach speakers even if a caller forgot to scrub.
+    Non-briefing contexts (``reply``, ``chat``, ``sentinel``, etc.) are never
+    action-scrubbed so legitimate confirmations stay intact.
     """
     if not text or not tts_entity or not speakers:
         return False
+
+    from .briefing_guard import (
+        AnnouncementProvenance,
+        async_record_provenance,
+        coerce_str_tuple,
+        guard_briefing_delivery,
+    )
+
+    prov = dict(provenance) if isinstance(provenance, dict) else {}
+    exec_acts = coerce_str_tuple(
+        executed_actions if executed_actions is not None
+        else prov.get("executed_actions")
+    )
+    raw_for_prov = (
+        str(prov["raw_text"])
+        if "raw_text" in prov and prov["raw_text"] is not None
+        else str(text)
+    )
+    scrub_reasons = list(coerce_str_tuple(prov.get("scrub_reasons")))
+    boundary_scrubbed = False
+    ctx_norm = str(context or "").strip().lower()
+    notify_target = str(prov.get("notify_target") or "").strip()
+
+    def _build_prov_record(final_text: str, target_list: Sequence[str], delivered: bool) -> AnnouncementProvenance:
+        all_targets = list(coerce_str_tuple(target_list))
+        channel = "tts"
+        if notify_target:
+            if notify_target not in all_targets:
+                all_targets.append(notify_target)
+            channel = "tts+notify"
+        return AnnouncementProvenance(
+            context=str(context or ""),
+            subsystem=str(prov.get("subsystem") or context or "tts"),
+            trigger=str(prov.get("trigger") or context or ""),
+            context_lines=coerce_str_tuple(prov.get("context_lines")),
+            raw_text=raw_for_prov,
+            final_text=final_text,
+            scrubbed=bool(boundary_scrubbed or scrub_reasons),
+            scrub_reasons=tuple(scrub_reasons),
+            delivery_channel=channel,
+            tts_entity=str(tts_entity or ""),
+            targets=tuple(all_targets),
+            executed_actions=exec_acts,
+            delivered=delivered,
+        )
+
+    # #868 Fix C: fail-closed final delivery-boundary safety guard for briefings.
+    if ctx_norm in BRIEFING_GUARD_CONTEXTS and not exec_acts:
+        fallback = str(prov.get("fallback_text") or "").strip()
+        try:
+            guarded, boundary_reasons, was_modified = guard_briefing_delivery(
+                text,
+                prov.get("context_lines"),
+                bool(prov.get("has_open", False)),
+                fallback_text=fallback,
+                is_fallback=bool(prov.get("is_fallback", False)),
+            )
+            if was_modified or boundary_reasons:
+                boundary_scrubbed = True
+                for r in boundary_reasons:
+                    tag = f"boundary:{r}"
+                    if tag not in scrub_reasons and r not in scrub_reasons:
+                        scrub_reasons.append(tag)
+                text = guarded
+        except Exception as exc:
+            _LOGGER.warning("JARVIS announce boundary guard error (failing closed): %s", exc)
+            boundary_scrubbed = True
+            if "boundary:guard_error" not in scrub_reasons:
+                scrub_reasons.append("boundary:guard_error")
+            text = fallback
+            if text and "boundary:fallback_used" not in scrub_reasons:
+                scrub_reasons.append("boundary:fallback_used")
+
+        if not text:
+            _LOGGER.warning(
+                "JARVIS announce boundary guard blocked unsafe briefing (%s)",
+                ",".join(scrub_reasons) or "empty",
+            )
+            await async_record_provenance(hass, _build_prov_record("", speakers, False))
+            return False
 
     # Tidy address-comma artifacts left by a blank honorific (#400 #8). No-op on
     # well-formed text, so it is safe on every announcement.
@@ -644,6 +737,8 @@ async def async_announce(
     except Exception as exc:
         _LOGGER.warning("JARVIS: display-target filter failed (TTS may reach a screen): %s", exc)
     if not speakers:
+        if provenance is not None or boundary_scrubbed or ctx_norm in BRIEFING_GUARD_CONTEXTS:
+            await async_record_provenance(hass, _build_prov_record(text, (), False))
         return False
 
     _LOGGER.debug("JARVIS announce [%s]: %s → %s", context, tts_entity, speakers)
@@ -699,6 +794,7 @@ async def async_announce(
         # options (#404). Harmless for engines that ignore it.
         service_data["language"] = lang
 
+    delivered_ok = False
     try:
         await hass.services.async_call(
             "tts", "speak", service_data,
@@ -709,7 +805,7 @@ async def async_announce(
             record_usage("tts", True)
         except Exception:
             pass
-        return True
+        delivered_ok = True
     except Exception as exc:
         # One bad target must not silence everyone (v6.78.2). A single
         # tts.speak carrying the whole speaker list fails as a unit, so a
@@ -781,4 +877,8 @@ async def async_announce(
         else:
             _LOGGER.warning("JARVIS TTS failed on every speaker (%s): %s",
                             context, failed)
-        return delivered > 0
+        delivered_ok = delivered > 0
+
+    if provenance is not None or boundary_scrubbed or ctx_norm in BRIEFING_GUARD_CONTEXTS:
+        await async_record_provenance(hass, _build_prov_record(text, speakers, delivered_ok))
+    return delivered_ok
