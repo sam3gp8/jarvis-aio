@@ -1,3 +1,16 @@
+## [9.354.0] — Wall-tablet Kiosk Screen (`/jarvis-kiosk`) with rotatable 3D Residence and live weather animations
+
+Adds a dedicated, full-screen wall-tablet Kiosk surface for Home Assistant panels and wall-mounted displays (Fire HD, iPad, Galaxy Tab, Echo Show, Nest Hub, Fully Kiosk Browser, HA Companion):
+
+- **Hidden `/jarvis-kiosk` route & panel launcher (`panel_register.py`, `jarvis-panel.js`).** Registers `<jarvis-kiosk>` at `/jarvis-kiosk` with `sidebar_title=None` so it never clutters the Home Assistant sidebar, paired with a **KIOSK** pill in the main panel masthead (tapping the `JARVIS` wordmark in kiosk mode returns to `/jarvis`).
+- **Single-screen responsive layout across aspect ratios & orientations (`jarvis-kiosk.js`).** Uses CSS Container Queries (`container-name: kiosk; container-type: size`) so all Ambient tiles — clock/greeting/next calendar event, live weather, rotatable 3D Residence hero, live security camera, recent activity, and bottom quick-action dock — fit cleanly on one screen with zero scrolling across landscape (`16:10`, `16:9`, `4:3`, `21:9`, `1024×600`) and portrait (`3:4`, `10:16`, `9:16`) screens.
+- **Rotatable 3D Residence hero tile.** Reuses the shared `JARVIS3D` engine (lazy-loaded from `jarvis-panel.js`) with pointer drag-to-orbit, zoom, storey filter tabs (`All`, `2F`, `1F`, `Bsmt`, `Attic`), Roof/Cams/Orbit/Reset tools, live presence chips, perimeter/lit-count telemetry, and tap-a-lamp room light popovers.
+- **Live animated weather atmosphere.** Maps live Home Assistant `weather.*` states onto 8 hardware-accelerated atmospheric animations (snowflakes, rain streaks, lightning storm, twinkling starfield + shooting star, solar corona rays, drifting clouds, gliding fog, sweeping wind ribbons) with automatic `prefers-reduced-motion` support and an indoor climate chip.
+- **Live camera tile, M14 push takeovers, Tap-to-Talk, and guarded quick actions.** Camera tile honors `camera_streams` (HD default) and `camera_overrides` with MJPEG → still → `jarvis/camera_snapshot` fallbacks; subscribes to `jarvis_show_on_screen` (optionally scoped via `?area=<room>`) for full-bleed camera or same-origin dashboard takeovers with countdown / `+60s` / `BACK TO HOME`; provides Tap-to-Talk (Web Speech mic on HTTPS, quick-prompt chips + text fallback on plain HTTP LAN via `conversation/process`); and puts 2-tap 4s confirmation guards on **Lockdown** and **All lights off** alongside **Good night** and **Away mode**.
+
+Additive frontend surface only — no changes to the safety kernel, actuation seam, or existing panel behavior.
+
+
 ## [9.353.0] — Driving Mode: iPhone / CarPlay support (#872)
 
 Extends JARVIS Driving Mode (introduced in v7.89.0 for Android Auto) so iPhone / CarPlay users get the same automatic routing and home-TTS suppression while driving:

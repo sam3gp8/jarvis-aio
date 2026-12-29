@@ -20,6 +20,8 @@ import re
 _COMP = pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "jarvis"
 _WS_PY = _COMP / "websocket.py"
 _PANEL_JS = _COMP / "frontend" / "jarvis-panel.js"
+_KIOSK_JS = _COMP / "frontend" / "jarvis-kiosk.js"
+_FRONTEND_JS = (_PANEL_JS, _KIOSK_JS)
 
 
 def _type_from_decorator(dec: ast.AST):
@@ -59,9 +61,11 @@ def _backend():
 
 
 def _frontend() -> set:
-    """The jarvis/* command types the panel actually SENDS (type: "jarvis/…")."""
-    src = _PANEL_JS.read_text()
-    return set(re.findall(r"""type:\s*["'](jarvis/[a-z_]+)["']""", src))
+    """The jarvis/* command types the panel and kiosk actually SEND (type: "jarvis/…")."""
+    found: set[str] = set()
+    for path in _FRONTEND_JS:
+        found.update(re.findall(r"""type:\s*["'](jarvis/[a-z_]+)["']""", path.read_text()))
+    return found
 
 
 def test_every_panel_command_is_registered():

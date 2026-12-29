@@ -346,6 +346,31 @@ can **Import Map** from a robot‑vacuum/dashboard image and **Detect Rooms** to
 auto‑segment it. This powers room‑aware announcements, camera coverage, and the
 property‑line camera scope.
 
+### …a wall‑mounted kiosk tablet (`/jarvis-kiosk`)?
+Open **`/jarvis-kiosk`** directly in Fully Kiosk Browser, the Home Assistant
+Companion App, or any tablet browser — or tap the **KIOSK** pill in the main
+JARVIS panel masthead. The route is intentionally hidden from the Home Assistant
+sidebar so wall tablets stay uncluttered (tap the **JARVIS** wordmark to jump
+back to the full Command Center).
+
+- **Room scoping (`?area=<room>`).** Append `?area=kitchen` (matching your HA
+  area name) to scope incoming M14 visual pushes (`jarvis_show_on_screen`) to
+  that tablet. Leave `?area=` off to accept all panel pushes.
+- **Rotatable 3D Residence.** Uses the same saved floor plan, storey tabs, roof
+  toggle, camera cones, and live room lights as the main panel — drag to orbit,
+  pinch/wheel to zoom, and tap lit lamp dots to toggle room lights.
+- **Live weather & cameras.** Picks up your Home Assistant `weather.*` entity
+  for live atmospheric animations (honouring `prefers-reduced-motion`), and
+  uses your configured `camera_streams` / `camera_overrides` with automatic
+  MJPEG → still → snapshot fallback.
+- **Tap to Talk.** Uses the browser microphone via Web Speech when served over
+  **HTTPS**, and automatically switches to tap‑a‑chip / text input on plain HTTP
+  LAN connections — both routed through JARVIS's HA `conversation/process` agent.
+- **Safe quick actions.** **Lockdown** and **All lights off** require a 2‑tap
+  confirmation within 4 seconds. Lockdown and **Away mode** require a Home
+  Assistant admin user; non‑admin wall‑tablet accounts see a clean notice
+  instead of failing silently.
+
 ### …departure / "leave now" alerts?
 Enable **`departure_alerts_enabled`**, set **`departure_origin_entity`** (home
 location) and a travel‑time source (**`departure_travel_sensor`** or an OSRM URL
