@@ -99,15 +99,15 @@ const JARVIS3D = (function () {
     return [-r[0] * SCALE, -(r[1] * Math.sin(PITCH) + r[2] * Math.cos(PITCH)) * SCALE];
   }
   function faceDepth(face, thetaDeg) {
-    // Nearest-vertex depth (not centroid): a polygon must be drawn by the
-    // depth of its CLOSEST point. With centroid keys, long cone quads
-    // painted over every wall they overlapped in projection — the fills
-    // visibly bled through buildings even though every ray was clipped
-    // at the first wall. Nearest-vertex for BOTH house faces and cone
-    // fills keeps the painter's order consistent.
-    var t = thetaDeg * Math.PI / 180, best = Infinity, i, r;
-    for (i = 0; i < face.p.length; i++) { r = rot(face.p[i], t); best = Math.min(best, r[1] * Math.cos(PITCH) - r[2] * Math.sin(PITCH)); }
-    return best; // larger = farther from camera
+    // Centroid depth for HOUSE faces (painter's order for the building
+    // itself). Cone fills use a separate nearest-vertex key (_nearDepth in
+    // renderSVG) so long radial quads don't paint over walls they overlap;
+    // switching this function globally to nearest-vertex broke house
+    // sorting (roof slopes, doors and dormers flipped order).
+    var t = thetaDeg * Math.PI / 180, cy = 0, cz = 0, n = face.p.length, i, r;
+    for (i = 0; i < n; i++) { r = rot(face.p[i], t); cy += r[1]; cz += r[2]; }
+    cy /= n; cz /= n;
+    return cy * Math.cos(PITCH) - cz * Math.sin(PITCH); // larger = farther from camera
   }
 
   // ---------- face helpers ----------
@@ -965,10 +965,12 @@ const JARVIS3D = (function () {
     var _massEave = function (m) {
       var tops = [], anyAbove = false;
       (plan['1f'] || []).forEach(function (r) {
-        var pts = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.d], [r.x, r.y + r.d], [r.x + r.w / 2, r.y + r.d / 2]];
-        (r.points || []).forEach(function (p) { pts.push(p); });
-        var inside = pts.some(function (p) { return p[0] >= m.x0 - 0.01 && p[0] <= m.x1 + 0.01 && p[1] >= m.y0 - 0.01 && p[1] <= m.y1 + 0.01; });
-        if (!inside) return;
+        // Membership by room CENTRE, not any corner: a single-storey wing
+        // touching a 2-storey main mass at a shared edge must not inherit
+        // anyAbove from the main mass's rooms (that left a floating roof
+        // gap over the wing).
+        var cx = r.x + r.w / 2, cy = r.y + r.d / 2;
+        if (!(cx > m.x0 + 0.01 && cx < m.x1 - 0.01 && cy > m.y0 + 0.01 && cy < m.y1 - 0.01)) return;
         if (_hasAbove(r)) anyAbove = true; else tops.push(_roomTop(r, _planZ('1f')));
       });
       return (anyAbove || !tops.length) ? eave : Math.max.apply(null, tops);
@@ -1209,7 +1211,10 @@ const JARVIS3D = (function () {
       _fm.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
       _fm.forEach(function (m, mi) {
         var _rs = _roofExt(m, mi === 0), _me = _massEave(m);
-        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me, minRise, _me);
+        // Flat slabs sit at the storey ceiling (ztop), not the mass eave:
+        // a 1.5-storey house's flat roof must cap at the attic floor,
+        // not float at the tallest room top.
+        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me, minRise, ztop);
         if (mi === 0) roof = _r;
       });
     }
@@ -1602,8 +1607,8 @@ const JARVIS3D = (function () {
     _LAMPS = [];
     var built = build(opts);
     var faces = built.faces, glow = built.glow, labels = built.labels || [];
-    // depth sort: farthest first
-    faces.sort(function (a, b) { return faceDepth(b, theta) - faceDepth(a, theta); });
+    // (No faces.sort here: faces are merged into the single depth-sorted
+    // drawables stream below, which is sorted once.)
 
     // bounds
     var mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9, all = faces.concat(glow), i, j, q;
@@ -1643,11 +1648,12 @@ const JARVIS3D = (function () {
     }
     if (opts.cameraCones && opts.cameraCones.length) {
       var _hexA2 = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
-      // Cone fills use the SAME nearest-vertex depth key as house faces
-      // (faceDepth): a quad is drawn by its closest point, so a sheet whose
-      // near end is in front of a wall paints over it, and one whose near
-      // end is behind a wall is painted under it — instead of every long
-      // radial quad painting over everything it overlaps.
+      // Cone fills use their OWN nearest-vertex depth key (_nearDepth),
+      // distinct from the house faces' centroid key (faceDepth): a quad is
+      // drawn by its closest point, so a sheet whose near end is in front of
+      // a wall paints over it, and one whose near end is behind a wall is
+      // painted under it — instead of every long radial quad painting over
+      // everything it overlaps.
       var _nearDepth = function (pts) {
         var t = theta * Math.PI / 180, best = Infinity;
         for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); best = Math.min(best, r[1] * Math.cos(PITCH) - r[2] * Math.sin(PITCH)); }
@@ -1746,9 +1752,12 @@ const JARVIS3D = (function () {
         var _drawSegs = function (segs, closed) {
           if (!segs || !segs.length) return '';
           var out = '';
+          // Runs chain continuously: a closed loop already ends back at its
+          // first point via the closing segment (segList(..., true)), so no
+          // run is re-closed here — appending pts[0] to a PARTIAL hit run
+          // drew a spurious chord across the frustum interior.
           _segRuns(segs).forEach(function (run) {
             var pts = run.pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ');
-            if (closed && run.hit) pts += ' ' + pts.split(' ')[0]; // close solid runs
             out += '<polyline class="iso-cam-cone" points="' + pts + '" fill="none" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-linejoin="round"' + (run.hit ? '' : ' stroke-dasharray="4 3"') + ' pointer-events="none"/>';
           });
           return out;
@@ -1761,9 +1770,15 @@ const JARVIS3D = (function () {
           body += '<polygon class="iso-cam-cone" points="' + pp(ov.near) + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
         }
         // Far face: open end — outline only, dashed unless a segment hits.
+        // (baseSegs alone covers the perimeter; drawing edgeSegs too stroked
+        // it twice.) The 4 radial corner rays apex→far-corner replace it.
         body += _drawSegs(ov.baseSegs, true);
-        // Side edges: dashed unless a segment hits an object.
-        if (ov.edgeSegs) ov.edgeSegs.forEach(function (segs) { body += _drawSegs(segs, false); });
+        if (ov.apex && ov.corners) {
+          ov.corners.forEach(function (c) {
+            var ap = project(ov.apex, theta), cp = project(c, theta);
+            body += '<line class="iso-cam-cone" x1="' + ap[0].toFixed(1) + '" y1="' + ap[1].toFixed(1) + '" x2="' + cp[0].toFixed(1) + '" y2="' + cp[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-dasharray="4 3" pointer-events="none"/>';
+          });
+        }
         if (ov.apex) {
           var _as = project(ov.apex, theta);
           body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="3.4" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
@@ -5778,7 +5793,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // ---------- 3D navigation: view cube + toolbar (Fusion-style) (#attic-floor) ----------
   _navOverlay(scope, lockScope) {
     const ic = (d) => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
-    const b = (act, title, d) => '<button class="nav-b" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
+    const b = (act, title, d) => '<button class="nav-b' + ((act === 'pan' && this._panOn && this._panOn[scope]) ? ' on' : '') + '" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
     lockScope = lockScope || scope;  // r7: the 3D preview gets its own lock key (editor3d), decoupled from the 2D editor lock
     const locked = !!(this._viewLock && this._viewLock[lockScope]);
     return '<div class="nav3d" data-scope="' + scope + '">' +
@@ -5896,9 +5911,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         if (t) { const dp = t.getAttribute('data-p'); return this._animateTheta(scope, parseFloat(t.getAttribute('data-t')), dp == null ? null : parseFloat(dp)); }
         if (!b) return;
         const a = b.getAttribute('data-nav');
-        if (a === 'pan') { this._panOn = this._panOn || {}; this._panOn[scope] = !this._panOn[scope]; b.classList.toggle('on', this._panOn[scope]); return; }
         const _lk = nav.querySelector('.nav-lock');
         if (this._viewLock && this._viewLock[_lk ? _lk.getAttribute('data-zscope') : scope] && a !== 'roof') return;   // #717/r7: nav governed by its own lock key
+        if (a === 'pan') { this._panOn = this._panOn || {}; this._panOn[scope] = !this._panOn[scope]; b.classList.toggle('on', this._panOn[scope]); return; }
         if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
         else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
         else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; if (scope === 'editor') this._editorPan = [0, 0]; else this._house3dPan = [0, 0]; this._animateTheta(scope, 35, 30); }
@@ -5944,11 +5959,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     el.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.editor3d) return; e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     let dragging = false, lastX = 0, lastY = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
-    const panScale = () => { const svg = el.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && vb[2]) ? vb[2] / r.width : 1; };
+    // preserveAspectRatio="meet" (default): the viewBox maps with the
+    // SMALLER of the width/height scales, so 1:1 pan needs max(w, h)
+    // ratios — using only vb[2]/width drifts whenever the box is letterboxed.
+    const panScale = () => { const svg = el.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && r.height && vb[2] && vb[3]) ? Math.max(vb[2] / r.width, vb[3] / r.height) : 1; };
+    let rightDrag = false;   // captured in mousedown: e.button is always 0 in mousemove
     const move = (e) => {
       if (!dragging) return;
       const p = (e.touches && e.touches[0]) ? e.touches[0] : e;
-      if ((this._panOn && this._panOn.editor) || e.shiftKey || e.button === 2) {   // pan mode: translate, don't orbit
+      if ((this._panOn && this._panOn.editor) || e.shiftKey || rightDrag) {   // pan mode: translate, don't orbit
         if (e.cancelable) e.preventDefault();
         const k = panScale();
         this._editorPan = this._editorPan || [0, 0];
@@ -5958,8 +5977,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       }
       if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; lastY = p.clientY; schedule();
     };
-    const up = () => { dragging = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
-    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; const p0 = ((e.touches && e.touches[0]) ? e.touches[0] : e); lastX = p0.clientX; lastY = p0.clientY; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    const up = () => { dragging = false; rightDrag = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
+    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; rightDrag = e.button === 2; const p0 = ((e.touches && e.touches[0]) ? e.touches[0] : e); lastX = p0.clientX; lastY = p0.clientY; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
     el.addEventListener('contextmenu', (e) => e.preventDefault());   // right-drag pans
     el.addEventListener('mousedown', down); el.addEventListener('touchstart', down, { passive: true });
   }
@@ -6216,14 +6235,28 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // floor..+7ft, window: floor+3..+7ft) — the 3D analogue of the 2D gaps.
   // Cached by plan fingerprint: _renderHouse3d runs on every drag frame, so
   // rebuilding this per camera per frame froze the view.
+  // Storey z-band [z0, z1] from the CURRENT house spec's floorZ (European
+  // houses override the module-global FLOOR_Z defaults), falling back to
+  // JARVIS3D.planZ. Reading the spec directly avoids stale global state
+  // when cones/walls are built outside a build() call.
+  _storeyZ(fk, spec) {
+    const m = fk === 'bsmt' ? 'b' : fk;
+    const fz = (spec && spec.floorZ && spec.floorZ[m]) || (spec && spec.floorZ && spec.floorZ[fk]);
+    return Array.isArray(fz) && fz.length === 2 ? [Number(fz[0]), Number(fz[1])] : JARVIS3D.planZ(fk);
+  }
+
   _house3dWalls3d(storeys) {
+    const spec = this._houseSpec();
     const planKey = JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {});
-    const cacheKey = planKey + '|' + (storeys || []).join(',');
+    const cacheKey = planKey + '|' + (storeys || []).join(',') + '|' + JSON.stringify((spec && spec.floorZ) || {});
     if (!this._walls3dCache) this._walls3dCache = {};
     if (this._walls3dCache[cacheKey]) return this._walls3dCache[cacheKey];
+    // Cap the cache: plan edits churn keys, and stale entries would linger.
+    const _ck = Object.keys(this._walls3dCache);
+    if (_ck.length > 8) { for (let _i = 0; _i < _ck.length - 8; _i++) delete this._walls3dCache[_ck[_i]]; }
     const FT = 0.2, walls = [], gaps = [];
     (storeys || []).forEach(fk => {
-      const zr = JARVIS3D.planZ(fk);
+      const zr = this._storeyZ(fk, spec);
       const geo = this._planGeometrySaved(fk === 'b' ? 'bsmt' : fk);
       (geo.walls || []).forEach(w => walls.push({ x0: w.x0 * FT, y0: w.y0 * FT, x1: w.x1 * FT, y1: w.y1 * FT, z0: zr[0], z1: w.z1 != null ? w.z1 : zr[1] }));
       (geo.gaps || []).forEach(g => gaps.push({ x0: g.x0 * FT, y0: g.y0 * FT, x1: g.x1 * FT, y1: g.y1 * FT, z0: zr[0] + (g.kind === 'window' ? 3 : 0), z1: zr[0] + 7 }));
@@ -6239,11 +6272,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // Returns the 3D hit point in feet — the 3D form of _rayCast.
   // wallZCheck=false: treat walls as 2D obstacles (ignore their z-range).
   // noPlanes=true: ignore ground/ceiling planes (target point already slab-clipped).
-  _rayCast3d(apex, theta, phi, walls, gaps, planeZ, rangeFt, ceilZ, wallZCheck, noPlanes, planes, roofs) {
+  _rayCast3d(apex, theta, phi, walls, gaps, planeZ, rangeFt, ceilZ, wallZCheck, noPlanes, planes, roofs, tPlane) {
     const cf = Math.cos(phi), sf = Math.sin(phi);
     const d = [cf * Math.cos(theta), cf * Math.sin(theta), sf];
     const tMax = rangeFt / Math.max(cf, 0.05);
-    let best = tMax;
+    // Frustum-plane cap: terminate where the ray crosses the plane
+    // perpendicular to the camera axis at axial distance dist3d (tPlane),
+    // not on a sphere of radius dist3d — otherwise the far face bulges and
+    // near-vertical rays shrink via max(cf, 0.05).
+    let best = tPlane != null ? Math.min(tMax, tPlane) : tMax;
     // Sloped gable/hip roofs of topmost rooms: a ray entering the roof
     // volume must stop at the slope surface (or the gable-end triangle),
     // not fly through it — the horizontal ceiling plane alone only stops
@@ -6402,14 +6439,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     let coneIdx = 0;
     // Result depends only on cameras + saved plan + floor selection (not on
     // theta/pitch), so cache it — _renderHouse3d runs on every drag frame.
-    const cacheKey = JSON.stringify(cams || {}) + '|' + JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {}) + '|' + floor;
+    const _specC = this._houseSpec();
+    const cacheKey = JSON.stringify(cams || {}) + '|' + JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {}) + '|' + floor + '|' + JSON.stringify((_specC && _specC.floorZ) || {});
     if (this._cones3dCache && this._cones3dCache.key === cacheKey) return this._cones3dCache.res;
     const out = [];
     const ORDER = ['b', '1f', '2f', 'attic'];
     Object.keys(cams || {}).forEach(fk => {
       const mk = fk === 'bsmt' ? 'b' : fk;
       if (floor && floor !== 'all' && mk !== floor) return;
-      const zr = JARVIS3D.planZ(fk), floorZ = zr[0], ceilZ = zr[1];
+      const zr = this._storeyZ(fk, _specC), floorZ = zr[0], ceilZ = zr[1];
       (cams[fk] || []).forEach(cam => {
         if (!cam || cam.x == null || cam.y == null) return;
         const ang = cam.angle != null ? cam.angle : 270;
@@ -6437,7 +6475,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // floor camera's FOV casts down through the storeys below to the ground,
         // stopped only by walls/slabs it actually meets). The old indoor
         // planeZ=floorZ froze the frustum bottom at the camera's own floor.
-        const planeZ = 0;
+        // Ground for downward rays: z=0 for above-grade cameras, but a
+        // basement camera's floor (floorZ < 0) — clipping its downward
+        // rays at z=0 would stop them above the cellar floor.
+        const planeZ = floorZ < 0 ? floorZ : 0;
         // ALL storeys for every camera: rays going up or down must be
         // blocked by the floors above and below too, not just the camera's
         // own storey (previously indoor cameras ignored lower-storey walls,
@@ -6481,11 +6522,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const planes = [];
         const planAll = this._getFloorPlan() || {};
         ORDER.forEach(function (sfk) {
-          const sz = JARVIS3D.planZ(sfk);
+          const sz = this._storeyZ(sfk, _specC);
           ((planAll[sfk === 'b' ? 'bsmt' : sfk] || {}).rooms || []).forEach(function (r) {
             if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
             const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? sz[0] + r.height_ft : sz[1]);
-            const rect = [[r.x * FT, r.y * FT, r.w * FT, r.h * FT]];
+            const rect = [[r.x * FT, r.y * FT, r.w * FT, (r.h || r.d || 0) * FT]];
             planes.push({ z: sz[0], rects: rect });
             planes.push({ z: top, rects: rect });
           });
@@ -6501,9 +6542,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const roofs = [];
         let _pitch = 1, _specRoof = 'gable';
         try { const _sp = this._houseSpec(); if (_sp && _sp.pitch > 0) _pitch = _sp.pitch; if (_sp && _sp.roof) _specRoof = _sp.roof; } catch (e) {}
-        const _higher = fk => fk === '1f' ? '2f' : null;
-        ['1f', '2f'].forEach(function (rfk) {
-          const rsz = JARVIS3D.planZ(rfk);
+        const _higher = fk => fk === '1f' ? '2f' : (fk === '2f' ? 'attic' : null);
+        ['1f', '2f', 'attic'].forEach(function (rfk) {
+          const rsz = this._storeyZ(rfk, _specC);
           ((planAll[rfk] || {}).rooms || []).forEach(function (r) {
             if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
             const hAbove = _higher(rfk);
@@ -6531,6 +6572,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const occRooms = [];
         if (!indoor) {
           const self = this;
+          // Point-in-polygon test for own-room / plan-view checks: the bbox
+          // alone marks an L-shaped courtyard's notch as "inside", which
+          // wrongly suppressed (or allowed) occluder edges.
+          const pip = function (px, py, pts) {
+            let inside = false;
+            for (let a2 = 0, b2 = pts.length - 1; a2 < pts.length; b2 = a2++) {
+              const xi = pts[a2][0], yi = pts[a2][1], xj = pts[b2][0], yj = pts[b2][1];
+              if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+            }
+            return inside;
+          };
           const zonePts = function (r) {
             if (typeof this._zonePoints === 'function') return this._zonePoints(r);
             const h = r.h || r.d || 0;
@@ -6570,7 +6622,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           // z 38-64 ft for an apex at 8.4 ft), making the frustum look upside
           // down with dashed arcs in the sky. The `planes` storey slabs still
           // apply on top of this.
-          return this._rayCast3d(apex, Math.atan2(dir[1], dir[0]), phi, walls, gaps, planeZ, dist3d * Math.cos(phi), ceilClip, undefined, false, planes, roofs);
+          const axDot = dir[0] * axis[0] + dir[1] * axis[1] + dir[2] * axis[2];
+          const tPlane = axDot > 1e-6 ? dist3d / axDot : null;
+          return this._rayCast3d(apex, Math.atan2(dir[1], dir[0]), phi, walls, gaps, planeZ, dist3d * Math.cos(phi), ceilClip, undefined, false, planes, roofs, tPlane);
         };
         const sampleEdge = function (e) {
           const nearL = [], farL = [];
@@ -6593,6 +6647,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           for (let guard = 0; guard < 1200; guard++) {
             let splitAt = -1;
             for (let k = 0; k + 1 < nearEdges[ei].length; k++) {
+              // Stop bisecting an interval once it is below ~0.1° of arc:
+              // at wall discontinuities the chord can stay "crossing"
+              // forever (endpoint on a wall corner), which burned the
+              // whole 1200 guard inserting duplicate vertices.
+              if (nearEdges[ei][k + 1].t - nearEdges[ei][k].t < 0.0015) continue;
               const segs = [[nearEdges[ei][k].p, nearEdges[ei][k + 1].p], [farEdges[ei][k].p, farEdges[ei][k + 1].p],
                            [nearEdges[ei][k].p, farEdges[ei][k + 1].p], [farEdges[ei][k].p, nearEdges[ei][k + 1].p]];
               if (segs.some(function (sg) { return this._splitChord(sg[0], sg[1], walls, gaps).length > 2; }, this)) { splitAt = k; break; }
@@ -6639,9 +6698,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             const su = -1 + 2 * (k / NF);
             const p = castDir.call(this, dirFor(su, -1), hLen);
             if (Math.abs(p[2]) < 0.05) fpPts.push(p);
-            else fpShadow.push([p[0], p[1], 0]);
+            // Shadow only for rays that actually DESCEND to a wall below
+            // eye level; an upward-tilted camera's bottom rays would
+            // otherwise paint a dark shadow over empty space.
+            else if (p[2] < apex[2]) fpShadow.push([p[0], p[1], 0]);
           }
         }
+        // Fan-close both arcs through the apex's ground projection instead
+        // of a first-to-last chord: a bare <polygon> cut straight across
+        // buildings and collapsed to a line on flat walls.
+        if (fpPts.length >= 2) fpPts.unshift([apex[0], apex[1], 0]);
+        if (fpShadow.length >= 2) fpShadow.unshift([apex[0], apex[1], 0]);
         // Filled surfaces: ONLY the left (su=-1), right (su=+1) and bottom
         // (sv=-1) planes — the FOV borders and the frustum floor. The top
         // plane (ei 0, sv=+1) gets no fill, only its outline; the far end
@@ -6722,7 +6789,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
               const su = -0.9 + 1.8 * (gi / 8), sv = -0.9 + 1.8 * (gj / 6);
               const p = castDir.call(this, dirFor(su, sv), hLen);
               for (const rr of occRooms) {
-                if (apex[0] >= rr.x0 && apex[0] <= rr.x1 && apex[1] >= rr.y0 && apex[1] <= rr.y1 && apex[2] < rr.top) continue; // own room
+                if (apex[2] < rr.top && pip(apex[0], apex[1], rr.pts)) continue; // own room (point-in-polygon, not bbox)
                 let bestEi = -1, bestD = 0.15;
                 for (let ei = 0; ei < rr.pts.length; ei++) {
                   const d = segDist(p[0], p[1], rr.pts[ei], rr.pts[(ei + 1) % rr.pts.length]);
@@ -6753,7 +6820,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
                       const qx = apex[0] + ddx * t, qy = apex[1] + ddy * t;
                       for (const o of occRooms) {
                         if (o === rr) continue;
-                        if (apex[0] >= o.x0 && apex[0] <= o.x1 && apex[1] >= o.y0 && apex[1] <= o.y1 && apex[2] < o.top) continue; // camera's own room
+                        if (apex[2] < o.top && pip(apex[0], apex[1], o.pts)) continue; // camera's own room
                         if (qx < o.x0 || qx > o.x1 || qy < o.y0 || qy > o.y1) continue;
                         let inside = false;
                         for (let a2 = 0, b2 = o.pts.length - 1; a2 < o.pts.length; b2 = a2++) {
@@ -6779,7 +6846,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           }
           hitEdges.forEach(function (edges, rr) { occl.push({ pts: rr.pts, edges: [...edges] }); });
         }
-        if (base.length >= 3 && surf.length) out.push({ surf: surf, base: base, near: near, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex, edges: edgesOut,
+        if (base.length >= 3 && surf.length) out.push({ surf: surf, base: base, near: near, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex,
+          corners: farEdges.map(function (e) { return e[0].p; }), edges: edgesOut,
           fp: fpPts.length >= 3 ? fpPts : null, fpShadow: fpShadow.length >= 3 ? fpShadow : null,
           occl: occl,
           baseSegs: segList(base, true),
@@ -6819,7 +6887,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // renderer (_roomTop). Walls carry their room's top so low buildings
     // (greenhouse, sheds) block rays only up to their real height instead of
     // the full storey ceiling.
-    const zr = JARVIS3D.planZ(floor);
+    const zr = this._storeyZ(floor, this._houseSpec());
     rooms.forEach(r => {
       if (r.type === 'stairs' || r.type === 'door' || r.type === 'outdoor') return;
       const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? zr[0] + r.height_ft : zr[1]);
@@ -6831,7 +6899,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const a = this._openingAnchorRooms(rooms, e);
       if (!a) return;
       const ow = e.w || 20;
-      gaps.push({ x0: a.x - a.ux * ow / 2, y0: a.y - a.uy * ow / 2, x1: a.x + a.ux * ow / 2, y1: a.y + a.uy * ow / 2 });
+      // kind is load-bearing: _house3dWalls3d lifts windows to a 3–7 ft
+      // sill band (doors stay 0–7 ft); without it every window acted as a
+      // full-height door gap.
+      gaps.push({ x0: a.x - a.ux * ow / 2, y0: a.y - a.uy * ow / 2, x1: a.x + a.ux * ow / 2, y1: a.y + a.uy * ow / 2, kind: e.type });
     });
     return { walls, gaps };
   }
@@ -7140,13 +7211,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const pt = (e) => (e.touches && e.touches[0] ? e.touches[0] : e);
     // Cursor px -> viewBox units, so a pan drag tracks the pointer 1:1
     // regardless of zoom / element size.
-    const panScale = () => { const svg = scene.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && vb[2]) ? vb[2] / r.width : 1; };
+    // preserveAspectRatio="meet" (default): see editor drag — 1:1 pan needs
+    // max(w, h) ratios, not just vb[2]/width.
+    const panScale = () => { const svg = scene.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && r.height && vb[2] && vb[3]) ? Math.max(vb[2] / r.width, vb[3] / r.height) : 1; };
+    let rightDrag = false;   // captured in mousedown: e.button is always 0 in mousemove
     const move = (e) => {
       if (!dragging) return;
       const p = pt(e);
       // Pan mode (toolbar toggle), Shift-drag, or right-drag: translate the
       // view instead of orbiting.
-      if ((this._panOn && this._panOn.residence) || e.shiftKey || e.button === 2) {
+      if ((this._panOn && this._panOn.residence) || e.shiftKey || rightDrag) {
         if (e.cancelable) e.preventDefault();
         const k = panScale();
         this._house3dPan = this._house3dPan || [0, 0];
@@ -7175,14 +7249,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       schedule();
     };
     const up = () => {
-      dragging = false; axis = null; scene.classList.remove('dragging');
+      dragging = false; axis = null; rightDrag = false; scene.classList.remove('dragging');
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
       window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up);
     };
     const down = (e) => {
       if (this._viewLock && this._viewLock.residence) return;   // #717: locked view ignores drag-rotation
       const p = pt(e);
-      dragging = true; axis = null; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
+      dragging = true; axis = null; rightDrag = e.button === 2; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
       scene.classList.add('dragging');
       window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
       window.addEventListener('touchmove', move, { passive: false });   // non-passive: rotation can block scroll
