@@ -39,9 +39,9 @@ Everything past this point — vision, doorbell analysis, the Iron Man HUD's liv
 
 **Everyday help.** Add to your shopping and to-do lists, run named kitchen timers that survive a restart, and play music in the room you're in. JARVIS also keeps an eye on **home upkeep** (low batteries, devices gone quiet, pending updates, a stale backup) and brings it up in your briefing instead of nagging. Share a photo in the chat and ask about it: the picture is used for that one answer and never stored.
 
-**Beyond the room.** JARVIS can put a camera, your agenda or the weather on a screen, announce who's calling, text you and answer your texts, place a phone call, take a message from a visitor at the door without revealing who is home, and interpret between two languages. These are **off until you turn them on**, except that texting someone on request works as soon as Google Voice is connected.
+**Beyond the room.** JARVIS can push a live camera, your agenda, weather, or a dashboard onto a wall-mounted Kiosk tablet or TV (`show_on_screen`), announce who's calling, text you and answer your texts, place a phone call, take a message from a visitor at the door without revealing who is home, and interpret between two languages. These are **off until you turn them on**, except that texting someone on request works as soon as Google Voice is connected.
 
-**Robots, workshop & car.** It won't send a robot vacuum into a room that looks occupied, speaks up when a 3D print finishes or fails, and can tell you whether the car is locked and charged.
+**Robots, workshop & car.** It won't send a robot vacuum into a room that looks occupied, speaks up when a 3D print finishes or fails, and can tell you whether the car is locked and charged. Flip on **Driving Mode** and JARVIS auto-detects **Android Auto** and **iPhone CarPlay** sensors, routing leave-now alerts, briefings, and security notices to the car/phone (with Android Auto cards and iOS `time-sensitive` hints) while optionally silencing home speakers for routed alerts.
 
 **"What if?"** Ask "what if I drop the heat 3 degrees tonight?" or "what if I run the dishwasher at 2am?" and JARVIS estimates the effect from your home's own history. You get a range, or a plain "not enough data", and it changes nothing until you say so.
 
@@ -51,15 +51,15 @@ Everything past this point — vision, doorbell analysis, the Iron Man HUD's liv
 
 **The JARVIS voice.** Modelled on Stark's JARVIS: dry, precise, unflappable, quietly witty — and strictly situational about it. The wit is a scalpel, not a hammer, and it goes silent the instant something is wrong. JARVIS does not quip during a smoke alarm. A **banter level** setting (plain / dry / full) tunes how much character surfaces, and urgent and grave events always speak plainly regardless.
 
-**Vision & cameras.** Automatic doorbell-press analysis with a two-pass live-clip / recorded-event approach, package and mail detection on porch cameras (announced within seconds of courier motion or a mailbox sensor opening), and silent visitor learning that quietly builds a picture of who comes and goes — all powered by vision models reasoning over Nest and Frigate feeds.
+**Vision & cameras.** Automatic doorbell-press analysis with a two-pass live-clip / recorded-event approach, package and mail detection on porch cameras (announced within seconds of courier motion or a mailbox sensor opening), **HD / SD live stream switching** per camera (keep HD on desktop/tablet, drop to SD on mobile — remembered per browser without degrading JARVIS's own vision), and silent visitor learning that quietly builds a picture of who comes and goes — all powered by vision models reasoning over Nest and Frigate feeds.
 
-**The Cognitive Core.** A reasoning loop that classifies every household event by urgency and decides whether it's worth your attention. It grounds decisions in your home's actual history ("the kitchen light at 7am is routine; the basement window has never opened before"), escalates security-relevant events when you're away, and proposes automations from patterns it observes.
+**The Cognitive Core.** A reasoning loop that classifies every household event by urgency and decides whether it's worth your attention. It grounds decisions in your home's actual history ("the kitchen light at 7am is routine; the basement window has never opened before"), escalates security-relevant events when you're away, supports **one-tap Yes/No phone prompts** (opt-in) for confirmations and proactive offers (like stale lights or eco HVAC), and proposes automations from patterns it observes.
 
 **The Local Mind.** When a cloud provider is unreachable, JARVIS falls back to a deterministic, heuristic event-triage and phrasing layer (`local_mind.py`) so routine alerts, safety monitoring, and basic event decisions keep working offline — without claiming parity with full cloud reasoning, multi-step planning, or open-ended research (see [Offline capability contract](#offline-capability-contract)).
 
-**Safety & security.** Proactive monitoring for freezing pipes, smoke/CO/water, unauthorized entry, and nighttime lockdown — occupancy-gated so enforcement only happens when it should. Two opt-in extras: **emergency escalation**, which contacts people you choose, repeatedly, when no one acknowledges an alert, and a gentle **wellness check** when a daily routine quietly breaks.
+**Safety & security.** Proactive monitoring for freezing pipes, smoke/CO/water, unauthorized entry, and nighttime lockdown — occupancy-gated so enforcement only happens when it should. Scheduled and proactive briefings pass through deterministic grounding guards that scrub invented actions and false "all secure" claims when a door is open. Two opt-in extras: **emergency escalation**, which contacts people you choose, repeatedly, when no one acknowledges an alert, and a gentle **wellness check** when a daily routine quietly breaks.
 
-**An Iron Man HUD dashboard.** A dark-cyan glassmorphism control panel with a live isometric 3D house, per-room occupancy glow, radial telemetry gauges, an event feed, a doorbell-training view, and surfaced automation suggestions. [Get your own house in 3D →](#your-house-in-3d)
+**An Iron Man HUD & Wall-Tablet Kiosk.** A dark-cyan glassmorphism control panel with a live isometric 3D house, per-room occupancy glow, radial telemetry gauges, an event feed, a doorbell-training view, and surfaced automation suggestions — plus a dedicated full-screen **Kiosk mode** (`/jarvis-kiosk`) built for wall-mounted tablets with a rotatable 3D home and animated weather. [Get your own house in 3D →](#your-house-in-3d) · [Wall-tablet Kiosk mode →](#wall-tablet-kiosk-mode)
 
 <div align="center">
 <table border="0">
@@ -87,6 +87,37 @@ The **Residence** tab draws a live 3D model of your home and lights up the rooms
 To line your plan up with the real building, the editor has an optional **satellite background** (Esri imagery, off by default). It's a visual aid only.
 
 Name each room after its Home Assistant **area** so occupancy lights up the right room. The plan isn't just for show: JARVIS uses which rooms connect to each other to follow a likely route inward when it investigates a possible intrusion.
+
+## Wall-tablet Kiosk mode
+
+Have a wall-mounted iPad, Fire HD, Galaxy Tab, or other browser-capable wall tablet? Point it at **`/jarvis-kiosk`** (or tap the **KIOSK** pill in the main panel masthead) for a dedicated, zero-scroll ambient screen designed to live on your wall 24/7. The route stays hidden from Home Assistant's sidebar so wall tablets stay uncluttered.
+
+<div align="center">
+<img src="docs/media/kiosk-ambient.png" alt="JARVIS Kiosk UI preview showing clock, animated snow weather, rotatable 3D residence hero, live camera tile, recent activity, and quick-action dock on a single screen" width="100%">
+
+<em>Ambient single-screen preview: every tile fits at a glance with zero scrolling across landscape and portrait tablets.</em>
+</div>
+
+- **Fits any tablet or orientation on one screen.** Container-query layouts adapt automatically across landscape (`16:10`, `16:9`, `4:3`, `21:9`, `1024×600`) and portrait (`3:4`, `10:16`, `9:16`) wall mounts — no vertical scrolling, no cut-off cards.
+- **Rotatable 3D Residence hero.** Reuses your saved 3D floor plan with drag-to-orbit rotation, two-finger pinch / wheel zoom, storey filter tabs (`All`, `2F`, `1F`, `Bsmt`, `Attic`), Roof / Camera-cones / Auto-Orbit / Reset controls, live presence chips, perimeter status, and tap-a-lamp room light popovers.
+- **Live animated weather.** Maps your Home Assistant `weather.*` entity onto 8 subtle atmospheric animations (snow, rain, thunderstorm, clear night, sunny corona, drifting clouds, fog, wind ribbons) with an indoor climate chip and automatic `prefers-reduced-motion` support.
+- **Live camera tile & room-scoped screen pushes.** Honors your `camera_streams` (first/default or saved pick) and `camera_overrides` with automatic MJPEG → still → snapshot fallback; tap the camera tile anytime to expand full-bleed. With **Show on screen** (`visual_output`, off by default) enabled, append **`?area=kitchen`** (matching your HA area name or ID) so when JARVIS sends a camera, agenda, or dashboard via `show_on_screen`, only that room's tablet takes over with a countdown, `+60s`, and `BACK TO HOME`.
+- **Tap to Talk & safe quick actions.** Tap **TAP TO TALK** to speak directly via Web Speech on HTTPS — or use quick-prompt chips and text input on plain-HTTP LAN tablets — routed straight through JARVIS's conversation agent. **Lockdown** and **All lights off** carry a 2-tap 4-second confirmation guard alongside **Good night** and **Away mode** (Lockdown and Away mode require a Home Assistant admin account).
+
+<div align="center">
+<table border="0">
+<tr>
+<td width="50%"><img src="docs/media/kiosk-push.png" alt="JARVIS Kiosk full-bleed push takeover preview with camera feed, countdown, +60s, Unlock door, and BACK TO HOME" width="100%"></td>
+<td width="50%"><img src="docs/media/kiosk-talk.png" alt="JARVIS Kiosk Tap to Talk overlay preview with glowing voice orb, JARVIS reply, quick prompt chips, and LAN text input" width="100%"></td>
+</tr>
+<tr>
+<td align="center"><em>Full-bleed takeover: camera or dashboard views pushed via <code>show_on_screen</code> (or tapped from the camera tile) with auto-return countdown and quick controls.</em></td>
+<td align="center"><em>Tap to Talk: live browser voice over HTTPS with instant quick-prompt chips and LAN text fallback.</em></td>
+</tr>
+</table>
+
+<sub>UI previews of the Kiosk surface; live views adapt to your home's floor plan, cameras, and Home Assistant sensors. Works in Fully Kiosk Browser, the Home Assistant Companion App, or any modern tablet browser — tap the <strong>JARVIS</strong> wordmark anytime to return to the full Command Center.</sub>
+</div>
 
 ## FAQ
 
@@ -175,7 +206,8 @@ tools the agent invokes on its own; most also have a panel control.
 - **Incoming-call announcements** that stay quiet while the house sleeps, unless the caller is on your urgent list. Off by default.
 - **Visitor dialogue** (`talk_to_visitor`) — greets someone at the door, takes a message, and in its own replies never says who is home or whether anyone is. (Words you dictate are spoken as given.) Off by default.
 - **Read-only email** (`read_email`) — check the inbox over IMAP, read-only by construction (opens with EXAMINE, fetches with BODY.PEEK, never marks/moves/deletes); fetched mail is sanitized and treated as untrusted. The password lives in `secrets.yaml`.
-- Scheduled morning/evening **briefings** — weather, calendar, overnight events, energy, and active hazards, occupancy-gated.
+- **Actionable Yes/No phone pushes** (`confirm_push_actions`) — approve or dismiss JARVIS confirmation requests and proactive offers (stale lights, dark-room lights, eco HVAC) with one tap on your phone's lock screen; revalidates live state before executing proactive offers. Off by default.
+- Scheduled morning/evening **briefings** — weather, calendar, overnight events, energy, and active hazards, occupancy-gated and protected by deterministic grounding guards that scrub invented actions and false "all secure" claims when a door is open.
 
 **Web & your documents**
 - Look up the outside world (`web_research`) — DuckDuckGo out of the box, or a self-hosted SearXNG.
@@ -183,8 +215,9 @@ tools the agent invokes on its own; most also have a panel control.
 
 **Cameras & vision**
 - Look at a camera on demand and describe it (`look_at_camera`), or listen to one for a few seconds (`listen_to_camera`); report who's recognized at the door (`who_do_you_see`).
+- **HD / SD live stream selector** (`camera_streams`) — declare main/sub-stream sources per camera in **Settings → Cameras → HD/SD stream sources** to get live quality chips in Camera Watch (and Kiosk mode automatically honors your chosen or default stream; remembered per browser; JARVIS's own vision always keeps using the primary/override feed).
 - Optionally note what your cameras detect on their own (person, vehicle, doorbell) without spending a model call.
-- Automatic doorbell-press analysis, package/mail detection, and silent visitor learning over Nest and Frigate feeds.
+- Automatic doorbell-press analysis, package/mail detection, floor-plan sighting attribution, and silent visitor learning over Nest and Frigate feeds.
 
 **Awareness, diagnostics & energy**
 - Report the cognitive core's state, connectivity, and a full self-diagnostic (`cognitive_status`, `connectivity_status`, `system_diagnostics`); reason about the root cause of a fault (`root_cause`).
@@ -346,6 +379,10 @@ This lives in `/config/jarvis/config.json` (merge it into the existing object �
 | `visitor_learning` | Silently learn from person events at the door — never spoken. |
 | `package_detection` | Watch porch cameras for packages and mail; courier motion and mailbox sensors trigger a prompt announcement. |
 | `vision_min_interval` | **Throttle automatic camera analyses** to protect your vision provider's daily token budget (e.g. Groq's TPD cap). A minimum gap, in seconds, between *automatic* analyses (motion → silent vision, auto event reviews); `0` (default) is off. Set it in **Settings → AI Models → Vision**. Explicit requests (the `analyze_camera` service / "look at the camera" tool), doorbell presses, and person-confirmation are never throttled. |
+| `camera_streams` | **HD / SD live stream selector.** Map any camera to multiple stream entities in **Settings → Cameras → HD/SD stream sources** (first entry is the default) to swap stream quality on the fly per browser without affecting JARVIS vision. |
+| Wall-tablet Kiosk (`/jarvis-kiosk`) | Full-screen, zero-scroll ambient wall display with rotatable 3D Residence, animated weather, live camera, Tap-to-Talk, and room-scoped `show_on_screen` pushes (`/jarvis-kiosk?area=kitchen`). Launch via the panel's **KIOSK** pill or directly by URL. |
+| `confirm_push_actions` | Adds one-tap **Yes / No** action buttons to Home Assistant mobile-app confirmation requests and proactive offers (stale lights, eco HVAC), revalidating live state before acting on proactive offers. **Off** by default. |
+| `driving_mode_enabled` | Auto-detects **Android Auto** and **iPhone CarPlay** sensors (or a custom driving sensor), routing leave-now alerts, briefings, and security notices to the car/phone (Android Auto cards + iOS `time-sensitive` push hints) while optionally silencing home speakers for routed alerts. **Off** by default. |
 | Floor plan from a vacuum map | In **Residence → floor-plan editor**: **Import Map** pulls a robot-vacuum / dashboard image entity in as the floor-plan background, and **Detect Rooms** segments that map's room colours into room polygons automatically — review, rename and position them, then Save. No OpenCV dependency (Pillow + numpy, already shipped with Home Assistant). |
 | Changing the home's setup | Lets JARVIS create or rename areas and floors, add labels, and hide entities. **Off** until an administrator enables it. |
 | Streaming replies / barge-in | Start speaking before the answer is finished, and let you interrupt. Both **off** by default. |
