@@ -258,25 +258,33 @@ def _patch_quiet(load, monkeypatch, value):
     monkeypatch.setattr(sd, "_in_quiet_hours", lambda *a, **k: value)
 
 
+# #885 key-split: the proactive arrival briefing now reads its OWN
+# proactive_arrival_briefing_enabled key (default OFF for fresh installs; existing
+# installs seeded by the v8→v9 migration). These issue-#400 gate tests enable that
+# key so they exercise the off-switch / min-away / quiet-hours logic rather than the
+# new default-off short-circuit.
+_ON = {"proactive_arrival_briefing_enabled": True}
+
+
 def test_arrival_greeting_off_switch(briefing, load, monkeypatch):
     _patch_quiet(load, monkeypatch, False)
     old, new = _states(30)
     assert briefing._arrival_greeting_allowed(
-        FakeHass(), {"arrival_greeting_enabled": False}, old, new) is False
+        FakeHass(), {"proactive_arrival_briefing_enabled": False}, old, new) is False
 
 
 def test_arrival_greeting_requires_min_away(briefing, load, monkeypatch):
     _patch_quiet(load, monkeypatch, False)
     old, new = _states(2)   # only 2 min away — a brief Wi-Fi dropout
-    assert briefing._arrival_greeting_allowed(FakeHass(), {}, old, new) is False
+    assert briefing._arrival_greeting_allowed(FakeHass(), dict(_ON), old, new) is False
     old, new = _states(30)  # genuinely away
-    assert briefing._arrival_greeting_allowed(FakeHass(), {}, old, new) is True
+    assert briefing._arrival_greeting_allowed(FakeHass(), dict(_ON), old, new) is True
 
 
 def test_arrival_greeting_respects_quiet_hours(briefing, load, monkeypatch):
     _patch_quiet(load, monkeypatch, True)
     old, new = _states(30)
-    assert briefing._arrival_greeting_allowed(FakeHass(), {}, old, new) is False
+    assert briefing._arrival_greeting_allowed(FakeHass(), dict(_ON), old, new) is False
 
 
 # ── #7 / #9: source-level guards (live Supervisor/pipeline can't run here) ─────
