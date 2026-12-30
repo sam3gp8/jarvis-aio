@@ -7517,10 +7517,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (this._house3dWxCtl && this._house3dWxEl !== scene) {
       this._destroyHouse3dWeather();
     }
+    // Tier 4: local sensor overrides refine the live sample on /jarvis too (the
+    // forecast scrubber ships on /jarvis-kiosk first; a panel slider is a follow-up).
+    const wxCfg = (this._data && this._data().config) || {};
+    const wxEntity = Array.isArray(wxCfg.weather3d_weather_entity)
+      ? wxCfg.weather3d_weather_entity[0]
+      : wxCfg.weather3d_weather_entity;
     if (!this._house3dWxCtl) {
       this._house3dWxCtl = JARVISWeather3D.createStageController(scene, {
         enabled: !!this._house3dShowWeather,
         thetaDeg: this._house3dTheta,
+        cfg: wxCfg,
         onGradeChange: () => {
           if (!this._inRenderHouse3d && this._currentTab === 'residence' && !scene.classList.contains('dragging')) {
             this._renderHouse3d();
@@ -7532,6 +7539,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     this._house3dWxCtl.update((this._hass && this._hass.states) || {}, {
       thetaDeg: this._house3dTheta,
       enabled: !!this._house3dShowWeather,
+      weatherEntity: wxEntity || undefined,
+      cfg: wxCfg,
     });
   }
 
