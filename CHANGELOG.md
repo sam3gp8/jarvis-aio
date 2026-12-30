@@ -1,3 +1,13 @@
+## [9.361.0] — Delegated backends for Claude and OpenAI (advanced, off by default)
+
+Generalizes the optional delegated agent backend beyond Google Antigravity to **Anthropic Claude** and **OpenAI**, so a delegated task can be handed to any configured provider's agentic SDK. Each backend is **opt-in, off by default**, gated behind the same explicit high-risk warning, and never a runtime dependency — each provider SDK is imported lazily and installed only when that backend is enabled, so JARVIS loads and runs fully offline/local-first exactly as before when they are disabled.
+
+- **Shared runtime (`delegated_runtime.py`).** A sanitized error hierarchy, single-workspace validation, and a private-event-loop worker-thread runner (keeps provider SDK imports and local-harness/subprocess startup off Home Assistant's event loop while enforcing a hard time budget) now back every delegated backend.
+- **Claude backend (`claude_agent_adapter.py`).** Runs the Claude Agent SDK with `permission_mode="bypassPermissions"` and its full built-in toolset (Bash, file read/write, web) scoped to the configured workspace. API key write-only in `secrets.yaml` (`jarvis_claude_backend_api_key`).
+- **OpenAI backend (`openai_agent_adapter.py`).** Runs the OpenAI Agents SDK with a workspace-scoped local shell tool (the SDK's own built-in tools run in OpenAI's hosted sandbox, not on this host, so a local shell tool gives it the same host authority as the other backends). API key write-only in `secrets.yaml` (`jarvis_openai_backend_api_key`).
+- **Delegation dispatch (`agent.py`).** The `delegate_task` `backend` argument now accepts `claude` and `openai` alongside `jarvis` and `antigravity`; each external backend receives no JARVIS Home Assistant entity/service tools (it cannot control devices directly) and its workspace is working context, **not** a security sandbox.
+- **Settings UI (`jarvis-panel.js`).** New Claude and OpenAI backend sections in the Conversation panel (enable toggle with the strong warning, model, workspace, write-only API key, and a connection/pipeline test), each off by default. Also corrects a stale Antigravity capability hint that understated its full-capability policy.
+
 ## [9.358.0] — Opt-in Antigravity delegated backend (advanced, off by default)
 
 Adds an **optional** Google Antigravity delegated reasoning backend, contributed by **@crashoveride720** (original PR #849). This is an advanced, high-risk capability that is **off by default** and never a runtime dependency — the SDK is imported lazily only when a user explicitly enables the backend, so JARVIS loads and runs fully offline and local-first exactly as before when it is disabled.
