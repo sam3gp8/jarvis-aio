@@ -1752,6 +1752,11 @@
       this._syncDockButtons();
     }
 
+    _house3dWeatherGrade() {
+      return (this._showWx && this._wx3dCtl && typeof this._wx3dCtl.getGrade === "function")
+        ? this._wx3dCtl.getGrade() : null;
+    }
+
     _compute3dStateSig() {
       const st = (this._hass && this._hass.states) || {};
       const lit = [];
@@ -1763,7 +1768,7 @@
       }
       const doors = (this._liveData && this._liveData.doors) ? JSON.stringify(this._liveData.doors) : "";
       const mm = this._mmwave && this._mmwave.summary ? this._mmwave.summary.rooms_detecting : 0;
-      const wg = (this._showWx && this._wx3dCtl && typeof this._wx3dCtl.getGrade === "function") ? this._wx3dCtl.getGrade() : null;
+      const wg = this._house3dWeatherGrade();
       const wgs = wg ? wg.sig : "";
       return `${this._floor}|${this._showRoof}|${this._showCams}|${this._showWx}|${wgs}|${lit.join(",")}|${doors}|${mm}`;
     }
@@ -2172,6 +2177,7 @@
         try { window.localStorage.setItem("jarvis_house3d_wx", this._showWx ? "1" : "0"); } catch (_) {}
         this._syncResidence3dWeather();
         this._renderResidence3d();
+        this._last3dSig = this._compute3dStateSig();
       });
       this._el("tool-orbit").addEventListener("click", (e) => {
         if (this._animFrame) { cancelAnimationFrame(this._animFrame); this._animFrame = null; }
@@ -2616,8 +2622,7 @@
         this._boxKey = key;
       }
       if (!this._wx3dCtl) this._syncResidence3dWeather();
-      const wxGrade = (this._showWx && this._wx3dCtl && typeof this._wx3dCtl.getGrade === "function")
-        ? this._wx3dCtl.getGrade() : null;
+      const wxGrade = this._house3dWeatherGrade();
       mount.innerHTML = window.JARVIS3D.renderSVG({
         theta: this._theta,
         pitch: this._pitch,

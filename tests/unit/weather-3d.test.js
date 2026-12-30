@@ -657,6 +657,132 @@ if (typeof WX.computeSceneGrade === 'function' && typeof WX.gradeRgba === 'funct
     ctl2.getGrade() === null && !st2.hasAttribute('data-jwx-mood') && gradeEvents === 3, { gradeEvents });
   ctl2.destroy();
   st2.remove();
+
+  // ── Tier 2 review regressions ────────────────────────────────────────────
+  // 1. Plan-based stacked whole-house roof + chimney grading (not clobbered by hardcoded rgba)
+  const samplePlan = {
+    '1f': [
+      { name: 'Living Room', x: 0, y: 0, w: 80, d: 60 },
+      { name: 'Kitchen', x: 80, y: 0, w: 60, d: 60 },
+    ],
+  };
+  const pBase = J.build({ floor: 'all', plan: samplePlan });
+  const pGold = J.build({ floor: 'all', plan: samplePlan, weatherGrade: gGolden });
+  const pReset = J.build({ floor: 'all', plan: samplePlan });
+  const baseRoofFaces = pBase.faces.filter(f => f.roof && f.f === 'rgba(10,24,36,0.28)');
+  const goldRoofFaces = pGold.faces.filter(f => f.roof && f.f !== 'rgba(10,24,36,0.28)' && f.f.endsWith(',0.28)'));
+  const resetRoofFaces = pReset.faces.filter(f => f.roof && f.f === 'rgba(10,24,36,0.28)');
+  check('plan-based stacked whole-house grades translucent roof fills and resets cleanly',
+    baseRoofFaces.length > 0 && goldRoofFaces.length === baseRoofFaces.length && resetRoofFaces.length === baseRoofFaces.length,
+    { base: baseRoofFaces.length, gold: goldRoofFaces.length, reset: resetRoofFaces.length });
+
+  const chimBaseDk = bBase.faces.filter(f => f.f === 'rgba(8,19,29,0.97)');
+  const chimGoldUnc = bGold.faces.filter(f => f.f === 'rgba(8,19,29,0.97)');
+  check('chimney dark faces are graded (no hardcoded ungraded rgba(8,19,29,0.97) left)',
+    chimBaseDk.length >= 2 && chimGoldUnc.length === 0,
+    { baseDk: chimBaseDk.length, goldUngraded: chimGoldUnc.length });
+
+  // 2. sensor.moon_phase change updates celestial SVG even when weather/sun/theta are unchanged
+  const st3 = document.createElement('div');
+  st3.appendChild(document.createElement('div'));
+  document.body.appendChild(st3);
+  const ctl3 = WX.createStageController(st3, { enabled: true });
+  check('.jwx3d-celestial uses preserveAspectRatio="xMidYMin meet" (no narrow-stage clipping)',
+    st3.querySelector('.jwx3d-celestial').getAttribute('preserveAspectRatio') === 'xMidYMin meet');
+  const nightBase = {
+    'weather.home': { state: 'clear-night', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -18, azimuth: 320 } },
+    'sensor.moon_phase': { state: 'waxing_crescent', attributes: {} },
+  };
+  ctl3.update(nightBase, { thetaDeg: 35 });
+  const svgWax = st3.querySelector('.jwx3d-celestial').innerHTML;
+  ctl3.update(Object.assign({}, nightBase, {
+    'sensor.moon_phase': { state: 'full_moon', attributes: {} },
+  }), { thetaDeg: 35 });
+  const svgFull = st3.querySelector('.jwx3d-celestial').innerHTML;
+  check('sensor.moon_phase change alone updates celestial moon & SVG path',
+    ctl3.getCelestial().moon.name === 'full_moon' && svgFull !== svgWax,
+    { name: ctl3.getCelestial().moon.name });
+
+  // 3. setView updates sun disc transform in-place (preserving DOM node identity, zero innerHTML churn)
+  let orbitGradeEvents = 0;
+  const st4 = document.createElement('div');
+  st4.appendChild(document.createElement('div'));
+  document.body.appendChild(st4);
+  const ctl4 = WX.createStageController(st4, { enabled: true, onGradeChange: () => { orbitGradeEvents++; } });
+  ctl4.update({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 0 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 40, azimuth: 160 } },
+  }, { thetaDeg: 20 });
+  const sunNodeBefore = st4.querySelector('.jwx3d-sun-disc');
+  const xformBefore = sunNodeBefore && sunNodeBefore.getAttribute('transform');
+  ctl4.setView({ thetaDeg: 110 });
+  const sunNodeAfter = st4.querySelector('.jwx3d-sun-disc');
+  const xformAfter = sunNodeAfter && sunNodeAfter.getAttribute('transform');
+  check('setView({thetaDeg}) updates sun transform in-place without re-creating node or firing onGradeChange',
+    sunNodeBefore !== null && sunNodeBefore === sunNodeAfter && xformBefore !== xformAfter && orbitGradeEvents === 1,
+    { sameNode: sunNodeBefore === sunNodeAfter, xformBefore, xformAfter, orbitGradeEvents });
+
+  // 4. destroy() clears getGrade() / getState() and does not leave stale state
+  ctl3.destroy();
+  ctl4.destroy();
+  check('destroy() resets getGrade() -> null and getState() -> off/null',
+    ctl3.getGrade() === null && ctl3.getState().sample === null && ctl3.getCelestial().sig === 'off',
+    ctl3.getState());
+  st3.remove();
+  st4.remove();
+
+  // 5. Horizon continuity at elev = +0.1 / 0 / -0.1 and below_horizon without elevation under rainy
+  const mkCelAt = (elev) => {
+    const s = WX.extractWeatherSample({
+      'weather.home': { state: 'partlycloudy', attributes: { cloud_coverage: 10 } },
+      'sun.sun': { state: elev <= 0 ? 'below_horizon' : 'above_horizon', attributes: { elevation: elev, azimuth: 270 } },
+    });
+    return WX.computeCelestial(s, null, { thetaDeg: 35 });
+  };
+  const cPos = mkCelAt(0.1), cZero = mkCelAt(0), cNeg = mkCelAt(-0.1);
+  check('horizon crossfade across elev=+0.1/0/-0.1 is continuous (delta < 0.05)',
+    Math.abs(cPos.sunOpacity - cZero.sunOpacity) < 0.05 &&
+    Math.abs(cZero.sunOpacity - cNeg.sunOpacity) < 0.05 &&
+    Math.abs(cPos.moonOpacity - cZero.moonOpacity) < 0.05 &&
+    Math.abs(cZero.moonOpacity - cNeg.moonOpacity) < 0.05,
+    { cPos, cZero, cNeg });
+
+  const sNightNoElev = WX.extractWeatherSample({
+    'weather.home': { state: 'rainy', attributes: {} },
+    'sun.sun': { state: 'below_horizon', attributes: {} },
+  });
+  const celNightNoElev = WX.computeCelestial(sNightNoElev, null, { thetaDeg: 35 });
+  check('sun.sun below_horizon without elevation under rainy yields skyMood=night',
+    sNightNoElev.isNight === true && sNightNoElev.sunElevationDeg < -6 && celNightNoElev.skyMood === 'night',
+    { elev: sNightNoElev.sunElevationDeg, mood: celNightNoElev.skyMood });
+
+  // 6. Shared solar projection aligns computeAtmosphere().sunXNorm with computeCelestial().sunX / 400
+  const sAlign = WX.extractWeatherSample({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 0 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 35, azimuth: 145 } },
+  });
+  const aAlign = WX.computeAtmosphere(sAlign, { thetaDeg: 40 });
+  const cAlign = WX.computeCelestial(sAlign, null, { thetaDeg: 40 });
+  check('sun glow sunXNorm aligns with celestial SVG sunX / 400',
+    near(aAlign.sunXNorm, cAlign.sunX / 400, 0.005),
+    { sunXNorm: aAlign.sunXNorm, celNorm: cAlign.sunX / 400 });
+
+  // 7. moonPhaseFromDate handles null, '', and ISO strings cleanly
+  const mIso = WX.moonPhaseFromDate('2000-01-06T18:14:00Z');
+  const mNull = WX.moonPhaseFromDate(null);
+  const mEmpty = WX.moonPhaseFromDate('');
+  const mNow = WX.moonPhaseFromDate(new Date());
+  check('moonPhaseFromDate parses ISO strings and treats null/empty as now (not 1970)',
+    mIso.name === 'new_moon' && mIso.illumination < 0.02 &&
+    near(mNull.phase, mNow.phase, 0.001) && near(mEmpty.phase, mNow.phase, 0.001),
+    { mIso, mNull, mEmpty, mNow });
+
+  // 8. gradeRgba rejects malformed strings / NaN grade values without emitting NaN
+  check('gradeRgba guards malformed rgba & NaN grade inputs (never emits NaN)',
+    WX.gradeRgba('rgba(1.2.3, 40, 60, 0.5)', gGolden) === 'rgba(1.2.3, 40, 60, 0.5)' &&
+    !/NaN/.test(WX.gradeRgba('rgba(22,46,66,0.34)', { sat: NaN, bright: NaN, tintRgb: [NaN], tintMix: 0.5 })) &&
+    gDay.sig.split('|').length >= 6);
 }
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
