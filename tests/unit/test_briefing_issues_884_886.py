@@ -148,21 +148,22 @@ async def test_non_resident_arrival_skipped_without_consuming_cooldown(
     assert calls == [(("arrival",), {"person_name": "Joseph"})]
 
 
-# ── #885 A: arrival_greeting_enabled default is PRESERVED (zero regression) ───
+# ── #885 A: proactive arrival briefing reads its own dedicated key ───────────
 
-def test_arrival_greeting_allowed_default_preserved(pb, load, monkeypatch):
-    # The shared arrival_greeting_enabled key can't distinguish a fresh install
-    # from an existing one, so the proactive path keeps today's default (ON when
-    # unset) to avoid silently stopping arrival briefings for existing homes.
+def test_arrival_greeting_allowed_reads_dedicated_key(pb, load, monkeypatch):
+    # After the v8→v9 split, the proactive arrival briefing reads its own
+    # proactive_arrival_briefing_enabled key — OFF by default for fresh installs;
+    # existing installs are seeded True by the migration (see test_migrations.py).
     # Quiet-hours uses the real wall clock; pin it open so this is deterministic.
     sleep = load("sleep_detection")
     monkeypatch.setattr(sleep, "_in_quiet_hours", lambda *a, **k: False)
+    # fresh install (key absent) → not allowed
     assert pb._arrival_greeting_allowed(
-        None, {}, None, SimpleNamespace(state="home")) is True
-    # an explicit opt-out is still honoured
+        None, {}, None, SimpleNamespace(state="home")) is False
+    # explicitly enabled → allowed
     assert pb._arrival_greeting_allowed(
-        None, {"arrival_greeting_enabled": False}, None,
-        SimpleNamespace(state="home")) is False
+        None, {"proactive_arrival_briefing_enabled": True}, None,
+        SimpleNamespace(state="home")) is True
 
 
 # ── #885 B: the arrival composer opens with a welcome, scheduled does not ─────

@@ -1,3 +1,14 @@
+## [9.363.0] — Split the arrival greeting and arrival briefing into separate settings
+
+Follow-up to #885: `arrival_greeting_enabled` had been overloaded to gate **two** unrelated features with different historical defaults — the short spoken "Welcome home, &lt;name&gt;" at a watched door (`arrival_greeting.py`, opt-in/off when unset) and the full proactive LLM **arrival briefing** (`proactive_briefing.py`, which fired whenever the key was not explicitly disabled, i.e. on when unset). One toggle could not honestly represent both, and the panel showed a single control whose state didn't match what actually ran.
+
+- **New dedicated key `proactive_arrival_briefing_enabled`.** The proactive arrival briefing now reads its own setting; `arrival_greeting_enabled` keeps its original meaning (the brief door greeting only).
+- **Config migration v8 → v9 preserves every existing install's behaviour.** On upgrade, `proactive_arrival_briefing_enabled` is seeded from each install's current effective state (on unless the shared key was explicitly disabled), so no home loses — or gains — arrival briefings. Fresh installs are created at the current schema version and skip the migration, so the new key reads its **default of OFF** — the intended default-off for new setups. The migration is idempotent and never clobbers an explicit value.
+- **Panel shows the real state.** Settings → Conversation now has two separate toggles — **Arrival briefing** (the full spoken briefing, opens with "Welcome home", non-resident person entities skipped) and **Arrival greeting** (the brief name-only welcome at a door) — each reflecting and writing its own key, with readback + `PANEL_WRITABLE_KEYS` coverage.
+
+Backend safety kernel, actuation seam and WebSocket schema are otherwise unchanged. Covered by new `test_migrations.py` cases (seed/preserve/idempotent/fresh-skip) and a panel smoke assertion.
+
+
 ## [9.362.0] — Briefing all-day events, household knowledge, personal arrivals + floor-plan basement/metric fixes
 
 Fixes three contributor-reported bugs (@epajfl00, #884 / #885 / #886) in the briefing and floor-plan surfaces.
