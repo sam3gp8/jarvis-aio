@@ -4,8 +4,9 @@ Fixes the released Wall-Tablet Kiosk (`/jarvis-kiosk`, v9.354.0+) rendering as a
 
 - **Root cause.** `.kiosk-frame` uses `container-type: size` (size containment) to drive its Container-Query layout, which requires a *definite* height. Its `height: 100%` was indefinite — Home Assistant's `ha-panel-custom` host passes no definite height down to the custom element, and `:host { min-height: 100vh }` does not make `height` definite for a size-contained child — so the frame collapsed to `0` (measured `316×0`) and every tile rendered at zero height.
 - **Fix (`jarvis-kiosk.js`, CSS only).** Give `:host` and `.kiosk-frame` a definite viewport height (`100dvh`, with a `100vh` fallback for older Android/WebView), so size containment resolves and the kiosk fills the screen inside HA's panel layout, standalone, and Fully Kiosk / tablet WebViews.
+- **`google-genai` compatibility (`manifest.json`, `llm_provider.py`).** Widen the requirement from `>=2.3.0,<3.0.0` to `>=2.3.0,<4.0.0` so the integration passes hassfest against the `google-genai` 3.x bundled by current Home Assistant cores (CI has 3.12.0). google-genai 3.0 changed the Gemini Developer API default version from `v1beta` to `v1`; the Gemini provider's Interactions API runs under `v1beta`, so the client now pins `api_version="v1beta"` explicitly on the primary and defensive-fallback builders — the default under 2.x, so it is a no-op there and keeps the provider correct across the whole widened range.
 
-Frontend-only CSS fix — no behavioural, kernel, actuation, or backend changes.
+The kiosk change is frontend CSS only; the dependency fix is manifest + Gemini-client configuration only — no behavioural, kernel, or actuation changes.
 
 
 ## [9.355.0] — Live 3D Residence Weather Overlay (Tier 1)
