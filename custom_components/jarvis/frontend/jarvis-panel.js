@@ -801,6 +801,39 @@ const JARVIS3D = (function () {
     }
   }
 
+  // Which y-edge carries the garage bay doors? A placed BAY door element on
+  // the garage room wins (editor placement, elements in FEET — a bay door is
+  // >5 ft, pedestrian doors ~4 ft). Otherwise the edge bordering an outdoor
+  // room (the driveway): the opening faces the drive, not the global plan
+  // extents — outdoor rooms (Strasse/Garten/Einfahrt) make miny/maxy a
+  // useless heuristic, and the old g.y fallback put every bay on the north
+  // edge. Last resort: the global-extremes heuristic.
+  function _garageDoorWall(plan, elements, miny, maxy) {
+    var g = null;
+    (plan['1f'] || []).forEach(function (r) { if (!g && String(r.name).toLowerCase().indexOf('garage') >= 0) g = r; });
+    if (!g) return null;
+    var cands = ((elements && elements['1f']) || []).filter(function (e) {
+      return e.type === 'door' && String(e.room || '').toLowerCase() === String(g.name).toLowerCase() && e.kind !== 'interior' && e.kind !== 'cased';
+    }).sort(function (a, b) { return (b.w || 0) - (a.w || 0); });
+    var el = cands.length && (cands[0].w || 0) > 5 ? cands[0] : null;
+    if (el && el.wall === 'front') return { gy: g.y, side: 'front' };
+    if (el && el.wall === 'back') return { gy: g.y + g.d, side: 'back' };
+    var sharesOutdoorEdge = function (yEdge) {
+      for (var i = 0; i < (plan['1f'] || []).length; i++) {
+        var r = plan['1f'][i];
+        if (r === g || r.type !== 'outdoor') continue;
+        var sharesY = Math.abs(r.y - yEdge) < 1.5 || Math.abs((r.y + (r.d || r.h || 0)) - yEdge) < 1.5;
+        if (sharesY && r.x <= g.x + g.w + 1.5 && r.x + r.w >= g.x - 1.5) return true;
+      }
+      return false;
+    };
+    if (sharesOutdoorEdge(g.y + g.d)) return { gy: g.y + g.d, side: 'back' }; // driveway (south)
+    if (sharesOutdoorEdge(g.y)) return { gy: g.y, side: 'front' };
+    if (Math.abs(g.y - miny) < 1.5) return { gy: miny, side: 'front' };
+    if (Math.abs(g.y + g.d - maxy) < 1.5) return { gy: maxy, side: 'back' };
+    return { gy: g.y, side: 'front' };
+  }
+
   function garageDoorsOn(L, GL, x0, x1, yF, state, baysState, side) {
     var bays = SPEC.garageBays > 0 ? SPEC.garageBays : 3, gap = 1.8;
     var W = x1 - x0, dw = (W - gap * (bays + 1)) / bays, z0 = 0.4, z1 = 7.2, i, gx, k;
@@ -1070,30 +1103,11 @@ const JARVIS3D = (function () {
     });
     if (garageRoom) {
       var g = garageRoom;
-      var gy = Math.abs(g.y - miny) < TOL ? miny : (Math.abs(g.y + g.d - maxy) < TOL ? maxy : g.y);
-      // Honor a placed garage door element: bay doors go on the wall the user
-      // anchored it to in the editor, not the footprint-extremes heuristic
-      // (which ignores the placement entirely — the bays landed on the
-      // opposite edge whenever the garage didn't touch miny/maxy).
-      // Only a BAY door may steer the bays: pick the WIDEST door on the
-      // garage room and require a bay width (>25 editor units; pedestrian
-      // doors are ~20). Matching any exterior door let a rear man-door
-      // drag all bays onto the back wall, overlapping itself.
-      var _gdCands = ((opts.elements && opts.elements['1f']) || []).filter(function (e) {
-        return e.type === 'door' && String(e.room || '').toLowerCase() === String(g.name).toLowerCase() && e.kind !== 'interior' && e.kind !== 'cased';
-      }).sort(function (a, b) { return (b.w || 0) - (a.w || 0); });
-      // opts.elements arrive in FEET (_elementsToFeet, * 0.2): a bay door is
-      // >5 ft wide (pedestrian doors are ~4 ft). A >25 threshold compared
-      // feet against editor units and disabled placed-wall steering.
-      var _gdEl = _gdCands.length && (_gdCands[0].w || 0) > 5 ? _gdCands[0] : null;
-      var _gSide = null;
-      if (_gdEl && _gdEl.wall === 'front') { gy = g.y; _gSide = 'front'; }
-      else if (_gdEl && _gdEl.wall === 'back') { gy = g.y + g.d; _gSide = 'back'; }
-      else _gSide = Math.abs(gy - (g.y + g.d)) < TOL ? 'back' : 'front'; // heuristic fallback: keep offset outward too
+      var _gw = _garageDoorWall(plan, opts.elements, miny, maxy);
       // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
       // garageDoorsOn keeps a 1.8 ft jamb gap each side: widen by it so the door itself spans door_span
       var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? [g.door_span[0] - 1.8, g.door_span[1] + 1.8] : [g.x + 0.5, g.x + g.w - 0.5];
-      garageDoorsOn(L, GL, gds[0], gds[1], gy, wOf(g.name), opts.garage, _gSide);
+      garageDoorsOn(L, GL, gds[0], gds[1], _gw.gy, wOf(g.name), opts.garage, _gw.side);
     }
 
     var roof, gLow = ((rt === 'gable' || rt === 'gambrel') && garageRoom && garageRoom.w > 8);
