@@ -73,13 +73,15 @@ const JARVIS3D = (function () {
   }
 
   // ---------- palette (JARVIS dark-cyan HUD) ----------
-  var C = {
+  var BASE_C = {
     wallF: 'rgba(22,46,66,0.34)', wallS: 'rgba(0,242,254,0.5)',
     wallDk:'rgba(14,32,48,0.40)', wallSdk:'rgba(0,242,254,0.34)',
     roofF: 'rgba(10,24,36,0.94)', roofS: 'rgba(0,206,247,0.5)',
     roofDk:'rgba(6,17,27,0.96)',  roofSdk:'rgba(0,206,247,0.3)',
+    roofGlass:'rgba(10,24,36,0.28)',
     gableF:'rgba(18,38,56,0.6)',  gableS:'rgba(0,242,254,0.46)',
-    chimF: 'rgba(13,28,42,0.97)', chimS:'rgba(0,242,254,0.42)',
+    chimF: 'rgba(13,28,42,0.97)', chimDk:'rgba(8,19,29,0.97)', chimS:'rgba(0,242,254,0.42)',
+    dormerW:'rgba(14,30,44,0.96)',
     doorOff:'rgba(0,242,254,0.10)', doorOn:'rgba(0,242,254,0.30)', doorS:'rgba(0,242,254,0.6)',
     doorOpen:'rgba(255,170,40,0.32)', doorOpenS:'rgba(255,190,72,0.95)', doorOpenGlow:'rgba(255,170,40,0.42)',
     winOff:'rgba(0,242,254,0.07)', winOn:'rgba(0,242,254,0.72)', winDom:'rgba(0,245,160,0.82)',
@@ -87,6 +89,30 @@ const JARVIS3D = (function () {
     edge:'rgba(0,242,254,0.5)', dim:'rgba(0,242,254,0.26)', faint:'rgba(0,242,254,0.13)',
     glowOn:'rgba(0,242,254,0.5)', glowDom:'rgba(0,245,160,0.55)'
   };
+  var C = Object.assign({}, BASE_C);
+  var BASE_C_KEYS = Object.keys(BASE_C);
+  var STRUCT_FILL_KEYS = ['wallF', 'wallDk', 'roofF', 'roofDk', 'roofGlass', 'gableF', 'chimF', 'chimDk', 'dormerW'];
+  var STRUCT_EDGE_KEYS = ['wallS', 'wallSdk', 'roofS', 'roofSdk', 'gableS', 'chimS'];
+  function applyPaletteGrade(grade, gradeFn) {
+    var k, i;
+    for (i = 0; i < BASE_C_KEYS.length; i++) {
+      k = BASE_C_KEYS[i];
+      C[k] = BASE_C[k];
+    }
+    var fn = typeof gradeFn === 'function'
+      ? gradeFn
+      : (typeof JARVISWeather3D !== 'undefined' && typeof JARVISWeather3D.gradeRgba === 'function'
+        ? JARVISWeather3D.gradeRgba : null);
+    if (!grade || !fn) return;
+    for (i = 0; i < STRUCT_FILL_KEYS.length; i++) {
+      k = STRUCT_FILL_KEYS[i];
+      C[k] = fn(BASE_C[k], grade);
+    }
+    for (i = 0; i < STRUCT_EDGE_KEYS.length; i++) {
+      k = STRUCT_EDGE_KEYS[i];
+      C[k] = fn(BASE_C[k], grade, grade.edgeTintMix);
+    }
+  }
 
   // ---------- projection (turntable axonometric, orthographic) ----------
   function rot(p, t) {
@@ -186,7 +212,7 @@ const JARVIS3D = (function () {
 
   function dormerFront(L, GL, cx, state) {
     var w = 6, yF = 1.6, zSill = WALL + 2.2, zHead = WALL + 6.2, zPk = WALL + 8.2, yBack = 6.2;
-    var wf = 'rgba(14,30,44,0.96)', rf = 'rgba(8,19,29,0.97)', es = C.roofSdk;
+    var wf = C.dormerW, rf = C.chimDk, es = C.roofSdk;
     // side walls (triang│ following slope back into roof)
     F(L, [[cx-w/2,yF,zSill],[cx-w/2,yF,zHead],[cx-w/2,yBack,WALL+RISE*(1-(yBack)/RY)]], wf, es, 0.55);
     F(L, [[cx+w/2,yF,zSill],[cx+w/2,yF,zHead],[cx+w/2,yBack,WALL+RISE*(1-(yBack)/RY)]], wf, es, 0.55);
@@ -202,7 +228,7 @@ const JARVIS3D = (function () {
   // ---------- the rear dormer with a ROUND window (the upstairs bath) ----------
   function dormerRearRound(L, GL, cx, state) {
     var w = 7, yB = D - 1.6, zSill = WALL + 2.0, zHead = WALL + 6.6, zPk = WALL + 8.4, yFwd = D - 6.2;
-    var wf = 'rgba(14,30,44,0.96)', rf = 'rgba(8,19,29,0.97)', es = C.roofSdk;
+    var wf = C.dormerW, rf = C.chimDk, es = C.roofSdk;
     var zSlope = function (yy) { return WALL + RISE * (1 - (D - yy) / RY); };
     F(L, [[cx-w/2,yB,zSill],[cx-w/2,yB,zHead],[cx-w/2,yFwd,zSlope(yFwd)]], wf, es, 0.55);
     F(L, [[cx+w/2,yB,zSill],[cx+w/2,yB,zHead],[cx+w/2,yFwd,zSlope(yFwd)]], wf, es, 0.55);
@@ -273,8 +299,8 @@ const JARVIS3D = (function () {
     if (side === 'left') { x0 = XG0; x1 = XG0 - 2.2; zt = GRIDGE + 4; }   // west gable (garage end)
     else { x0 = XHE; x1 = XHE + 2.2; zt = RIDGE + 4; }                    // default: east gable
     F(L, [[x1,ya,0],[x1,yb,0],[x1,yb,zt],[x1,ya,zt]], C.chimF, C.chimS, 0.7);      // outer
-    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zt],[x0,ya,zt]], 'rgba(8,19,29,0.97)', C.chimS, 0.6); // front side
-    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zt],[x0,yb,zt]], 'rgba(8,19,29,0.97)', C.dim, 0.5);    // back side
+    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zt],[x0,ya,zt]], C.chimDk, C.chimS, 0.6); // front side
+    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zt],[x0,yb,zt]], C.chimDk, C.dim, 0.5);    // back side
     F(L, [[x0,ya,zt],[x1,ya,zt],[x1,yb,zt],[x0,yb,zt]], 'rgba(0,242,254,0.08)', C.chimS, 0.5); // cap
   }
 
@@ -819,8 +845,8 @@ const JARVIS3D = (function () {
   function chimneyAt(L, xEdge, yc, zTop, outward) {
     var ya = yc - 1.8, yb = yc + 1.8, x0 = xEdge, x1 = xEdge + outward * 2.2;
     F(L, [[x1,ya,0],[x1,yb,0],[x1,yb,zTop],[x1,ya,zTop]], C.chimF, C.chimS, 0.7);
-    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zTop],[x0,ya,zTop]], 'rgba(8,19,29,0.97)', C.chimS, 0.6);
-    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zTop],[x0,yb,zTop]], 'rgba(8,19,29,0.97)', C.dim, 0.5);
+    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zTop],[x0,ya,zTop]], C.chimDk, C.chimS, 0.6);
+    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zTop],[x0,yb,zTop]], C.chimDk, C.dim, 0.5);
     F(L, [[x0,ya,zTop],[x1,ya,zTop],[x1,yb,zTop],[x0,yb,zTop]], 'rgba(0,242,254,0.08)', C.chimS, 0.5);
   }
   // #324: a free-standing chimney stack that rises through the roof at an
@@ -828,9 +854,9 @@ const JARVIS3D = (function () {
   function chimneyStack(L, cx, cy, zBase, zTop) {
     var r = 1.3, xa = cx - r, xb = cx + r, ya = cy - r, yb = cy + r;
     F(L, [[xb,ya,zBase],[xb,yb,zBase],[xb,yb,zTop],[xb,ya,zTop]], C.chimF, C.chimS, 0.7);               // east
-    F(L, [[xa,ya,zBase],[xa,yb,zBase],[xa,yb,zTop],[xa,ya,zTop]], 'rgba(8,19,29,0.97)', C.dim, 0.5);    // west
-    F(L, [[xa,ya,zBase],[xb,ya,zBase],[xb,ya,zTop],[xa,ya,zTop]], 'rgba(8,19,29,0.97)', C.chimS, 0.6);  // front
-    F(L, [[xa,yb,zBase],[xb,yb,zBase],[xb,yb,zTop],[xa,yb,zTop]], 'rgba(8,19,29,0.97)', C.dim, 0.5);    // back
+    F(L, [[xa,ya,zBase],[xa,yb,zBase],[xa,yb,zTop],[xa,ya,zTop]], C.chimDk, C.dim, 0.5);    // west
+    F(L, [[xa,ya,zBase],[xb,ya,zBase],[xb,ya,zTop],[xa,ya,zTop]], C.chimDk, C.chimS, 0.6);  // front
+    F(L, [[xa,yb,zBase],[xb,yb,zBase],[xb,yb,zTop],[xa,yb,zTop]], C.chimDk, C.dim, 0.5);    // back
     F(L, [[xa,ya,zTop],[xb,ya,zTop],[xb,yb,zTop],[xa,yb,zTop]], 'rgba(0,242,254,0.08)', C.chimS, 0.5);  // cap
   }
 
@@ -1468,7 +1494,7 @@ const JARVIS3D = (function () {
     if (SPEC.stackAll === false) return ext;
     // ... and every storey stacked inside it, under a see-through roof, so the
     // levels read one above the other (#attic-floor).
-    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk || (f.roof && f.f === C.gableF)) f.f = 'rgba(10,24,36,0.28)'; });
+    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk || (f.roof && f.f === C.gableF)) f.f = C.roofGlass; });
     var _noLbl = [];
     // floor slabs: fill the gap between a storey's ceiling and the floor above
     var _BELOW = { '2f': '1f', attic: '2f', '1f': 'b' };
@@ -1500,6 +1526,7 @@ const JARVIS3D = (function () {
   function build(opts) {
     opts = opts || {};
     applySpec(opts.spec);                           // home type/specs (empty = default)
+    applyPaletteGrade(opts.weatherGrade || null, opts.gradeColor); // Tier 2: baked atmospheric palette grading
     if (opts.plan) return buildFromPlan(opts);      // data-driven: geometry from the editor's rooms
     CENTER = DEFAULT_CENTER;                         // hardcoded path uses the fixed model center
     var lit = opts.lit || {};                       // { 'master bedroom':'on'|'mmwave'|'dom', ... }
@@ -1775,6 +1802,47 @@ const JARVISWeather3D = (function () {
     return clamp01(0.15 + 0.85 * Math.min(1, Math.log1p(mmPerHr) / Math.log1p(25)));
   }
 
+  var ARC_W = 400;
+  var ARC_X0 = 24;
+  var ARC_SPAN_X = 352;
+  var ARC_Y_END = 152;
+  var ARC_Y_CTRL = 8;
+  var ARC_PATH_D = 'M ' + ARC_X0 + ' ' + ARC_Y_END + ' Q ' + (ARC_W / 2) + ' ' + ARC_Y_CTRL + ' ' + (ARC_X0 + ARC_SPAN_X) + ' ' + ARC_Y_END;
+
+  var SYNODIC_DAYS = 29.530588853;
+  var REF_NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
+  var HA_MOON_PHASES = Object.assign(Object.create(null), {
+    'new_moon':        { phase: 0.00,  illumination: 0.00, waxing: true,  name: 'new_moon' },
+    'waxing_crescent': { phase: 0.125, illumination: 0.15, waxing: true,  name: 'waxing_crescent' },
+    'first_quarter':   { phase: 0.25,  illumination: 0.50, waxing: true,  name: 'first_quarter' },
+    'waxing_gibbous':  { phase: 0.375, illumination: 0.85, waxing: true,  name: 'waxing_gibbous' },
+    'full_moon':       { phase: 0.50,  illumination: 1.00, waxing: false, name: 'full_moon' },
+    'waning_gibbous':  { phase: 0.625, illumination: 0.85, waxing: false, name: 'waning_gibbous' },
+    'last_quarter':    { phase: 0.75,  illumination: 0.50, waxing: false, name: 'last_quarter' },
+    'waning_crescent': { phase: 0.875, illumination: 0.15, waxing: false, name: 'waning_crescent' },
+  });
+
+  function readMoonPhaseKey(st) {
+    var moonEnt = st && st['sensor.moon_phase'];
+    var raw = moonEnt && typeof moonEnt.state === 'string' ? moonEnt.state.trim().toLowerCase() : '';
+    return HA_MOON_PHASES[raw] ? raw : '';
+  }
+
+  function projectSunU(sunAzimuthDeg, thetaDeg) {
+    if (sunAzimuthDeg === null || sunAzimuthDeg === undefined) return 0.36;
+    var relRad = ((sunAzimuthDeg - thetaDeg) * Math.PI) / 180;
+    return clamp(0.5 + 0.36 * Math.sin(relRad), 0.12, 0.88);
+  }
+
+  function skyArcPoint(u) {
+    var t = clamp01(u);
+    var mt = 1 - t;
+    return {
+      x: ARC_X0 + ARC_SPAN_X * t,
+      y: mt * mt * ARC_Y_END + 2 * mt * t * ARC_Y_CTRL + t * t * ARC_Y_END,
+    };
+  }
+
   function extractWeatherSample(states, opts) {
     opts = opts || {};
     var st = (states && typeof states === 'object') ? states : {};
@@ -1784,10 +1852,11 @@ const JARVISWeather3D = (function () {
     var sunElev = finiteNum(sunAttrs.elevation);
     var sunAz = finiteNum(sunAttrs.azimuth);
     var sunState = sunEnt && typeof sunEnt.state === 'string' ? sunEnt.state.trim().toLowerCase() : '';
+    var moonPhaseKey = readMoonPhaseKey(st);
 
     if (!picked) {
       var nightOnly = sunState === 'below_horizon' || (sunElev !== null && sunElev <= 0);
-      var elevOnly = sunElev !== null ? sunElev : 32;
+      var elevOnly = sunElev !== null ? sunElev : (nightOnly ? -15 : 32);
       return {
         available: false,
         entityId: null,
@@ -1802,7 +1871,8 @@ const JARVISWeather3D = (function () {
         sunElevationDeg: elevOnly,
         sunAzimuthDeg: sunAz,
         isNight: nightOnly,
-        sig: 'none|' + (nightOnly ? 1 : 0) + '|' + Math.round(elevOnly),
+        moonPhaseKey: moonPhaseKey,
+        sig: 'none|' + (nightOnly ? 1 : 0) + '|' + Math.round(elevOnly) + '|' + moonPhaseKey,
       };
     }
 
@@ -1851,7 +1921,7 @@ const JARVISWeather3D = (function () {
 
     var isNight = sunState === 'below_horizon'
       || (sunElev !== null ? sunElev <= 0 : cond === 'clear-night');
-    var sunElevationDeg = sunElev !== null ? sunElev : (cond === 'clear-night' ? -15 : 32);
+    var sunElevationDeg = sunElev !== null ? sunElev : (isNight ? -15 : 32);
     var lightningIntensity = def.lightning;
 
     var sig = [
@@ -1867,6 +1937,7 @@ const JARVISWeather3D = (function () {
       Math.round(sunElevationDeg),
       sunAz === null ? '-' : Math.round(sunAz / 5),
       isNight ? 1 : 0,
+      moonPhaseKey,
     ].join('|');
 
     return {
@@ -1883,6 +1954,7 @@ const JARVISWeather3D = (function () {
       sunElevationDeg: sunElevationDeg,
       sunAzimuthDeg: sunAz,
       isNight: isNight,
+      moonPhaseKey: moonPhaseKey,
       sig: sig,
     };
   }
@@ -1893,7 +1965,7 @@ const JARVISWeather3D = (function () {
       ? viewOpts.thetaDeg : 35;
     if (!sample || !sample.available) {
       return {
-        sunGlow: 0, sunShafts: 0, sunXNorm: 0.36, sunYNorm: 0.16,
+        sunGlow: 0, sunShafts: 0, sunXNorm: skyArcPoint(0.36).x / ARC_W, sunYNorm: 0.16,
         starField: 0, cloudCover: 0, cloudDrift: 0, stormVeil: 0,
         fogVeil: 0, wetSheen: 0, rain: 0, snow: 0, hail: 0,
         lightning: 0, windPxPerSec: 0, hasActiveAnimation: false,
@@ -1908,11 +1980,8 @@ const JARVISWeather3D = (function () {
     var sunGlow = clamp01(dayFactor * clearFactor);
     var sunShafts = clamp01(sunGlow * 0.85);
 
-    var sunXNorm = 0.36;
-    if (sample.sunAzimuthDeg !== null && sample.sunAzimuthDeg !== undefined) {
-      var relSunRad = ((sample.sunAzimuthDeg - thetaDeg) * Math.PI) / 180;
-      sunXNorm = clamp(0.5 + 0.36 * Math.sin(relSunRad), 0.12, 0.88);
-    }
+    var sunU = projectSunU(sample.sunAzimuthDeg, thetaDeg);
+    var sunXNorm = skyArcPoint(sunU).x / ARC_W;
     var sunYNorm = clamp(0.36 - 0.24 * clamp01((sample.sunElevationDeg || 0) / 65), 0.08, 0.38);
 
     var starField = sample.isNight
@@ -1968,13 +2037,266 @@ const JARVISWeather3D = (function () {
     };
   }
 
+  // ── Tier 2: Celestial sky arc (sun/moon) & baked architectural scene grading ──
+  function moonPhaseFromDate(date) {
+    var ms;
+    if (date == null || date === '') {
+      ms = Date.now();
+    } else if (date instanceof Date) {
+      ms = date.getTime();
+    } else if (typeof date === 'string') {
+      var parsed = Date.parse(date);
+      ms = Number.isFinite(parsed) ? parsed : Number(date);
+    } else {
+      ms = Number(date);
+    }
+    if (!Number.isFinite(ms)) ms = Date.now();
+    var days = (ms - REF_NEW_MOON_MS) / 86400000;
+    var phase = (((days % SYNODIC_DAYS) + SYNODIC_DAYS) % SYNODIC_DAYS) / SYNODIC_DAYS;
+    var illumination = (1 - Math.cos(phase * Math.PI * 2)) * 0.5;
+    var waxing = phase < 0.5;
+    var name = 'waning_crescent';
+    if (phase < 0.03 || phase >= 0.97) name = 'new_moon';
+    else if (phase < 0.22) name = 'waxing_crescent';
+    else if (phase < 0.28) name = 'first_quarter';
+    else if (phase < 0.47) name = 'waxing_gibbous';
+    else if (phase < 0.53) name = 'full_moon';
+    else if (phase < 0.72) name = 'waning_gibbous';
+    else if (phase < 0.78) name = 'last_quarter';
+    return { phase: phase, illumination: illumination, waxing: waxing, name: name };
+  }
+
+  function skyMoodOf(sample) {
+    if (!sample || !sample.available) return 'night';
+    var elev = sample.sunElevationDeg;
+    if (elev < -6) return 'night';
+    if (elev < 3) return 'twilight';
+    if (elev < 15) return 'golden';
+    return 'day';
+  }
+
+  function buildMoonCrescentPath(cx, cy, r, illum, waxing) {
+    var il = clamp01(illum);
+    if (il <= 0.03) return '';
+    var y0 = (cy - r).toFixed(2);
+    var y1 = (cy + r).toFixed(2);
+    var x0 = cx.toFixed(2);
+    var rr = r.toFixed(2);
+    if (il >= 0.97) {
+      return 'M ' + x0 + ' ' + y0 + ' A ' + rr + ' ' + rr + ' 0 1 1 ' + x0 + ' ' + y1
+        + ' A ' + rr + ' ' + rr + ' 0 1 1 ' + x0 + ' ' + y0 + ' Z';
+    }
+    var outerSweep = waxing ? 1 : 0;
+    var rx = Math.max(0.25, Math.abs(1 - 2 * il) * r).toFixed(2);
+    var innerSweep = il > 0.5 ? outerSweep : (1 - outerSweep);
+    return 'M ' + x0 + ' ' + y0
+      + ' A ' + rr + ' ' + rr + ' 0 0 ' + outerSweep + ' ' + x0 + ' ' + y1
+      + ' A ' + rx + ' ' + rr + ' 0 0 ' + innerSweep + ' ' + x0 + ' ' + y0 + ' Z';
+  }
+
+  function computeCelestial(sample, states, viewOpts) {
+    viewOpts = viewOpts || {};
+    var thetaDeg = typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg)
+      ? viewOpts.thetaDeg : 35;
+
+    var moonKey = (states && typeof states === 'object' ? readMoonPhaseKey(states) : '')
+      || (sample && typeof sample.moonPhaseKey === 'string' && HA_MOON_PHASES[sample.moonPhaseKey] ? sample.moonPhaseKey : '');
+    var moon = moonKey
+      ? Object.assign({}, HA_MOON_PHASES[moonKey])
+      : moonPhaseFromDate(viewOpts.now || new Date());
+
+    if (!sample || !sample.available) {
+      return {
+        skyMood: 'night', showSun: false, sunOpacity: 0, sunX: 200, sunY: 80, sunColor: '#ffe49e',
+        showMoon: false, moonOpacity: 0, moonX: 200, moonY: 80, moon: moon,
+        arcOpacity: 0, structSig: 'off', sig: 'off',
+      };
+    }
+
+    var skyMood = skyMoodOf(sample);
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var fog = clamp01(sample.fogDensity || 0);
+    var elev = sample.sunElevationDeg;
+
+    var sunU = projectSunU(sample.sunAzimuthDeg, thetaDeg);
+    var sunPt = skyArcPoint(sunU);
+    var moonU = clamp(1 - sunU, 0.14, 0.86);
+    var moonPt = skyArcPoint(moonU);
+
+    // Continuous horizon crossfade across elev in [-3 deg, +4 deg] (zero step jump at 0 deg)
+    var showSun = elev > -3;
+    var sunOpacity = showSun
+      ? clamp01(clamp01((elev + 3) / 14) * (1 - cloud01 * 0.78) * (1 - fog * 0.75))
+      : 0;
+    var sunColor = elev < 6 ? '#ff8b42' : (elev < 14 ? '#ffb85c' : '#ffe49e');
+
+    var showMoon = elev < 4;
+    var nightVis = clamp01((4 - elev) / 7);
+    var moonOpacity = showMoon
+      ? clamp01(nightVis * (1 - cloud01 * 0.82) * (1 - fog * 0.8))
+      : 0;
+
+    var arcOpacity = clamp01(0.42 * (1 - cloud01 * 0.75) * (1 - fog * 0.8));
+
+    var structSig = [
+      skyMood,
+      showSun ? 1 : 0, Math.round(sunOpacity * 20), sunColor,
+      showMoon ? 1 : 0, Math.round(moonOpacity * 20),
+      moon.name, Math.round(moon.illumination * 20),
+      Math.round(arcOpacity * 20),
+    ].join('|');
+    var sig = structSig + '|' + Math.round(sunPt.x / 2) + ',' + Math.round(sunPt.y / 2)
+      + '|' + Math.round(moonPt.x / 2) + ',' + Math.round(moonPt.y / 2);
+
+    return {
+      skyMood: skyMood,
+      showSun: showSun,
+      sunOpacity: sunOpacity,
+      sunX: sunPt.x,
+      sunY: sunPt.y,
+      sunColor: sunColor,
+      showMoon: showMoon,
+      moonOpacity: moonOpacity,
+      moonX: moonPt.x,
+      moonY: moonPt.y,
+      moon: moon,
+      arcOpacity: arcOpacity,
+      structSig: structSig,
+      sig: sig,
+    };
+  }
+
+  function renderCelestialInner(cel) {
+    if (!cel || cel.sig === 'off') return '';
+    var parts = [];
+    if (cel.arcOpacity > 0.02) {
+      var arcCol = cel.skyMood === 'night'
+        ? 'rgba(150, 210, 255, ' + (cel.arcOpacity * 0.52).toFixed(3) + ')'
+        : cel.skyMood === 'golden' || cel.skyMood === 'twilight'
+          ? 'rgba(255, 192, 128, ' + (cel.arcOpacity * 0.55).toFixed(3) + ')'
+          : 'rgba(130, 224, 255, ' + (cel.arcOpacity * 0.45).toFixed(3) + ')';
+      parts.push('<path class="jwx3d-arc-track" d="' + ARC_PATH_D + '" fill="none" stroke="' + arcCol + '" stroke-width="1" stroke-dasharray="3 5"/>');
+    }
+    if (cel.showSun && cel.sunOpacity > 0.02) {
+      var sx = cel.sunX.toFixed(1), sy = cel.sunY.toFixed(1);
+      var sop = cel.sunOpacity.toFixed(3);
+      parts.push('<g class="jwx3d-sun-disc" transform="translate(' + sx + ',' + sy + ')" opacity="' + sop + '">');
+      parts.push('<circle cx="0" cy="0" r="18" fill="' + cel.sunColor + '" opacity="0.16"/>');
+      parts.push('<circle cx="0" cy="0" r="11" fill="' + cel.sunColor + '" opacity="0.30"/>');
+      parts.push('<circle cx="0" cy="0" r="6.2" fill="' + cel.sunColor + '"/>');
+      parts.push('</g>');
+    }
+    if (cel.showMoon && cel.moonOpacity > 0.02) {
+      var mx = cel.moonX.toFixed(1), my = cel.moonY.toFixed(1);
+      var mop = cel.moonOpacity.toFixed(3);
+      var cPath = buildMoonCrescentPath(0, 0, 6.8, cel.moon.illumination, cel.moon.waxing);
+      parts.push('<g class="jwx3d-moon-disc" transform="translate(' + mx + ',' + my + ')" opacity="' + mop + '">');
+      parts.push('<circle cx="0" cy="0" r="14" fill="rgba(180,224,255,0.12)"/>');
+      parts.push('<circle cx="0" cy="0" r="6.8" fill="rgba(18,32,54,0.72)" stroke="rgba(185,222,255,0.34)" stroke-width="0.6"/>');
+      if (cPath) parts.push('<path d="' + cPath + '" fill="rgba(232,244,255,0.95)"/>');
+      parts.push('</g>');
+    }
+    return parts.join('');
+  }
+
+  function lerpNum(a, b, t) { return a + (b - a) * t; }
+  function qStep(v, step) { return Math.round(v / step) * step; }
+
+  var MOOD_GRADES = Object.assign(Object.create(null), {
+    'day':      { sat: 1.06, bright: 1.06, tint: [26, 82, 122],  mix: 0.14, edgeMix: 0.08 },
+    'golden':   { sat: 1.08, bright: 1.03, tint: [162, 82, 34],  mix: 0.25, edgeMix: 0.16 },
+    'twilight': { sat: 0.96, bright: 0.90, tint: [56, 38, 92],   mix: 0.26, edgeMix: 0.14 },
+    'night':    { sat: 0.92, bright: 0.83, tint: [10, 20, 42],   mix: 0.30, edgeMix: 0.12 },
+  });
+
+  function computeSceneGrade(sample, atm) {
+    if (!sample || !sample.available) return null;
+    atm = atm || computeAtmosphere(sample);
+    var mood = skyMoodOf(sample);
+    var base = MOOD_GRADES[mood] || MOOD_GRADES.day;
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var storm = clamp01(atm.stormVeil || 0);
+    var snow = clamp01(atm.snow || 0);
+
+    var sat = clamp(base.sat - cloud01 * 0.24 - storm * 0.20, 0.56, 1.12);
+    var bright = clamp(base.bright - cloud01 * 0.10 - storm * 0.14, 0.68, 1.12);
+
+    var slateBlend = clamp01(cloud01 * 0.45 + storm * 0.45);
+    var tr = lerpNum(base.tint[0], 42, slateBlend);
+    var tg = lerpNum(base.tint[1], 58, slateBlend);
+    var tb = lerpNum(base.tint[2], 76, slateBlend);
+    var mix = base.mix;
+    var edgeMix = base.edgeMix;
+
+    if (snow > 0) {
+      var frostBlend = snow * 0.55;
+      tr = lerpNum(tr, 108, frostBlend);
+      tg = lerpNum(tg, 162, frostBlend);
+      tb = lerpNum(tb, 202, frostBlend);
+      bright = clamp(bright + snow * 0.12, 0.72, 1.12);
+      mix = clamp(mix + snow * 0.06, 0, 0.36);
+    }
+
+    var qSat = Number(qStep(sat, 0.02).toFixed(2));
+    var qBright = Number(qStep(bright, 0.02).toFixed(2));
+    var qMix = Number(qStep(mix, 0.02).toFixed(2));
+    var qEdgeMix = Number(qStep(edgeMix, 0.02).toFixed(2));
+    var tintRgb = [Math.round(tr / 4) * 4, Math.round(tg / 4) * 4, Math.round(tb / 4) * 4];
+    var sig = mood + '|' + qSat + '|' + qBright + '|' + tintRgb.join(',') + '|' + qMix + '|' + qEdgeMix;
+
+    return {
+      mood: mood,
+      sat: qSat,
+      bright: qBright,
+      tintRgb: tintRgb,
+      tintMix: qMix,
+      edgeTintMix: qEdgeMix,
+      sig: sig,
+    };
+  }
+
+  function gradeRgba(rgbaStr, grade, mixOverride) {
+    if (!grade || typeof rgbaStr !== 'string') return rgbaStr;
+    var m = rgbaStr.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+    if (!m) return rgbaStr;
+    var r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+    var alphaStr = m[4];
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return rgbaStr;
+    if (alphaStr !== undefined && !Number.isFinite(Number(alphaStr))) return rgbaStr;
+    var sat = typeof grade.sat === 'number' && Number.isFinite(grade.sat) ? grade.sat : 1;
+    var bright = typeof grade.bright === 'number' && Number.isFinite(grade.bright) ? grade.bright : 1;
+    // ITU-R BT.709 luminance saturation + brightness (gamut-clamped before tint blend)
+    var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    r = clamp((lum + (r - lum) * sat) * bright, 0, 255);
+    g = clamp((lum + (g - lum) * sat) * bright, 0, 255);
+    b = clamp((lum + (b - lum) * sat) * bright, 0, 255);
+    var mixRaw = mixOverride != null ? mixOverride : grade.tintMix;
+    var mix = typeof mixRaw === 'number' && Number.isFinite(mixRaw) ? clamp01(mixRaw) : 0;
+    if (mix > 0 && Array.isArray(grade.tintRgb) && grade.tintRgb.length >= 3
+      && Number.isFinite(grade.tintRgb[0]) && Number.isFinite(grade.tintRgb[1]) && Number.isFinite(grade.tintRgb[2])) {
+      r = lerpNum(r, grade.tintRgb[0], mix);
+      g = lerpNum(g, grade.tintRgb[1], mix);
+      b = lerpNum(b, grade.tintRgb[2], mix);
+    }
+    var ri = Math.round(clamp(r, 0, 255));
+    var gi = Math.round(clamp(g, 0, 255));
+    var bi = Math.round(clamp(b, 0, 255));
+    return alphaStr !== undefined
+      ? 'rgba(' + ri + ',' + gi + ',' + bi + ',' + alphaStr + ')'
+      : 'rgb(' + ri + ',' + gi + ',' + bi + ')';
+  }
+
   function styles() {
     return [
       '.jwx3d-back, .jwx3d-front { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: inherit; display: none; }',
       '[data-jwx-on] > .jwx3d-back { display: block; z-index: 0; }',
       '[data-jwx-on] > .jwx3d-front { display: block; z-index: 2; }',
-      '.jwx3d-back > div, .jwx3d-front > div, .jwx3d-canvas { position: absolute; inset: 0; pointer-events: none; }',
-      '.jwx3d-canvas { width: 100%; height: 100%; display: block; }',
+      '.jwx3d-back > div, .jwx3d-front > div, .jwx3d-canvas, .jwx3d-celestial { position: absolute; inset: 0; pointer-events: none; }',
+      '.jwx3d-canvas, .jwx3d-celestial { width: 100%; height: 100%; display: block; }',
+      '[data-jwx-mood="day"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(28, 108, 168, 0.24) 0%, rgba(12, 46, 82, 0.10) 52%, transparent 100%); }',
+      '[data-jwx-mood="golden"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(46, 62, 104, 0.20) 0%, rgba(188, 98, 44, 0.22) 48%, rgba(232, 134, 62, 0.12) 74%, transparent 100%); }',
+      '[data-jwx-mood="twilight"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(22, 18, 54, 0.36) 0%, rgba(74, 44, 108, 0.24) 50%, rgba(154, 78, 66, 0.10) 76%, transparent 100%); }',
+      '[data-jwx-mood="night"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(4, 10, 26, 0.44) 0%, rgba(8, 18, 40, 0.22) 55%, transparent 100%); }',
       '.jwx3d-stars { opacity: calc(var(--jwx-stars, 0) * 0.85); transition: opacity 0.6s ease; background-image:',
       '  radial-gradient(1.3px 1.3px at 11% 18%, rgba(225,244,255,0.95), transparent),',
       '  radial-gradient(1px 1px at 24% 11%, rgba(190,232,255,0.85), transparent),',
@@ -2047,14 +2369,23 @@ const JARVISWeather3D = (function () {
     var destroyed = false;
     var thetaDeg = typeof opts.thetaDeg === 'number' && Number.isFinite(opts.thetaDeg) ? opts.thetaDeg : 35;
     var weatherEntity = opts.weatherEntity || null;
+    var onGradeChange = typeof opts.onGradeChange === 'function' ? opts.onGradeChange : null;
     var cachedEntityId = null;
     var lastSample = null;
     var lastSampleSig = '';
     var lastAtm = computeAtmosphere(null);
+    var lastCel = computeCelestial(null, null);
+    var lastCelSig = '';
+    var lastCelStructSig = '';
+    var sunG = null;
+    var moonG = null;
+    var lastGrade = null;
+    var lastGradeSig = '';
     var lastVars = Object.create(null);
     var lastFlashStr = '0';
     var attrOn = false;
     var attrCond = '';
+    var attrMood = '';
     var attrDrift = false;
     var attrPaused = false;
     var cachedReducedMotion = queryReducedMotion();
@@ -2063,7 +2394,9 @@ const JARVISWeather3D = (function () {
     var backEl = doc.createElement('div');
     backEl.className = 'jwx3d-back';
     backEl.setAttribute('aria-hidden', 'true');
-    backEl.innerHTML = '<div class="jwx3d-stars"></div><div class="jwx3d-sun-warm"></div><div class="jwx3d-sun-shafts"></div><div class="jwx3d-sky-veil"></div>';
+    backEl.innerHTML = '<div class="jwx3d-sky-mood"></div><div class="jwx3d-stars"></div>'
+      + '<svg class="jwx3d-celestial" viewBox="0 0 400 220" preserveAspectRatio="xMidYMin meet" aria-hidden="true"></svg>'
+      + '<div class="jwx3d-sun-warm"></div><div class="jwx3d-sun-shafts"></div><div class="jwx3d-sky-veil"></div>';
 
     var frontEl = doc.createElement('div');
     frontEl.className = 'jwx3d-front';
@@ -2076,6 +2409,7 @@ const JARVISWeather3D = (function () {
     else stageEl.appendChild(backEl);
     stageEl.appendChild(frontEl);
 
+    var celestialSvg = backEl.querySelector('.jwx3d-celestial');
     var canvas = frontEl.querySelector('.jwx3d-canvas');
     var rafId = 0;
     var lastTs = 0;
@@ -2390,7 +2724,7 @@ const JARVISWeather3D = (function () {
       }
     }
 
-    function applyAtmosphere() {
+    function applyAtmosphere(viewOnly) {
       if (destroyed) return;
       var active = enabled && !!(lastSample && lastSample.available);
       if (active !== attrOn) {
@@ -2404,6 +2738,37 @@ const JARVISWeather3D = (function () {
         if (nextCond) stageEl.setAttribute('data-jwx-cond', nextCond);
         else stageEl.removeAttribute('data-jwx-cond');
       }
+      var nextCel = active ? computeCelestial(lastSample, null, { thetaDeg: thetaDeg }) : computeCelestial(null, null);
+      lastCel = nextCel;
+      var nextMood = active ? nextCel.skyMood : '';
+      if (nextMood !== attrMood) {
+        attrMood = nextMood;
+        if (nextMood) stageEl.setAttribute('data-jwx-mood', nextMood);
+        else stageEl.removeAttribute('data-jwx-mood');
+      }
+      if (celestialSvg && nextCel.sig !== lastCelSig) {
+        lastCelSig = nextCel.sig;
+        var nextStructSig = active ? nextCel.structSig : 'off';
+        if (nextStructSig !== lastCelStructSig) {
+          lastCelStructSig = nextStructSig;
+          celestialSvg.innerHTML = active ? renderCelestialInner(nextCel) : '';
+          sunG = active ? celestialSvg.querySelector('.jwx3d-sun-disc') : null;
+          moonG = active ? celestialSvg.querySelector('.jwx3d-moon-disc') : null;
+        } else if (active) {
+          if (sunG) sunG.setAttribute('transform', 'translate(' + nextCel.sunX.toFixed(1) + ',' + nextCel.sunY.toFixed(1) + ')');
+          if (moonG) moonG.setAttribute('transform', 'translate(' + nextCel.moonX.toFixed(1) + ',' + nextCel.moonY.toFixed(1) + ')');
+        }
+      }
+
+      var gradeChanged = false;
+      if (!viewOnly) {
+        var nextGrade = active ? computeSceneGrade(lastSample, lastAtm) : null;
+        var nextGradeSig = nextGrade ? nextGrade.sig : '';
+        gradeChanged = nextGradeSig !== lastGradeSig;
+        lastGrade = nextGrade;
+        lastGradeSig = nextGradeSig;
+      }
+
       var nextDrift = active && lastAtm.cloudDrift > 0.005;
       if (nextDrift !== attrDrift) {
         attrDrift = nextDrift;
@@ -2420,7 +2785,10 @@ const JARVISWeather3D = (function () {
       setVar('--jwx-storm', active ? lastAtm.stormVeil.toFixed(3) : '0');
       setVar('--jwx-fog', active ? lastAtm.fogVeil.toFixed(3) : '0');
       setVar('--jwx-wet', active ? lastAtm.wetSheen.toFixed(3) : '0');
-      reconcileLoop();
+      if (!viewOnly) reconcileLoop();
+      if (gradeChanged && onGradeChange) {
+        try { onGradeChange(lastGrade); } catch (_) {}
+      }
     }
 
     function onVisibilityChange() {
@@ -2455,7 +2823,7 @@ const JARVISWeather3D = (function () {
         lastSampleSig = sample.sig;
         if (changed || thetaChanged || enabledChanged || !Object.keys(lastVars).length) {
           lastAtm = computeAtmosphere(sample, { thetaDeg: thetaDeg });
-          applyAtmosphere();
+          applyAtmosphere(false);
         } else {
           reconcileLoop();
         }
@@ -2466,7 +2834,7 @@ const JARVISWeather3D = (function () {
         if (typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg) && viewOpts.thetaDeg !== thetaDeg) {
           thetaDeg = viewOpts.thetaDeg;
           lastAtm = computeAtmosphere(lastSample, { thetaDeg: thetaDeg });
-          applyAtmosphere();
+          applyAtmosphere(true);
         }
       },
       setEnabled: function (on) {
@@ -2474,7 +2842,7 @@ const JARVISWeather3D = (function () {
         var next = !!on;
         if (next === enabled) return;
         enabled = next;
-        applyAtmosphere();
+        applyAtmosphere(false);
       },
       setPaused: function (p) {
         if (destroyed) return;
@@ -2483,8 +2851,10 @@ const JARVISWeather3D = (function () {
         paused = next;
         reconcileLoop();
       },
+      getGrade: function () { return lastGrade; },
+      getCelestial: function () { return lastCel; },
       getState: function () {
-        return { enabled: enabled, paused: paused, sample: lastSample, atmosphere: lastAtm };
+        return { enabled: enabled, paused: paused, sample: lastSample, atmosphere: lastAtm, celestial: lastCel, grade: lastGrade };
       },
       destroy: function () {
         if (destroyed) return;
@@ -2495,6 +2865,7 @@ const JARVISWeather3D = (function () {
         }
         stageEl.removeAttribute('data-jwx-on');
         stageEl.removeAttribute('data-jwx-cond');
+        stageEl.removeAttribute('data-jwx-mood');
         stageEl.removeAttribute('data-jwx-drift');
         stageEl.removeAttribute('data-jwx-paused');
         var varKeys = Object.keys(lastVars);
@@ -2502,8 +2873,22 @@ const JARVISWeather3D = (function () {
           stageEl.style.removeProperty(varKeys[k]);
         }
         stageEl.style.removeProperty('--jwx-flash');
+        if (celestialSvg) celestialSvg.innerHTML = '';
         if (backEl.parentNode) backEl.parentNode.removeChild(backEl);
         if (frontEl.parentNode) frontEl.parentNode.removeChild(frontEl);
+        onGradeChange = null;
+        cachedEntityId = null;
+        lastSample = null;
+        lastSampleSig = '';
+        lastAtm = computeAtmosphere(null);
+        lastCel = computeCelestial(null, null);
+        lastCelSig = '';
+        lastCelStructSig = '';
+        sunG = null;
+        moonG = null;
+        lastGrade = null;
+        lastGradeSig = '';
+        lastVars = Object.create(null);
       },
     };
   }
@@ -2511,6 +2896,10 @@ const JARVISWeather3D = (function () {
   return {
     extractWeatherSample: extractWeatherSample,
     computeAtmosphere: computeAtmosphere,
+    moonPhaseFromDate: moonPhaseFromDate,
+    computeCelestial: computeCelestial,
+    computeSceneGrade: computeSceneGrade,
+    gradeRgba: gradeRgba,
     styles: styles,
     createStageController: createStageController,
   };
@@ -6851,6 +7240,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _renderHouse3d() {
     const mount = this.shadowRoot?.querySelector('#res-iso');
     if (!mount || typeof JARVIS3D === 'undefined') return;
+    const scene = this.shadowRoot?.getElementById('house3d-scene');
+    this._inRenderHouse3d = true;
+    try {
+      if (this._house3dWxCtl && this._house3dWxEl === scene) {
+        this._house3dWxCtl.setView({ thetaDeg: this._house3dTheta });
+      } else {
+        this._syncHouse3dWeather();
+      }
+    } finally {
+      this._inRenderHouse3d = false;
+    }
     const floor = this._house3dFloor();
     const spec = this._houseSpec();
     const plan = this._house3dPlan();
@@ -6861,11 +7261,13 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dBox = JARVIS3D.fixedBox({ floor, spec, plan, elements, garage, tilt: true });
       this._house3dBoxKey = key;
     }
+    const wxGrade = (this._house3dShowWeather && this._house3dWxCtl) ? this._house3dWxCtl.getGrade() : null;
     mount.innerHTML = JARVIS3D.renderSVG({
       theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
       openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(),
       devicePins: this._house3dShowDevices ? this._house3dDevicePins(floor) : null,
-      cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null
+      cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null,
+      weatherGrade: wxGrade
     });
     this._applyZoom(mount, (this._zoom || {}).residence || 1);
     this._drawViewCube('residence');
@@ -6874,12 +7276,6 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const tot = (d.areasGrid || []).length || 14;
     const occEl = this.shadowRoot.getElementById('res-occ');
     if (occEl) occEl.textContent = occ + ' / ' + tot;
-    const scene = this.shadowRoot?.getElementById('house3d-scene');
-    if (this._house3dWxCtl && this._house3dWxEl === scene) {
-      this._house3dWxCtl.setView({ thetaDeg: this._house3dTheta });
-    } else {
-      this._syncHouse3dWeather();
-    }
   }
 
   _destroyHouse3dWeather() {
@@ -6907,6 +7303,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dWxCtl = JARVISWeather3D.createStageController(scene, {
         enabled: !!this._house3dShowWeather,
         thetaDeg: this._house3dTheta,
+        onGradeChange: () => {
+          if (!this._inRenderHouse3d && this._currentTab === 'residence' && !scene.classList.contains('dragging')) {
+            this._renderHouse3d();
+          }
+        },
       });
       this._house3dWxEl = scene;
     }

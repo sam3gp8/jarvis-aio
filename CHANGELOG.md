@@ -8,6 +8,17 @@ Fixes the released Wall-Tablet Kiosk (`/jarvis-kiosk`, v9.354.0+) rendering as a
 Frontend-only CSS fix — no behavioural, kernel, actuation, or backend changes.
 
 
+## [9.357.0] — 3D Residence Celestial Sky Backdrop & Atmospheric Scene Grading (Tier 2)
+
+Builds on v9.355.0's live weather overlay with clean-room, 100% local (MIT, zero external APIs) Tier 2 atmospheric parity across `/jarvis` and `/jarvis-kiosk`:
+
+- **Celestial sky arc & lunar phase backdrop (`JARVISWeather3D`).** Renders a time-of-day sky mood gradient (`day` / `golden` / `twilight` / `night` driven by `sun.sun` elevation) and a dashed horizon sky arc inside `.jwx3d-back` (`z-index: 0`) with a live glowing sun disc and astronomically accurate illuminated moon crescent (honoring `sensor.moon_phase` when present, or pure J2000 synodic lunar phase math from the local clock), with smooth horizon crossfade across `-3°..+4°`, `preserveAspectRatio="xMidYMin meet"` for narrow/square wall-tablet stages, and zero-churn in-place SVG transform updates while orbiting.
+- **Baked architectural palette grading (`JARVIS3D.build`, `JARVISWeather3D.computeSceneGrade`, `gradeRgba`).** Modulates only exterior architectural faces (walls, roofs, stacked plan-mode translucent roofs, gables, dormers, chimneys, and subtle structural edges) via ITU-R BT.709 desaturation, brightness, and mood/weather tinting (warm amber at golden hour, indigo at twilight, deep slate during storms, cool frost lift during snow) while preserving all semantic HUD colors verbatim — occupancy glow, lit interior rooms/lamps, and open-door amber — with zero CSS `filter:` on the 3D mount and instant reset when Weather/Wx is toggled off.
+- **Quantized re-bake & lifecycle parity (`jarvis-panel.js`, `jarvis-kiosk.js`).** Both surfaces pass the quantized scene grade (`0.02` steps) into `JARVIS3D.renderSVG({ weatherGrade })`, re-baking only on real mood/weather bucket transitions or Weather/Wx toggle (never mid-drag or per orbit tick), backed by 94 unit/lifecycle tests in `tests/unit/weather-3d.test.js` and updated Panel/Kiosk smoke assertions.
+
+Frontend-only display enhancement — no changes to the safety kernel, actuation seam, or backend WebSocket schema.
+
+
 ## [9.355.0] — Live 3D Residence Weather Overlay (Tier 1)
 
 Adds a clean-room, 100% local (MIT, zero external APIs) live atmospheric weather overlay to the rotatable 3D Residence view across both `/jarvis` and `/jarvis-kiosk` — Tier 1 of the 4-tier 3D weather parity roadmap:
