@@ -151,7 +151,12 @@ def _arrival_greeting_allowed(hass, config, old_state, new_state) -> bool:
     when sleep *detection* saw someone in a bedroom, so homes without a bedroom
     sensor got greeted at 05:52). Never blocks on an error."""
     try:
-        if not config.get("arrival_greeting_enabled", True):
+        # #885: one setting, one meaning. __init__.py (arrival_greeting.py) and
+        # websocket.py treat arrival_greeting_enabled as a canonical opt-in that
+        # defaults OFF; this path used to default it ON, so a home that never
+        # touched the setting still got full LLM arrival briefings while the short
+        # welcome stayed off. Align the default to False.
+        if not config.get("arrival_greeting_enabled", False):
             return False
         try:
             min_away = float(config.get("arrival_min_away_minutes", 10) or 0)
@@ -174,6 +179,23 @@ def _arrival_greeting_allowed(hass, config, old_state, new_state) -> bool:
     return True
 
 
+def _arrival_person_is_eligible(name: str) -> bool:
+    """Whether an arriving ``person.*`` should get a welcome briefing (#885).
+
+    Excludes non-resident person entities (e.g. a system/administrator account
+    sharing a device_tracker with a real person) — but ONLY once the household
+    has flagged at least one resident in the face roster. A home that never set
+    up residents keeps the prior behaviour (any person arrival briefs), so this
+    is zero-regression for them. Never raises."""
+    try:
+        from . import face_roster
+        if not face_roster.residents():
+            return True
+        return bool(name) and face_roster.is_resident(name)
+    except Exception:
+        return True
+
+
 @callback
 def _on_state_changed(event: Event) -> None:
     """Watch for person arrivals and security event accumulation."""
@@ -194,12 +216,23 @@ def _on_state_changed(event: Event) -> None:
             if not _arrival_greeting_allowed(
                     _STATE.hass, _STATE.config, old_state, new_state):
                 return
+            person_name = new_state.attributes.get(
+                "friendly_name", entity_id.split(".")[-1].title()
+            )
+            # #885: don't greet a non-resident person entity — e.g. a Home
+            # Assistant system/administrator account linked to the same GPS
+            # device as a real resident, which flips to home a fraction of a
+            # second before the person and otherwise steals the welcome (and the
+            # cooldown). Checked BEFORE the cooldown is consumed so the real
+            # resident's near-simultaneous arrival still briefs.
+            if not _arrival_person_is_eligible(person_name):
+                _LOGGER.debug(
+                    "Proactive: %s arrived but is not a flagged resident — "
+                    "skipping welcome briefing", person_name)
+                return
             now = time.time()
             if (now - _STATE.last_arrival_briefing) > ARRIVAL_COOLDOWN * 60:
                 _STATE.last_arrival_briefing = now
-                person_name = new_state.attributes.get(
-                    "friendly_name", entity_id.split(".")[-1].title()
-                )
                 _LOGGER.info("Proactive: %s arrived home — triggering welcome briefing", person_name)
                 _STATE.hass.async_create_task(
                     _trigger_briefing("arrival", person_name=person_name)
@@ -284,7 +317,10 @@ async def _trigger_briefing(
     # Try to use the existing briefing service
     try:
         from .briefing import _gather_weather, _gather_open_things, _gather_overnight_events
-        from .briefing import _gather_calendar, _gather_energy_anomalies, _greeting_instruction
+        from .briefing import (
+            _gather_calendar, _gather_energy_anomalies, _greeting_instruction,
+            _arrival_greeting_instruction, UNIT_FIDELITY_INSTRUCTION,
+        )
         from .directive_helper import build_system_prompt
         from .tts_helper import resolve_tts_for_context, async_announce
         from .audio_routing import observer_speak_target
@@ -306,10 +342,18 @@ async def _trigger_briefing(
 
         context = "\n".join(context_lines)
 
+        # #885: a homecoming is a personal welcome, not the generic time-of-day
+        # briefing — open with "Welcome home, <name>" for an arrival, keep the
+        # time-of-day opener for scheduled/security briefings.
+        if reason == "arrival":
+            opener = _arrival_greeting_instruction(hass, honorific, person_name)
+        else:
+            opener = _greeting_instruction(hass, honorific)
         task = (
             f"You are delivering a proactive briefing ({reason}) to {honorific}. "
-            f"{_greeting_instruction(hass, honorific)}"
+            f"{opener}"
             f"Cover only the important items. Under 100 words. Be direct. "
+            f"{UNIT_FIDELITY_INSTRUCTION}"
             # #868 grounding parity with briefing.async_briefing: anticipation
             # must never become invented fact.
             f"State only facts present in the context above. Never invent people, "

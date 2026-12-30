@@ -5859,16 +5859,28 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _getFloorPlan() {
     // Dashboard view: always reads from saved config (NOT _editingPlan)
     const d = this._data();
+    let plan = null;
     try {
       const raw = d.config?.floor_plan_rooms;
       if (raw) {
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (parsed && typeof parsed === 'object' && Object.keys(parsed).length) {
-          return parsed;
+          plan = parsed;
         }
       }
     } catch (_) {}
-    return this._defaultFloorPlan();
+    if (!plan) plan = this._defaultFloorPlan();
+    // #886: "Basement: NO" (has_basement === false) must apply to the floor-plan
+    // sketch, 3D model, camera cones and area estimate too — not just the
+    // Residence/Kiosk floor tabs. Strip the basement floor from a shallow copy
+    // so the saved floor_plan_rooms is never mutated. _getEditingPlan() clones
+    // from here, so the editor tabs and working copy inherit this.
+    if (d.config?.has_basement === false) {
+      plan = Object.assign({}, plan);
+      delete plan.bsmt;
+      delete plan.basement;
+    }
+    return plan;
   }
 
   // Placed openings (windows/doors) — v7.94.0. Parallel to the room plan.
@@ -7017,7 +7029,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // Clamp so a mis-scaled editor plan can never print an absurd number.
         sqft = Math.min(5000, Math.max(600, Math.round(u * 0.032 / 50) * 50));
       }
-      sqEl.textContent = sqft ? '~' + Number(sqft).toLocaleString() : '—';
+      // #886: the floor plan's unit setting also governs the residence area
+      // readout. floor_plan_sqft stays the canonical sq ft storage for the 3D
+      // model/backend; convert to m² only for display when units are metric.
+      const metric = this._fpUnits() === 'metric';
+      const sqLbl = this.shadowRoot.querySelector('#res-sqft-label');
+      if (sqLbl) sqLbl.textContent = metric ? 'EST M\u00b2' : 'EST SQ FT';
+      sqEl.textContent = sqft
+        ? '~' + (metric ? Math.round(Number(sqft) * 0.092903) : Number(sqft)).toLocaleString() + (metric ? ' m\u00b2' : '')
+        : '—';
     }
     const styleTag = this.shadowRoot.querySelector('#res-style-tag');
     if (styleTag) {
@@ -7344,6 +7364,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // real per-room dimensions are the source the 3D structure is built from.
   _fpUnits() { return (this._data().config?.floor_plan_units === 'metric') ? 'metric' : 'imperial'; }
   _fpUnitLabel() { return this._fpUnits() === 'metric' ? 'm' : 'ft'; }
+  // #886: residence area is stored as sq ft (floor_plan_sqft) for the 3D model
+  // and backend; display + accept it in m² when the floor plan uses metric
+  // units. Returns '' when nothing is stored so the input shows its placeholder.
+  _fpDisplaySq() {
+    const raw = this._data().config?.floor_plan_sqft;
+    if (raw == null || raw === '') return '';
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    return this._fpUnits() === 'metric' ? Math.round(n * 0.092903) : Math.round(n);
+  }
   _fpToReal(u) {
     const ft = (u || 0) * 0.2;
     return this._fpUnits() === 'metric' ? Math.round(ft * 0.3048 * 10) / 10 : Math.round(ft * 10) / 10;
@@ -8907,7 +8937,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <div class="res-banner-s">SATELLITE + ARCHITECTURAL DATA MERGE</div>
           </div>
           <div class="res-stat">
-            <div class="res-stat-i"><label>EST SQ FT</label><b id="res-sqft">—</b></div>
+            <div class="res-stat-i"><label id="res-sqft-label">EST SQ FT</label><b id="res-sqft">—</b></div>
             <div class="res-stat-i"><label>BED / BATH</label><b id="res-bb">—</b></div>
             <div class="res-stat-i"><label>STYLE</label><b id="res-style-tag">—</b></div>
             <div class="res-stat-i"><label>OCCUPIED</label><b id="res-occ">—</b></div>
@@ -9056,8 +9086,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <input class="cfg-field cfg-num" type="number" min="0" max="12" step="0.5" data-cfg-key="home_bathrooms" value="${d.config?.home_bathrooms ?? ''}" placeholder="2">
           </div>
           <div class="cfg-row">
-            <label>Square feet</label>
-            <input class="cfg-field cfg-num" type="number" min="0" max="20000" step="50" data-cfg-key="floor_plan_sqft" value="${d.config?.floor_plan_sqft ?? ''}" placeholder="1800">
+            <label>${this._fpUnits() === 'metric' ? 'Square meters' : 'Square feet'}</label>
+            <input class="cfg-field cfg-num" type="number" min="0" ${this._fpUnits() === 'metric'
+              ? 'max="1860" step="5" data-cfg-scale="10.7639" placeholder="167"'
+              : 'max="20000" step="50" placeholder="1800"'} data-cfg-key="floor_plan_sqft" value="${this._fpDisplaySq()}">
           </div>
           <div class="home-cfg-hint">Drives the Residence 3D model + property stats. Detailed room layout is edited in the floor-plan editor.</div>
         </div>
@@ -11520,6 +11552,13 @@ ${this._renderExcludedEntities(d)}
           catch (_) { this._toast(`✗ ${key} — invalid JSON, not saved`, "err"); return; }
         } else if (el.type === "number") {
           value = (value === "" ? null : Number(value));
+          // #886: optional unit transform — a field may display a converted
+          // unit (e.g. m²) while storing a canonical one (sq ft). data-cfg-scale
+          // is the multiplier back to the stored unit, applied on save only.
+          const scale = parseFloat(el.getAttribute("data-cfg-scale"));
+          if (value != null && Number.isFinite(scale) && scale > 0) {
+            value = Math.round(value * scale);
+          }
         }
         await this._saveConfig(key, value);
         // #639: a native type="time" picker must NOT trigger a full panel

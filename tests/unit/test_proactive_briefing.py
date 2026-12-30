@@ -125,6 +125,9 @@ async def test_arrival_triggers_named_welcome_once_after_cooldown(pb, fake_hass,
     # hours via the real wall-clock, which makes the test flaky overnight; pin
     # it open so the assertion is deterministic at any hour / timezone.
     monkeypatch.setattr(pb, "_arrival_greeting_allowed", lambda *a, **k: True)
+    # This test is about the cooldown, not the resident gate; pin it open so it
+    # does not reach (and lazily load) the real face roster module.
+    monkeypatch.setattr(pb, "_arrival_person_is_eligible", lambda name: True)
     pb._STATE.hass = fake_hass
     pb._STATE.running = True
     event = _event(
@@ -151,6 +154,9 @@ async def test_arrival_uses_entity_name_and_ignores_non_arrival(pb, fake_hass, m
     # and the non-arrival filter, not the quiet-hours gate (whose real wall-clock
     # check otherwise fails this test overnight).
     monkeypatch.setattr(pb, "_arrival_greeting_allowed", lambda *a, **k: True)
+    # Pin the resident gate open — this test checks name extraction, not the
+    # face-roster filter, and must not lazily load the real roster module.
+    monkeypatch.setattr(pb, "_arrival_person_is_eligible", lambda name: True)
     pb._STATE.hass = fake_hass
     pb._STATE.running = True
     pb._on_state_changed(_event(
@@ -240,6 +246,9 @@ def _install_trigger_dependencies(pb, monkeypatch, *, provider=None, sleeping=Fa
     briefing._gather_calendar = lambda _hass: []
     briefing._gather_energy_anomalies = lambda _hass: []
     briefing._greeting_instruction = lambda _hass, name: f"Greet {name}. "
+    briefing._arrival_greeting_instruction = (
+        lambda _hass, honorific, person_name="": f"Welcome home, {person_name}. ")
+    briefing.UNIT_FIDELITY_INSTRUCTION = "Keep measurement units verbatim. "
     monkeypatch.setitem(sys.modules, "jc.briefing", briefing)
 
     tts = types.ModuleType("jc.tts_helper")
