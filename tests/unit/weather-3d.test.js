@@ -785,5 +785,94 @@ if (typeof WX.computeSceneGrade === 'function' && typeof WX.gradeRgba === 'funct
     gDay.sig.split('|').length >= 6);
 }
 
+// ── Tier 4: local sensor overrides ──────────────────────────────────────────
+check('exposes applyLocalOverrides', typeof WX.applyLocalOverrides === 'function');
+check('exposes normalizeForecastList', typeof WX.normalizeForecastList === 'function');
+
+{
+  const baseStates = {
+    'weather.home': {
+      state: 'partlycloudy',
+      attributes: { cloud_coverage: 40, wind_speed: 10, wind_speed_unit: 'km/h' },
+    },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 30, azimuth: 180 } },
+  };
+  const live = WX.extractWeatherSample(baseStates);
+
+  // No cfg / empty cfg -> untouched (same reference)
+  check('applyLocalOverrides no cfg -> unchanged', WX.applyLocalOverrides(live, baseStates, null) === live);
+  check('applyLocalOverrides empty cfg -> unchanged (no configured sensors)',
+    WX.applyLocalOverrides(live, baseStates, {}) === live);
+
+  // Cloud override from a local % sensor
+  const states1 = Object.assign({}, baseStates, {
+    'sensor.local_cloud': { state: '92', attributes: { unit_of_measurement: '%' } },
+  });
+  const ov1 = WX.applyLocalOverrides(live, states1, { weather3d_cloud_sensor: 'sensor.local_cloud' });
+  check('cloud override applies and does not mutate the input',
+    ov1 !== live && ov1.cloudPct === 92 && live.cloudPct === 40, { ov: ov1.cloudPct, live: live.cloudPct });
+  check('cloud override changes the signature (re-bake) with ov marker',
+    ov1.sig !== live.sig && /\|ovc$/.test(ov1.sig), ov1.sig);
+
+  // Wind override honoring the sensor's unit (mph -> km/h)
+  const states2 = Object.assign({}, baseStates, {
+    'sensor.local_wind': { state: '20', attributes: { unit_of_measurement: 'mph' } },
+  });
+  const ov2 = WX.applyLocalOverrides(live, states2, { weather3d_wind_sensor: 'sensor.local_wind' });
+  check('wind override converts mph -> km/h', near(ov2.windSpeedKmh, 20 * 1.60934, 0.01), ov2.windSpeedKmh);
+
+  // Precipitation-rate override promotes a dry condition to rain
+  const states3 = Object.assign({}, baseStates, {
+    'sensor.local_rain': { state: '4', attributes: { unit_of_measurement: 'mm/h' } },
+  });
+  const ov3 = WX.applyLocalOverrides(live, states3, { weather3d_precip_sensor: 'sensor.local_rain' });
+  check('precip override promotes dry -> rain with a positive intensity',
+    ov3.precipKind === 'rain' && ov3.precipIntensity > 0 && ov3.precipIntensity <= 1, ov3);
+
+  // A trace precip reading zeroes intensity (but keeps the sample available)
+  const states3b = Object.assign({}, baseStates, {
+    'sensor.local_rain': { state: '0.0', attributes: { unit_of_measurement: 'mm/h' } },
+  });
+  const ov3b = WX.applyLocalOverrides(live, states3b, { weather3d_precip_sensor: 'sensor.local_rain' });
+  check('trace precip override -> intensity 0', ov3b.precipIntensity === 0, ov3b.precipIntensity);
+
+  // Unavailable / non-numeric sensors are ignored (no override)
+  const states4 = Object.assign({}, baseStates, {
+    'sensor.local_cloud': { state: 'unavailable', attributes: { unit_of_measurement: '%' } },
+  });
+  check('unavailable override sensor is ignored (unchanged)',
+    WX.applyLocalOverrides(live, states4, { weather3d_cloud_sensor: 'sensor.local_cloud' }) === live);
+
+  // An unavailable live sample is never overridden
+  const none = WX.extractWeatherSample({});
+  check('override is a no-op on an unavailable sample',
+    WX.applyLocalOverrides(none, states1, { weather3d_cloud_sensor: 'sensor.local_cloud' }) === none);
+}
+
+// ── Tier 4: forecast scrubbing frames ───────────────────────────────────────
+{
+  const liveStates = {
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 25, azimuth: 150 } },
+  };
+  const forecast = [
+    { datetime: '2026-12-30T19:00:00+00:00', condition: 'partlycloudy', temperature: 4, cloud_coverage: 40, wind_speed: 12, wind_speed_unit: 'km/h' },
+    { datetime: '2026-12-30T20:00:00+00:00', condition: 'rainy', temperature: 3, precipitation: 1.2, precipitation_unit: 'mm', wind_speed: 20, wind_speed_unit: 'km/h' },
+    { datetime: '2026-12-30T21:00:00+00:00', condition: 'snowy', temperature: 0, precipitation: 0.8, precipitation_unit: 'mm' },
+    { condition: '' }, // skipped: no condition
+    null,              // skipped: malformed
+  ];
+  const frames = WX.normalizeForecastList(forecast, liveStates, { entityId: 'weather.home', maxFrames: 10 });
+  check('normalizeForecastList drops malformed/condition-less entries', frames.length === 3, frames.length);
+  check('forecast frames carry datetime + a graded sample', !!(frames[0].datetime && frames[0].sample && frames[0].sample.available), frames[0]);
+  check('rainy forecast frame grades as rain with intensity', frames[1].sample.precipKind === 'rain' && frames[1].sample.precipIntensity > 0, frames[1].sample);
+  check('snowy forecast frame grades as snow', frames[2].sample.precipKind === 'snow', frames[2].sample);
+  check('forecast frames hold the resolved display entityId', frames[0].sample.entityId === 'weather.home', frames[0].sample.entityId);
+  check('each forecast frame has a distinct scrub signature',
+    frames[0].sample.sig !== frames[1].sample.sig && /\|fc0$/.test(frames[0].sample.sig) && /\|fc1$/.test(frames[1].sample.sig),
+    [frames[0].sample.sig, frames[1].sample.sig]);
+  check('maxFrames caps the series', WX.normalizeForecastList(forecast, liveStates, { maxFrames: 2 }).length === 2);
+  check('empty/invalid forecast -> empty list', WX.normalizeForecastList([], liveStates).length === 0 && WX.normalizeForecastList(null, liveStates).length === 0);
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
