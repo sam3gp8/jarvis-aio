@@ -506,5 +506,158 @@ if (typeof WX.styles === 'function' && typeof WX.createStageController === 'func
   Object.defineProperty(window, 'devicePixelRatio', { value: origDpr, configurable: true });
 }
 
+// ── Tier 2: Celestial math, Scene Grading, & Sky Backdrop ───────────────────
+check('Tier 2 exports moonPhaseFromDate, computeCelestial, computeSceneGrade, gradeRgba',
+  typeof WX.moonPhaseFromDate === 'function' &&
+  typeof WX.computeCelestial === 'function' &&
+  typeof WX.computeSceneGrade === 'function' &&
+  typeof WX.gradeRgba === 'function');
+
+if (typeof WX.moonPhaseFromDate === 'function' && typeof WX.computeCelestial === 'function') {
+  // Known J2000 astronomical reference epochs
+  const newMoon = WX.moonPhaseFromDate(new Date(Date.UTC(2000, 0, 6, 18, 14, 0)));
+  const fullMoon = WX.moonPhaseFromDate(new Date(Date.UTC(2000, 0, 21, 4, 40, 0)));
+  const firstQ = WX.moonPhaseFromDate(new Date(Date.UTC(2000, 0, 14, 13, 34, 0)));
+  check('moonPhaseFromDate: J2000 new moon epoch -> illumination < 0.02 & name=new_moon',
+    newMoon.illumination < 0.02 && newMoon.name === 'new_moon', newMoon);
+  check('moonPhaseFromDate: J2000 full moon -> illumination > 0.97 & name=full_moon',
+    fullMoon.illumination > 0.97 && fullMoon.name === 'full_moon', fullMoon);
+  check('moonPhaseFromDate: first quarter -> waxing=true, illumination ~0.5',
+    firstQ.waxing === true && near(firstQ.illumination, 0.5, 0.12), firstQ);
+
+  // computeCelestial honors sensor.moon_phase when present
+  const nightStates = {
+    'weather.home': { state: 'clear-night', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -18, azimuth: 330 } },
+    'sensor.moon_phase': { state: 'waxing_crescent', attributes: {} },
+  };
+  const celNight = WX.computeCelestial(WX.extractWeatherSample(nightStates), nightStates, { thetaDeg: 35 });
+  check('computeCelestial: clear night -> skyMood=night, showMoon=true, showSun=false, honors sensor.moon_phase',
+    celNight.skyMood === 'night' && celNight.showMoon === true && celNight.showSun === false &&
+    celNight.moonOpacity > 0.6 && celNight.moon.name === 'waxing_crescent' && celNight.moon.waxing === true, celNight);
+
+  const goldenStates = {
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 10 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 7, azimuth: 255 } },
+  };
+  const celGolden = WX.computeCelestial(WX.extractWeatherSample(goldenStates), goldenStates, { thetaDeg: 35 });
+  check('computeCelestial: elev=7 -> skyMood=golden, showSun=true, warm sunColor',
+    celGolden.skyMood === 'golden' && celGolden.showSun === true && celGolden.sunOpacity > 0.4, celGolden);
+
+  const twilightStates = {
+    'weather.home': { state: 'partlycloudy', attributes: { cloud_coverage: 25 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -3, azimuth: 270 } },
+  };
+  const celTwi = WX.computeCelestial(WX.extractWeatherSample(twilightStates), twilightStates, { thetaDeg: 35 });
+  check('computeCelestial: elev=-3 -> skyMood=twilight', celTwi.skyMood === 'twilight', celTwi);
+
+  const overcastDayStates = {
+    'weather.home': { state: 'cloudy', attributes: { cloud_coverage: 95 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 45, azimuth: 180 } },
+  };
+  const celCloudy = WX.computeCelestial(WX.extractWeatherSample(overcastDayStates), overcastDayStates, { thetaDeg: 35 });
+  check('computeCelestial: heavy cloud dims sunOpacity and arcOpacity',
+    celCloudy.skyMood === 'day' && celCloudy.sunOpacity < celGolden.sunOpacity && celCloudy.arcOpacity < 0.35, celCloudy);
+}
+
+if (typeof WX.computeSceneGrade === 'function' && typeof WX.gradeRgba === 'function') {
+  check('computeSceneGrade returns null when weather unavailable',
+    WX.computeSceneGrade(WX.extractWeatherSample({}), WX.computeAtmosphere(WX.extractWeatherSample({}))) === null);
+
+  const mkGrade = (states) => {
+    const s = WX.extractWeatherSample(states);
+    return WX.computeSceneGrade(s, WX.computeAtmosphere(s));
+  };
+  const gDay = mkGrade({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 45, azimuth: 180 } },
+  });
+  const gGolden = mkGrade({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 6, azimuth: 255 } },
+  });
+  const gNight = mkGrade({
+    'weather.home': { state: 'clear-night', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -15, azimuth: 320 } },
+  });
+  const gStorm = mkGrade({
+    'weather.home': { state: 'lightning-rainy', attributes: { cloud_coverage: 98 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 35, azimuth: 180 } },
+  });
+  const gSnow = mkGrade({
+    'weather.home': { state: 'snowy', attributes: { cloud_coverage: 85 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 25, azimuth: 180 } },
+  });
+
+  check('scene grades distinguish day, golden, night, storm, and snow moods',
+    gDay.mood === 'day' && gGolden.mood === 'golden' && gNight.mood === 'night' &&
+    gStorm.sat < gDay.sat && gStorm.bright < gDay.bright &&
+    gNight.bright < gDay.bright && gSnow.bright > gStorm.bright,
+    { gDay, gGolden, gNight, gStorm, gSnow });
+
+  // gradeRgba preserves alpha and is identity for null grade
+  const baseWall = 'rgba(22,46,66,0.34)';
+  check('gradeRgba(null) is exact identity', WX.gradeRgba(baseWall, null) === baseWall);
+  const gradedGold = WX.gradeRgba(baseWall, gGolden);
+  check('gradeRgba warms architectural rgba while preserving alpha 0.34',
+    gradedGold !== baseWall && gradedGold.endsWith(',0.34)') && gradedGold.startsWith('rgba('), gradedGold);
+
+  // JARVIS3D.build honors opts.weatherGrade on walls/roofs, preserves semantic lit windows/open doors, and resets cleanly when omitted
+  const J = window.JARVIS3D;
+  const bBase = J.build({ floor: 'all', lit: { 'living room': 'dom' }, doors: { front: 'open' } });
+  const bGold = J.build({ floor: 'all', lit: { 'living room': 'dom' }, doors: { front: 'open' }, weatherGrade: gGolden });
+  const bReset = J.build({ floor: 'all', lit: { 'living room': 'dom' }, doors: { front: 'open' } });
+  const wallBase = bBase.faces.find(f => f.f === 'rgba(22,46,66,0.34)');
+  const wallGold = bGold.faces[bBase.faces.indexOf(wallBase)];
+  const wallReset = bReset.faces[bBase.faces.indexOf(wallBase)];
+  const domWinIdx = bBase.faces.findIndex(f => f.f === 'rgba(0,245,160,0.82)');
+  const openDoorIdx = bBase.faces.findIndex(f => f.f === 'rgba(255,170,40,0.32)');
+  check('JARVIS3D grades architectural faces with opts.weatherGrade and resets cleanly when omitted',
+    !!(wallBase && wallGold && wallGold.f !== wallBase.f && wallReset && wallReset.f === wallBase.f),
+    { base: wallBase?.f, gold: wallGold?.f, reset: wallReset?.f });
+  check('JARVIS3D weatherGrade preserves semantic occupancy (dom green) and open-door amber verbatim',
+    domWinIdx >= 0 && bGold.faces[domWinIdx].f === 'rgba(0,245,160,0.82)' &&
+    openDoorIdx >= 0 && bGold.faces[openDoorIdx].f === 'rgba(255,170,40,0.32)',
+    { domWin: bGold.faces[domWinIdx]?.f, openDoor: bGold.faces[openDoorIdx]?.f });
+
+  // Stage controller mounts sky-mood + celestial SVG, exposes getGrade(), and fires onGradeChange on mood shifts
+  const st2 = document.createElement('div');
+  const m2 = document.createElement('div');
+  st2.appendChild(m2);
+  document.body.appendChild(st2);
+  let gradeEvents = 0;
+  const ctl2 = WX.createStageController(st2, {
+    enabled: true,
+    onGradeChange: () => { gradeEvents++; },
+  });
+  check('stage mounts .jwx3d-sky-mood and .jwx3d-celestial inside .jwx3d-back',
+    !!(st2.querySelector('.jwx3d-back .jwx3d-sky-mood') && st2.querySelector('.jwx3d-back .jwx3d-celestial')));
+  ctl2.update({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 45, azimuth: 170 } },
+  }, { thetaDeg: 35 });
+  const daySvg = st2.querySelector('.jwx3d-celestial').innerHTML;
+  const grade1 = ctl2.getGrade();
+  check('daylight updates celestial SVG with sun disc and sets data-jwx-mood=day',
+    st2.getAttribute('data-jwx-mood') === 'day' && /jwx3d-sun-disc/.test(daySvg) &&
+    grade1 && grade1.mood === 'day' && gradeEvents === 1, { mood: st2.getAttribute('data-jwx-mood'), gradeEvents });
+
+  ctl2.update({
+    'weather.home': { state: 'clear-night', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -15, azimuth: 320 } },
+  }, { thetaDeg: 35 });
+  const nightSvg = st2.querySelector('.jwx3d-celestial').innerHTML;
+  const grade2 = ctl2.getGrade();
+  check('night updates celestial SVG with moon crescent, sets data-jwx-mood=night, and fires onGradeChange',
+    st2.getAttribute('data-jwx-mood') === 'night' && /jwx3d-moon-disc/.test(nightSvg) &&
+    grade2 && grade2.mood === 'night' && gradeEvents === 2, { mood: st2.getAttribute('data-jwx-mood'), gradeEvents });
+
+  ctl2.setEnabled(false);
+  check('disabling weather clears getGrade() -> null and removes data-jwx-mood',
+    ctl2.getGrade() === null && !st2.hasAttribute('data-jwx-mood') && gradeEvents === 3, { gradeEvents });
+  ctl2.destroy();
+  st2.remove();
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
