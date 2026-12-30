@@ -851,6 +851,41 @@ check('exposes normalizeForecastList', typeof WX.normalizeForecastList === 'func
   const none = WX.extractWeatherSample({});
   check('override is a no-op on an unavailable sample',
     WX.applyLocalOverrides(none, states1, { weather3d_cloud_sensor: 'sensor.local_cloud' }) === none);
+
+  // ── Tier 4: outdoor illuminance (lux) grades scene brightness ──────────────
+  const statesLuxDim = Object.assign({}, baseStates, {
+    'sensor.local_lux': { state: '800', attributes: { unit_of_measurement: 'lx' } },
+  });
+  const ovLux = WX.applyLocalOverrides(live, statesLuxDim, { weather3d_illuminance_sensor: 'sensor.local_lux' });
+  check('illuminance override sets a brightness scale + does not mutate input',
+    ovLux !== live && typeof ovLux.illumScale === 'number' && live.illumScale === undefined, ovLux.illumScale);
+  check('illuminance override tags the signature with i + lux value (re-bake on a lux change)',
+    ovLux.sig !== live.sig && /\|ovi:/.test(ovLux.sig), ovLux.sig);
+  check('overcast-daylight lux (~800) grades a touch dim (0.85..0.95)',
+    ovLux.illumScale > 0.85 && ovLux.illumScale < 0.95, ovLux.illumScale);
+
+  const luxAt = (v) => WX.applyLocalOverrides(live, Object.assign({}, baseStates, {
+    'sensor.local_lux': { state: String(v), attributes: { unit_of_measurement: 'lx' } },
+  }), { weather3d_illuminance_sensor: 'sensor.local_lux' }).illumScale;
+  check('night lux (5) grades dim (<=0.75)', luxAt(5) <= 0.75, luxAt(5));
+  check('full-sun lux (60000) grades neutral-to-bright (>=1.0)', luxAt(60000) >= 1.0, luxAt(60000));
+  check('illuminance scale is monotonic in lux', luxAt(5) < luxAt(800) && luxAt(800) < luxAt(60000),
+    { dusk: luxAt(5), overcast: luxAt(800), sun: luxAt(60000) });
+
+  if (typeof WX.computeSceneGrade === 'function') {
+    const gBase = WX.computeSceneGrade(live, WX.computeAtmosphere(live));
+    const gDim = WX.computeSceneGrade(ovLux, WX.computeAtmosphere(ovLux));
+    check('dim illuminance lowers the grade brightness vs no override',
+      !!gDim && !!gBase && gDim.bright < gBase.bright, { base: gBase && gBase.bright, dim: gDim && gDim.bright });
+  }
+
+  check('illuminance accepts a list-valued id (panel picker form)',
+    typeof WX.applyLocalOverrides(live, statesLuxDim, { weather3d_illuminance_sensor: ['sensor.local_lux'] }).illumScale === 'number');
+  const statesLuxBad = Object.assign({}, baseStates, {
+    'sensor.local_lux': { state: 'unknown', attributes: { unit_of_measurement: 'lx' } },
+  });
+  check('non-numeric illuminance sensor is ignored (unchanged)',
+    WX.applyLocalOverrides(live, statesLuxBad, { weather3d_illuminance_sensor: 'sensor.local_lux' }) === live);
 }
 
 // ── Tier 4: forecast scrubbing frames ───────────────────────────────────────

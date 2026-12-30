@@ -2005,11 +2005,28 @@ const JARVISWeather3D = (function () {
     return { n: finiteNum(ent.state), unit: attrs.unit_of_measurement };
   }
 
-  // Refine the live sample with user-configured local sensors. Only the three
-  // variables that map cleanly onto the sample (cloud %, precipitation rate,
-  // wind speed) are overridden; an absent/unavailable/non-numeric sensor leaves
-  // that variable untouched. Never mutates its input; returns a new sample with
-  // a recomputed signature (suffixed so toggling an override always re-bakes).
+  // Map an outdoor illuminance reading (lux) to a gentle multiplicative brightness
+  // scale for the scene grade: deep dusk reads dim, overcast daylight a touch dim,
+  // full sun neutral-to-bright. Log-anchored (lux spans ~0..1e5) and bounded so the
+  // sensor only grades the residence, never blacks it out. null for a bad reading.
+  function _luxToBrightScale(lux) {
+    if (!(typeof lux === 'number' && isFinite(lux) && lux >= 0)) return null;
+    var l = Math.log10(lux < 1 ? 1 : lux); // 0 (<=1 lux) .. ~5 (1e5 lux)
+    var scale;
+    if (l <= 1) scale = 0.74;                       // <=10 lux  (night / deep dusk)
+    else if (l <= 3) scale = 0.74 + (l - 1) * 0.08; // 10..1e3   -> 0.74..0.90 (dusk / overcast)
+    else if (l <= 4) scale = 0.90 + (l - 3) * 0.10; // 1e3..1e4  -> 0.90..1.00 (bright overcast / day)
+    else scale = 1.00 + (l - 4) * 0.06;             // >1e4      -> up to ~1.06 (full sun)
+    return clamp(scale, 0.72, 1.08);
+  }
+
+  // Refine the live sample with user-configured local sensors. Four variables map
+  // cleanly onto the sample: cloud %, precipitation rate and wind speed override
+  // their fields directly, and an outdoor illuminance sensor sets a brightness
+  // scale that gently grades the scene (applied in computeSceneGrade). An absent /
+  // unavailable / non-numeric sensor leaves that variable untouched. Never mutates
+  // its input; returns a new sample with a recomputed signature (suffixed so a
+  // change to any override — including the live lux reading — always re-bakes).
   function applyLocalOverrides(sample, states, cfg) {
     if (!sample || !sample.available || !cfg) return sample;
     var out = null;
@@ -2036,11 +2053,20 @@ const JARVISWeather3D = (function () {
       tags.push('p');
     }
 
+    var illum = _sensorNum(states, cfg.weather3d_illuminance_sensor);
+    if (illum.n !== null) {
+      var illumScale = _luxToBrightScale(illum.n);
+      if (illumScale !== null) { ensure().illumScale = illumScale; tags.push('i'); }
+    }
+
     if (!out) return sample;
     out.cloudPct = clamp(out.cloudPct, 0, 100);
     out.precipIntensity = clamp01(out.precipIntensity);
     out.overrides = tags.join('');
-    out.sig = _sampleSig(out) + '|ov' + out.overrides;
+    // Include the lux-derived brightness scale in the signature so a change to the
+    // live illuminance reading (with cloud/precip/wind unchanged) still re-bakes.
+    out.sig = _sampleSig(out) + '|ov' + out.overrides
+      + (typeof out.illumScale === 'number' ? ':' + out.illumScale.toFixed(3) : '');
     return out;
   }
 
@@ -2361,6 +2387,13 @@ const JARVISWeather3D = (function () {
       tb = lerpNum(tb, 202, frostBlend);
       bright = clamp(bright + snow * 0.12, 0.72, 1.12);
       mix = clamp(mix + snow * 0.06, 0, 0.36);
+    }
+
+    // Tier 4: an outdoor illuminance sensor grades overall scene brightness
+    // (overcast daylight dimmer, full sun a touch brighter). applyLocalOverrides
+    // sets sample.illumScale; absent -> no effect.
+    if (typeof sample.illumScale === 'number' && isFinite(sample.illumScale)) {
+      bright = clamp(bright * sample.illumScale, 0.68, 1.12);
     }
 
     var qSat = Number(qStep(sat, 0.02).toFixed(2));
@@ -4707,6 +4740,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="cfg-row">
         <label>Local wind sensor <span class="mode-bind-sub">optional — a local wind-speed sensor to override the live wind</span></label>
         ${this._renderEntityMulti('weather3d_wind_sensor', (cfg && cfg.weather3d_wind_sensor), { domain: 'sensor', placeholder: 'type to find a wind sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local illuminance sensor <span class="mode-bind-sub">optional — an outdoor lux sensor to grade the scene's brightness (overcast dimmer, full sun brighter)</span></label>
+        ${this._renderEntityMulti('weather3d_illuminance_sensor', (cfg && cfg.weather3d_illuminance_sensor), { domain: 'sensor', placeholder: 'type to find an illuminance sensor…' })}
       </div>`;
   }
 
