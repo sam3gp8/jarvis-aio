@@ -1959,6 +1959,118 @@ const JARVISWeather3D = (function () {
     };
   }
 
+  // ── Tier 4: local sensor overrides + forecast scrubbing ────────────────────
+  // Reproduces extractWeatherSample's signature formula so an overridden or a
+  // forecast-derived sample re-bakes the scene exactly like a live one.
+  function _sampleSig(s) {
+    return [
+      s.entityId || 'none',
+      s.condition,
+      Math.round(s.cloudPct / 2),
+      s.precipKind,
+      Math.round(s.precipIntensity * 20),
+      Math.round(s.windSpeedKmh / 2),
+      (s.windBearingDeg === null || s.windBearingDeg === undefined) ? '-' : Math.round(s.windBearingDeg / 5),
+      Math.round(s.fogDensity * 20),
+      Math.round(s.lightningIntensity * 20),
+      Math.round(s.sunElevationDeg),
+      (s.sunAzimuthDeg === null || s.sunAzimuthDeg === undefined) ? '-' : Math.round(s.sunAzimuthDeg / 5),
+      s.isNight ? 1 : 0,
+      s.moonPhaseKey || '',
+    ].join('|');
+  }
+
+  // Read a numeric local sensor's state + unit; null when absent / unavailable /
+  // non-numeric (clean-room, 100% local — only touches hass.states).
+  function _sensorNum(states, id) {
+    if (!id || !states || typeof states !== 'object') return { n: null, unit: undefined };
+    var ent = states[id];
+    if (!ent || typeof ent.state !== 'string') return { n: null, unit: undefined };
+    if (UNAVAIL[ent.state.trim().toLowerCase()]) return { n: null, unit: undefined };
+    var attrs = ent.attributes || {};
+    return { n: finiteNum(ent.state), unit: attrs.unit_of_measurement };
+  }
+
+  // Refine the live sample with user-configured local sensors. Only the three
+  // variables that map cleanly onto the sample (cloud %, precipitation rate,
+  // wind speed) are overridden; an absent/unavailable/non-numeric sensor leaves
+  // that variable untouched. Never mutates its input; returns a new sample with
+  // a recomputed signature (suffixed so toggling an override always re-bakes).
+  function applyLocalOverrides(sample, states, cfg) {
+    if (!sample || !sample.available || !cfg) return sample;
+    var out = null;
+    var tags = [];
+    function ensure() { if (!out) { out = Object.assign({}, sample); } return out; }
+
+    var cloud = _sensorNum(states, cfg.weather3d_cloud_sensor);
+    if (cloud.n !== null) { ensure().cloudPct = clamp(cloud.n, 0, 100); tags.push('c'); }
+
+    var wind = _sensorNum(states, cfg.weather3d_wind_sensor);
+    if (wind.n !== null) { ensure().windSpeedKmh = Math.max(0, windToKmh(wind.n, wind.unit)); tags.push('w'); }
+
+    var precip = _sensorNum(states, cfg.weather3d_precip_sensor);
+    if (precip.n !== null) {
+      var e = ensure();
+      var mm = Math.max(0, precipToMm(precip.n, precip.unit));
+      var kind = (e.precipKind && e.precipKind !== 'none') ? e.precipKind : 'rain';
+      if (mm <= 0.05) {
+        e.precipIntensity = 0;
+      } else {
+        e.precipKind = kind;
+        e.precipIntensity = precipRateToIntensity(mm, kind);
+      }
+      tags.push('p');
+    }
+
+    if (!out) return sample;
+    out.cloudPct = clamp(out.cloudPct, 0, 100);
+    out.precipIntensity = clamp01(out.precipIntensity);
+    out.overrides = tags.join('');
+    out.sig = _sampleSig(out) + '|ov' + out.overrides;
+    return out;
+  }
+
+  // Turn a weather.get_forecasts hourly payload into an ordered list of scrub
+  // frames. Each frame runs through the exact same normalization as the live
+  // sample (via a synthetic weather entity) so cloud/precip/wind/condition grade
+  // identically. The sun and moon are held at their live values — the scrubber
+  // previews the forecast weather, not the sun's future position (v1 limit).
+  function normalizeForecastList(forecast, liveStates, opts) {
+    opts = opts || {};
+    if (!Array.isArray(forecast) || !forecast.length) return [];
+    var units = opts.units || {};
+    var sun = (liveStates && liveStates['sun.sun']) || null;
+    var moon = (liveStates && liveStates['sensor.moon_phase']) || null;
+    var maxFrames = opts.maxFrames > 0 ? opts.maxFrames : 24;
+    var frames = [];
+    for (var i = 0; i < forecast.length && frames.length < maxFrames; i++) {
+      var f = forecast[i];
+      if (!f || typeof f !== 'object') continue;
+      var cond = typeof f.condition === 'string' ? f.condition.trim().toLowerCase() : '';
+      if (!cond) continue;
+      var attrs = {};
+      if (f.cloud_coverage !== undefined && f.cloud_coverage !== null) attrs.cloud_coverage = f.cloud_coverage;
+      if (f.precipitation !== undefined && f.precipitation !== null) attrs.precipitation = f.precipitation;
+      attrs.precipitation_unit = f.precipitation_unit || units.precipitation_unit;
+      if (f.wind_speed !== undefined && f.wind_speed !== null) attrs.wind_speed = f.wind_speed;
+      attrs.wind_speed_unit = f.wind_speed_unit || units.wind_speed_unit;
+      if (f.wind_bearing !== undefined && f.wind_bearing !== null) attrs.wind_bearing = f.wind_bearing;
+      if (f.visibility !== undefined && f.visibility !== null) attrs.visibility = f.visibility;
+      var fakeStates = {};
+      fakeStates['weather.__jwx_forecast__'] = { state: cond, attributes: attrs };
+      if (sun) fakeStates['sun.sun'] = sun;
+      if (moon) fakeStates['sensor.moon_phase'] = moon;
+      var sample = extractWeatherSample(fakeStates, { weatherEntity: 'weather.__jwx_forecast__' });
+      sample.entityId = opts.entityId || null;
+      sample.forecastIndex = frames.length;
+      sample.datetime = typeof f.datetime === 'string' ? f.datetime : null;
+      sample.temperature = finiteNum(f.temperature);
+      sample.sig = _sampleSig(sample) + '|fc' + frames.length;
+      frames.push({ datetime: sample.datetime, temperature: sample.temperature, sample: sample });
+    }
+    return frames;
+  }
+
   function computeAtmosphere(sample, viewOpts) {
     viewOpts = viewOpts || {};
     var thetaDeg = typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg)
@@ -2895,6 +3007,8 @@ const JARVISWeather3D = (function () {
 
   return {
     extractWeatherSample: extractWeatherSample,
+    applyLocalOverrides: applyLocalOverrides,
+    normalizeForecastList: normalizeForecastList,
     computeAtmosphere: computeAtmosphere,
     moonPhaseFromDate: moonPhaseFromDate,
     computeCelestial: computeCelestial,
