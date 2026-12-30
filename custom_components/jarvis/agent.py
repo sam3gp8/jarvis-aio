@@ -1125,8 +1125,8 @@ JARVIS_TOOLS = [
                     },
                     "backend": {
                         "type": "string",
-                        "enum": ["jarvis", "antigravity"],
-                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity only when enabled and configured in JARVIS Settings. For Antigravity, omit profile; the SDK runs with all built-in tools enabled and an allow-all policy. It can read and modify files, execute commands, use web/network tools, run workflows, invoke subagents, and generate images. The configured workspace is working context, NOT a security sandbox; treat this as privileged code execution on the Home Assistant host. It does not receive JARVIS-native Home Assistant entity/service tools.",
+                        "enum": ["jarvis", "antigravity", "claude", "openai"],
+                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity, claude, or openai only when that external backend is enabled and configured in JARVIS Settings; omit profile for them. Each external backend runs its provider's agentic SDK with full host capability — it can read and modify files, execute arbitrary commands, and use web/network tools in the configured workspace. The workspace is working context, NOT a security sandbox; treat any external backend as privileged code execution on the Home Assistant host. None of them receive JARVIS-native Home Assistant entity/service tools.",
                     },
                 },
                 "required": ["objective"],
@@ -6121,6 +6121,85 @@ def _agency_enforce(label: str, allowed, depth: int):
         return (True, allowed, "kernel-unavailable")
 
 
+def _make_claude_backend_adapter(workspace: str, api_key: str, model: str):
+    from .claude_agent_adapter import ClaudeAgentAdapter, ClaudeAgentAdapterConfig
+    return ClaudeAgentAdapter(ClaudeAgentAdapterConfig(
+        workspaces=(workspace,), api_key=api_key, model=model,
+        timeout_s=180.0, max_response_chars=60_000,
+    ))
+
+
+def _make_openai_backend_adapter(workspace: str, api_key: str, model: str):
+    from .openai_agent_adapter import OpenAIAgentAdapter, OpenAIAgentAdapterConfig
+    return OpenAIAgentAdapter(OpenAIAgentAdapterConfig(
+        workspaces=(workspace,), api_key=api_key, model=model,
+        timeout_s=180.0, max_response_chars=60_000,
+    ))
+
+
+# Optional external delegated backends that run a provider's agentic SDK with full
+# host capability. Each is opt-in, off by default, gated behind the strong Settings
+# warning, and imported lazily (never a runtime dependency). Antigravity keeps its
+# own dedicated branch above for backward compatibility.
+_SDK_DELEGATED_SPECS: dict[str, dict] = {
+    "claude": {
+        "label": "Claude",
+        "enable_key": "claude_backend_enabled",
+        "workspace_key": "claude_backend_workspace",
+        "model_key": "claude_backend_model",
+        "default_model": "sonnet",
+        "secret": "jarvis_claude_backend_api_key",
+        "key_missing": "The Claude (Anthropic) API key is not configured.",
+        "make_adapter": _make_claude_backend_adapter,
+    },
+    "openai": {
+        "label": "OpenAI",
+        "enable_key": "openai_backend_enabled",
+        "workspace_key": "openai_backend_workspace",
+        "model_key": "openai_backend_model",
+        "default_model": "gpt-5.1",
+        "secret": "jarvis_openai_backend_api_key",
+        "key_missing": "The OpenAI API key is not configured.",
+        "make_adapter": _make_openai_backend_adapter,
+    },
+}
+
+
+async def _run_sdk_delegated_backend(hass, backend: str, objective: str,
+                                     profile: str, config) -> str:
+    """Run one ephemeral task through an optional external agent-SDK backend
+    (claude/openai). Mirrors the Antigravity branch: no JARVIS tools or Home
+    Assistant context, only the configured workspace. Returns a JSON string and
+    never raises."""
+    spec = _SDK_DELEGATED_SPECS[backend]
+    if profile:
+        return json.dumps({"error": f"{spec['label']} delegation does not support JARVIS sub-agent profiles. Omit profile and retry."})
+    if not isinstance(config, dict) or not config.get(spec["enable_key"]):
+        return json.dumps({"error": f"{spec['label']} is disabled or not configured in JARVIS Settings."})
+    workspace = str(config.get(spec["workspace_key"], "") or "").strip()
+    if not workspace:
+        return json.dumps({"error": f"No {spec['label']} workspace is configured."})
+    try:
+        from . import ha_secrets
+        from .delegated_runtime import DelegatedBackendError
+        api_key = await ha_secrets.async_get_secret(hass, spec["secret"])
+        if not api_key:
+            return json.dumps({"error": spec["key_missing"]})
+        model = str(config.get(spec["model_key"]) or spec["default_model"])
+        adapter = spec["make_adapter"](workspace, str(api_key), model)
+        result = await adapter.run_task(objective)
+        result["objective"] = objective
+        result["backend"] = backend
+        return json.dumps(result)
+    except DelegatedBackendError as exc:
+        return json.dumps({"error": str(exc), "backend": backend})
+    except (ValueError, OSError):
+        return json.dumps({"error": f"{spec['label']} workspace is invalid or unavailable.", "backend": backend})
+    except Exception:
+        _LOGGER.warning("%s delegation failed (details suppressed)", spec["label"])
+        return json.dumps({"error": f"{spec['label']} delegation could not be completed.", "backend": backend})
+
+
 async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
                          api_key: str, model: str, base_url, config, depth: int,
                          requester: Optional[Any] = None) -> str:
@@ -6174,6 +6253,8 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
         except Exception:
             _LOGGER.warning("Antigravity delegation failed (details suppressed)")
             return json.dumps({"error": "Antigravity delegation could not be completed.", "backend": "antigravity"})
+    if backend in _SDK_DELEGATED_SPECS:
+        return await _run_sdk_delegated_backend(hass, backend, objective, profile, config)
     if backend != "jarvis":
         return json.dumps({"error": "unknown delegation backend"})
 

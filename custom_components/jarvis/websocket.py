@@ -57,6 +57,8 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_update_config)
         websocket_api.async_register_command(hass, ws_set_antigravity_key)
         websocket_api.async_register_command(hass, ws_test_antigravity)
+        websocket_api.async_register_command(hass, ws_set_delegated_backend_key)
+        websocket_api.async_register_command(hass, ws_test_delegated_backend)
         websocket_api.async_register_command(hass, ws_set_lockdown)
         websocket_api.async_register_command(hass, ws_get_knowledge)
         websocket_api.async_register_command(hass, ws_add_knowledge)
@@ -928,6 +930,14 @@ async def ws_get_panel_data(
                 "antigravity_enabled": bool(_runtime_opt(hass, entry, "antigravity_enabled", False)),
                 "antigravity_model": str(_runtime_opt(hass, entry, "antigravity_model", "gemini-4-hydrogen") or "gemini-4-hydrogen"),
                 "antigravity_workspace": str(_runtime_opt(hass, entry, "antigravity_workspace", "") or ""),
+                # Claude / OpenAI delegated backends (same posture as Antigravity:
+                # API keys stay in secrets.yaml and are never echoed back).
+                "claude_backend_enabled": bool(_runtime_opt(hass, entry, "claude_backend_enabled", False)),
+                "claude_backend_model": str(_runtime_opt(hass, entry, "claude_backend_model", "sonnet") or "sonnet"),
+                "claude_backend_workspace": str(_runtime_opt(hass, entry, "claude_backend_workspace", "") or ""),
+                "openai_backend_enabled": bool(_runtime_opt(hass, entry, "openai_backend_enabled", False)),
+                "openai_backend_model": str(_runtime_opt(hass, entry, "openai_backend_model", "gpt-5.1") or "gpt-5.1"),
+                "openai_backend_workspace": str(_runtime_opt(hass, entry, "openai_backend_workspace", "") or ""),
                 "bedroom_areas": list(bedroom_areas or []),
                 "broadcast_group": broadcast_group,
                 # Follow-you entity allowlists (empty = every light/speaker in the
@@ -1812,11 +1822,47 @@ async def ws_get_activity_log(
 # ─── Config update WebSocket command ─────────────────────────────────────────
 
 # Only these keys can be toggled from the panel. Prevents arbitrary writes.
+# Optional external delegated agent backends beyond Antigravity. Each runs a
+# provider's agentic SDK with full host capability, so each is opt-in, off by
+# default, gated behind the strong Settings warning, and its API key is write-only
+# to secrets.yaml (never echoed). The SDK is installed only when enabled.
+_DELEGATED_BACKENDS = {
+    "claude": {
+        "label": "Claude",
+        "enabled_key": "claude_backend_enabled",
+        "workspace_key": "claude_backend_workspace",
+        "model_key": "claude_backend_model",
+        "default_model": "sonnet",
+        "secret": "jarvis_claude_backend_api_key",
+        "requirement": "claude-agent-sdk",
+        "key_hint": "Save an Anthropic API key first.",
+        "marker": "JARVIS_CLAUDE_PIPELINE_OK",
+    },
+    "openai": {
+        "label": "OpenAI",
+        "enabled_key": "openai_backend_enabled",
+        "workspace_key": "openai_backend_workspace",
+        "model_key": "openai_backend_model",
+        "default_model": "gpt-5.1",
+        "secret": "jarvis_openai_backend_api_key",
+        "requirement": "openai-agents",
+        "key_hint": "Save an OpenAI API key first.",
+        "marker": "JARVIS_OPENAI_PIPELINE_OK",
+    },
+}
+
+
 PANEL_WRITABLE_KEYS = {
     # Antigravity delegated backend settings; credentials use a dedicated secret command.
     "antigravity_enabled",
     "antigravity_model",
     "antigravity_workspace",
+    "claude_backend_enabled",
+    "claude_backend_model",
+    "claude_backend_workspace",
+    "openai_backend_enabled",
+    "openai_backend_model",
+    "openai_backend_workspace",
     "ui_language",
     "announcements_enabled",
     "announce_notify_only",      # bool: mute speakers — proactive announcements go to notifications only (#181)
@@ -2695,6 +2741,51 @@ async def ws_update_config(
         connection.send_error(msg["id"], "invalid_model", "Enter a valid model identifier.")
         return
 
+    # Claude / OpenAI delegated backends: same gate as Antigravity — enabling one
+    # requires a saved API key and an existing absolute workspace, and installs the
+    # provider SDK on first enable (never a manifest dependency).
+    for _bk, _bspec in _DELEGATED_BACKENDS.items():
+        if key == _bspec["enabled_key"] and value is True:
+            from . import ha_secrets
+            from pathlib import Path
+            entry_for_check = _get_entry(hass)
+            workspace = str(_runtime_opt(hass, entry_for_check, _bspec["workspace_key"], "") or "")
+            workspace_path = Path(os.path.expandvars(workspace)).expanduser() if workspace else None
+            if not workspace_path or not workspace_path.is_absolute() or not await hass.async_add_executor_job(workspace_path.is_dir):
+                connection.send_error(msg["id"], "delegated_workspace_required", f"Set an existing absolute workspace directory for the {_bspec['label']} backend first.")
+                return
+            if not await ha_secrets.async_get_secret(hass, _bspec["secret"]):
+                connection.send_error(msg["id"], "delegated_key_required", _bspec["key_hint"])
+                return
+            if not _runtime_opt(hass, entry_for_check, _bspec["enabled_key"], False):
+                try:
+                    from homeassistant.requirements import async_process_requirements
+                    await async_process_requirements(hass, DOMAIN, [_bspec["requirement"]])
+                except Exception:
+                    _LOGGER.exception("Could not install the optional %s SDK", _bspec["label"])
+                    connection.send_error(msg["id"], "delegated_dependency_failed", f"Could not install the {_bspec['label']} SDK. Check Home Assistant logs and try again.")
+                    return
+        if key == _bspec["workspace_key"]:
+            from pathlib import Path
+            if value and (not isinstance(value, str) or len(value) > 1024):
+                connection.send_error(msg["id"], "invalid_workspace", "Workspace must be a valid directory path.")
+                return
+            if value:
+                ws_path = Path(os.path.expandvars(value)).expanduser()
+                if not ws_path.is_absolute():
+                    connection.send_error(msg["id"], "invalid_workspace", "Workspace must be an absolute directory path.")
+                    return
+                try:
+                    await hass.async_add_executor_job(lambda p=ws_path: p.mkdir(parents=True, exist_ok=True))
+                    if not await hass.async_add_executor_job(ws_path.is_dir):
+                        raise OSError("path is not a directory")
+                except OSError:
+                    connection.send_error(msg["id"], "invalid_workspace", "JARVIS could not create the workspace directory. Check the path and permissions.")
+                    return
+        if key == _bspec["model_key"] and (not isinstance(value, str) or not value.strip() or len(value) > 200):
+            connection.send_error(msg["id"], "invalid_model", "Enter a valid model identifier.")
+            return
+
     entry = _get_entry(hass)
     if entry is None:
         connection.send_error(msg["id"], "no_entry", "No JARVIS config entry found")
@@ -2869,6 +2960,120 @@ async def ws_test_antigravity(
     except Exception:
         _LOGGER.exception("Antigravity connection diagnostic failed")
         connection.send_result(msg["id"], {"ok": False, "stage": "diagnostic", "error": "Antigravity diagnostic failed; see Home Assistant logs for details."})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/set_delegated_backend_key",
+    vol.Required("backend"): str,
+    vol.Required("api_key"): str,
+})
+@websocket_api.async_response
+async def ws_set_delegated_backend_key(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Store a Claude/OpenAI delegated backend API key in secrets.yaml; never echo it."""
+    backend = str(msg.get("backend") or "").strip().lower()
+    spec = _DELEGATED_BACKENDS.get(backend)
+    if spec is None:
+        connection.send_error(msg["id"], "invalid_backend", "Unknown delegated backend.")
+        return
+    api_key = str(msg.get("api_key") or "").strip()
+    if not api_key or len(api_key) > 4096:
+        connection.send_error(msg["id"], "invalid_key", "Enter a valid API key.")
+        return
+    try:
+        from . import ha_secrets
+        ok = await hass.async_add_executor_job(
+            ha_secrets.set_secret_sync, spec["secret"], api_key,
+            ha_secrets._path_from_hass(hass),
+        )
+        if not ok:
+            connection.send_error(msg["id"], "credential_save_failed", "Could not securely save the API key.")
+            return
+        connection.send_result(msg["id"], {"configured": True})
+    except Exception:
+        _LOGGER.exception("Could not save %s credential", spec["label"])
+        connection.send_error(msg["id"], "credential_save_failed", "Could not securely save the API key.")
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/test_delegated_backend",
+    vol.Required("backend"): str,
+})
+@websocket_api.async_response
+async def ws_test_delegated_backend(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Exercise a Claude/OpenAI backend through JARVIS's real delegation dispatcher."""
+    backend = str(msg.get("backend") or "").strip().lower()
+    spec = _DELEGATED_BACKENDS.get(backend)
+    if spec is None:
+        connection.send_error(msg["id"], "invalid_backend", "Unknown delegated backend.")
+        return
+    entry = _get_entry(hass)
+    if entry is None:
+        connection.send_result(msg["id"], {"ok": False, "stage": "configuration", "error": "JARVIS config entry is unavailable."})
+        return
+    config = {
+        spec["enabled_key"]: _runtime_opt(hass, entry, spec["enabled_key"], False),
+        spec["model_key"]: _runtime_opt(hass, entry, spec["model_key"], spec["default_model"]),
+        spec["workspace_key"]: _runtime_opt(hass, entry, spec["workspace_key"], ""),
+    }
+    if not config[spec["enabled_key"]]:
+        connection.send_result(msg["id"], {"ok": False, "stage": "configuration", "error": f"Enable the {spec['label']} backend before running the test."})
+        return
+    marker = spec["marker"]
+    objective = (
+        f"Connection diagnostic: respond with exactly the text '{marker}'. "
+        "Do not inspect, read, or modify workspace files."
+    )
+    try:
+        from . import agent
+        raw = await asyncio.wait_for(
+            agent._run_delegated(
+                hass,
+                {"objective": objective, "backend": backend},
+                persona="diagnostic",
+                provider_name="diagnostic",
+                api_key="",
+                model="",
+                base_url=None,
+                config=config,
+                depth=0,
+                requester=None,
+            ),
+            timeout=195.0,
+        )
+        import json
+        try:
+            result = json.loads(raw) if isinstance(raw, str) else {"result": str(raw)}
+        except (TypeError, ValueError):
+            result = {"result": str(raw)}
+        if result.get("error"):
+            connection.send_result(msg["id"], {
+                "ok": False, "stage": "delegation", "error": str(result["error"])[:500],
+                "backend": result.get("backend", backend),
+            })
+            return
+        response = str(result.get("text", "")).strip()
+        passed = marker in response
+        connection.send_result(msg["id"], {
+            "ok": passed,
+            "stage": "complete" if passed else "provider_response",
+            "backend": result.get("backend", backend),
+            "model": result.get("model", config[spec["model_key"]]),
+            "response": response[:1000],
+            "error": None if passed else "The provider responded, but the diagnostic marker was not returned.",
+        })
+    except asyncio.TimeoutError:
+        connection.send_result(msg["id"], {"ok": False, "stage": "timeout", "error": f"{spec['label']} diagnostic exceeded 195 seconds."})
+    except Exception:
+        _LOGGER.exception("%s connection diagnostic failed", spec["label"])
+        connection.send_result(msg["id"], {"ok": False, "stage": "diagnostic", "error": f"{spec['label']} diagnostic failed; see Home Assistant logs for details."})
 
 
 @websocket_api.websocket_command({
