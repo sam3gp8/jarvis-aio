@@ -1,7 +1,8 @@
-// End-to-end garage-door render check with the REAL saved plan (editor
-// units x0.2 = feet, outdoor rooms filtered exactly like _planToFeet).
+// End-to-end garage-door render check with the LIVE saved plan
+// (jarvis/config.json, editor units x0.2 = feet, outdoor rooms filtered
+// exactly like _planToFeet; outdoor rects passed via opts.outdoorRects).
 // Asserts the bay doors (cls 'gdoor') land on the SOUTH edge of the garage
-// (y+d = 30.0 ft, facing the Einfahrt driveway), not the north edge.
+// (y+d = 26.8 ft, facing the Einfahrt driveway), not the north edge.
 // Run: node tests/unit/cam-3d-garage-render.test.js
 'use strict';
 const fs = require('fs');
@@ -14,8 +15,8 @@ if (closeIdx < 0) throw new Error('JARVIS3D IIFE close not found');
 const iife = src.slice(start + 'const JARVIS3D = '.length, closeIdx + 2); // include the closing '}'
 const JARVIS3D = eval(iife + ')()'); // iife starts with '(function ...' — close the paren, then call
 
-// Real plan, editor units (from HA config floor_plan_rooms), converted
-// exactly like _planToFeet: outdoor rooms dropped, d = h * 0.2.
+// Live plan, editor units (from jarvis/config.json), converted exactly like
+// _planToFeet: outdoor rooms dropped, d = h * 0.2.
 const FT = 0.2;
 function toFeet(rooms) {
   return rooms.filter(r => r.type !== 'outdoor').map(r => ({
@@ -24,37 +25,50 @@ function toFeet(rooms) {
     type: r.type, roof: r.roof, ridge_axis: r.ridge_axis,
   }));
 }
+function outdoorRects(rooms) {
+  return rooms.filter(r => r.type === 'outdoor')
+    .map(r => ({ x: r.x * FT, y: r.y * FT, w: r.w * FT, d: r.h * FT }));
+}
+const raw1f = [
+  { name: 'Küche', x: 145, y: -16, w: 83, h: 86, type: 'room' },
+  { name: 'Wohnzimmer', x: 120, y: 70, w: 108, h: 64, type: 'room' },
+  { name: 'Mamas Zimmer', x: 22, y: 70, w: 98, h: 64, type: 'room' },
+  { name: 'Flur', x: 22, y: -16, w: 123, h: 86, type: 'room' },
+  { name: 'Bad', x: 22, y: -16, w: 100, h: 37, type: 'bath' },
+  { name: 'Kladovka', x: 22, y: 21, w: 50, h: 26, type: 'room' },
+  { name: 'Haupteingang', x: 90, y: -52, w: 79, h: 36, type: 'room' },
+  { name: 'Garten', x: -874, y: -134, w: 741, h: 412, type: 'outdoor' },
+  { name: 'Einfahrt', x: -133, y: 134, w: 433, h: 143, type: 'outdoor' },
+  { name: 'Vorgarten', x: -133, y: -139, w: 434, h: 273, type: 'outdoor' },
+  { name: 'Strasse', x: 300, y: -488, w: 470, h: 800, type: 'outdoor' },
+  { name: 'Werkstatt', x: -133, y: -64, w: 110, h: 198, type: 'room' },
+  { name: 'Kellertreppe', x: 94, y: 21, w: 28, h: 49, type: 'room' },
+  { name: 'Gewächshaus', x: -685, y: -44, w: 83, h: 130, type: 'room' },
+  { name: 'Holz Schuppen', x: -631, y: 168, w: 326, h: 98, type: 'room' },
+  { name: 'Gartenhaus', x: -834, y: 182, w: 164, h: 84, type: 'room' },
+  { name: 'Garage', x: -23, y: 21, w: 45, h: 113, type: 'garage' },
+];
 const plan = {
-  '1f': toFeet([
-    { name: 'Garage', x: 67, y: 37, w: 48, h: 113, type: 'room' },
-    { name: 'Küche', x: 238, y: 0, w: 62, h: 86, type: 'room' },
-    { name: 'Wohnzimmer', x: 213, y: 86, w: 87, h: 64, type: 'room' },
-    { name: 'Mamas Zimmer', x: 115, y: 86, w: 98, h: 64, type: 'room' },
-    { name: 'Flur', x: 115, y: 0, w: 123, h: 86, type: 'room' },
-    { name: 'Bad', x: 115, y: 0, w: 100, h: 37, type: 'bath' },
-    { name: 'Kladovka', x: 115, y: 37, w: 43, h: 26, type: 'room' },
-    { name: 'Haupteingang', x: 201, y: -31, w: 60, h: 31, type: 'room' },
-    { name: 'Werkstadt', x: 0, y: -32, w: 67, h: 182, type: 'room' },
-  ]),
+  '1f': toFeet(raw1f),
   '2f': toFeet([
-    { name: 'Saschas Zimmer', x: 238, y: 0, w: 62, h: 86, type: 'room' },
-    { name: 'Edis Zimmer', x: 257, y: 86, w: 43, h: 64, type: 'room' },
-    { name: 'Mitte', x: 202, y: 86, w: 55, h: 64, type: 'room' },
-    { name: 'Sascha Alt', x: 115, y: 86, w: 87, h: 64, type: 'room' },
-    { name: 'Putins Zimmer', x: 115, y: 0, w: 87, h: 86, type: 'room' },
-    { name: 'Bad Oben', x: 201, y: -32, w: 60, h: 32, type: 'bath' },
-    { name: 'Flur Oben', x: 202, y: 0, w: 36, h: 86, type: 'room' },
-    { name: 'Treppe', x: 202, y: 13, w: 19, h: 73, type: 'stairs' },
-    { name: 'Werkstadt Dachboden', x: -1, y: -32, w: 68, h: 182, type: 'room' },
+    { name: 'Saschas Zimmer', x: 145, y: -16, w: 83, h: 86, type: 'room' },
+    { name: 'Edis Zimmer', x: 175, y: 70, w: 53, h: 64, type: 'room' },
+    { name: 'Mitte', x: 120, y: 70, w: 55, h: 64, type: 'room' },
+    { name: 'Sascha Alt', x: 22, y: 70, w: 98, h: 64, type: 'room' },
+    { name: 'Putins Zimmer', x: 22, y: -16, w: 87, h: 86, type: 'room' },
+    { name: 'Bad Oben', x: 90, y: -52, w: 79, h: 36, type: 'bath' },
+    { name: 'Flur Oben', x: 109, y: -16, w: 36, h: 86, type: 'room' },
+    { name: 'Treppe', x: 109, y: -3, w: 19, h: 73, type: 'stairs' },
+    { name: 'Werkstadt Dachboden', x: -133, y: -64, w: 110, h: 198, type: 'room' },
   ]),
   bsmt: toFeet([
-    { name: 'Basement', x: 172, y: 0, w: 128, h: 151, type: 'room' },
-    { name: 'Stairs', x: 175, y: 2, w: 29, h: 49, type: 'stairs' },
-    { name: 'Keller Küche', x: 231, y: 2, w: 66, h: 83, type: 'room' },
-    { name: 'Weinkeller', x: 267, y: 87, w: 31, h: 62, type: 'room' },
+    { name: 'Basement', x: 100, y: -16, w: 128, h: 150, type: 'room' },
+    { name: 'Stairs', x: 101, y: -16, w: 28, h: 76, type: 'stairs' },
+    { name: 'Keller Küche', x: 162, y: -16, w: 66, h: 83, type: 'room' },
+    { name: 'Weinkeller', x: 197, y: 67, w: 31, h: 67, type: 'room' },
   ]),
 };
-const built = JARVIS3D.build({ floor: 'all', plan, elements: { '1f': [] }, garage: {} });
+const built = JARVIS3D.build({ floor: 'all', plan, elements: { '1f': [] }, garage: {}, outdoorRects: outdoorRects(raw1f) });
 const doors = built.faces.filter(f => f.cls && f.cls.indexOf('gdoor') >= 0);
 let fails = 0;
 function check(label, ok, extra) {
@@ -63,7 +77,7 @@ function check(label, ok, extra) {
 }
 check('garage bay doors are drawn', doors.length > 0, doors.length + ' faces');
 const ys = doors.map(f => f.p[0][1]);
-check('all bay doors on the SOUTH edge (y ~ 30.2, not north y ~ 7.4)',
-  ys.length > 0 && ys.every(y => Math.abs(y - 30.2) < 0.5), 'ys=' + [...new Set(ys.map(y => +y.toFixed(2)))].join(','));
+check('all bay doors on the SOUTH edge (y ~ 26.86, not north y ~ 4.14)',
+  ys.length > 0 && ys.every(y => Math.abs(y - 26.86) < 0.5), 'ys=' + [...new Set(ys.map(y => +y.toFixed(2)))].join(','));
 console.log(fails ? fails + ' FAILURES' : 'ALL PASS');
 process.exit(fails ? 1 : 0);

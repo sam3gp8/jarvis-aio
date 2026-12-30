@@ -1,10 +1,11 @@
 // Garage bay-door wall selection — extracted from the real jarvis-panel.js.
-// Regression: with no door element on the garage room, the old global
-// miny/maxy heuristic put every bay on the north edge (outdoor rooms like
-// Strasse/Garten/Einfahrt made miny=-90/maxy=60, so the garage never
-// "touched" either). The opening belongs on the edge bordering the outdoor
-// driveway (Einfahrt starts exactly at the garage's south edge).
-// Values below are the real saved plan, converted editor units x0.2 (feet).
+// Regression (live plan from jarvis/config.json, editor units x0.2 = feet):
+// the garage's south edge is y+d=26.8 ft, but detached buildings
+// (Holz Schuppen/Gartenhaus) push the global maxy to 53.2 ft, so the old
+// miny/maxy heuristic never fired and every bay landed on the north edge.
+// The driveway (Einfahrt) starts exactly at the garage's south edge —
+// adjacency is checked against caller-supplied outdoor rects (feet), since
+// _planToFeet drops outdoor rooms from the model plan.
 // Run: node tests/unit/cam-3d-garage-door.test.js
 'use strict';
 const fs = require('fs');
@@ -26,32 +27,35 @@ function check(label, ok, extra) {
 }
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
 
-// Real plan (feet): Garage x=13.4 y=7.4 w=9.6 d=22.6; Einfahrt (outdoor)
-// x=0 y=30 w=76 d=30 — its north edge IS the garage's south edge (y=30).
+// Live plan (feet): Garage x=-4.6 y=4.2 w=9.0 d=22.6 (south edge 26.8);
+// Einfahrt (outdoor) x=-26.6 y=26.8 w=86.6 d=28.6 — its north edge IS the
+// garage's south edge. Global extents incl. detached buildings: miny=-12.8,
+// maxy=53.2.
 const plan = { '1f': [
-  { name: 'Garage', x: 13.4, y: 7.4, w: 9.6, d: 22.6, type: 'room' },
-  { name: 'Einfahrt', x: 0, y: 30, w: 76, d: 30, type: 'outdoor' },
-  { name: 'Strasse', x: 76, y: -90, w: 94, d: 160, type: 'outdoor' },
+  { name: 'Garage', x: -4.6, y: 4.2, w: 9.0, d: 22.6, type: 'garage' },
+  { name: 'Werkstatt', x: -26.6, y: -12.8, w: 22, d: 39.6, type: 'room' },
 ] };
-const MINY = -90, MAXY = 60; // global extents incl. outdoor rooms
+const OUTS = [
+  { x: -26.6, y: 26.8, w: 86.6, d: 28.6 },   // Einfahrt
+  { x: -174.8, y: -26.8, w: 148.2, d: 82.4 }, // Garten
+  { x: 60, y: -97.6, w: 94, d: 160 },         // Strasse
+];
+const MINY = -12.8, MAXY = 53.2;
 
-let r = _garageDoorWall(plan, { '1f': [] }, MINY, MAXY);
-check('no door element: bays on the south (driveway) edge', r && near(r.gy, 30, 0.01) && r.side === 'back', JSON.stringify(r));
+let r = _garageDoorWall(plan, { '1f': [] }, MINY, MAXY, OUTS);
+check('no door element: bays on the south (driveway) edge', r && near(r.gy, 26.8, 0.01) && r.side === 'back', JSON.stringify(r));
 
-r = _garageDoorWall(plan, { '1f': [{ type: 'door', kind: 'exterior', wall: 'front', room: 'Garage', w: 10 }] }, MINY, MAXY);
-check('placed bay door on front wins over driveway rule', r && near(r.gy, 7.4, 0.01) && r.side === 'front', JSON.stringify(r));
+r = _garageDoorWall(plan, { '1f': [{ type: 'door', kind: 'exterior', wall: 'front', room: 'Garage', w: 10 }] }, MINY, MAXY, OUTS);
+check('placed bay door on front wins over driveway rule', r && near(r.gy, 4.2, 0.01) && r.side === 'front', JSON.stringify(r));
 
-r = _garageDoorWall(plan, { '1f': [{ type: 'door', kind: 'exterior', wall: 'back', room: 'Garage', w: 10 }] }, MINY, MAXY);
-check('placed bay door on back wins', r && near(r.gy, 30, 0.01) && r.side === 'back', JSON.stringify(r));
+r = _garageDoorWall(plan, { '1f': [{ type: 'door', kind: 'exterior', wall: 'back', room: 'Garage', w: 10 }] }, MINY, MAXY, OUTS);
+check('placed bay door on back wins', r && near(r.gy, 26.8, 0.01) && r.side === 'back', JSON.stringify(r));
 
-r = _garageDoorWall(plan, { '1f': [{ type: 'door', kind: 'exterior', wall: 'back', room: 'Garage', w: 4 }] }, MINY, MAXY);
-check('pedestrian-width door (<=5 ft) does not steer; driveway rule applies', r && near(r.gy, 30, 0.01) && r.side === 'back', JSON.stringify(r));
+r = _garageDoorWall(plan, { '1f': [{ type: 'door', kind: 'exterior', wall: 'back', room: 'Garage', w: 4 }] }, MINY, MAXY, OUTS);
+check('pedestrian-width door (<=5 ft) does not steer; driveway rule applies', r && near(r.gy, 26.8, 0.01) && r.side === 'back', JSON.stringify(r));
 
-r = _garageDoorWall({ '1f': [{ name: 'Garage', x: 10, y: -90, w: 9.6, d: 22.6, type: 'room' }] }, { '1f': [] }, MINY, MAXY);
-check('no outdoor adjacency: falls back to global miny edge', r && near(r.gy, -90, 0.01) && r.side === 'front', JSON.stringify(r));
-
-r = _garageDoorWall({ '1f': [{ name: 'Garage', x: 10, y: 37.4, w: 9.6, d: 22.6, type: 'room' }] }, { '1f': [] }, MINY, MAXY);
-check('no outdoor adjacency: falls back to global maxy edge', r && near(r.gy, 60, 0.01) && r.side === 'back', JSON.stringify(r));
+r = _garageDoorWall(plan, { '1f': [] }, MINY, MAXY, []);
+check('no outdoor rects: falls back to north edge (old behaviour, kept as last resort)', r && near(r.gy, 4.2, 0.01) && r.side === 'front', JSON.stringify(r));
 
 console.log(fails ? fails + ' FAILURES' : 'ALL PASS');
 process.exit(fails ? 1 : 0);

@@ -808,7 +808,7 @@ const JARVIS3D = (function () {
   // extents — outdoor rooms (Strasse/Garten/Einfahrt) make miny/maxy a
   // useless heuristic, and the old g.y fallback put every bay on the north
   // edge. Last resort: the global-extremes heuristic.
-  function _garageDoorWall(plan, elements, miny, maxy) {
+  function _garageDoorWall(plan, elements, miny, maxy, outdoorRects) {
     var g = null;
     (plan['1f'] || []).forEach(function (r) { if (!g && String(r.name).toLowerCase().indexOf('garage') >= 0) g = r; });
     if (!g) return null;
@@ -818,10 +818,12 @@ const JARVIS3D = (function () {
     var el = cands.length && (cands[0].w || 0) > 5 ? cands[0] : null;
     if (el && el.wall === 'front') return { gy: g.y, side: 'front' };
     if (el && el.wall === 'back') return { gy: g.y + g.d, side: 'back' };
+    // _planToFeet drops outdoor rooms, so adjacency must come from the
+    // caller-supplied feet rects (Einfahrt etc.) — not from plan['1f'].
+    var outs = Array.isArray(outdoorRects) ? outdoorRects : [];
     var sharesOutdoorEdge = function (yEdge) {
-      for (var i = 0; i < (plan['1f'] || []).length; i++) {
-        var r = plan['1f'][i];
-        if (r === g || r.type !== 'outdoor') continue;
+      for (var i = 0; i < outs.length; i++) {
+        var r = outs[i];
         var sharesY = Math.abs(r.y - yEdge) < 1.5 || Math.abs((r.y + (r.d || r.h || 0)) - yEdge) < 1.5;
         if (sharesY && r.x <= g.x + g.w + 1.5 && r.x + r.w >= g.x - 1.5) return true;
       }
@@ -1103,7 +1105,7 @@ const JARVIS3D = (function () {
     });
     if (garageRoom) {
       var g = garageRoom;
-      var _gw = _garageDoorWall(plan, opts.elements, miny, maxy);
+      var _gw = _garageDoorWall(plan, opts.elements, miny, maxy, opts.outdoorRects);
       // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
       // garageDoorsOn keeps a 1.8 ft jamb gap each side: widen by it so the door itself spans door_span
       var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? [g.door_span[0] - 1.8, g.door_span[1] + 1.8] : [g.x + 0.5, g.x + g.w - 0.5];
@@ -5726,6 +5728,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return out;
   }
   _house3dPlan() { return this._planToFeet(this._getFloorPlan()); }
+  // 1f outdoor rooms (driveway, garden) as FEET rects — _planToFeet drops
+  // them from the model plan, but garage-door placement needs the driveway
+  // edge they border.
+  _outdoorRects1f(rawPlan) {
+    const FT = 0.2;
+    return (((rawPlan || {})['1f'] || {}).rooms || [])
+      .filter(r => r.type === 'outdoor')
+      .map(r => ({ x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT }));
+  }
 
   // Placed openings -> feet, with open/closed resolved from each mapped sensor
   // (v7.94.0). When the opening anchors to a room-edge or the footprint, the
@@ -6030,7 +6041,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const spec = this._houseSpec();
       const garage = this._house3dGarage();
       const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage, tilt: true });
-      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(), pan: this._editorPan || [0, 0] });
+      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(), pan: this._editorPan || [0, 0], outdoorRects: this._outdoorRects1f(this._getEditingPlan()) });
     } catch (e) { return '<div class="fp-3d-empty">3D preview</div>'; }
   }
   _refreshEditorPreview() {
@@ -6232,6 +6243,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
       openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(),
       pan: this._house3dPan || [0, 0],
+      outdoorRects: this._outdoorRects1f(this._getFloorPlan()),
       devicePins: this._house3dShowDevices ? this._house3dDevicePins(floor) : null,
       cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null
     });
