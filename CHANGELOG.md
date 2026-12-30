@@ -1,3 +1,13 @@
+## [9.356.0] — Fix `/jarvis-kiosk` black screen (container-sized frame collapsed to 0 height)
+
+Fixes the released Wall-Tablet Kiosk (`/jarvis-kiosk`, v9.354.0+) rendering as a black screen inside Home Assistant.
+
+- **Root cause.** `.kiosk-frame` uses `container-type: size` (size containment) to drive its Container-Query layout, which requires a *definite* height. Its `height: 100%` was indefinite — Home Assistant's `ha-panel-custom` host passes no definite height down to the custom element, and `:host { min-height: 100vh }` does not make `height` definite for a size-contained child — so the frame collapsed to `0` (measured `316×0`) and every tile rendered at zero height.
+- **Fix (`jarvis-kiosk.js`, CSS only).** Give `:host` and `.kiosk-frame` a definite viewport height (`100dvh`, with a `100vh` fallback for older Android/WebView), so size containment resolves and the kiosk fills the screen inside HA's panel layout, standalone, and Fully Kiosk / tablet WebViews.
+
+Frontend-only CSS fix — no behavioural, kernel, actuation, or backend changes.
+
+
 ## [9.355.0] — Live 3D Residence Weather Overlay (Tier 1)
 
 Adds a clean-room, 100% local (MIT, zero external APIs) live atmospheric weather overlay to the rotatable 3D Residence view across both `/jarvis` and `/jarvis-kiosk` — Tier 1 of the 4-tier 3D weather parity roadmap:
