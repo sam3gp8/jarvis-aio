@@ -817,7 +817,8 @@ const JARVIS3D = (function () {
       var bayOpen = baysState && baysState[i] && baysState[i].open;
       if (bayOpen) {
         // door rolled up: amber opening + a raised panel at the top
-        F(L, [[gx,yF+n-0.35,z0],[gx+dw,yF+n-0.35,z0],[gx+dw,yF+n-0.35,z1-1.4],[gx,yF+n-0.35,z1-1.4]], 'rgba(255,170,40,0.12)', C.doorOpenS, 0.6, { cls: 'door-open' });
+        var _openOff = side === 'back' ? 0.35 : -0.35; // open-bay panel sits outward on 'back' too
+        F(L, [[gx,yF+n+_openOff,z0],[gx+dw,yF+n+_openOff,z0],[gx+dw,yF+n+_openOff,z1-1.4],[gx,yF+n+_openOff,z1-1.4]], 'rgba(255,170,40,0.12)', C.doorOpenS, 0.6, { cls: 'door-open' });
         F(L, [[gx,yF+n,z1-1.4],[gx+dw,yF+n,z1-1.4],[gx+dw,yF+n,z1],[gx,yF+n,z1]], C.doorOpen, C.doorOpenS, 1.0, { cls: 'gdoor door-open' });
         if (GL) GL.push({ p: [[gx-1.2,yF+n,z0],[gx+dw+1.2,yF+n,z0],[gx+dw+1.2,yF+n,z1+1.2],[gx-1.2,yF+n,z1+1.2]], f: C.doorOpenGlow });
       } else {
@@ -977,7 +978,12 @@ const JARVIS3D = (function () {
         if (!(cx > m.x0 + 0.01 && cx < m.x1 - 0.01 && cy > m.y0 + 0.01 && cy < m.y1 - 0.01)) return;
         if (_hasAbove(r)) anyAbove = true; else tops.push(_roomTop(r, _planZ('1f')));
       });
-      return (anyAbove || !tops.length) ? eave : Math.max.apply(null, tops);
+      // eave: wall top for pitched roofs. flatTop: flat-slab height — the
+      // storey ceiling (ztop) only when a storey sits above this mass,
+      // else the mass's own room tops (a detached shed's flat roof must
+      // sit on its own 6.6 ft walls, not float at ztop).
+      var ownTop = tops.length ? Math.max.apply(null, tops) : eave;
+      return { eave: (anyAbove || !tops.length) ? eave : ownTop, flatTop: anyAbove ? ztop : ownTop };
     };
     if (_xr.length && (plan['1f'] || []).length) {
       _xr.forEach(function (q) {
@@ -1076,10 +1082,14 @@ const JARVIS3D = (function () {
       var _gdCands = ((opts.elements && opts.elements['1f']) || []).filter(function (e) {
         return e.type === 'door' && String(e.room || '').toLowerCase() === String(g.name).toLowerCase() && e.kind !== 'interior' && e.kind !== 'cased';
       }).sort(function (a, b) { return (b.w || 0) - (a.w || 0); });
-      var _gdEl = _gdCands.length && (_gdCands[0].w || 0) > 25 ? _gdCands[0] : null;
+      // opts.elements arrive in FEET (_elementsToFeet, * 0.2): a bay door is
+      // >5 ft wide (pedestrian doors are ~4 ft). A >25 threshold compared
+      // feet against editor units and disabled placed-wall steering.
+      var _gdEl = _gdCands.length && (_gdCands[0].w || 0) > 5 ? _gdCands[0] : null;
       var _gSide = null;
       if (_gdEl && _gdEl.wall === 'front') { gy = g.y; _gSide = 'front'; }
       else if (_gdEl && _gdEl.wall === 'back') { gy = g.y + g.d; _gSide = 'back'; }
+      else _gSide = Math.abs(gy - (g.y + g.d)) < TOL ? 'back' : 'front'; // heuristic fallback: keep offset outward too
       // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
       // garageDoorsOn keeps a 1.8 ft jamb gap each side: widen by it so the door itself spans door_span
       var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? [g.door_span[0] - 1.8, g.door_span[1] + 1.8] : [g.x + 0.5, g.x + g.w - 0.5];
@@ -1221,10 +1231,7 @@ const JARVIS3D = (function () {
       _fm.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
       _fm.forEach(function (m, mi) {
         var _rs = _roofExt(m, mi === 0), _me = _massEave(m);
-        // Flat slabs sit at the storey ceiling (ztop), not the mass eave:
-        // a 1.5-storey house's flat roof must cap at the attic floor,
-        // not float at the tallest room top.
-        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me, minRise, ztop);
+        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me.eave, minRise, _me.flatTop);
         if (mi === 0) roof = _r;
       });
     }
@@ -1239,10 +1246,10 @@ const JARVIS3D = (function () {
       if (!houseRect) {
         var hmasses = _footprintMasses(houseRooms);
         hmasses.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
-        hmasses.forEach(function (m, mi) { var _rs = _roofExt(m, mi === 0), _me = _massEave(m); var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me, minRise, _me); if (mi === 0) roof = _r; });
+        hmasses.forEach(function (m, mi) { var _rs = _roofExt(m, mi === 0), _me = _massEave(m); var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me.eave, minRise, _me.flatTop); if (mi === 0) roof = _r; });
       } else {
         var _rsh = _roofExt({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }, true), _meh = _massEave({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 });
-        roof = roofOver(L, GL, _roomRoof({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }), _rsh.x0, _rsh.y0, _rsh.x1, _rsh.y1, _meh, minRise, _meh);
+        roof = roofOver(L, GL, _roomRoof({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }), _rsh.x0, _rsh.y0, _rsh.x1, _rsh.y1, _meh.eave, minRise, _meh.flatTop);
       }
       // attached garage: low, shallow-pitch roof over its ACTUAL bbox (spans its real depth)
       // — honor a per-room roof override when the user set one; eave = the
@@ -1256,12 +1263,12 @@ const JARVIS3D = (function () {
         _masses.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
         _masses.forEach(function (m, mi) {
           var _rs = _roofExt(m, mi === 0), _me = _massEave(m);
-          var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me, minRise, _me);
+          var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me.eave, minRise, _me.flatTop);
           if (mi === 0) roof = _r;   // largest mass is the dormer reference
         });
       } else {
         var _rs2 = _roofExt({ x0: minx, y0: miny, x1: maxx, y1: maxy }, _mCnt <= 1), _me2 = _massEave({ x0: minx, y0: miny, x1: maxx, y1: maxy });
-        roof = roofOver(L, GL, _roomRoof({ x0: minx, y0: miny, x1: maxx, y1: maxy }), _rs2.x0, _rs2.y0, _rs2.x1, _rs2.y1, _me2, minRise, _me2);
+        roof = roofOver(L, GL, _roomRoof({ x0: minx, y0: miny, x1: maxx, y1: maxy }), _rs2.x0, _rs2.y0, _rs2.x1, _rs2.y1, _me2.eave, minRise, _me2.flatTop);
       }
     }
 
@@ -1669,6 +1676,14 @@ const JARVIS3D = (function () {
         for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); best = Math.min(best, r[1] * Math.cos(PITCH) - r[2] * Math.sin(PITCH)); }
         return best;
       };
+      // Centroid depth for ground polygons: a large z=0 footprint sorted by
+      // nearest vertex paints ON TOP of walls/roofs it overlaps. Centroid
+      // keeps ground context behind the buildings it lies in front of.
+      var _centroidDepth = function (pts) {
+        var t = theta * Math.PI / 180, cy = 0, cz = 0;
+        for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); cy += r[1]; cz += r[2]; }
+        return (cy / pts.length) * Math.cos(PITCH) - (cz / pts.length) * Math.sin(PITCH);
+      };
       for (var ci = 0; ci < opts.cameraCones.length; ci++) {
         var cv = opts.cameraCones[ci];
         if (!cv.surf || !cv.surf.length) continue;
@@ -1684,12 +1699,16 @@ const JARVIS3D = (function () {
         // shadow = dark fill + dashed outline. Pushed footprint-first so
         // the stable sort draws the shadow over it.
         if (cv.fp && cv.fp.length >= 3) {
-          drawables.push({ d: _nearDepth(cv.fp),
+          drawables.push({ d: _centroidDepth(cv.fp),
             html: '<polygon class="iso-cam-fp" points="' + pp(cv.fp) + '" fill="' + _hexA2(cc2, 0.12) + '" stroke="' + _hexA2(cc2, 0.85) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>' });
         }
-        if (cv.fpShadow && cv.fpShadow.length >= 3) {
-          drawables.push({ d: _nearDepth(cv.fpShadow),
-            html: '<polygon class="iso-cam-shadow" points="' + pp(cv.fpShadow) + '" fill="rgba(0,0,0,0.35)" stroke="' + _hexA2(cc2, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>' });
+        // Shadow: OUTLINE ONLY (dashed). A filled fan from the apex's
+        // ground point shaded the VISIBLE ground in front of the blocking
+        // building (inverted); an outline arc marks "view blocked here"
+        // without painting over visible ground.
+        if (cv.fpShadow && cv.fpShadow.length >= 2) {
+          drawables.push({ d: _centroidDepth(cv.fpShadow),
+            html: '<polyline class="iso-cam-shadow" points="' + pp(cv.fpShadow.slice(1)) + '" fill="none" stroke="' + _hexA2(cc2, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>' });
         }
         // Occluder ground rims: ONLY the polygon edges a first-hit interior
         // ray actually stopped at, drawn as a CONTINUOUS (solid) camera-
@@ -6284,10 +6303,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const d = [cf * Math.cos(theta), cf * Math.sin(theta), sf];
     const tMax = rangeFt / Math.max(cf, 0.05);
     // Frustum-plane cap: terminate where the ray crosses the plane
-    // perpendicular to the camera axis at axial distance dist3d (tPlane),
-    // not on a sphere of radius dist3d — otherwise the far face bulges and
-    // near-vertical rays shrink via max(cf, 0.05).
-    let best = tPlane != null ? Math.min(tMax, tPlane) : tMax;
+    // perpendicular to the camera axis at axial distance dist3d (tPlane).
+    // tPlane >= dist3d >= tMax always, so Math.min(tMax, tPlane) would
+    // always pick the sphere cap — use the plane as the cap itself.
+    const tCap = tPlane != null ? tPlane : tMax;
+    let best = tCap;
     // Sloped gable/hip roofs of topmost rooms: a ray entering the roof
     // volume must stop at the slope surface (or the gable-end triangle),
     // not fly through it — the horizontal ceiling plane alone only stops
@@ -6357,12 +6377,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const t = (ceilZ - apex[2]) / sf;
       if (t > 0.05 && t < best) best = t;
     }
-    const ex = apex[0] + tMax * cf * Math.cos(theta), ey = apex[1] + tMax * cf * Math.sin(theta);
+    const ex = apex[0] + tCap * cf * Math.cos(theta), ey = apex[1] + tCap * cf * Math.sin(theta);
+    // Near-vertical rays (cf ~ 0) cannot hit vertical walls except at the
+    // apex; skip the wall search instead of dividing by ~0.
+    if (cf < 1e-6) return [apex[0] + best * d[0], apex[1] + best * d[1], apex[2] + best * d[2]];
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
       const ip = this._segIntersect(apex[0], apex[1], ex, ey, w.x0, w.y0, w.x1, w.y1);
       if (!ip) continue;
-      const t = Math.hypot(ip.x - apex[0], ip.y - apex[1]) / Math.max(cf, 0.05);
+      const t = Math.hypot(ip.x - apex[0], ip.y - apex[1]) / cf;
       if (t <= 0.05 || t >= best) continue;
       const z = apex[2] + t * sf;
       if (wallZCheck !== false && (z < w.z0 - 1e-6 || z > w.z1 + 1e-6)) continue;
@@ -6447,7 +6470,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // Result depends only on cameras + saved plan + floor selection (not on
     // theta/pitch), so cache it — _renderHouse3d runs on every drag frame.
     const _specC = this._houseSpec();
-    const cacheKey = JSON.stringify(cams || {}) + '|' + JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {}) + '|' + floor + '|' + JSON.stringify((_specC && _specC.floorZ) || {});
+    const cacheKey = JSON.stringify(cams || {}) + '|' + JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {}) + '|' + floor + '|' + JSON.stringify((_specC && _specC.floorZ) || {}) + '|' + ((_specC && _specC.roof) || '') + '|' + ((_specC && _specC.pitch) || '');
     if (this._cones3dCache && this._cones3dCache.key === cacheKey) return this._cones3dCache.res;
     const out = [];
     const ORDER = ['b', '1f', '2f', 'attic'];
@@ -6468,7 +6491,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // near ray would be clipped instantly by that slab.
         let apexTop = ceilZ;
         {
-          const rooms = ((this._getFloorPlan() || {})[fk === 'bsmt' ? 'bsmt' : fk] || {}).rooms || [];
+          const rooms = ((this._getFloorPlan() || {})[fk === 'b' ? 'bsmt' : fk] || {}).rooms || [];
           for (const r of rooms) {
             if (r && r.type !== 'outdoor' && r.type !== 'stairs' && cam.x >= r.x && cam.x <= r.x + r.w && cam.y >= r.y && cam.y <= r.y + (r.h || r.d || 0)) {
               apexTop = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? floorZ + r.height_ft : ceilZ);
@@ -6497,7 +6520,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // Indoor: bound by the room ceiling. Outdoor: bound by the topmost
         // storey's ceiling (roof plane) — otherwise the upper boundary ray
         // flies off to the range cap and the cone looks like a wild sheet.
-        const ceilClip = indoor ? ceilZ : Math.max.apply(null, ORDER.map(fk => JARVIS3D.planZ(fk)[1]));
+        const ceilClip = indoor ? ceilZ : Math.max.apply(null, ORDER.map(fk => this._storeyZ(fk, _specC)[1]));
         const angRad = ang * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
         const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
         const hLen = rng * FT; // far face at the SET range (sight distance)
@@ -6592,7 +6615,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           };
           ORDER.forEach(function (rfk) {
             if (rfk === 'b') return; // cellar walls are underground — never ground-level occluders
-            const rsz = JARVIS3D.planZ(rfk);
+            const rsz = self._storeyZ(rfk, _specC);
             ((planAll[rfk === 'b' ? 'bsmt' : rfk] || {}).rooms || []).forEach(function (r) {
               if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
               const pts = zonePts.call(self, r).map(function (p) { return [p[0] * FT, p[1] * FT]; });
@@ -6699,18 +6722,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           for (let k = 0; k <= NF; k++) {
             const su = -1 + 2 * (k / NF);
             const p = castDir.call(this, dirFor(su, -1), hLen);
-            if (Math.abs(p[2]) < 0.05) fpPts.push(p);
+            if (Math.abs(p[2] - planeZ) < 0.05) fpPts.push(p);
             // Shadow only for rays that actually DESCEND to a wall below
             // eye level; an upward-tilted camera's bottom rays would
             // otherwise paint a dark shadow over empty space.
             else if (p[2] < apex[2]) fpShadow.push([p[0], p[1], 0]);
           }
         }
-        // Fan-close both arcs through the apex's ground projection instead
-        // of a first-to-last chord: a bare <polygon> cut straight across
-        // buildings and collapsed to a line on flat walls.
+        // Fan-close the footprint through the apex's ground projection
+        // instead of a first-to-last chord: a bare <polygon> cut straight
+        // across buildings and collapsed to a line on flat walls. (The
+        // shadow stays an open arc — it is drawn as a dashed outline.)
         if (fpPts.length >= 2) fpPts.unshift([apex[0], apex[1], 0]);
-        if (fpShadow.length >= 2) fpShadow.unshift([apex[0], apex[1], 0]);
         // Filled surfaces: ONLY the left (su=-1), right (su=+1) and bottom
         // (sv=-1) planes — the FOV borders and the frustum floor. The top
         // plane (ei 0, sv=+1) gets no fill, only its outline; the far end
@@ -6726,17 +6749,6 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             surf.push([ne[k].p, ne[k + 1].p, fe[k + 1].p, fe[k].p]);
           }
         }
-        // Edge polylines: split chords at wall crossings too (display-only,
-        // no ray pairing needed here).
-        const edgesOut = farEdges.map(function (pts) {
-          const out = [];
-          for (let k = 0; k + 1 < pts.length; k++) {
-            const run = this._splitChord(pts[k].p, pts[k + 1].p, walls, gaps);
-            for (let j = 0; j + 1 < run.length; j++) out.push(run[j]);
-          }
-          out.push(pts[pts.length - 1].p);
-          return out;
-        }, this);
         // No separate ground footprint: the frustum floor is the bottom
         // plane (sv=-1, filled above), clipped by rays to the ground.
         // Hit flags for the dashed/solid line style: a segment touching an
@@ -6849,32 +6861,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           hitEdges.forEach(function (edges, rr) { occl.push({ pts: rr.pts, edges: [...edges] }); });
         }
         if (base.length >= 3 && surf.length) out.push({ surf: surf, base: base, near: near, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex,
-          corners: farEdges.map(function (e) { return e[0].p; }), edges: edgesOut,
+          corners: farEdges.map(function (e) { return e[0].p; }),
           fp: fpPts.length >= 3 ? fpPts : null, fpShadow: fpShadow.length >= 3 ? fpShadow : null,
           occl: occl,
-          baseSegs: segList(base, true),
-          edgeSegs: edgesOut.map(function (pts) { return segList(pts, false); }) });
+          baseSegs: segList(base, true) });
         coneIdx++;
       });
     });
     const res = out.length ? out : null;
     this._cones3dCache = { key: cacheKey, res };
     return res;
-  }
-
-  // Cone as an explicit point fan (apex + arc), clipped by walls via _rayCast —
-  // the point form of _clippedCone, so the 3D overlay can project each vertex.
-  _conePointsEditor(cam, geo) {
-    const cx = cam.x, cy = cam.y, ang = cam.angle != null ? cam.angle : 270,
-          fov = cam.fov != null ? cam.fov : 90, rng = Math.max(cam.range != null ? cam.range : 55, 5);
-    const N = Math.max(24, Math.round(fov / 3)), a0 = (ang - fov / 2) * Math.PI / 180, step = (fov * Math.PI / 180) / N;
-    const hasWalls = geo && geo.walls && geo.walls.length;
-    const pts = [[cx, cy]];
-    for (let i = 0; i <= N; i++) {
-      const a = a0 + i * step, dist = hasWalls ? this._rayCast(cx, cy, a, rng, geo) : rng;
-      pts.push([cx + dist * Math.cos(a), cy + dist * Math.sin(a)]);
-    }
-    return pts;
   }
 
   // Line-of-sight geometry (walls + opening gaps) from the SAVED plan, mirroring
