@@ -843,6 +843,10 @@ check('exposes normalizeForecastList', typeof WX.normalizeForecastList === 'func
   check('unavailable override sensor is ignored (unchanged)',
     WX.applyLocalOverrides(live, states4, { weather3d_cloud_sensor: 'sensor.local_cloud' }) === live);
 
+  // The owner's entity picker saves a list — the first id is used
+  const ovList = WX.applyLocalOverrides(live, states1, { weather3d_cloud_sensor: ['sensor.local_cloud'] });
+  check('override accepts a list-valued sensor id (panel picker form)', ovList.cloudPct === 92, ovList.cloudPct);
+
   // An unavailable live sample is never overridden
   const none = WX.extractWeatherSample({});
   check('override is a no-op on an unavailable sample',
