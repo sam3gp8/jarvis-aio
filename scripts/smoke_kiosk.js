@@ -278,6 +278,20 @@ async function main() {
           response: { speech: { plain: { speech: "Perimeter has 1 open door, Sam." } } },
         };
       }
+      if (msg.type === "call_service" && msg.domain === "weather" && msg.service === "get_forecasts") {
+        const eid = (msg.target && msg.target.entity_id) || "weather.home";
+        return {
+          response: {
+            [eid]: {
+              forecast: [
+                { datetime: "2026-12-30T20:00:00+00:00", condition: "rainy", temperature: 3, precipitation: 1.4, precipitation_unit: "mm", wind_speed: 18, wind_speed_unit: "km/h" },
+                { datetime: "2026-12-30T21:00:00+00:00", condition: "snowy", temperature: 0, precipitation: 0.6, precipitation_unit: "mm" },
+                { datetime: "2026-12-30T22:00:00+00:00", condition: "partlycloudy", temperature: -1 },
+              ],
+            },
+          },
+        };
+      }
       return {};
     },
     async callService(domain, service, data) {
@@ -342,6 +356,22 @@ async function main() {
   // 5. 3D Residence hero + unconditional .lamp-hit popover assertion + presence
   const svg = root.querySelector("#house3d-mount svg");
   assert(svg, "3D residence renders real JARVIS3D SVG");
+
+  // 3D weather forecast scrubber (Tier 4): fetched hourly forecast → scrub frames
+  await flush(30);
+  const scrub = root.getElementById("res-scrub");
+  assert(scrub, "forecast scrubber markup present");
+  assert(!scrub.hidden, "forecast scrubber shows once the hourly forecast loads");
+  const scrubRange = root.getElementById("res-scrub-range");
+  assert(scrubRange && Number(scrubRange.max) === 3, "scrubber range spans the fetched forecast hours");
+  scrubRange.value = "1";
+  scrubRange.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await flush(20);
+  assert(el._wx3dCtl.getScrubState().index === 1, "scrubbing to hour 1 updates the controller scrub index");
+  assert(el._wx3dCtl.getState().sample.condition === "rainy", "scrubbed frame grades the forecast condition (rainy)");
+  root.getElementById("res-scrub-now").click();
+  await flush(20);
+  assert(el._wx3dCtl.getScrubState().index === 0, "the Now button returns the scrubber to live");
   const lampHit = root.querySelector("#house3d-mount .lamp-hit");
   assert(lampHit, ".lamp-hit rendered for lit Main Kitchen (no vacuous skip)");
   lampHit.dispatchEvent(new window.Event("pointerdown", { bubbles: true, cancelable: true }));
