@@ -23,8 +23,15 @@
     display: block;
     position: relative;
     width: 100%;
-    height: 100%;
+    /* A DEFINITE height is required: .kiosk-frame below uses container-type:size
+       (size containment), so an indefinite height:100% — indefinite because HA's
+       ha-panel-custom host passes down no definite height — collapses the frame to
+       0 (the /jarvis-kiosk black screen). 100vh first as a fallback for older
+       WebViews; 100dvh for modern mobile browser chrome. */
+    height: 100vh;
+    height: 100dvh;
     min-height: 100vh;
+    min-height: 100dvh;
     overflow: hidden;
     background: #03060d;
     color: #edf7fc;
@@ -50,7 +57,12 @@
   .kiosk-frame {
     position: relative;
     width: 100%;
-    height: 100%;
+    /* MUST stay a definite height: container-type:size below applies size
+       containment, so a non-definite height collapses this element to 0 and the
+       whole kiosk renders as a black screen (measured 316x0 inside HA). Viewport
+       units keep it definite in HA's panel layout, standalone, and tablet WebViews. */
+    height: 100vh;
+    height: 100dvh;
     container-name: kiosk;
     container-type: size;
     overflow: hidden;
