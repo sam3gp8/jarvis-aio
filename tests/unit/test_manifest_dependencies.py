@@ -81,8 +81,13 @@ def test_google_genai_requirement_allows_ha_core_pin():
     # The requirement must stay compatible with the google-genai that Home
     # Assistant core bundles, or hassfest fails ("incompatible with
     # google-genai==X, which Home Assistant depends on") and the integration
-    # won't install. HA now pins 2.25.0; the native Interactions API surface
-    # JARVIS uses (interactions.create + the generation-config schema) is
-    # unchanged across the 2.x range, so the ceiling is the 2.x boundary.
+    # won't install. HA now bundles google-genai 3.x (3.12.0), so the ceiling is
+    # the 3.x -> 4.0 boundary. google-genai 3.0 changed the Gemini Developer API
+    # default from v1beta to v1; the Interactions API (interactions.create) JARVIS
+    # uses runs under v1beta, so the client pins api_version="v1beta" explicitly
+    # (the 2.x default, a no-op there) to stay correct across the widened range.
     manifest = json.loads((COMP / "manifest.json").read_text())
-    assert "google-genai>=2.3.0,<3.0.0" in manifest["requirements"]
+    assert "google-genai>=2.3.0,<4.0.0" in manifest["requirements"]
+    # Lock in the runtime compat pin so a refactor can't silently drop to v1.
+    provider_src = (COMP / "llm_provider.py").read_text()
+    assert '"api_version": "v1beta"' in provider_src
