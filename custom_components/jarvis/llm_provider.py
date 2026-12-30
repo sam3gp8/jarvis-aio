@@ -355,6 +355,12 @@ def _gemini_http_options(base_url: Optional[str]) -> dict:
     Gemini can't sleep-retry for minutes inside an executor thread (issue #378).
     ``base_url`` is preserved when set."""
     opts: dict[str, Any] = {
+        # google-genai 3.0 changed the Gemini Developer API default from v1beta to
+        # v1 (a documented breaking change). The Interactions API
+        # (client.interactions.create) runs under v1beta, so pin it explicitly.
+        # v1beta was the default under 2.x, so this is a no-op there and keeps the
+        # provider correct across the widened >=2.3.0,<4.0.0 requirement.
+        "api_version": "v1beta",
         "timeout": GEMINI_HTTP_TIMEOUT_MS,
         "retry_options": {"attempts": PROVIDER_MAX_RETRIES},
     }
@@ -1779,14 +1785,17 @@ class GeminiProvider(LLMProvider):
                 api_key=api_key, http_options=_gemini_http_options(base_url))
         except Exception:
             try:
-                opts: dict[str, Any] = {"timeout": GEMINI_HTTP_TIMEOUT_MS}
+                opts: dict[str, Any] = {"api_version": "v1beta", "timeout": GEMINI_HTTP_TIMEOUT_MS}
                 if base_url:
                     opts["base_url"] = base_url
                 self._client = genai.Client(api_key=api_key, http_options=opts)
             except Exception:
                 kwargs: dict[str, Any] = {"api_key": api_key}
                 if base_url:
-                    kwargs["http_options"] = {"base_url": base_url}
+                    # Carry the v1beta pin on any path that still passes
+                    # http_options; the bare-api_key last-ditch below stays minimal
+                    # so client creation never fails over an option the SDK rejects.
+                    kwargs["http_options"] = {"api_version": "v1beta", "base_url": base_url}
                 self._client = genai.Client(**kwargs)
 
     def chat(self, messages, tools=None, max_tokens=512, temperature=0.7, model_override=None,
