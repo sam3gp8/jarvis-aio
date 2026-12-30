@@ -1315,6 +1315,11 @@ async def ws_get_panel_data(
                 "floor_plan_entities":  _get_runtime_json(hass, entry, "floor_plan_entities", {}),
                 "floor_plan_bg_opacity": _runtime_opt(hass, entry, "floor_plan_bg_opacity", ""),
                 "floor_plan_property":  _get_runtime_json(hass, entry, "floor_plan_property", {}),
+                "weather3d_forecast_scrubber": bool(_runtime_opt(hass, entry, "weather3d_forecast_scrubber", True)),
+                "weather3d_weather_entity":    str(_runtime_opt(hass, entry, "weather3d_weather_entity", "") or ""),
+                "weather3d_cloud_sensor":      str(_runtime_opt(hass, entry, "weather3d_cloud_sensor", "") or ""),
+                "weather3d_precip_sensor":     str(_runtime_opt(hass, entry, "weather3d_precip_sensor", "") or ""),
+                "weather3d_wind_sensor":       str(_runtime_opt(hass, entry, "weather3d_wind_sensor", "") or ""),
                 "home_context_max_entities": _int_opt(hass, entry, "home_context_max_entities", 15),
                 "ui_language": _runtime_opt(hass, entry, "ui_language", "auto"),
                 "disabled_cameras":     _get_runtime_json(hass, entry, "disabled_cameras", []),
@@ -2050,6 +2055,12 @@ PANEL_WRITABLE_KEYS = {
     "arrival_greeting_start",        # str: "HH:MM" start of the greeting window (blank = no start bound)
     "arrival_greeting_end",          # str: "HH:MM" end of the greeting window (blank = no end bound)
     "arrival_greeting_cooldown_min", # int: minutes before the same resident is greeted again
+    # 3D Residence weather overlay — Tier 4 (localized forecast + local sensor overrides, display-only)
+    "weather3d_forecast_scrubber",   # bool: show the hourly forecast time-scrubber on the 3D weather overlay (default on)
+    "weather3d_weather_entity",      # str: explicit weather.* entity for the overlay (blank = auto: weather.home → forecast_home → first)
+    "weather3d_cloud_sensor",        # str: local cloud-cover % sensor to override the weather entity's cloud coverage
+    "weather3d_precip_sensor",       # str: local precipitation-rate sensor (mm/h etc.) to override precipitation intensity
+    "weather3d_wind_sensor",         # str: local wind-speed sensor to override wind speed
     "pattern_learn_motion",          # bool: learn motion/occupancy triggers for "when X, do Y" suggestions (rate-limited)
     "suggest_garage_confirmation",   # bool: opt-in to safety-sensitive confirmation-sequence suggestions (e.g. close the garage once the car is confirmed inside)
     "appliance_profile",            # JSON list of declared appliances (name/type/entity/watts)
