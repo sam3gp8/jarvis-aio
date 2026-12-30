@@ -1676,6 +1676,848 @@ const JARVIS3D = (function () {
 if (typeof window !== 'undefined') window.JARVIS3D = JARVIS3D;
 if (typeof module !== 'undefined' && module.exports) module.exports = JARVIS3D;
 
+// Clean-room 3D Residence live weather engine (MIT, 100% local HA-native).
+// Reads Home Assistant `weather.*` and `sun.sun` states directly without any
+// external network calls, maps them to layered atmospheric CSS + batched 2D
+// canvas effects, and shares one controller between /jarvis and /jarvis-kiosk.
+const JARVISWeather3D = (function () {
+  'use strict';
+
+  var UNAVAIL = Object.assign(Object.create(null), { unavailable: 1, unknown: 1, none: 1, '': 1 });
+  var COND_DEFAULTS = Object.assign(Object.create(null), {
+    'sunny':           { cloud: 5,  precipKind: 'none',  precip: 0,    fog: 0,    lightning: 0,    windFallback: 8 },
+    'clear-night':     { cloud: 5,  precipKind: 'none',  precip: 0,    fog: 0,    lightning: 0,    windFallback: 6 },
+    'partlycloudy':    { cloud: 45, precipKind: 'none',  precip: 0,    fog: 0,    lightning: 0,    windFallback: 12 },
+    'cloudy':          { cloud: 88, precipKind: 'none',  precip: 0,    fog: 0.05, lightning: 0,    windFallback: 14 },
+    'fog':             { cloud: 80, precipKind: 'none',  precip: 0,    fog: 0.85, lightning: 0,    windFallback: 5 },
+    'windy':           { cloud: 30, precipKind: 'none',  precip: 0,    fog: 0,    lightning: 0,    windFallback: 34 },
+    'windy-variant':   { cloud: 72, precipKind: 'none',  precip: 0,    fog: 0.05, lightning: 0,    windFallback: 36 },
+    'rainy':           { cloud: 85, precipKind: 'rain',  precip: 0.48, fog: 0.12, lightning: 0,    windFallback: 18 },
+    'pouring':         { cloud: 98, precipKind: 'rain',  precip: 0.92, fog: 0.25, lightning: 0,    windFallback: 26 },
+    'snowy':           { cloud: 86, precipKind: 'snow',  precip: 0.55, fog: 0.18, lightning: 0,    windFallback: 12 },
+    'snowy-rainy':     { cloud: 90, precipKind: 'sleet', precip: 0.65, fog: 0.20, lightning: 0,    windFallback: 20 },
+    'hail':            { cloud: 95, precipKind: 'hail',  precip: 0.82, fog: 0.18, lightning: 0.35, windFallback: 30 },
+    'lightning':       { cloud: 92, precipKind: 'none',  precip: 0,    fog: 0.10, lightning: 0.72, windFallback: 24 },
+    'lightning-rainy': { cloud: 98, precipKind: 'rain',  precip: 0.78, fog: 0.22, lightning: 0.95, windFallback: 32 },
+    'exceptional':     { cloud: 90, precipKind: 'none',  precip: 0,    fog: 0.35, lightning: 0.25, windFallback: 28 },
+  });
+
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  function clamp01(v) { return clamp(v, 0, 1); }
+
+  function finiteNum(v) {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v === 'string' && v.trim() !== '') {
+      var n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    return null;
+  }
+
+  function isValidWeatherObj(ent) {
+    if (!ent || typeof ent.state !== 'string') return false;
+    var s = ent.state.trim().toLowerCase();
+    return !UNAVAIL[s];
+  }
+
+  function pickWeatherEntity(states, preferredId, hintId) {
+    if (!states || typeof states !== 'object') return null;
+    if (preferredId && isValidWeatherObj(states[preferredId])) {
+      return { id: preferredId, ent: states[preferredId] };
+    }
+    var defaults = ['weather.home', 'weather.forecast_home'];
+    for (var i = 0; i < defaults.length; i++) {
+      if (isValidWeatherObj(states[defaults[i]])) {
+        return { id: defaults[i], ent: states[defaults[i]] };
+      }
+    }
+    if (hintId && hintId.indexOf('weather.') === 0 && isValidWeatherObj(states[hintId])) {
+      return { id: hintId, ent: states[hintId] };
+    }
+    var keys = Object.keys(states).filter(function (k) { return k.indexOf('weather.') === 0; }).sort();
+    for (var j = 0; j < keys.length; j++) {
+      if (isValidWeatherObj(states[keys[j]])) {
+        return { id: keys[j], ent: states[keys[j]] };
+      }
+    }
+    return null;
+  }
+
+  function windToKmh(val, unit) {
+    var u = String(unit || 'km/h').trim().toLowerCase();
+    if (u === 'mph' || u === 'mi/h') return val * 1.60934;
+    if (u === 'm/s' || u === 'mps') return val * 3.6;
+    if (u === 'kn' || u === 'kt' || u === 'kts' || u === 'knots') return val * 1.852;
+    if (u === 'ft/s') return val * 1.09728;
+    return val;
+  }
+
+  function precipToMm(val, unit) {
+    var u = String(unit || 'mm').trim().toLowerCase();
+    if (u === 'in' || u === 'in/h' || u === 'inch' || u === 'inches') return val * 25.4;
+    if (u === 'cm' || u === 'cm/h') return val * 10;
+    return val;
+  }
+
+  function visToKm(val, unit) {
+    var u = String(unit || 'km').trim().toLowerCase();
+    if (u === 'mi' || u === 'miles') return val * 1.60934;
+    if (u === 'm' || u === 'meters' || u === 'metres') return val / 1000;
+    if (u === 'ft') return val * 0.0003048;
+    return val;
+  }
+
+  function precipRateToIntensity(mmPerHr, kind) {
+    if (mmPerHr <= 0.05) return 0;
+    if (kind === 'snow') {
+      return clamp01(0.18 + 0.82 * Math.min(1, Math.log1p(mmPerHr * 2.5) / Math.log1p(20)));
+    }
+    return clamp01(0.15 + 0.85 * Math.min(1, Math.log1p(mmPerHr) / Math.log1p(25)));
+  }
+
+  function extractWeatherSample(states, opts) {
+    opts = opts || {};
+    var st = (states && typeof states === 'object') ? states : {};
+    var picked = pickWeatherEntity(st, opts.weatherEntity || null, opts._hintEntity || null);
+    var sunEnt = st['sun.sun'];
+    var sunAttrs = (sunEnt && sunEnt.attributes) || {};
+    var sunElev = finiteNum(sunAttrs.elevation);
+    var sunAz = finiteNum(sunAttrs.azimuth);
+    var sunState = sunEnt && typeof sunEnt.state === 'string' ? sunEnt.state.trim().toLowerCase() : '';
+
+    if (!picked) {
+      var nightOnly = sunState === 'below_horizon' || (sunElev !== null && sunElev <= 0);
+      var elevOnly = sunElev !== null ? sunElev : 32;
+      return {
+        available: false,
+        entityId: null,
+        condition: 'none',
+        cloudPct: 0,
+        precipKind: 'none',
+        precipIntensity: 0,
+        windSpeedKmh: 0,
+        windBearingDeg: null,
+        fogDensity: 0,
+        lightningIntensity: 0,
+        sunElevationDeg: elevOnly,
+        sunAzimuthDeg: sunAz,
+        isNight: nightOnly,
+        sig: 'none|' + (nightOnly ? 1 : 0) + '|' + Math.round(elevOnly),
+      };
+    }
+
+    var cond = picked.ent.state.trim().toLowerCase();
+    var attrs = picked.ent.attributes || {};
+    var def = COND_DEFAULTS[cond] || { cloud: 35, precipKind: 'none', precip: 0, fog: 0, lightning: 0, windFallback: 10 };
+
+    var cloudAttr = finiteNum(attrs.cloud_coverage);
+    var cloudPct = cloudAttr !== null ? clamp(cloudAttr, 0, 100) : def.cloud;
+
+    var precipRaw = finiteNum(attrs.precipitation);
+    if (precipRaw === null) precipRaw = finiteNum(attrs.precipitation_rate);
+    var precipKind = def.precipKind;
+    var precipIntensity = def.precip;
+    if (precipRaw !== null) {
+      var mm = Math.max(0, precipToMm(precipRaw, attrs.precipitation_unit));
+      if (precipKind !== 'none') {
+        if (mm > 0.05) {
+          precipIntensity = precipRateToIntensity(mm, precipKind);
+          if (cond === 'pouring') precipIntensity = Math.max(0.7, precipIntensity);
+        } else {
+          // Keep a visible light floor when HA explicitly reports a precipitation condition.
+          precipIntensity = Math.min(def.precip, 0.28);
+        }
+      } else if (mm >= 0.2) {
+        precipKind = 'rain';
+        precipIntensity = precipRateToIntensity(mm, 'rain');
+      }
+    }
+
+    var windRaw = finiteNum(attrs.wind_speed);
+    var windSpeedKmh = windRaw !== null
+      ? Math.max(0, windToKmh(windRaw, attrs.wind_speed_unit))
+      : def.windFallback;
+    var windBearingDeg = finiteNum(attrs.wind_bearing);
+    if (windBearingDeg !== null) windBearingDeg = ((windBearingDeg % 360) + 360) % 360;
+
+    var fogDensity = def.fog;
+    var visRaw = finiteNum(attrs.visibility);
+    if (visRaw !== null) {
+      var visKm = Math.max(0, visToKm(visRaw, attrs.visibility_unit));
+      if (visKm < 2.2) {
+        fogDensity = Math.max(fogDensity, clamp01(1 - visKm / 2.2) * 0.9);
+      }
+    }
+
+    var isNight = sunState === 'below_horizon'
+      || (sunElev !== null ? sunElev <= 0 : cond === 'clear-night');
+    var sunElevationDeg = sunElev !== null ? sunElev : (cond === 'clear-night' ? -15 : 32);
+    var lightningIntensity = def.lightning;
+
+    var sig = [
+      picked.id,
+      cond,
+      Math.round(cloudPct / 2),
+      precipKind,
+      Math.round(precipIntensity * 20),
+      Math.round(windSpeedKmh / 2),
+      windBearingDeg === null ? '-' : Math.round(windBearingDeg / 5),
+      Math.round(fogDensity * 20),
+      Math.round(lightningIntensity * 20),
+      Math.round(sunElevationDeg),
+      sunAz === null ? '-' : Math.round(sunAz / 5),
+      isNight ? 1 : 0,
+    ].join('|');
+
+    return {
+      available: true,
+      entityId: picked.id,
+      condition: cond,
+      cloudPct: cloudPct,
+      precipKind: precipKind,
+      precipIntensity: clamp01(precipIntensity),
+      windSpeedKmh: windSpeedKmh,
+      windBearingDeg: windBearingDeg,
+      fogDensity: clamp01(fogDensity),
+      lightningIntensity: clamp01(lightningIntensity),
+      sunElevationDeg: sunElevationDeg,
+      sunAzimuthDeg: sunAz,
+      isNight: isNight,
+      sig: sig,
+    };
+  }
+
+  function computeAtmosphere(sample, viewOpts) {
+    viewOpts = viewOpts || {};
+    var thetaDeg = typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg)
+      ? viewOpts.thetaDeg : 35;
+    if (!sample || !sample.available) {
+      return {
+        sunGlow: 0, sunShafts: 0, sunXNorm: 0.36, sunYNorm: 0.16,
+        starField: 0, cloudCover: 0, cloudDrift: 0, stormVeil: 0,
+        fogVeil: 0, wetSheen: 0, rain: 0, snow: 0, hail: 0,
+        lightning: 0, windPxPerSec: 0, hasActiveAnimation: false,
+        condition: 'none',
+      };
+    }
+
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var fog = clamp01(sample.fogDensity || 0);
+    var dayFactor = sample.isNight ? 0 : clamp01((sample.sunElevationDeg || 0) / 20);
+    var clearFactor = clamp01(1 - cloud01 / 0.85) * (1 - fog * 0.75);
+    var sunGlow = clamp01(dayFactor * clearFactor);
+    var sunShafts = clamp01(sunGlow * 0.85);
+
+    var sunXNorm = 0.36;
+    if (sample.sunAzimuthDeg !== null && sample.sunAzimuthDeg !== undefined) {
+      var relSunRad = ((sample.sunAzimuthDeg - thetaDeg) * Math.PI) / 180;
+      sunXNorm = clamp(0.5 + 0.36 * Math.sin(relSunRad), 0.12, 0.88);
+    }
+    var sunYNorm = clamp(0.36 - 0.24 * clamp01((sample.sunElevationDeg || 0) / 65), 0.08, 0.38);
+
+    var starField = sample.isNight
+      ? clamp01((1 - cloud01 / 0.65) * (1 - fog * 0.8))
+      : 0;
+    var cloudCover = clamp01((cloud01 - 0.22) / 0.62);
+    var cloudDrift = clamp01((cloud01 - 0.28) / 0.55);
+
+    var p = clamp01(sample.precipIntensity || 0);
+    var rain = 0, snow = 0, hail = 0;
+    if (sample.precipKind === 'rain') {
+      rain = p;
+    } else if (sample.precipKind === 'snow') {
+      snow = p;
+    } else if (sample.precipKind === 'sleet') {
+      rain = clamp01(p * 0.65);
+      snow = clamp01(p * 0.65);
+    } else if (sample.precipKind === 'hail') {
+      hail = p;
+      rain = clamp01(p * 0.35);
+    }
+
+    var lightning = clamp01(sample.lightningIntensity || 0);
+    var stormVeil = clamp01(Math.max(rain * 0.72, hail * 0.78, lightning * 0.85));
+    var wetSheen = clamp01(Math.max(rain, hail * 0.6));
+
+    var windMag = clamp(sample.windSpeedKmh || 0, 0, 80) * 3.8;
+    var windDir = 1;
+    if (sample.windBearingDeg !== null && sample.windBearingDeg !== undefined) {
+      var relWindRad = ((sample.windBearingDeg + 180 - thetaDeg) * Math.PI) / 180;
+      windDir = Math.sin(relWindRad);
+    }
+    var windPxPerSec = windMag * windDir;
+
+    return {
+      sunGlow: sunGlow,
+      sunShafts: sunShafts,
+      sunXNorm: sunXNorm,
+      sunYNorm: sunYNorm,
+      starField: starField,
+      cloudCover: cloudCover,
+      cloudDrift: cloudDrift,
+      stormVeil: stormVeil,
+      fogVeil: fog,
+      wetSheen: wetSheen,
+      rain: rain,
+      snow: snow,
+      hail: hail,
+      lightning: lightning,
+      windPxPerSec: windPxPerSec,
+      hasActiveAnimation: (rain > 0 || snow > 0 || hail > 0 || lightning > 0),
+      condition: sample.condition,
+    };
+  }
+
+  function styles() {
+    return [
+      '.jwx3d-back, .jwx3d-front { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: inherit; display: none; }',
+      '[data-jwx-on] > .jwx3d-back { display: block; z-index: 0; }',
+      '[data-jwx-on] > .jwx3d-front { display: block; z-index: 2; }',
+      '.jwx3d-back > div, .jwx3d-front > div, .jwx3d-canvas { position: absolute; inset: 0; pointer-events: none; }',
+      '.jwx3d-canvas { width: 100%; height: 100%; display: block; }',
+      '.jwx3d-stars { opacity: calc(var(--jwx-stars, 0) * 0.85); transition: opacity 0.6s ease; background-image:',
+      '  radial-gradient(1.3px 1.3px at 11% 18%, rgba(225,244,255,0.95), transparent),',
+      '  radial-gradient(1px 1px at 24% 11%, rgba(190,232,255,0.85), transparent),',
+      '  radial-gradient(1.4px 1.4px at 38% 22%, rgba(235,248,255,0.9), transparent),',
+      '  radial-gradient(1px 1px at 52% 9%, rgba(200,236,255,0.8), transparent),',
+      '  radial-gradient(1.5px 1.5px at 67% 19%, rgba(230,246,255,0.95), transparent),',
+      '  radial-gradient(1px 1px at 79% 12%, rgba(195,232,255,0.85), transparent),',
+      '  radial-gradient(1.3px 1.3px at 89% 25%, rgba(225,244,255,0.9), transparent),',
+      '  radial-gradient(1px 1px at 16% 36%, rgba(190,230,255,0.65), transparent),',
+      '  radial-gradient(1.2px 1.2px at 45% 31%, rgba(220,242,255,0.7), transparent),',
+      '  radial-gradient(1px 1px at 74% 34%, rgba(200,236,255,0.65), transparent),',
+      '  radial-gradient(1.2px 1.2px at 92% 40%, rgba(220,244,255,0.6), transparent); }',
+      '.jwx3d-sun-warm { opacity: calc(var(--jwx-sun, 0) * 0.58); transition: opacity 0.6s ease;',
+      '  background: radial-gradient(115% 105% at var(--jwx-sun-x, 36%) var(--jwx-sun-y, 16%),',
+      '    rgba(255, 214, 132, 0.42) 0%, rgba(255, 184, 92, 0.18) 38%, rgba(255, 166, 78, 0.04) 72%, transparent 100%); }',
+      '.jwx3d-sun-shafts { opacity: calc(var(--jwx-shafts, 0) * 0.34); transition: opacity 0.6s ease;',
+      '  background: repeating-conic-gradient(from 195deg at var(--jwx-sun-x, 36%) var(--jwx-sun-y, 16%),',
+      '    rgba(255, 234, 178, 0.18) 0deg, rgba(255, 234, 178, 0) 6deg 15deg);',
+      '  -webkit-mask-image: radial-gradient(110% 110% at var(--jwx-sun-x, 36%) var(--jwx-sun-y, 16%), #000 0%, rgba(0,0,0,0.45) 45%, transparent 80%);',
+      '  mask-image: radial-gradient(110% 110% at var(--jwx-sun-x, 36%) var(--jwx-sun-y, 16%), #000 0%, rgba(0,0,0,0.45) 45%, transparent 80%); }',
+      '.jwx3d-sky-veil { opacity: calc(var(--jwx-cloud, 0) * 0.58); transition: opacity 0.6s ease;',
+      '  background: linear-gradient(180deg, rgba(138, 156, 178, 0.34) 0%, rgba(76, 94, 118, 0.16) 58%, transparent 100%); }',
+      '.jwx3d-clouds { opacity: calc(var(--jwx-drift, 0) * 0.68); transition: opacity 0.6s ease; }',
+      '.jwx3d-cloud { position: absolute; border-radius: 50%;',
+      '  background: radial-gradient(ellipse at center, rgba(16, 26, 40, 0.44) 0%, rgba(16, 26, 40, 0) 68%); }',
+      '.jwx3d-cloud.c1 { width: 58%; height: 42%; left: -35%; top: -8%; }',
+      '.jwx3d-cloud.c2 { width: 46%; height: 34%; left: -30%; top: 18%; }',
+      '.jwx3d-cloud.c3 { width: 66%; height: 46%; left: -42%; top: -14%; }',
+      '[data-jwx-on][data-jwx-drift] .jwx3d-cloud.c1 { animation: jwx3dDrift 24s linear infinite; }',
+      '[data-jwx-on][data-jwx-drift] .jwx3d-cloud.c2 { animation: jwx3dDrift 33s linear infinite; animation-delay: -9s; }',
+      '[data-jwx-on][data-jwx-drift] .jwx3d-cloud.c3 { animation: jwx3dDrift 44s linear infinite; animation-delay: -19s; }',
+      '[data-jwx-on][data-jwx-drift]:not([data-jwx-paused]) .jwx3d-cloud { will-change: transform; }',
+      '[data-jwx-paused] .jwx3d-cloud { animation-play-state: paused !important; }',
+      '@keyframes jwx3dDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(240%, 14%, 0); } }',
+      '.jwx3d-fog { opacity: calc(var(--jwx-fog, 0) * 0.72); transition: opacity 0.6s ease;',
+      '  background: linear-gradient(0deg, rgba(168, 194, 214, 0.30) 0%, rgba(138, 168, 192, 0.16) 38%, rgba(110, 142, 168, 0.04) 72%, transparent 100%); }',
+      '.jwx3d-storm-veil { opacity: calc(var(--jwx-storm, 0) * 0.56); transition: opacity 0.5s ease;',
+      '  background: linear-gradient(180deg, rgba(14, 24, 40, 0.52) 0%, rgba(10, 18, 32, 0.28) 65%, rgba(8, 14, 24, 0.16) 100%); }',
+      '.jwx3d-wet { opacity: calc(var(--jwx-wet, 0) * 0.65); transition: opacity 0.6s ease;',
+      '  background: radial-gradient(42% 24% at 32% 76%, rgba(120, 200, 240, 0.16), transparent 72%),',
+      '    radial-gradient(38% 22% at 68% 82%, rgba(110, 190, 235, 0.14), transparent 72%); }',
+      '.jwx3d-flash { opacity: var(--jwx-flash, 0);',
+      '  background: radial-gradient(125% 85% at 50% -10%, rgba(216, 236, 255, 0.88), rgba(170, 208, 255, 0.30) 42%, transparent 76%); }',
+      '@media (prefers-reduced-motion: reduce) { .jwx3d-cloud { animation: none !important; will-change: auto !important; } }',
+    ].join('\n');
+  }
+
+  function queryReducedMotion() {
+    try {
+      return typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && !!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function strikeEnvelope(tauMs) {
+    if (tauMs < 45) return 1;
+    if (tauMs < 95) return 0.25;
+    if (tauMs < 155) return 0.85;
+    if (tauMs < 360) return 0.85 * (1 - (tauMs - 155) / 205);
+    return 0;
+  }
+
+  function createStageController(stageEl, opts) {
+    opts = opts || {};
+    var enabled = opts.enabled !== false;
+    var paused = false;
+    var destroyed = false;
+    var thetaDeg = typeof opts.thetaDeg === 'number' && Number.isFinite(opts.thetaDeg) ? opts.thetaDeg : 35;
+    var weatherEntity = opts.weatherEntity || null;
+    var cachedEntityId = null;
+    var lastSample = null;
+    var lastSampleSig = '';
+    var lastAtm = computeAtmosphere(null);
+    var lastVars = Object.create(null);
+    var lastFlashStr = '0';
+    var attrOn = false;
+    var attrCond = '';
+    var attrDrift = false;
+    var attrPaused = false;
+    var cachedReducedMotion = queryReducedMotion();
+
+    var doc = stageEl.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    var backEl = doc.createElement('div');
+    backEl.className = 'jwx3d-back';
+    backEl.setAttribute('aria-hidden', 'true');
+    backEl.innerHTML = '<div class="jwx3d-stars"></div><div class="jwx3d-sun-warm"></div><div class="jwx3d-sun-shafts"></div><div class="jwx3d-sky-veil"></div>';
+
+    var frontEl = doc.createElement('div');
+    frontEl.className = 'jwx3d-front';
+    frontEl.setAttribute('aria-hidden', 'true');
+    frontEl.innerHTML = '<div class="jwx3d-clouds"><div class="jwx3d-cloud c1"></div><div class="jwx3d-cloud c2"></div><div class="jwx3d-cloud c3"></div></div>'
+      + '<div class="jwx3d-fog"></div><div class="jwx3d-storm-veil"></div><div class="jwx3d-wet"></div>'
+      + '<canvas class="jwx3d-canvas"></canvas><div class="jwx3d-flash"></div>';
+
+    if (stageEl.firstChild) stageEl.insertBefore(backEl, stageEl.firstChild);
+    else stageEl.appendChild(backEl);
+    stageEl.appendChild(frontEl);
+
+    var canvas = frontEl.querySelector('.jwx3d-canvas');
+    var rafId = 0;
+    var lastTs = 0;
+    var w = 0, h = 0, dpr = 1;
+    var ro = null;
+    var hasCanvasDrawn = false;
+
+    var drops = [];
+    var flakes = [];
+    var pellets = [];
+    var ripples = [];
+    var rippleAcc = 0;
+    var nextStrikeAt = 0;
+    var strikeStart = -1;
+
+    var MAX_DROPS = 260;
+    var MAX_FLAKES = 200;
+    var MAX_PELLETS = 110;
+    var MAX_RIPPLES = 16;
+
+    function setVar(name, val) {
+      if (lastVars[name] !== val) {
+        lastVars[name] = val;
+        stageEl.style.setProperty(name, val);
+      }
+    }
+
+    function setFlash(v) {
+      var s = v <= 0.001 ? '0' : clamp01(v).toFixed(3);
+      if (s !== lastFlashStr) {
+        lastFlashStr = s;
+        stageEl.style.setProperty('--jwx-flash', s);
+      }
+    }
+
+    function syncPausedAttr() {
+      var effPaused = paused || !!(doc && doc.hidden);
+      if (effPaused !== attrPaused) {
+        attrPaused = effPaused;
+        if (effPaused) stageEl.setAttribute('data-jwx-paused', '');
+        else stageEl.removeAttribute('data-jwx-paused');
+      }
+    }
+
+    var probedGetContext = null;
+    var cachedCtx = null;
+    function getCtx() {
+      if (!canvas || typeof canvas.getContext !== 'function') return null;
+      if (canvas.getContext === probedGetContext) return cachedCtx;
+      probedGetContext = canvas.getContext;
+      try { cachedCtx = canvas.getContext('2d') || null; } catch (_) { cachedCtx = null; }
+      return cachedCtx;
+    }
+
+    function resizeCanvas() {
+      if (!canvas) return;
+      var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 0, height: 0 };
+      w = Math.max(1, Math.round(rect.width || stageEl.clientWidth || 320));
+      h = Math.max(1, Math.round(rect.height || stageEl.clientHeight || 220));
+      dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 1.5);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      var ctx = getCtx();
+      if (ctx && typeof ctx.setTransform === 'function') {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    }
+
+    function observeResize() {
+      if (ro || typeof ResizeObserver === 'undefined' || !canvas) return;
+      try {
+        ro = new ResizeObserver(function () { if (rafId) resizeCanvas(); });
+        ro.observe(canvas);
+      } catch (_) { ro = null; }
+    }
+
+    function disconnectResize() {
+      if (ro) { try { ro.disconnect(); } catch (_) {} ro = null; }
+    }
+
+    function spawnDrop(anywhere) {
+      return {
+        x: Math.random() * (w + 120) - 60,
+        y: anywhere ? Math.random() * h : -18,
+        len: 8 + Math.random() * 14,
+        spd: 460 + Math.random() * 400,
+      };
+    }
+
+    function spawnFlake(anywhere) {
+      return {
+        x: Math.random() * (w + 60) - 30,
+        y: anywhere ? Math.random() * h : -10,
+        r: 1.0 + Math.random() * 2.2,
+        spd: 24 + Math.random() * 38,
+        amp: 7 + Math.random() * 18,
+        phase: Math.random() * Math.PI * 2,
+        sway: 0.6 + Math.random() * 0.9,
+      };
+    }
+
+    function spawnPellet(anywhere) {
+      return {
+        x: Math.random() * (w + 100) - 50,
+        y: anywhere ? Math.random() * h : -12,
+        r: 1.4 + Math.random() * 1.4,
+        spd: 740 + Math.random() * 340,
+      };
+    }
+
+    function syncPool(pool, target, spawnFn) {
+      while (pool.length < target) pool.push(spawnFn(true));
+      if (pool.length > target) pool.length = target;
+    }
+
+    function nextGapMs(strength) {
+      var base = 2400 + (1 - clamp01(strength)) * 3200;
+      return base * (0.65 + Math.random() * 0.7);
+    }
+
+    function stopLoop() {
+      if (rafId) {
+        if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafId);
+        }
+        rafId = 0;
+      }
+      disconnectResize();
+      lastTs = 0;
+      nextStrikeAt = 0;
+      strikeStart = -1;
+      ripples.length = 0;
+      setFlash(0);
+      if (hasCanvasDrawn) {
+        var ctx = getCtx();
+        if (ctx && canvas) {
+          // Clear in CSS pixel coordinates (matching ctx.setTransform(dpr, ...)).
+          ctx.clearRect(0, 0, w, h);
+        }
+        hasCanvasDrawn = false;
+      }
+    }
+
+    function shouldRunLoop() {
+      if (destroyed || !enabled || paused) return false;
+      if (doc && doc.hidden) return false;
+      if (!lastAtm.hasActiveAnimation) return false;
+      if (cachedReducedMotion) return false;
+      if (!getCtx()) return false;
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return false;
+      return true;
+    }
+
+    function tick(ts) {
+      if (destroyed || !shouldRunLoop() || !stageEl.isConnected) {
+        stopLoop();
+        return;
+      }
+      var ctx = getCtx();
+      if (!ctx) {
+        stopLoop();
+        return;
+      }
+      hasCanvasDrawn = true;
+      if (!lastTs) lastTs = ts;
+      var dt = (ts - lastTs) / 1000;
+      lastTs = ts;
+      if (dt < 0) dt = 0;
+      if (dt > 0.1) dt = 0.1;
+
+      ctx.clearRect(0, 0, w, h);
+
+      var wind = lastAtm.windPxPerSec || 0;
+      var i;
+
+      // Rain streaks (single batched path + stroke)
+      if (drops.length) {
+        ctx.strokeStyle = 'rgba(182, 224, 248, ' + (0.28 + lastAtm.rain * 0.30).toFixed(3) + ')';
+        ctx.lineWidth = 1.1;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (i = 0; i < drops.length; i++) {
+          var d = drops[i];
+          d.y += d.spd * dt;
+          d.x += wind * dt;
+          if (d.y > h + 20 || d.x < -80 || d.x > w + 80) {
+            drops[i] = spawnDrop(false);
+            continue;
+          }
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x - wind * 0.022, d.y - d.len);
+        }
+        ctx.stroke();
+      }
+
+      // Hail pellets (fast crisp streaks)
+      if (pellets.length) {
+        ctx.strokeStyle = 'rgba(224, 244, 255, ' + (0.55 + lastAtm.hail * 0.32).toFixed(3) + ')';
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (i = 0; i < pellets.length; i++) {
+          var p = pellets[i];
+          p.y += p.spd * dt;
+          p.x += wind * 0.7 * dt;
+          if (p.y > h + 16 || p.x < -60 || p.x > w + 60) {
+            pellets[i] = spawnPellet(false);
+            continue;
+          }
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - wind * 0.012, p.y - 5.5);
+        }
+        ctx.stroke();
+      }
+
+      // Ground impact ripples during rain/hail
+      var impactStrength = Math.max(lastAtm.rain, lastAtm.hail);
+      if (impactStrength > 0.15) {
+        rippleAcc += dt;
+        if (rippleAcc > 0.065 && ripples.length < MAX_RIPPLES) {
+          rippleAcc = 0;
+          ripples.push({
+            x: Math.random() * w,
+            y: h * 0.48 + Math.random() * h * 0.46,
+            r: 1.2,
+            a: 0.42,
+          });
+        }
+      }
+      if (ripples.length) {
+        ctx.strokeStyle = 'rgba(150, 218, 248, 0.34)';
+        ctx.lineWidth = 1;
+        for (i = ripples.length - 1; i >= 0; i--) {
+          var rp = ripples[i];
+          rp.r += 24 * dt;
+          rp.a -= 0.9 * dt;
+          if (rp.a <= 0) {
+            ripples.splice(i, 1);
+            continue;
+          }
+          ctx.globalAlpha = Math.max(0, rp.a);
+          ctx.beginPath();
+          ctx.ellipse(rp.x, rp.y, rp.r, rp.r * 0.38, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Snowflakes (single batched path + fill)
+      if (flakes.length) {
+        ctx.fillStyle = 'rgba(238, 248, 255, ' + (0.55 + lastAtm.snow * 0.32).toFixed(3) + ')';
+        ctx.beginPath();
+        for (i = 0; i < flakes.length; i++) {
+          var f = flakes[i];
+          f.y += f.spd * dt;
+          f.x += wind * 0.28 * dt;
+          f.phase += f.sway * dt;
+          var fx = f.x + Math.sin(f.phase) * f.amp;
+          if (f.y > h + 12 || f.x < -50 || f.x > w + 50) {
+            flakes[i] = spawnFlake(false);
+            continue;
+          }
+          ctx.moveTo(fx + f.r, f.y);
+          ctx.arc(fx, f.y, f.r, 0, Math.PI * 2);
+        }
+        ctx.fill();
+      }
+
+      // Lightning flash envelope
+      if (lastAtm.lightning > 0) {
+        if (nextStrikeAt === 0) {
+          nextStrikeAt = ts + nextGapMs(lastAtm.lightning);
+        }
+        if (strikeStart < 0) {
+          setFlash(0);
+          if (ts >= nextStrikeAt) strikeStart = ts;
+        } else {
+          var tau = ts - strikeStart;
+          setFlash(strikeEnvelope(tau) * (0.65 + lastAtm.lightning * 0.35));
+          if (tau >= 360) {
+            strikeStart = -1;
+            nextStrikeAt = ts + nextGapMs(lastAtm.lightning);
+            setFlash(0);
+          }
+        }
+      } else {
+        strikeStart = -1;
+        nextStrikeAt = 0;
+        setFlash(0);
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    }
+
+    function reconcileLoop() {
+      syncPausedAttr();
+      cachedReducedMotion = queryReducedMotion();
+      if (!shouldRunLoop()) {
+        stopLoop();
+        return;
+      }
+      if (!rafId) {
+        resizeCanvas();
+        observeResize();
+      }
+      syncPool(drops, Math.round(lastAtm.rain * MAX_DROPS), spawnDrop);
+      syncPool(flakes, Math.round(lastAtm.snow * MAX_FLAKES), spawnFlake);
+      syncPool(pellets, Math.round(lastAtm.hail * MAX_PELLETS), spawnPellet);
+      if (!rafId) {
+        lastTs = 0;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    }
+
+    function applyAtmosphere() {
+      if (destroyed) return;
+      var active = enabled && !!(lastSample && lastSample.available);
+      if (active !== attrOn) {
+        attrOn = active;
+        if (active) stageEl.setAttribute('data-jwx-on', '');
+        else stageEl.removeAttribute('data-jwx-on');
+      }
+      var nextCond = active ? (lastAtm.condition || 'none') : '';
+      if (nextCond !== attrCond) {
+        attrCond = nextCond;
+        if (nextCond) stageEl.setAttribute('data-jwx-cond', nextCond);
+        else stageEl.removeAttribute('data-jwx-cond');
+      }
+      var nextDrift = active && lastAtm.cloudDrift > 0.005;
+      if (nextDrift !== attrDrift) {
+        attrDrift = nextDrift;
+        if (nextDrift) stageEl.setAttribute('data-jwx-drift', '');
+        else stageEl.removeAttribute('data-jwx-drift');
+      }
+      setVar('--jwx-sun', active ? lastAtm.sunGlow.toFixed(3) : '0');
+      setVar('--jwx-shafts', active ? lastAtm.sunShafts.toFixed(3) : '0');
+      setVar('--jwx-sun-x', (lastAtm.sunXNorm * 100).toFixed(1) + '%');
+      setVar('--jwx-sun-y', (lastAtm.sunYNorm * 100).toFixed(1) + '%');
+      setVar('--jwx-stars', active ? lastAtm.starField.toFixed(3) : '0');
+      setVar('--jwx-cloud', active ? lastAtm.cloudCover.toFixed(3) : '0');
+      setVar('--jwx-drift', active ? lastAtm.cloudDrift.toFixed(3) : '0');
+      setVar('--jwx-storm', active ? lastAtm.stormVeil.toFixed(3) : '0');
+      setVar('--jwx-fog', active ? lastAtm.fogVeil.toFixed(3) : '0');
+      setVar('--jwx-wet', active ? lastAtm.wetSheen.toFixed(3) : '0');
+      reconcileLoop();
+    }
+
+    function onVisibilityChange() {
+      if (destroyed) return;
+      reconcileLoop();
+    }
+    if (doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    return {
+      update: function (states, viewOpts) {
+        if (destroyed) return lastAtm;
+        viewOpts = viewOpts || {};
+        var thetaChanged = false;
+        if (typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg) && viewOpts.thetaDeg !== thetaDeg) {
+          thetaDeg = viewOpts.thetaDeg;
+          thetaChanged = true;
+        }
+        var enabledChanged = false;
+        if (viewOpts.enabled !== undefined && !!viewOpts.enabled !== enabled) {
+          enabled = !!viewOpts.enabled;
+          enabledChanged = true;
+        }
+        if (viewOpts.weatherEntity !== undefined) {
+          weatherEntity = viewOpts.weatherEntity || null;
+        }
+        var sample = extractWeatherSample(states, { weatherEntity: weatherEntity, _hintEntity: cachedEntityId });
+        if (sample.entityId) cachedEntityId = sample.entityId;
+        var changed = sample.sig !== lastSampleSig;
+        lastSample = sample;
+        lastSampleSig = sample.sig;
+        if (changed || thetaChanged || enabledChanged || !Object.keys(lastVars).length) {
+          lastAtm = computeAtmosphere(sample, { thetaDeg: thetaDeg });
+          applyAtmosphere();
+        } else {
+          reconcileLoop();
+        }
+        return lastAtm;
+      },
+      setView: function (viewOpts) {
+        if (destroyed || !viewOpts) return;
+        if (typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg) && viewOpts.thetaDeg !== thetaDeg) {
+          thetaDeg = viewOpts.thetaDeg;
+          lastAtm = computeAtmosphere(lastSample, { thetaDeg: thetaDeg });
+          applyAtmosphere();
+        }
+      },
+      setEnabled: function (on) {
+        if (destroyed) return;
+        var next = !!on;
+        if (next === enabled) return;
+        enabled = next;
+        applyAtmosphere();
+      },
+      setPaused: function (p) {
+        if (destroyed) return;
+        var next = !!p;
+        if (next === paused) return;
+        paused = next;
+        reconcileLoop();
+      },
+      getState: function () {
+        return { enabled: enabled, paused: paused, sample: lastSample, atmosphere: lastAtm };
+      },
+      destroy: function () {
+        if (destroyed) return;
+        destroyed = true;
+        stopLoop();
+        if (doc && typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('visibilitychange', onVisibilityChange);
+        }
+        stageEl.removeAttribute('data-jwx-on');
+        stageEl.removeAttribute('data-jwx-cond');
+        stageEl.removeAttribute('data-jwx-drift');
+        stageEl.removeAttribute('data-jwx-paused');
+        var varKeys = Object.keys(lastVars);
+        for (var k = 0; k < varKeys.length; k++) {
+          stageEl.style.removeProperty(varKeys[k]);
+        }
+        stageEl.style.removeProperty('--jwx-flash');
+        if (backEl.parentNode) backEl.parentNode.removeChild(backEl);
+        if (frontEl.parentNode) frontEl.parentNode.removeChild(frontEl);
+      },
+    };
+  }
+
+  return {
+    extractWeatherSample: extractWeatherSample,
+    computeAtmosphere: computeAtmosphere,
+    styles: styles,
+    createStageController: createStageController,
+  };
+})();
+
+if (typeof window !== 'undefined') window.JARVISWeather3D = JARVISWeather3D;
+
 class JarvisPanel extends HTMLElement {
   constructor() {
     super();
@@ -1717,6 +2559,13 @@ class JarvisPanel extends HTMLElement {
     this._house3dBoxKey = null;    // cache key (floor + spec signature)
     this._house3dShowDevices = false; // #676: overlay floor-plan device pins on the 3D model
     this._house3dShowCameras = false; // #676: overlay camera coverage cones on the 3D model
+    this._house3dShowWeather = true;  // Tier 1: live HA weather overlay on the 3D residence stage
+    this._house3dWxCtl = null;
+    this._house3dWxEl = null;
+    try {
+      const _wxPref = window.localStorage.getItem('jarvis_house3d_wx');
+      if (_wxPref !== null) this._house3dShowWeather = _wxPref !== '0';
+    } catch (_) {}
     this._rot3dX = -18;            // 3D house rotation X (gentle, so the gable reads as a mass)
     this._zoom3d = 1;              // 3D house zoom level
     this._zoomAuto = true;         // auto-fit house to column until user zooms
@@ -1846,6 +2695,7 @@ class JarvisPanel extends HTMLElement {
     this._camSubs = [];
     this._stateSubs.forEach(u => { try { u && u(); } catch (_) {} });
     this._stateSubs = [];
+    this._destroyHouse3dWeather();
   }
 
   async _fetchAreaSparklines() {
@@ -2980,6 +3830,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       body = '<div class="panel"><div class="head"><span>Panel error</span></div>'
         + '<div class="appliance-intro">JARVIS hit an error while drawing this page \u2014 usually a stale entity still referenced in configuration. The details are in your browser console (F12). Reloading often clears it; if not, please report the console error.</div></div>';
     }
+    this._destroyHouse3dWeather();
     this.shadowRoot.innerHTML = this._styles() + body;
     // Stamp each Settings card with its section BEFORE localization rewrites the
     // heading text — otherwise a translated UI can't be matched back to a section.
@@ -2997,6 +3848,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
 
   _updateLiveValues() {
     this._updateClock();
+    if (this._currentTab === 'residence') this._syncHouse3dWeather();
   }
 
   _updateClock() {
@@ -6022,6 +6874,46 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const tot = (d.areasGrid || []).length || 14;
     const occEl = this.shadowRoot.getElementById('res-occ');
     if (occEl) occEl.textContent = occ + ' / ' + tot;
+    const scene = this.shadowRoot?.getElementById('house3d-scene');
+    if (this._house3dWxCtl && this._house3dWxEl === scene) {
+      this._house3dWxCtl.setView({ thetaDeg: this._house3dTheta });
+    } else {
+      this._syncHouse3dWeather();
+    }
+  }
+
+  _destroyHouse3dWeather() {
+    if (this._house3dWxCtl) {
+      this._house3dWxCtl.destroy();
+      this._house3dWxCtl = null;
+      this._house3dWxEl = null;
+    }
+  }
+
+  _syncHouse3dWeather() {
+    if (this._currentTab !== 'residence' || typeof JARVISWeather3D === 'undefined') {
+      this._destroyHouse3dWeather();
+      return;
+    }
+    const scene = this.shadowRoot?.getElementById('house3d-scene');
+    if (!scene) {
+      this._destroyHouse3dWeather();
+      return;
+    }
+    if (this._house3dWxCtl && this._house3dWxEl !== scene) {
+      this._destroyHouse3dWeather();
+    }
+    if (!this._house3dWxCtl) {
+      this._house3dWxCtl = JARVISWeather3D.createStageController(scene, {
+        enabled: !!this._house3dShowWeather,
+        thetaDeg: this._house3dTheta,
+      });
+      this._house3dWxEl = scene;
+    }
+    this._house3dWxCtl.update((this._hass && this._hass.states) || {}, {
+      thetaDeg: this._house3dTheta,
+      enabled: !!this._house3dShowWeather,
+    });
   }
 
   // #676: device pins for the 3D overlay — floor_plan_entities converted to feet
@@ -6196,6 +7088,13 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const which = btn.getAttribute('data-overlay');
         if (which === 'devices') this._house3dShowDevices = !this._house3dShowDevices;
         else if (which === 'cameras') this._house3dShowCameras = !this._house3dShowCameras;
+        else if (which === 'weather') {
+          this._house3dShowWeather = !this._house3dShowWeather;
+          try { window.localStorage.setItem('jarvis_house3d_wx', this._house3dShowWeather ? '1' : '0'); } catch (_) {}
+          btn.classList.toggle('active', this._house3dShowWeather);
+          this._syncHouse3dWeather();
+          return;
+        }
         else return;
         const on = which === 'devices' ? this._house3dShowDevices : this._house3dShowCameras;
         btn.classList.toggle('active', on);
@@ -7994,6 +8893,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <div class="res-overlays" title="Overlay live floor-plan layers on the 3D model">
           <button class="res-overlay-tog ${this._house3dShowDevices ? 'active' : ''}" data-overlay="devices" title="Show device pins (live state) on the model">◉ Devices</button>
           <button class="res-overlay-tog ${this._house3dShowCameras ? 'active' : ''}" data-overlay="cameras" title="Show camera coverage cones on the model">▲ Cameras</button>
+          <button class="res-overlay-tog ${this._house3dShowWeather ? 'active' : ''}" data-overlay="weather" title="Show live atmospheric weather overlay on the 3D model">☁ Weather</button>
         </div>
       </div>
 
@@ -15983,6 +16883,7 @@ ${this._renderExcludedEntities(d)}
   .res-iso {
     position: absolute;
     inset: 0;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -18596,6 +19497,7 @@ ${this._renderExcludedEntities(d)}
   .settings-page .feature-panel .op-field { max-width: 100%; }
   .settings-page .feature-panel .cfg-num { flex: 0 0 auto; }
 
+  ${typeof JARVISWeather3D !== 'undefined' ? JARVISWeather3D.styles() : ''}
 </style>
     `;
   }
