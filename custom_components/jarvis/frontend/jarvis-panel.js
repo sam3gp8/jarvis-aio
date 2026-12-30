@@ -6569,20 +6569,22 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // outline, so it is obvious WHICH building blocks the view — and
         // what lies behind it is not seen. Indoor cameras clip at their own
         // walls constantly, so they get none (would be pure noise).
+        // Point-in-polygon test for own-room / plan-view checks: the bbox
+        // alone marks an L-shaped courtyard's notch as "inside", which
+        // wrongly suppressed (or allowed) occluder edges. Defined here (not
+        // inside the occRooms builder) so both the builder and the hit-edge
+        // pass below can use it.
+        const pip = function (px, py, pts) {
+          let inside = false;
+          for (let a2 = 0, b2 = pts.length - 1; a2 < pts.length; b2 = a2++) {
+            const xi = pts[a2][0], yi = pts[a2][1], xj = pts[b2][0], yj = pts[b2][1];
+            if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+          }
+          return inside;
+        };
         const occRooms = [];
         if (!indoor) {
           const self = this;
-          // Point-in-polygon test for own-room / plan-view checks: the bbox
-          // alone marks an L-shaped courtyard's notch as "inside", which
-          // wrongly suppressed (or allowed) occluder edges.
-          const pip = function (px, py, pts) {
-            let inside = false;
-            for (let a2 = 0, b2 = pts.length - 1; a2 < pts.length; b2 = a2++) {
-              const xi = pts[a2][0], yi = pts[a2][1], xj = pts[b2][0], yj = pts[b2][1];
-              if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
-            }
-            return inside;
-          };
           const zonePts = function (r) {
             if (typeof this._zonePoints === 'function') return this._zonePoints(r);
             const h = r.h || r.d || 0;
