@@ -1322,5 +1322,9 @@
   "Answer my texts": "Besvar mine sms'er",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Besvarer sms'er fra mit nummer og de godkendte numre nedenfor. Kun svar: intet i hjemmet ændres via sms. Tjekkes cirka én gang i minuttet.",
   "Other approved numbers": "Andre godkendte numre",
-  "Comma-separated. Only these and my number get replies.": "Kommasepareret. Kun disse og mit nummer får svar."
+  "Comma-separated. Only these and my number get replies.": "Kommasepareret. Kun disse og mit nummer får svar.",
+  "↑↓ Floors": "↑↓ Etager",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Vis andre etager som stipledte konturer (rød = nedenfor, gul = ovenfor) — klik for at skifte",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Andre etager vist som stipledte konturer (rød nedenfor / gul ovenfor)",
+  "Other-storey outlines hidden": "Konturer for andre etager skjult"
 }

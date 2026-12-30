@@ -1322,5 +1322,9 @@
   "Answer my texts": "Odpowiadaj na moje SMS-y",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Odpowiada na SMS-y z mojego numeru i zatwierdzonych numerów poniżej. Tylko odpowiedzi: SMS-em nic w domu się nie zmienia. Sprawdzane mniej więcej raz na minutę.",
   "Other approved numbers": "Inne zatwierdzone numery",
-  "Comma-separated. Only these and my number get replies.": "Oddzielone przecinkami. Tylko te i mój numer dostają odpowiedź."
+  "Comma-separated. Only these and my number get replies.": "Oddzielone przecinkami. Tylko te i mój numer dostają odpowiedź.",
+  "↑↓ Floors": "↑↓ Piętra",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Pokaż pozostałe piętra jako przerywane kontury (czerwone = poniżej, żółte = powyżej) — kliknij, aby przełączyć",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Pozostałe piętra pokazane jako przerywane kontury (czerwone poniżej / żółte powyżej)",
+  "Other-storey outlines hidden": "Kontury pozostałych pięter ukryte"
 }

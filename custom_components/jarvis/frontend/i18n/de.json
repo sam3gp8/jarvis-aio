@@ -1322,5 +1322,9 @@
   "Answer my texts": "Auf meine SMS antworten",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Antwortet auf SMS von meiner Nummer und den freigegebenen Nummern unten. Nur Antworten: per SMS wird im Haus nichts verändert. Etwa einmal pro Minute geprüft.",
   "Other approved numbers": "Weitere freigegebene Nummern",
-  "Comma-separated. Only these and my number get replies.": "Durch Kommas getrennt. Nur diese und meine Nummer erhalten Antworten."
+  "Comma-separated. Only these and my number get replies.": "Durch Kommas getrennt. Nur diese und meine Nummer erhalten Antworten.",
+  "↑↓ Floors": "↑↓ Etagen",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Andere Etagen als gestrichelte Umrisse anzeigen (rot = unten, gelb = oben) — zum Umschalten klicken",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Andere Etagen als gestrichelte Umrisse dargestellt (rot unten / gelb oben)",
+  "Other-storey outlines hidden": "Umrisse anderer Etagen ausgeblendet"
 }

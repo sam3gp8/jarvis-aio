@@ -1322,5 +1322,9 @@
   "Answer my texts": "Отвечать на мои SMS",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Отвечает на SMS с моего номера и одобренных номеров ниже. Только ответы: по SMS в доме ничего не меняется. Проверка примерно раз в минуту.",
   "Other approved numbers": "Другие одобренные номера",
-  "Comma-separated. Only these and my number get replies.": "Через запятую. Ответ получат только эти номера и мой."
+  "Comma-separated. Only these and my number get replies.": "Через запятую. Ответ получат только эти номера и мой.",
+  "↑↓ Floors": "↑↓ Этажи",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Показать остальные этажи пунктирными контурами (красный = ниже, жёлтый = выше) — нажмите, чтобы переключить",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Остальные этажи показаны пунктирными контурами (красный ниже / жёлтый выше)",
+  "Other-storey outlines hidden": "Контуры остальных этажей скрыты"
 }
