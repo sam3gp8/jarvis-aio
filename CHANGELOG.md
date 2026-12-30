@@ -1,3 +1,16 @@
+## [9.359.0] — Restart-tolerant certification soak
+
+The MCU certification soak (M23) measured only *continuous* uptime since the last Home Assistant restart, so any reboot — a brief power interruption, a lost link to the host, an unrelated restart — reset the 72-hour clock to zero. On installs where uninterrupted multi-hour power is not guaranteed, that made the soak impractical to finish, even though recovering cleanly from a restart is itself one of the behaviours the soak is meant to prove.
+
+The soak window now **accrues qualifying uptime across restarts** instead of resetting on every reboot:
+
+- **Persisted boot-session ledger (`soak_export.py`, `__init__.py`).** A tiny local `.storage` ledger records one row per Home Assistant start — its build, start time, and a 5-minute "last seen" heartbeat — so uptime survives a reboot, and even an abrupt power loss is credited up to the last heartbeat. Local-only and metrics-only (no entity ids, names, or locations), so the exported evidence stays shareable.
+- **Cumulative window with honesty guards (`accumulate_sessions`, `soak_window`).** Qualifying hours add up across sessions **on one frozen build** — a build change restarts the accrual (the soak must still prove a single build), and a crash-loop (several very short sessions) does not count and blocks sign-off. The export now reports both the current continuous run (`duration_hours`) and the accrued total (`cumulative_hours`), with the latter meeting the hard floor.
+- **Owner toggle (default on).** A **Restart-tolerant soak** switch in Settings → System Diagnostics; turn it off to require a single unbroken run instead.
+
+The fourteen certification scenario classes, the failure-injection checklist, the sign-off gate's anti-inflation core (no verdict on a subset), and the metrics-only privacy contract are unchanged. New unit tests in `tests/unit/test_soak_export.py`.
+
+
 ## [9.355.0] — Live 3D Residence Weather Overlay (Tier 1)
 
 Adds a clean-room, 100% local (MIT, zero external APIs) live atmospheric weather overlay to the rotatable 3D Residence view across both `/jarvis` and `/jarvis-kiosk` — Tier 1 of the 4-tier 3D weather parity roadmap:

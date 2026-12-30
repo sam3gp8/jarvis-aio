@@ -1059,6 +1059,7 @@ async def ws_get_panel_data(
                 "lists_enabled": _as_bool(_runtime_opt(hass, entry, "lists_enabled", True)),
                 "timers_enabled": _as_bool(_runtime_opt(hass, entry, "timers_enabled", True)),
                 "upkeep_watch": _as_bool(_runtime_opt(hass, entry, "upkeep_watch", True)),
+                "soak_restart_tolerant": _as_bool(_runtime_opt(hass, entry, "soak_restart_tolerant", True), True),
                 "upkeep_battery_threshold": _runtime_opt(hass, entry, "upkeep_battery_threshold", 20),
                 "upkeep_unavailable_hours": _runtime_opt(hass, entry, "upkeep_unavailable_hours", 24),
                 "upkeep_backup_max_days": _runtime_opt(hass, entry, "upkeep_backup_max_days", 7),
@@ -2042,6 +2043,7 @@ PANEL_WRITABLE_KEYS = {
     "lists_enabled",                # bool (M15): let manage_list read/edit HA todo.* lists (default on)
     "timers_enabled",               # bool (M15): countdown timers — manage_timer + offline (default on)
     "upkeep_watch",                 # bool (M15): home upkeep watch — briefing + upkeep_report (default on)
+    "soak_restart_tolerant",        # bool (M23): accrue certification-soak uptime across restarts (one build) instead of resetting on reboot (default on)
     "upkeep_battery_threshold",     # int  (M15): battery % below which a device is "low" (default 20)
     "upkeep_unavailable_hours",     # int  (M15): hours offline before a device is reported (default 24)
     "upkeep_backup_max_days",       # int  (M15): days since last backup before it's "stale" (default 7)
