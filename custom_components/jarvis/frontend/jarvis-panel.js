@@ -9431,7 +9431,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
           <div class="cfg-row"><label for="antigravity-api-key">Gemini Developer API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="antigravity-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="antigravity-save-key" class="cam-diag-btn">Save key</button></div>
           <div class="cfg-row"><button id="antigravity-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="antigravity-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
-          <div class="cfg-hint">No built-in filesystem tools, shell, file writes, web access, MCP servers, subagents, or Home Assistant actions.</div>
+          <div class="cfg-hint">The delegated agent runs with the SDK's full built-in toolset (shell, file read/write, web, subagents) in the workspace, but receives no JARVIS Home Assistant entity or service tools, so it cannot control your devices directly.</div>
         </div>
       </div>
 
