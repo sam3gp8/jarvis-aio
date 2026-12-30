@@ -1,4 +1,4 @@
-## [9.357.0] — Opt-in Antigravity delegated backend (advanced, off by default)
+## [9.358.0] — Opt-in Antigravity delegated backend (advanced, off by default)
 
 Adds an **optional** Google Antigravity delegated reasoning backend, contributed by **@crashoveride720** (original PR #849). This is an advanced, high-risk capability that is **off by default** and never a runtime dependency — the SDK is imported lazily only when a user explicitly enables the backend, so JARVIS loads and runs fully offline and local-first exactly as before when it is disabled.
 
