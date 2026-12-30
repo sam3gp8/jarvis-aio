@@ -2181,9 +2181,23 @@ const JARVISWeather3D = (function () {
     ].join('|');
   }
 
+  // The owner's entity picker saves a list; an override resolves to one sensor,
+  // so take the first non-empty id. Also tolerates a bare string.
+  function _firstId(v) {
+    if (Array.isArray(v)) {
+      for (var i = 0; i < v.length; i++) {
+        var s = String(v[i] == null ? '' : v[i]).trim();
+        if (s) return s;
+      }
+      return '';
+    }
+    return String(v == null ? '' : v).trim();
+  }
+
   // Read a numeric local sensor's state + unit; null when absent / unavailable /
   // non-numeric (clean-room, 100% local — only touches hass.states).
-  function _sensorNum(states, id) {
+  function _sensorNum(states, idRaw) {
+    var id = _firstId(idRaw);
     if (!id || !states || typeof states !== 'object') return { n: null, unit: undefined };
     var ent = states[id];
     if (!ent || typeof ent.state !== 'string') return { n: null, unit: undefined };
@@ -4860,6 +4874,42 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           ${this._workshopRows(c)}
           ${this._carRows(c)}
         </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>3D Weather</span><span class="side">SKY</span></div>
+        <div class="toggle-list">
+          ${this._weather3dRows(c)}
+        </div>
+      </div>`;
+  }
+
+  // 3D Residence weather overlay — Tier 4: a localized forecast time-scrubber on
+  // the live weather overlay, plus optional local-sensor overrides that refine
+  // the "now" picture. Clean-room, 100% local, display-only — no actuation, no
+  // external services (the forecast comes from your own weather entity).
+  _weather3dRows(cfg) {
+    const scrubOn = !(cfg && cfg.weather3d_forecast_scrubber === false);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Forecast time-scrubber</span>
+        <span class="toggle-desc">On the 3D Residence weather overlay (the ☁ Weather / Wx view), show a slider that scrubs through the coming hours so you can preview how the sky, clouds and precipitation change — drawn from your weather entity's own hourly forecast, with no external services. On by default.</span>
+        <button class="toggle-btn ${scrubOn ? 'on' : 'off'}" data-cfg-key="weather3d_forecast_scrubber" data-cfg-val="${scrubOn ? 'false' : 'true'}">${scrubOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row">
+        <label>Weather entity <span class="mode-bind-sub">leave empty to auto-pick (weather.home, then forecast_home, then the first available)</span></label>
+        ${this._renderEntityMulti('weather3d_weather_entity', (cfg && cfg.weather3d_weather_entity), { domain: 'weather', placeholder: 'type to find a weather entity…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local cloud-cover sensor <span class="mode-bind-sub">optional — a local % sensor to override the forecast's cloudiness for the live view</span></label>
+        ${this._renderEntityMulti('weather3d_cloud_sensor', (cfg && cfg.weather3d_cloud_sensor), { domain: 'sensor', placeholder: 'type to find a cloud sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local precipitation sensor <span class="mode-bind-sub">optional — a local rain/snow rate sensor (mm/h etc.) to override the live precipitation</span></label>
+        ${this._renderEntityMulti('weather3d_precip_sensor', (cfg && cfg.weather3d_precip_sensor), { domain: 'sensor', placeholder: 'type to find a precipitation sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local wind sensor <span class="mode-bind-sub">optional — a local wind-speed sensor to override the live wind</span></label>
+        ${this._renderEntityMulti('weather3d_wind_sensor', (cfg && cfg.weather3d_wind_sensor), { domain: 'sensor', placeholder: 'type to find a wind sensor…' })}
       </div>`;
   }
 
@@ -12283,6 +12333,7 @@ ${this._renderExcludedEntities(d)}
       "Household": "home",
       "Awareness": "cameras",
       "Devices": "home",
+      "3D Weather": "home",
     };
     // Inline stroke icons per sub-section (stroke:currentColor so they inherit
     // the button's active/hover colour). floorplan/governance have no grid cards
