@@ -687,7 +687,7 @@
     overflow: hidden;
   }
   .res-stage:active { cursor: grabbing; }
-  #house3d-mount { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+  #house3d-mount { position: relative; z-index: 1; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
   .res-stage svg { width: 100%; height: 100%; display: block; }
   .res-loading { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.12em; color: var(--text-3); text-transform: uppercase; }
 
@@ -1407,6 +1407,12 @@
       this._floor = "all";
       this._showRoof = true;
       this._showCams = false;
+      this._showWx = true;
+      try {
+        const wxPref = window.localStorage.getItem("jarvis_house3d_wx");
+        if (wxPref !== null) this._showWx = wxPref !== "0";
+      } catch (_) {}
+      this._wx3dCtl = null;
       this._autoOrbit = false;
       this._boxKey = null;
       this._box = null;
@@ -1501,6 +1507,8 @@
         if (this._hass.connection && this._hass.connection !== this._subscribedConn) {
           this._subscribeEvents(this._hass.connection);
         }
+        if (!this._panelHelper) this._scheduleEngineLoad();
+        this._syncResidence3dWeather();
       }
     }
 
@@ -1509,6 +1517,10 @@
       this._stopTimers();
       this._stopRecognition();
       this._unsubscribeEvents();
+      if (this._wx3dCtl) {
+        this._wx3dCtl.destroy();
+        this._wx3dCtl = null;
+      }
     }
 
     _readUrlArea() {
@@ -1581,6 +1593,7 @@
       } finally {
         this._engineLoading = false;
       }
+      if (!this.isConnected) return;
       if (window.JARVIS3D && window.JarvisPanel) {
         this._initPanelHelper();
       }
@@ -1596,7 +1609,9 @@
       helper._hideRoof = !this._showRoof;
       helper._house3dShowCameras = this._showCams;
       this._panelHelper = helper;
+      this._ensureWeather3dStyles();
       this._renderStoreyButtons();
+      this._syncResidence3dWeather();
       this._renderResidence3d();
     }
 
@@ -1867,6 +1882,7 @@
                 <div class="res-float-tools">
                   <button class="mini-tool on" id="tool-roof">Roof</button>
                   <button class="mini-tool" id="tool-cams">Cams</button>
+                  <button class="mini-tool ${this._showWx ? "on" : ""}" id="tool-wx" title="Toggle live weather on 3D residence">Wx</button>
                   <button class="mini-tool" id="tool-orbit">Orbit</button>
                   <button class="mini-tool" id="tool-reset">Reset</button>
                 </div>
@@ -2148,6 +2164,12 @@
         if (this._panelHelper) this._panelHelper._house3dShowCameras = this._showCams;
         this._renderResidence3d();
       });
+      this._el("tool-wx").addEventListener("click", (e) => {
+        this._showWx = !this._showWx;
+        e.currentTarget.classList.toggle("on", this._showWx);
+        try { window.localStorage.setItem("jarvis_house3d_wx", this._showWx ? "1" : "0"); } catch (_) {}
+        this._syncResidence3dWeather();
+      });
       this._el("tool-orbit").addEventListener("click", (e) => {
         if (this._animFrame) { cancelAnimationFrame(this._animFrame); this._animFrame = null; }
         this._autoOrbit = !this._autoOrbit;
@@ -2427,9 +2449,14 @@
     // ── Live Weather Atmospheric Tile ─────────────────────────────────────
     _findWeatherEntity() {
       const st = (this._hass && this._hass.states) || {};
-      const keys = Object.keys(st).filter((k) => k.startsWith("weather."));
-      if (!keys.length) return null;
-      return st["weather.home"] || st["weather.forecast_home"] || st[keys[0]];
+      const ok = (e) => !!(e && typeof e.state === "string" && !/^(unavailable|unknown|none|)$/i.test(e.state.trim()));
+      if (ok(st["weather.home"])) return st["weather.home"];
+      if (ok(st["weather.forecast_home"])) return st["weather.forecast_home"];
+      const keys = Object.keys(st).filter((k) => k.startsWith("weather.")).sort();
+      for (const k of keys) {
+        if (ok(st[k])) return st[k];
+      }
+      return st["weather.home"] || st["weather.forecast_home"] || (keys.length ? st[keys[0]] : null);
     }
 
     _indoorSummary() {
@@ -2458,6 +2485,7 @@
     }
 
     _syncWeather() {
+      this._syncResidence3dWeather();
       const tile = this._el("tile-weather");
       if (!tile) return;
       const indoorEl = this._el("wx-indoor");
@@ -2602,6 +2630,47 @@
         cameraCones: this._showCams ? h._house3dCameraCones(floor) : null,
       });
       this._applyZoom();
+      if (this._wx3dCtl) {
+        this._wx3dCtl.setView({ thetaDeg: this._theta });
+      } else {
+        this._syncResidence3dWeather();
+      }
+    }
+
+    _ensureWeather3dStyles() {
+      if (!this.shadowRoot || !window.JARVISWeather3D || typeof window.JARVISWeather3D.styles !== "function") return;
+      if (this.shadowRoot.getElementById("jwx3d-styles")) return;
+      const st = document.createElement("style");
+      st.id = "jwx3d-styles";
+      st.textContent = window.JARVISWeather3D.styles();
+      this.shadowRoot.appendChild(st);
+    }
+
+    _syncResidence3dWeather() {
+      if (!this.isConnected || !window.JARVISWeather3D || typeof window.JARVISWeather3D.createStageController !== "function") return;
+      const stage = this._el("res-stage");
+      if (!stage) return;
+      this._ensureWeather3dStyles();
+      if (!this._wx3dCtl) {
+        this._wx3dCtl = window.JARVISWeather3D.createStageController(stage, {
+          enabled: !!this._showWx,
+          thetaDeg: this._theta,
+        });
+      }
+      this._wx3dCtl.update((this._hass && this._hass.states) || {}, {
+        thetaDeg: this._theta,
+        enabled: !!this._showWx,
+      });
+      this._syncWeather3dPause();
+    }
+
+    _syncWeather3dPause() {
+      if (!this._wx3dCtl) return;
+      const overlayOpen = !!(
+        this._el("push-overlay")?.classList.contains("open") ||
+        this._el("talk-overlay")?.classList.contains("open")
+      );
+      this._wx3dCtl.setPaused(overlayOpen);
     }
 
     _applyZoom() {
@@ -3241,6 +3310,7 @@
 
       this._startPushCountdown(seconds || 48);
       overlay.classList.add("open");
+      this._syncWeather3dPause();
     }
 
     _openDashboardTakeover(content, path, seconds, pushAreaLabel) {
@@ -3274,6 +3344,7 @@
 
       this._startPushCountdown(seconds || 60);
       overlay.classList.add("open");
+      this._syncWeather3dPause();
     }
 
     _startPushCountdown(seconds) {
@@ -3307,6 +3378,7 @@
       if (overlay) overlay.classList.remove("open", "dashboard-mode");
       const bg = this._el("push-bg-mount");
       if (bg) bg.innerHTML = "";
+      this._syncWeather3dPause();
     }
 
     async _handlePushUnlock() {
@@ -3371,6 +3443,7 @@
       const ov = this._el("talk-overlay");
       if (!ov) return;
       ov.classList.add("open");
+      this._syncWeather3dPause();
       const hon = this._honorific();
       const reply = this._el("talk-reply");
       if (reply && !this._convId) {
@@ -3390,6 +3463,7 @@
       this._stopRecognition();
       const ov = this._el("talk-overlay");
       if (ov) ov.classList.remove("open");
+      this._syncWeather3dPause();
     }
 
     _setTalkHeader(title, sub, activeOrb) {

@@ -125,3 +125,4 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           NODE_PATH=/tmp/jsdomtest/node_modules node scripts/smoke_panel.js
           NODE_PATH=/tmp/jsdomtest/node_modules node scripts/smoke_kiosk.js
+          NODE_PATH=/tmp/jsdomtest/node_modules node tests/unit/weather-3d.test.js

@@ -365,6 +365,20 @@ async function main() {
   flBtn.click();
   assert(flBtn.classList.contains("on"), "1F storey button activates");
 
+  // 5b. Tier 1 live 3D weather overlay on Kiosk Residence stage
+  const resStage = root.getElementById("res-stage");
+  assert(root.getElementById("jwx3d-styles"), "Kiosk injects shared JARVISWeather3D styles");
+  assert(resStage?.querySelector(".jwx3d-back") && resStage?.querySelector(".jwx3d-front"), "3D stage mounts weather back/front layers");
+  assert(resStage?.hasAttribute("data-jwx-on") && resStage?.getAttribute("data-jwx-cond") === "lightning-rainy",
+    "3D stage mirrors live lightning-rainy condition");
+  const wx3dBtn = root.getElementById("tool-wx");
+  assert(wx3dBtn?.classList.contains("on"), "Wx 3D tool starts on");
+  wx3dBtn.click();
+  assert(!wx3dBtn.classList.contains("on") && !resStage.hasAttribute("data-jwx-on"), "Wx tool toggles 3D weather off");
+  assert(window.localStorage.getItem("jarvis_house3d_wx") === "0", "Wx tool persists off state");
+  wx3dBtn.click();
+  assert(wx3dBtn.classList.contains("on") && resStage.hasAttribute("data-jwx-on"), "Wx tool toggles 3D weather back on");
+
   const chips = Array.from(root.querySelectorAll(".p-chip")).map((c) => c.textContent);
   assert(chips.some((t) => t.includes("Sam")), "home person rendered");
   assert(chips.some((t) => t.includes("Alex") && t.includes("Away")), "away person rendered");
@@ -386,10 +400,12 @@ async function main() {
   root.getElementById("tile-camera").click();
   await flush(20);
   assert(root.getElementById("push-overlay")?.classList.contains("open"), "tapping camera opens live view");
+  assert(el._wx3dCtl?.getState().paused === true, "3D weather pauses while takeover overlay is open");
   assert(root.getElementById("push-kind-lbl")?.textContent === "Live camera view", "manual camera tap says 'Live camera view', not M14 push");
   assert(root.getElementById("push-unlock")?.style.display === "none", "unrelated camera hides lock.front_door unlock button");
   root.getElementById("push-dismiss").click();
   await flush(10);
+  assert(el._wx3dCtl?.getState().paused === false, "3D weather resumes after takeover overlay closes");
 
   // Camera fallback escalation: stream error -> proxy still -> WS snapshot
   const liveImg = root.querySelector("#cam-viewport img");
@@ -503,10 +519,16 @@ async function main() {
   assert(root.getElementById("k-toast")?.textContent.toLowerCase().includes("admin"), "non-admin lockdown error shows clear toast");
   el.hass = mockHass;
 
-  // 12. Teardown
+  // 12. Teardown & reconnect restoration
   el.remove();
   await flush(20);
   assert(unsubCount >= 1, "disconnectedCallback unsubscribes HA event listeners");
+  assert(el._wx3dCtl === null && !resStage.hasAttribute("data-jwx-on"), "disconnectedCallback destroys 3D weather controller & inline state");
+  document.body.appendChild(el);
+  await flush(20);
+  assert(el._wx3dCtl !== null && resStage.hasAttribute("data-jwx-on"), "connectedCallback re-mounts 3D weather controller on reconnect");
+  el.remove();
+  await flush(15);
 
   // 13. Open Kiosk launch button in main <jarvis-panel> masthead
   const panelEl = document.createElement("jarvis-panel");

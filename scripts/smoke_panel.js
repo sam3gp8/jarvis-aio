@@ -2357,6 +2357,66 @@ setTimeout(async () => {
     );
   }
 
+  // ── Tier 1: live 3D weather overlay on Residence tab ──
+  {
+    const prevTab = el._currentTab;
+    const prevWx = el._hass.states["weather.home"];
+    const prevSun = el._hass.states["sun.sun"];
+    try { window.localStorage.removeItem("jarvis_house3d_wx"); } catch (_) {}
+    el._house3dShowWeather = true;
+    el._hass.states["weather.home"] = { state: "rainy", attributes: { cloud_coverage: 85, wind_speed: 20 } };
+    el._hass.states["sun.sun"] = { state: "above_horizon", attributes: { elevation: 30, azimuth: 160 } };
+    el._currentTab = "residence";
+    el._render();
+    const scene = el.shadowRoot.getElementById("house3d-scene");
+    const wxBtn = el.shadowRoot.querySelector('.res-overlay-tog[data-overlay="weather"]');
+    const mountedRain = !!(scene && scene.querySelector(".jwx3d-back") && scene.querySelector(".jwx3d-front") &&
+      scene.hasAttribute("data-jwx-on") && scene.getAttribute("data-jwx-cond") === "rainy");
+
+    el._hass.states["weather.home"] = { state: "snowy", attributes: { cloud_coverage: 90, wind_speed: 10 } };
+    el.hass = el._hass;
+    const updatedSnow = !!(scene && scene.getAttribute("data-jwx-cond") === "snowy");
+
+    // Orbiting camera azimuth must update --jwx-sun-x immediately without weather changing
+    const prevTheta = el._house3dTheta;
+    el._house3dTheta = 0;
+    el._renderHouse3d();
+    const sunX0 = scene ? scene.style.getPropertyValue("--jwx-sun-x") : "";
+    el._house3dTheta = 90;
+    el._renderHouse3d();
+    const sunX90 = scene ? scene.style.getPropertyValue("--jwx-sun-x") : "";
+    const orbitUpdatesSun = !!(sunX0 && sunX90 && sunX0 !== sunX90);
+    el._house3dTheta = prevTheta;
+
+    let toggleOffOk = false, toggleOnOk = false;
+    if (wxBtn && scene) {
+      wxBtn.click();
+      toggleOffOk = !wxBtn.classList.contains("active") && !scene.hasAttribute("data-jwx-on") &&
+        window.localStorage.getItem("jarvis_house3d_wx") === "0";
+      wxBtn.click();
+      toggleOnOk = wxBtn.classList.contains("active") && scene.hasAttribute("data-jwx-on") &&
+        window.localStorage.getItem("jarvis_house3d_wx") === "1";
+    }
+
+    el._currentTab = "dashboard";
+    el._render();
+    const cleanedOffTab = el._house3dWxCtl === null;
+
+    if (prevWx === undefined) delete el._hass.states["weather.home"]; else el._hass.states["weather.home"] = prevWx;
+    if (prevSun === undefined) delete el._hass.states["sun.sun"]; else el._hass.states["sun.sun"] = prevSun;
+    el._currentTab = prevTab;
+
+    checks.push(
+      ["3D weather: window.JARVISWeather3D exposed", !!(window.JARVISWeather3D && typeof window.JARVISWeather3D.createStageController === "function")],
+      ["3D weather: Residence overlay toggle button present & active by default", !!(wxBtn && wxBtn.classList.contains("active"))],
+      ["3D weather: #house3d-scene mounts back/front layers and tracks rainy HA state", mountedRain],
+      ["3D weather: hass state update switches condition to snowy without full re-render", updatedSnow],
+      ["3D weather: orbiting Residence updates --jwx-sun-x immediately", orbitUpdatesSun],
+      ["3D weather: Weather toggle disables/re-enables overlay and persists localStorage", toggleOffOk && toggleOnOk],
+      ["3D weather: leaving Residence tab cleans up stage controller", cleanedOffTab],
+    );
+  }
+
   let ok = true;
   for (const [n, p] of checks) { console.log((p ? "  PASS  " : "  FAIL  ") + n); if (!p) ok = false; }
   if (typeof el._stopIntervals === "function") el._stopIntervals();

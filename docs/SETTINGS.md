@@ -357,12 +357,16 @@ back to the full Command Center).
   area name) to scope incoming M14 visual pushes (`jarvis_show_on_screen`) to
   that tablet. Leave `?area=` off to accept all panel pushes.
 - **Rotatable 3D Residence.** Uses the same saved floor plan, storey tabs, roof
-  toggle, camera cones, and live room lights as the main panel — drag to orbit,
-  pinch/wheel to zoom, and tap lit lamp dots to toggle room lights.
-- **Live weather & cameras.** Picks up your Home Assistant `weather.*` entity
-  for live atmospheric animations (honouring `prefers-reduced-motion`), and
-  uses your configured `camera_streams` / `camera_overrides` with automatic
-  MJPEG → still → snapshot fallback.
+  toggle, camera cones, live room lights, and a live atmospheric weather overlay
+  (**Wx** in kiosk / **☁ Weather** on `/jarvis` Residence, persisted locally in
+  the browser) as the main panel — drag to orbit, pinch/wheel to zoom, and tap
+  lit lamp dots to toggle room lights.
+- **Live weather & cameras.** Picks up your Home Assistant `weather.*` and
+  `sun.sun` entities for live atmospheric animations across both the Weather
+  tile and the 3D Residence stage (100% local, zero external APIs, honouring
+  `prefers-reduced-motion` and pausing when hidden), and uses your configured
+  `camera_streams` / `camera_overrides` with automatic MJPEG → still → snapshot
+  fallback.
 - **Tap to Talk.** Uses the browser microphone via Web Speech when served over
   **HTTPS**, and automatically switches to tap‑a‑chip / text input on plain HTTP
   LAN connections — both routed through JARVIS's HA `conversation/process` agent.

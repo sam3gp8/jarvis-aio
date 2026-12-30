@@ -1,3 +1,15 @@
+## [9.355.0] — Live 3D Residence Weather Overlay (Tier 1)
+
+Adds a clean-room, 100% local (MIT, zero external APIs) live atmospheric weather overlay to the rotatable 3D Residence view across both `/jarvis` and `/jarvis-kiosk` — Tier 1 of the 4-tier 3D weather parity roadmap:
+
+- **Shared `JARVISWeather3D` engine (`jarvis-panel.js`).** Reads live Home Assistant `weather.*` (`weather.home` → `weather.forecast_home` → first available) and `sun.sun` (`elevation`, `azimuth`, horizon state) directly from `hass.states`, normalizing wind (`km/h`, `mph`, `m/s`, `kn`, `ft/s`), precipitation (`mm`, `cm`, `in`), cloud coverage, and visibility across all 15 standard HA weather conditions (`sunny`, `clear-night`, `partlycloudy`, `cloudy`, `fog`, `windy`, `windy-variant`, `rainy`, `pouring`, `snowy`, `snowy-rainy`, `hail`, `lightning`, `lightning-rainy`, `exceptional`).
+- **Decoupled layered renderer (`back` + `front` stage overlays).** Renders sky glow, light shafts, overcast wash, and clear-night stars *behind* the SVG residence (`z-index: 0`) and drifting cloud shadows, mist/fog, storm darkening, wet sheen, batched DPR-capped (`<= 1.5`) 2D canvas precipitation (wind-slanted rain + ground impact ripples, swaying snowflakes, icy hail pellets), and thunderstorm lightning flashes *above* the model (`z-index: 2`, `pointer-events: none`) — never blocking `.lamp-hit` popovers or forcing 3D SVG `innerHTML` rebuilds, while smoothly rotating sun/wind angles as the user orbits the house.
+- **Wall-tablet & accessibility hygiene.** Zero `requestAnimationFrame` loops when dry/clear/disabled, automatic pause on `document.hidden` (`visibilitychange`) and Kiosk push/talk overlay takeovers, full `prefers-reduced-motion: reduce` support in CSS and JS, and graceful degradation when `weather.*` is absent or canvas 2D is unavailable.
+- **Persistent controls across both surfaces (`jarvis-panel.js`, `jarvis-kiosk.js`).** Adds a **☁ Weather** toggle in `/jarvis` → Residence overlays and a **Wx** toggle pill in `/jarvis-kiosk` → 3D Residence floating tools, persisted locally in `localStorage` (`jarvis_house3d_wx`), backed by 65 new unit/lifecycle tests in `tests/unit/weather-3d.test.js` and updated Panel/Kiosk smoke suites.
+
+Frontend-only display overlay — no changes to the safety kernel, actuation seam, or backend WebSocket schema.
+
+
 ## [9.354.0] — Wall-tablet Kiosk Screen (`/jarvis-kiosk`) with rotatable 3D Residence and live weather animations
 
 Adds a dedicated, full-screen wall-tablet Kiosk surface for Home Assistant panels and wall-mounted displays (Fire HD, iPad, Galaxy Tab, Echo Show, Nest Hub, Fully Kiosk Browser, HA Companion):
