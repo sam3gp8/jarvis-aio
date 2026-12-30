@@ -151,12 +151,15 @@ def _arrival_greeting_allowed(hass, config, old_state, new_state) -> bool:
     when sleep *detection* saw someone in a bedroom, so homes without a bedroom
     sensor got greeted at 05:52). Never blocks on an error."""
     try:
-        # #885: one setting, one meaning. __init__.py (arrival_greeting.py) and
-        # websocket.py treat arrival_greeting_enabled as a canonical opt-in that
-        # defaults OFF; this path used to default it ON, so a home that never
-        # touched the setting still got full LLM arrival briefings while the short
-        # welcome stayed off. Align the default to False.
-        if not config.get("arrival_greeting_enabled", False):
+        # #885: arrival_greeting_enabled is shared by two features with different
+        # historical defaults — this proactive full-briefing path (ON when unset)
+        # and the dedicated short-welcome subsystem in arrival_greeting.py (OFF
+        # when unset). Flipping this default to False would silently stop arrival
+        # briefings in homes that rely on it today, and the key's absence cannot
+        # distinguish a fresh install from an existing one, so today's default is
+        # preserved here (zero regression). The non-resident filter below is what
+        # fixes the reported bug (greeting a non-person admin account).
+        if not config.get("arrival_greeting_enabled", True):
             return False
         try:
             min_away = float(config.get("arrival_min_away_minutes", 10) or 0)

@@ -148,12 +148,21 @@ async def test_non_resident_arrival_skipped_without_consuming_cooldown(
     assert calls == [(("arrival",), {"person_name": "Joseph"})]
 
 
-# ── #885 A: the duplicate arrival_greeting_enabled default is now canonical ───
+# ── #885 A: arrival_greeting_enabled default is PRESERVED (zero regression) ───
 
-def test_arrival_greeting_allowed_defaults_off(pb):
-    # Unset arrival_greeting_enabled must mean OFF, matching __init__/websocket.
+def test_arrival_greeting_allowed_default_preserved(pb, load, monkeypatch):
+    # The shared arrival_greeting_enabled key can't distinguish a fresh install
+    # from an existing one, so the proactive path keeps today's default (ON when
+    # unset) to avoid silently stopping arrival briefings for existing homes.
+    # Quiet-hours uses the real wall clock; pin it open so this is deterministic.
+    sleep = load("sleep_detection")
+    monkeypatch.setattr(sleep, "_in_quiet_hours", lambda *a, **k: False)
     assert pb._arrival_greeting_allowed(
-        None, {}, None, SimpleNamespace(state="home")) is False
+        None, {}, None, SimpleNamespace(state="home")) is True
+    # an explicit opt-out is still honoured
+    assert pb._arrival_greeting_allowed(
+        None, {"arrival_greeting_enabled": False}, None,
+        SimpleNamespace(state="home")) is False
 
 
 # ── #885 B: the arrival composer opens with a welcome, scheduled does not ─────
