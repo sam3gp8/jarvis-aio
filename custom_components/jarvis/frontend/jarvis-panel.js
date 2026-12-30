@@ -9424,11 +9424,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         </div>
         <div class="home-cfg" style="margin-top:12px">
           <div class="cfg-row">
-            <label>Antigravity delegated backend<span class="cfg-hint">Optional Gemini API backend. JARVIS retains all permissions and approval authority.</span></label>
+            <label>Antigravity delegated backend<span class="cfg-hint cfg-warn">⚠ High-risk, advanced. Off by default. When enabled and you delegate a task, a remote Google Antigravity agent runs with ALL built-in tools and an allow-all policy — it can run arbitrary commands, read/write files, and use the network on this Home Assistant host, with this process's privileges. The workspace is NOT a security sandbox. Enable only if you fully understand and accept that this is privileged remote code execution on your server.</span></label>
             <button class="toggle-btn ${d.config?.antigravity_enabled ? 'on' : 'off'}" data-cfg-key="antigravity_enabled" data-cfg-val="${d.config?.antigravity_enabled ? 'false' : 'true'}">${d.config?.antigravity_enabled ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row"><label for="antigravity-model">Model</label><select id="antigravity-model" class="cfg-field model-select" data-current="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}"><option value="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}" selected>${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}</option><option value="" disabled>loading models…</option><option value="__custom__">✎ Custom…</option></select><input id="antigravity-model-custom" class="cfg-field model-custom" type="text" maxlength="200" value="" placeholder="Enter model ID" style="display:none"></div>
-          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">One existing directory. Read-only text access is confined to this directory.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
           <div class="cfg-row"><label for="antigravity-api-key">Gemini Developer API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="antigravity-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="antigravity-save-key" class="cam-diag-btn">Save key</button></div>
           <div class="cfg-row"><button id="antigravity-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="antigravity-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
           <div class="cfg-hint">No built-in filesystem tools, shell, file writes, web access, MCP servers, subagents, or Home Assistant actions.</div>
@@ -19519,6 +19519,11 @@ ${this._renderExcludedEntities(d)}
   .settings-page .rule-row .rule-desc {
     display: block; font-size: 11px; font-weight: 400; line-height: 1.4;
     color: rgba(140,180,200,0.78); grid-column: 1; margin-top: 2px;
+  }
+  .settings-page .cfg-row > label .cfg-hint.cfg-warn {
+    color: #ffb4a2; font-weight: 600; font-size: 11.5px;
+    border-left: 3px solid #ff5c5c; padding: 4px 8px; margin-top: 4px;
+    background: rgba(120,20,20,0.22); border-radius: 0 4px 4px 0;
   }
   .settings-page .toggle-row > .toggle-btn,
   .settings-page .toggle-row > .cfg-field,
