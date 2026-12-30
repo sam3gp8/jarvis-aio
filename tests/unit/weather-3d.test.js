@@ -874,5 +874,47 @@ check('exposes normalizeForecastList', typeof WX.normalizeForecastList === 'func
   check('empty/invalid forecast -> empty list', WX.normalizeForecastList([], liveStates).length === 0 && WX.normalizeForecastList(null, liveStates).length === 0);
 }
 
+// ── Tier 4: stage-controller scrub + override wiring ────────────────────────
+{
+  const stage = document.createElement('div');
+  document.body.appendChild(stage);
+  const ctl = WX.createStageController(stage, { enabled: true });
+  check('controller exposes Tier 4 methods',
+    typeof ctl.setForecast === 'function' && typeof ctl.setScrubIndex === 'function' && typeof ctl.getScrubState === 'function');
+
+  const states = {
+    'weather.home': { state: 'partlycloudy', attributes: { cloud_coverage: 30, wind_speed: 8, wind_speed_unit: 'km/h' } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 28, azimuth: 160 } },
+    'sensor.local_cloud': { state: '95', attributes: { unit_of_measurement: '%' } },
+  };
+  ctl.update(states, { enabled: true, cfg: { weather3d_cloud_sensor: 'sensor.local_cloud' } });
+  check('controller.update applies the live cloud override', ctl.getState().sample.cloudPct === 95, ctl.getState().sample.cloudPct);
+
+  const frames = WX.normalizeForecastList([
+    { datetime: '2026-12-30T20:00:00Z', condition: 'pouring', precipitation: 3, precipitation_unit: 'mm' },
+    { datetime: '2026-12-30T21:00:00Z', condition: 'snowy', precipitation: 1, precipitation_unit: 'mm' },
+  ], states, { entityId: 'weather.home' });
+  ctl.setForecast(frames);
+  check('setForecast records the frame count', ctl.getScrubState().count === 2, ctl.getScrubState());
+
+  ctl.setScrubIndex(1);
+  check('scrub to hour 1 grades the forecast frame (pouring rain)',
+    ctl.getState().sample.condition === 'pouring' && ctl.getScrubState().index === 1, ctl.getState().sample.condition);
+
+  ctl.setScrubIndex(2);
+  check('scrub to hour 2 grades snow', ctl.getState().sample.precipKind === 'snow', ctl.getState().sample.precipKind);
+
+  ctl.setScrubIndex(0);
+  check('scrub back to now restores the overridden live sample',
+    ctl.getState().sample.cloudPct === 95 && ctl.getScrubState().index === 0 && ctl.getScrubState().frame === null,
+    { cloud: ctl.getState().sample.cloudPct, scrub: ctl.getScrubState() });
+
+  ctl.setScrubIndex(99);
+  check('scrub index clamps to the frame count', ctl.getScrubState().index === 2, ctl.getScrubState().index);
+
+  ctl.destroy();
+  check('controller.destroy after scrub does not throw', true);
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

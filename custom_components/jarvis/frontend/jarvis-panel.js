@@ -2686,6 +2686,10 @@ const JARVISWeather3D = (function () {
     var cachedEntityId = null;
     var lastSample = null;
     var lastSampleSig = '';
+    var liveSample = null;          // Tier 4: the overridden live sample (scrub index 0)
+    var forecastFrames = [];        // Tier 4: normalized scrub frames
+    var scrubIndex = 0;             // Tier 4: 0 = live/now, 1..N = forecast hour
+    var lastCfg = (opts && opts.cfg) || null;
     var lastAtm = computeAtmosphere(null);
     var lastCel = computeCelestial(null, null);
     var lastCelSig = '';
@@ -3112,6 +3116,13 @@ const JARVISWeather3D = (function () {
       doc.addEventListener('visibilitychange', onVisibilityChange);
     }
 
+    // Tier 4: the sample currently driving the scene — the overridden live
+    // sample when scrubbing is at "now" (index 0), else the chosen forecast hour.
+    function effectiveSample() {
+      if (scrubIndex > 0 && forecastFrames[scrubIndex - 1]) return forecastFrames[scrubIndex - 1].sample;
+      return liveSample;
+    }
+
     return {
       update: function (states, viewOpts) {
         if (destroyed) return lastAtm;
@@ -3129,8 +3140,12 @@ const JARVISWeather3D = (function () {
         if (viewOpts.weatherEntity !== undefined) {
           weatherEntity = viewOpts.weatherEntity || null;
         }
-        var sample = extractWeatherSample(states, { weatherEntity: weatherEntity, _hintEntity: cachedEntityId });
-        if (sample.entityId) cachedEntityId = sample.entityId;
+        if (viewOpts.cfg !== undefined) lastCfg = viewOpts.cfg || null;
+        var live = extractWeatherSample(states, { weatherEntity: weatherEntity, _hintEntity: cachedEntityId });
+        if (live.entityId) cachedEntityId = live.entityId;
+        live = applyLocalOverrides(live, states, lastCfg);
+        liveSample = live;
+        var sample = effectiveSample();
         var changed = sample.sig !== lastSampleSig;
         lastSample = sample;
         lastSampleSig = sample.sig;
@@ -3164,6 +3179,42 @@ const JARVISWeather3D = (function () {
         paused = next;
         reconcileLoop();
       },
+      setForecast: function (frames) {
+        if (destroyed) return;
+        forecastFrames = Array.isArray(frames) ? frames : [];
+        if (scrubIndex > forecastFrames.length) {
+          scrubIndex = 0;
+          var eff0 = effectiveSample();
+          if (eff0) {
+            lastSample = eff0;
+            lastSampleSig = eff0.sig;
+            lastAtm = computeAtmosphere(eff0, { thetaDeg: thetaDeg });
+            applyAtmosphere(false);
+          }
+        }
+      },
+      setScrubIndex: function (i) {
+        if (destroyed) return;
+        var n = forecastFrames.length;
+        var idx = Math.round(typeof i === 'number' ? i : 0);
+        if (!Number.isFinite(idx) || idx < 0) idx = 0;
+        if (idx > n) idx = n;
+        if (idx === scrubIndex) return;
+        scrubIndex = idx;
+        var eff = effectiveSample();
+        if (!eff) return;
+        lastSample = eff;
+        lastSampleSig = eff.sig;
+        lastAtm = computeAtmosphere(eff, { thetaDeg: thetaDeg });
+        applyAtmosphere(false);
+      },
+      getScrubState: function () {
+        return {
+          index: scrubIndex,
+          count: forecastFrames.length,
+          frame: scrubIndex > 0 ? (forecastFrames[scrubIndex - 1] || null) : null,
+        };
+      },
       getGrade: function () { return lastGrade; },
       getCelestial: function () { return lastCel; },
       getState: function () {
@@ -3193,6 +3244,9 @@ const JARVISWeather3D = (function () {
         cachedEntityId = null;
         lastSample = null;
         lastSampleSig = '';
+        liveSample = null;
+        forecastFrames = [];
+        scrubIndex = 0;
         lastAtm = computeAtmosphere(null);
         lastCel = computeCelestial(null, null);
         lastCelSig = '';
