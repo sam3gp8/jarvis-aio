@@ -126,6 +126,7 @@ jobs:
           node tests/unit/cam-3d-chords.test.js
           node tests/unit/cam-3d-outdoor-cones.test.js
           node tests/unit/cam-3d-garage-door.test.js
+          node tests/unit/cam-3d-garage-render.test.js
       - name: Panel & kiosk smoke tests
         run: |
           mkdir -p /tmp/jsdomtest && cd /tmp/jsdomtest
