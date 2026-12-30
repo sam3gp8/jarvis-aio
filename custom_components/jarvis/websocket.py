@@ -1320,6 +1320,7 @@ async def ws_get_panel_data(
                 "weather3d_cloud_sensor":      _runtime_opt(hass, entry, "weather3d_cloud_sensor", []),
                 "weather3d_precip_sensor":     _runtime_opt(hass, entry, "weather3d_precip_sensor", []),
                 "weather3d_wind_sensor":       _runtime_opt(hass, entry, "weather3d_wind_sensor", []),
+                "weather3d_illuminance_sensor": _runtime_opt(hass, entry, "weather3d_illuminance_sensor", []),
                 "home_context_max_entities": _int_opt(hass, entry, "home_context_max_entities", 15),
                 "ui_language": _runtime_opt(hass, entry, "ui_language", "auto"),
                 "disabled_cameras":     _get_runtime_json(hass, entry, "disabled_cameras", []),
@@ -2061,6 +2062,7 @@ PANEL_WRITABLE_KEYS = {
     "weather3d_cloud_sensor",        # list (first used): local cloud-cover % sensor to override the weather entity's cloud coverage
     "weather3d_precip_sensor",       # list (first used): local precipitation-rate sensor (mm/h etc.) to override precipitation intensity
     "weather3d_wind_sensor",         # list (first used): local wind-speed sensor to override wind speed
+    "weather3d_illuminance_sensor",  # list (first used): local outdoor lux sensor to grade scene brightness
     "pattern_learn_motion",          # bool: learn motion/occupancy triggers for "when X, do Y" suggestions (rate-limited)
     "suggest_garage_confirmation",   # bool: opt-in to safety-sensitive confirmation-sequence suggestions (e.g. close the garage once the car is confirmed inside)
     "appliance_profile",            # JSON list of declared appliances (name/type/entity/watts)
