@@ -1,3 +1,14 @@
+## [9.365.0] — Don't welcome a non-resident admin account on a false GPS arrival (#885 follow-up)
+
+Follow-up to #885 (reported by @epajfl00): on v9.362.0 the proactive arrival briefing still spoke "Welcome home, My Home Administrator" when a Home Assistant **system/admin** `person.*` account — sharing a `device_tracker` with a real resident — flipped to `home` after a brief GPS-accuracy wobble, even though nobody had actually left or arrived. Two independent gaps in the 9.362.0 fix allowed it; both are now closed, without changing behaviour for homes that haven't configured residents.
+
+- **Non-resident exclusion no longer needs a face roster.** `_arrival_person_is_eligible` now also honours curated household knowledge that declares an account a system/non-household account (e.g. a fact *"My Home Administrator account is … not a household person"*), matching the whole declared name so a short resident name can't be excluded by an incidental substring. The face-roster rule still applies once residents are flagged, and a home that configured **neither** a roster nor such a fact keeps the prior behaviour (any real person arrival briefs) — zero regression. The knowledge lookup runs off the event loop (synchronous SQLite via the executor) behind a 5-minute cache seeded at startup and re-checked before each arrival briefing; a failed lookup fails open and is retried rather than cached.
+- **Minimum-away gate measures the source tracker, not the stale person state.** A `person.*` entity can stay `not_home` long after its source `device_tracker` merely lost and re-acquired GPS lock. `_arrival_greeting_allowed` now also checks the source tracker's own continuous away duration — but only from the home transition that immediately preceded this one (a 10-second freshness window; stale readings are ignored) — so a 33-second GPS wobble no longer passes the 10-minute `arrival_min_away_minutes` gate while a genuine trip still does.
+- **A suppressed non-resident never consumes the arrival cooldown.** The 60-minute arrival cooldown is now consumed inside `_trigger_briefing` only after the eligibility re-check succeeds, so a suppressed admin arrival can't block a real resident's near-simultaneous welcome for an hour.
+
+No new actuation surface (kernel bypass count unchanged); fail-open on any error is preserved. Thanks to @epajfl00 for the detailed timeline, root-cause analysis, and proposed patch.
+
+
 ## [9.364.0] — 3D Residence Weather Tier 2: Celestial Sky Backdrop, Atmospheric Grading + 3D Camera Cones & Floor-plan Ghost Outlines
 
 Builds on v9.355.0's live weather overlay with clean-room, 100% local (MIT, zero external APIs) Tier 2 atmospheric parity across `/jarvis` and `/jarvis-kiosk`, and folds in two contributor 3D/floor-plan improvements (@illuminaticaxt-glitch, #877 / #880):
