@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 ## [9.375.0] — Plans and automations can't be used to call or text without you
 
 JARVIS has to ask you before calling a number you haven't saved, and can't text one at all. Those rules were on the call and text tools only, and the model had two ways round them.
@@ -9,6 +10,15 @@ JARVIS has to ask you before calling a number you haven't saved, and can't text 
 - **Unchanged.** Automations that don't look like a call or text are still created straight away. Ones you write yourself, or review and install from the Suggestions tab, aren't affected, and neither are ones that already exist. If you asked JARVIS for an automation in the past, it's worth checking for any that call or text.
 - **Known limits.** A script you expose to Home Assistant's voice assistants can still be run by JARVIS directly, with whatever values it chooses, so think twice before exposing one that calls any number it is given. A number left in a helper or an event for your own automation to use isn't noticed. The optional Claude Agent SDK engine has its own access to the machine and isn't covered.
 - **Tests.** `tests/unit/test_phone_guard.py`, and `tests/integration/test_phone_guard.py` against real Home Assistant.
+=======
+## [9.374.0] — Portrait-tablet layout: clip stray horizontal overflow (601–900px)
+
+### Fixed
+
+- **A stray wide element no longer shoves the whole page sideways on a portrait tablet.** `.app` only clipped horizontal overflow at ≤600px, so between 601 and 900px a single unbreakable child — a long log line, a wide settings row — could push the page over instead of scrolling inside the panel. The clip now covers the whole ≤900px mobile range. The tab bar and masthead already scroll/wrap at every width (9.372.0); this closes the last gap. CSS-only — the desktop layout is untouched. (thanks **@illuminaticaxt-glitch**)
+
+A headless-Chromium regression test now injects an over-wide child at 800px and asserts the page cannot scroll sideways, so this class of overflow can't quietly return.
+>>>>>>> origin/main
 
 ## [9.373.0] — Floor-plan satellite: imagery that actually renders, plus worldwide open-data sources
 
