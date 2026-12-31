@@ -1896,13 +1896,40 @@ def _register_services(
 ) -> None:
     """Register all JARVIS services. Called once per entry setup."""
 
-    def _register_service(name: str, handler, schema=None) -> None:
-        """Guard registration so reloads are idempotent and unload stays symmetric."""
+    def _admin_caller_guard(handler):
+        """Wrap a privileged service handler so an authenticated NON-admin Home
+        Assistant user is denied, while a call with no user_id — an automation,
+        script or internal call (context.user_id is None) — is trusted and
+        passes through unchanged. This keeps existing automations that invoke
+        e.g. jarvis.lockdown working, while stopping a non-admin household member
+        or a script running as a non-admin from engaging security/destructive
+        actions directly (CWE-862, defense in depth)."""
+        import inspect
+        from homeassistant.exceptions import Unauthorized
+
+        async def _guarded(call: ServiceCall):
+            user_id = getattr(call.context, "user_id", None)
+            if user_id is not None:
+                user = await hass.auth.async_get_user(user_id)
+                if user is None or not user.is_admin:
+                    raise Unauthorized(context=call.context, permission="admin")
+            result = handler(call)
+            if inspect.isawaitable(result):
+                await result
+
+        return _guarded
+
+    def _register_service(name: str, handler, schema=None, admin: bool = False) -> None:
+        """Guard registration so reloads are idempotent and unload stays symmetric.
+        With admin=True the handler is wrapped so only an admin (or a user-less
+        internal/automation call) may invoke it."""
         if name not in JARVIS_SERVICE_NAMES:
             raise ValueError(f"Unlisted JARVIS service: {name}")
         if hass.services.has_service(DOMAIN, name):
             _LOGGER.debug("JARVIS service already registered: %s.%s", DOMAIN, name)
             return
+        if admin:
+            handler = _admin_caller_guard(handler)
         if schema is None:
             hass.services.async_register(DOMAIN, name, handler)
         else:
@@ -2082,6 +2109,7 @@ def _register_services(
         "restore",
         _jarvis_restore,
         schema=vol.Schema({vol.Optional("archive"): str}),
+        admin=True,
     )
 
     _register_service(
@@ -2217,6 +2245,7 @@ def _register_services(
         schema=vol.Schema({
             vol.Optional("days", default=30): vol.All(int, vol.Range(min=1, max=365))
         }),
+        admin=True,
     )
 
     async def _db_stats(call: ServiceCall) -> None:
@@ -2330,7 +2359,7 @@ def _register_services(
         else:
             _LOGGER.info("Lockdown %s via service call", "engaged" if on else "lifted")
 
-    _register_service("lockdown", _lockdown)
+    _register_service("lockdown", _lockdown, admin=True)
 
     async def _remember(call: ServiceCall) -> None:
         """Teach JARVIS a durable fact or preference (knowledge store)."""
@@ -2429,7 +2458,7 @@ def _register_services(
         else:
             _LOGGER.warning("Automation creation failed: %s", result.get("error"))
 
-    _register_service("create_automation", _create_automation)
+    _register_service("create_automation", _create_automation, admin=True)
 
     async def _diagnose_doorbell(call: ServiceCall) -> None:
         """Run doorbell pipeline diagnostics and fire event with results."""

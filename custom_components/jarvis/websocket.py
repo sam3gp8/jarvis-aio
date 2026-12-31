@@ -3228,16 +3228,18 @@ async def ws_step_up_set_pin(
     pin = msg.get("pin") or ""
     def _save():
         from . import jarvis_config, identity as _id, step_up_auth
+        # Store a salted hash, never the cleartext PIN (defense in depth).
         if person:
             pins = dict(jarvis_config.get("step_up_pins", {}) or {})
             key = _id.normalize(person)
             if pin:
-                pins[key] = str(pin)
+                pins[key] = step_up_auth.hash_pin(str(pin))
             else:
                 pins.pop(key, None)
             jarvis_config.set_many({"step_up_pins": pins})
         else:
-            jarvis_config.set_many({"step_up_pin": str(pin) if pin else ""})
+            jarvis_config.set_many(
+                {"step_up_pin": step_up_auth.hash_pin(str(pin)) if pin else ""})
         return step_up_auth.status(hass)
     try:
         status = await hass.async_add_executor_job(_save)
@@ -3368,6 +3370,7 @@ async def ws_set_enforcement(
         connection.send_error(msg["id"], "enforcement_set_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/enable_ready_shadows",
 })
@@ -4014,6 +4017,7 @@ async def ws_area_lights(
         connection.send_error(msg["id"], "area_lights_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/get_debug_log",
 })
@@ -4023,7 +4027,9 @@ async def ws_get_debug_log(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Return JARVIS internal debug log entries."""
+    """Return JARVIS internal debug log entries. Admin-only: the debug log can
+    carry internal state and operational detail, so it is not exposed to
+    non-admin household members (CWE-862)."""
     connection.send_result(msg["id"], {"entries": list(_DEBUG_LOG)})
 
 
@@ -4240,6 +4246,7 @@ def _snap_log(entity_id: str, msg: str) -> None:
     jarvis_log("CAMERA", f"{entity_id} snapshot: {msg}")
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/camera_snapshot",
     vol.Required("entity_id"): str,
@@ -4798,6 +4805,7 @@ def _read_intrusion_snapshot_data_url(filename: str) -> Optional[str]:
         return None
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/face_reference",
     vol.Required("name"): str,
@@ -4809,9 +4817,10 @@ async def ws_face_reference(
     msg: dict,
 ) -> None:
     """Return one resident's enrolled reference photo as an inline data URL so
-    the Faces panel can show the snapshot the user uploaded (#394). A read, so
-    it is not admin-gated — the whole Faces panel sits behind Home Assistant
-    auth, and this only ever returns a photo the user themselves enrolled."""
+    the Faces panel can show the snapshot the user uploaded (#394). Admin-only:
+    the handler takes an arbitrary resident name, so it cannot be tied to the
+    requesting household member's own data; a non-admin user must not be able to
+    pull another resident's enrolled face (CWE-862, defense in depth)."""
     try:
         data_url = await hass.async_add_executor_job(
             _read_reference_data_url, msg["name"])
@@ -4821,6 +4830,7 @@ async def ws_face_reference(
         connection.send_error(msg["id"], "face_reference_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/face_snapshot",
     vol.Required("key"): str,
@@ -4831,8 +4841,9 @@ async def ws_face_snapshot(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Return a private recognition-time face snapshot as an inline data URL
-    for the Faces panel (#751). Read-only behind Home Assistant auth."""
+    """Return a private recognition-time face snapshot as an inline data URL for
+    the Faces panel (#751). Admin-only: it takes an arbitrary snapshot key and
+    so cannot be scoped to the caller's own data (CWE-862, defense in depth)."""
     try:
         data_url = await hass.async_add_executor_job(
             _read_face_snapshot_data_url, msg["key"])
@@ -4842,6 +4853,7 @@ async def ws_face_snapshot(
         connection.send_error(msg["id"], "face_snapshot_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/intrusion_snapshot",
     vol.Required("filename"): str,
@@ -4853,7 +4865,8 @@ async def ws_intrusion_snapshot(
     msg: dict,
 ) -> None:
     """Return a private intrusion snapshot as an inline data URL for the
-    Intrusion card and log (#751). Read-only behind Home Assistant auth."""
+    Intrusion card and log (#751). Admin-only: it takes an arbitrary filename
+    and so cannot be scoped to the caller's own data (CWE-862, defense in depth)."""
     try:
         data_url = await hass.async_add_executor_job(
             _read_intrusion_snapshot_data_url, msg["filename"])
@@ -5282,6 +5295,7 @@ async def ws_soak_export(
         connection.send_error(msg["id"], "soak_export_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/semantic_search",
     vol.Required("action"): vol.In(["status", "enable", "disable", "test"]),
@@ -5341,6 +5355,7 @@ async def ws_semantic_search(
         connection.send_error(msg["id"], "semantic_search_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/documents",
     vol.Required("action"): vol.In(["status", "ingest", "search", "upload",
@@ -5675,6 +5690,7 @@ async def ws_goal_action(
         connection.send_error(msg["id"], "goal_action_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/get_person_routines",
 })
@@ -5684,7 +5700,9 @@ async def ws_get_person_routines(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Per-person learned routines, grouped by person, for the Memory panel."""
+    """Per-person learned routines, grouped by person, for the Memory panel.
+    Admin-only: it returns every resident's behavioural routines at once, which
+    can't be scoped to a single calling household member (CWE-862, defense in depth)."""
     try:
         routines = await hass.async_add_executor_job(_get_person_routines)
         connection.send_result(msg["id"], {"routines": routines})
