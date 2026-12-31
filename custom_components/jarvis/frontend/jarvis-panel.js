@@ -4965,6 +4965,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="panel feature-panel">
         <div class="head"><span>Devices</span><span class="side">GEAR</span></div>
         <div class="toggle-list">
+          ${this._exposureGuardRow(c)}
           ${this._robotsRows(c)}
           ${this._workshopRows(c)}
           ${this._carRows(c)}
@@ -5217,6 +5218,22 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
         <label>Image generation provider <span class="cfg-sub">leave blank for data-only (local). Type openai or gemini to offer generate_image with that provider's key, or openai:model-name to pick the model.</span></label>
         <input class="cfg-field" type="text" data-cfg-key="ai_task_image_provider" value="${this._esc(img)}" placeholder="(none — data only)">
+      </div>`;
+  }
+
+  // Assist-exposure guard: restrict JARVIS to acting only on entities you have
+  // exposed to Assist (Settings → Voice assistants → Expose). A security control
+  // that shrinks the blast radius if a prompt-injection or a compromised turn
+  // ever tries to actuate something — JARVIS can still SEE and talk about any
+  // entity, but control/press/vacuum/bulk actions refuse anything you haven't
+  // explicitly exposed. Off by default so nothing changes until you turn it on.
+  _exposureGuardRow(cfg) {
+    const on = !!(cfg && cfg.restrict_agent_to_exposed_entities);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Only control entities exposed to Assist</span>
+        <span class="toggle-desc">Limit what JARVIS can actuate to the entities you've exposed to Assist (Home Assistant → Settings → Voice assistants → Expose). JARVIS can still see and talk about every entity, but turning things on/off, pressing buttons, sending a vacuum and bulk actions will refuse any entity you haven't exposed — so a prompt-injection or a hijacked turn can't reach devices you never meant to hand it. Scenes and scripts are not filtered (people often keep those unexposed on purpose). Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="restrict_agent_to_exposed_entities" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
       </div>`;
   }
 
