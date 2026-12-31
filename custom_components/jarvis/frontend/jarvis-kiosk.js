@@ -796,6 +796,11 @@
     pointer-events: none;
     z-index: 4;
   }
+  /* The orbit-angle readout and the forecast scrubber both anchor to the
+     bottom-left. When the scrubber is visible (Wx on + a forecast loaded) its
+     "Now" button would sit on top of the readout, so lift the readout clear of
+     the scrubber row. The host toggles .scrub-on when the scrubber shows. */
+  .res-stage.scrub-on .res-angle-readout { bottom: 30px; }
 
   .room-pop {
     position: absolute;
@@ -2843,18 +2848,23 @@
       const bar = this._el("res-scrub");
       const range = this._el("res-scrub-range");
       if (!bar || !range) return;
+      const stage = this._el("res-stage");
       const n = frames ? frames.length : 0;
-      if (!this._showWx || n === 0) { bar.hidden = true; return; }
+      if (!this._showWx || n === 0) { bar.hidden = true; if (stage) stage.classList.remove("scrub-on"); return; }
       range.max = String(n);
       const sc = (this._wx3dCtl && this._wx3dCtl.getScrubState) ? this._wx3dCtl.getScrubState() : { index: 0 };
       range.value = String(Math.min(sc.index || 0, n));
       bar.hidden = false;
+      // The scrubber now occupies the bottom-left; lift the angle readout clear.
+      if (stage) stage.classList.add("scrub-on");
       this._updateWeather3dScrubLabel();
     }
 
     _clearWeather3dScrub() {
       const bar = this._el("res-scrub");
       if (bar) bar.hidden = true;
+      const stage = this._el("res-stage");
+      if (stage) stage.classList.remove("scrub-on");
       if (this._wx3dCtl && this._wx3dCtl.getScrubState && this._wx3dCtl.getScrubState().index !== 0) {
         this._wx3dCtl.setScrubIndex(0);
       }
