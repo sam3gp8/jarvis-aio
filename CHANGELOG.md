@@ -11,6 +11,37 @@ Fixes three contributor-reported bugs (@epajfl00, #884 / #885 / #886) in the bri
 
 Backend safety kernel, actuation seam and WebSocket schema are unchanged (no new `services.async_call`; bypass surface unchanged). Covered by `tests/unit/test_briefing_issues_884_886.py` and new floor-plan assertions in the panel smoke suite.
 
+## [9.361.0] — Delegated backends for Claude and OpenAI (advanced, off by default)
+
+Generalizes the optional delegated agent backend beyond Google Antigravity to **Anthropic Claude** and **OpenAI**, so a delegated task can be handed to any configured provider's agentic SDK. Each backend is **opt-in, off by default**, gated behind the same explicit high-risk warning, and never a runtime dependency — each provider SDK is imported lazily and installed only when that backend is enabled, so JARVIS loads and runs fully offline/local-first exactly as before when they are disabled.
+
+- **Shared runtime (`delegated_runtime.py`).** A sanitized error hierarchy, single-workspace validation, and a private-event-loop worker-thread runner (keeps provider SDK imports and local-harness/subprocess startup off Home Assistant's event loop while enforcing a hard time budget) now back every delegated backend.
+- **Claude backend (`claude_agent_adapter.py`).** Runs the Claude Agent SDK with `permission_mode="bypassPermissions"` and its full built-in toolset (Bash, file read/write, web) scoped to the configured workspace. API key write-only in `secrets.yaml` (`jarvis_claude_backend_api_key`).
+- **OpenAI backend (`openai_agent_adapter.py`).** Runs the OpenAI Agents SDK with a workspace-scoped local shell tool (the SDK's own built-in tools run in OpenAI's hosted sandbox, not on this host, so a local shell tool gives it the same host authority as the other backends). API key write-only in `secrets.yaml` (`jarvis_openai_backend_api_key`).
+- **Delegation dispatch (`agent.py`).** The `delegate_task` `backend` argument now accepts `claude` and `openai` alongside `jarvis` and `antigravity`; each external backend receives no JARVIS Home Assistant entity/service tools (it cannot control devices directly) and its workspace is working context, **not** a security sandbox.
+- **Settings UI (`jarvis-panel.js`).** New Claude and OpenAI backend sections in the Conversation panel (enable toggle with the strong warning, model, workspace, write-only API key, and a connection/pipeline test), each off by default. Also corrects a stale Antigravity capability hint that understated its full-capability policy.
+
+## [9.359.0] — Restart-tolerant certification soak
+
+The MCU certification soak (M23) measured only *continuous* uptime since the last Home Assistant restart, so any reboot — a brief power interruption, a lost link to the host, an unrelated restart — reset the 72-hour clock to zero. On installs where uninterrupted multi-hour power is not guaranteed, that made the soak impractical to finish, even though recovering cleanly from a restart is itself one of the behaviours the soak is meant to prove.
+
+The soak window now **accrues qualifying uptime across restarts** instead of resetting on every reboot:
+
+- **Persisted boot-session ledger (`soak_export.py`, `__init__.py`).** A tiny local `.storage` ledger records one row per Home Assistant start — its build, start time, and a 5-minute "last seen" heartbeat — so uptime survives a reboot, and even an abrupt power loss is credited up to the last heartbeat. Local-only and metrics-only (no entity ids, names, or locations), so the exported evidence stays shareable.
+- **Cumulative window with honesty guards (`accumulate_sessions`, `soak_window`).** Qualifying hours add up across sessions **on one frozen build** — a build change restarts the accrual (the soak must still prove a single build), and a crash-loop (several very short sessions) does not count and blocks sign-off. The export now reports both the current continuous run (`duration_hours`) and the accrued total (`cumulative_hours`), with the latter meeting the hard floor.
+- **Owner toggle (default on).** A **Restart-tolerant soak** switch in Settings → System Diagnostics; turn it off to require a single unbroken run instead.
+
+The fourteen certification scenario classes, the failure-injection checklist, the sign-off gate's anti-inflation core (no verdict on a subset), and the metrics-only privacy contract are unchanged. New unit tests in `tests/unit/test_soak_export.py`.
+
+
+## [9.358.0] — Opt-in Antigravity delegated backend (advanced, off by default)
+
+Adds an **optional** Google Antigravity delegated reasoning backend, contributed by **@crashoveride720** (original PR #849). This is an advanced, high-risk capability that is **off by default** and never a runtime dependency — the SDK is imported lazily only when a user explicitly enables the backend, so JARVIS loads and runs fully offline and local-first exactly as before when it is disabled.
+
+- **Delegated backend (`antigravity_adapter.py`).** When enabled, a task can be delegated to the Google Antigravity SDK, which runs on a private event loop in a worker thread (never blocking the HA event loop), with a bounded timeout and a response-size cap. Credentials are stored write-only in `secrets.yaml` via `ha_secrets` (`jarvis_antigravity_*`), never echoed back to the panel, logs, or diagnostics. Default off (`antigravity_enabled` defaults to `False`).
+- **Settings UI with a strong user warning (`jarvis-panel.js`).** The Conversation panel gains an Antigravity section (enable toggle, model dropdown, workspace directory, write-only API key, and a connectivity test button). The enable toggle now carries a prominent, explicit warning: enabling it grants a remote Google Antigravity agent **all built-in tools and an allow-all policy** — arbitrary command execution, file read/write, and network access on the Home Assistant host with this process's privileges — and the workspace directory is **not** a security boundary. Users must opt in knowing it is privileged remote code execution on their server.
+- **CI contract.** Keeps the full `py 3.13` + `py 3.14` audit/test matrix and adds the `Antigravity SDK contract (py 3.14)` job (`scripts/check_antigravity_sdk.py`, pinned `google-antigravity==0.1.24`) so SDK API drift is caught.
+
 
 ## [9.356.0] — Fix `/jarvis-kiosk` black screen (container-sized frame collapsed to 0 height)
 

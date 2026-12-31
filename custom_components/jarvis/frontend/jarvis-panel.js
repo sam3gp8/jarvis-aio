@@ -4711,6 +4711,185 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     });
   }
 
+  async _loadAntigravityModels(selectEl) {
+    if (!this._hass || !selectEl) return;
+    const current = selectEl.getAttribute("data-current") || selectEl.value || "";
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/list_models", provider: "antigravity" });
+      const models = Array.isArray(res?.models) ? res.models : [];
+      let options = "";
+      if (current && !models.includes(current)) {
+        options += `<option value="${this._esc(current)}" selected>${this._esc(current)} (current)</option>`;
+      }
+      options += models.map(m => `<option value="${this._esc(m)}"${m === current ? " selected" : ""}>${this._esc(m)}</option>`).join("");
+      if (!models.length) {
+        options += `<option value="" disabled>${this._esc(res?.error || "No models returned — check API key")}</option>`;
+      }
+      options += '<option value="__custom__">✎ Custom…</option>';
+      selectEl.innerHTML = options;
+      if (current && !models.includes(current)) selectEl.value = current;
+    } catch (_) {
+      // Keep the configured model visible if the live catalog cannot be loaded.
+    }
+  }
+
+  _wireAntigravityControls() {
+    const model = this.shadowRoot?.getElementById("antigravity-model");
+    const workspace = this.shadowRoot?.getElementById("antigravity-workspace");
+    const key = this.shadowRoot?.getElementById("antigravity-api-key");
+    const saveKey = this.shadowRoot?.getElementById("antigravity-save-key");
+    const modelCustom = this.shadowRoot?.getElementById("antigravity-model-custom");
+    if (model && !model._wired) {
+      model._wired = true;
+      this._loadAntigravityModels(model);
+      model.addEventListener("change", async () => {
+        if (model.value === "__custom__") {
+          if (modelCustom) { modelCustom.style.display = ""; modelCustom.focus(); }
+          return;
+        }
+        if (!model.value) return;
+        if (modelCustom) modelCustom.style.display = "none";
+        await this._saveConfig("antigravity_model", model.value);
+        model.setAttribute("data-current", model.value);
+      });
+    }
+    if (modelCustom && !modelCustom._wired) {
+      modelCustom._wired = true;
+      modelCustom.addEventListener("change", async () => {
+        const value = modelCustom.value.trim();
+        if (!value) { this._toast("✗ A model ID is required", "err"); return; }
+        await this._saveConfig("antigravity_model", value);
+        if (model) {
+          model.setAttribute("data-current", value);
+          model.innerHTML = `<option value="${this._esc(value)}" selected>${this._esc(value)}</option><option value="__custom__">✎ Custom…</option>`;
+        }
+        modelCustom.style.display = "none";
+      });
+    }
+    if (workspace && !workspace._wired) {
+      workspace._wired = true;
+      workspace.addEventListener("change", async () => {
+        const value = workspace.value.trim();
+        if (!value) { this._toast("✗ A value is required", "err"); return; }
+        await this._saveConfig("antigravity_workspace", value);
+        await this._fetchAndRender();
+      });
+    }
+    const testButton = this.shadowRoot?.getElementById("antigravity-test");
+    const testResult = this.shadowRoot?.getElementById("antigravity-test-result");
+    if (testButton && !testButton._wired) {
+      testButton._wired = true;
+      testButton.addEventListener("click", async () => {
+        if (!this._hass) return;
+        testButton.disabled = true;
+        testButton.textContent = "Testing…";
+        if (testResult) testResult.textContent = "Checking SDK, provider response and JARVIS delegation…";
+        try {
+          const res = await this._hass.callWS({ type: "jarvis/test_antigravity" });
+          const passed = !!res?.ok;
+          if (testResult) testResult.textContent = passed
+            ? `✓ PASS — ${res.model || "Antigravity"} responded through JARVIS delegation.`
+            : `✗ FAIL (${res.stage || "unknown"}): ${res.error || "Diagnostic did not pass."}`;
+          this._toast(passed ? "✓ Antigravity pipeline test passed" : "✗ Antigravity test failed — see result", passed ? "ok" : "err");
+        } catch (err) {
+          if (testResult) testResult.textContent = "✗ Test request failed: " + (err?.message || err);
+          this._toast("✗ Antigravity test request failed", "err");
+        } finally {
+          testButton.disabled = false;
+          testButton.textContent = "Test connection & JARVIS pipeline";
+        }
+      });
+    }
+    if (saveKey && !saveKey._wired) {
+      saveKey._wired = true;
+      saveKey.addEventListener("click", async () => {
+        const value = key?.value.trim() || "";
+        if (!value || !this._hass) { this._toast("Enter a Gemini Developer API key first.", "err"); return; }
+        saveKey.disabled = true;
+        try {
+          await this._hass.callWS({ type: "jarvis/set_antigravity_key", api_key: value });
+          if (key) key.value = "";
+          // First-time setup may have loaded the model list before a key
+          // existed. Refresh it now that the credential has been saved.
+          if (model) await this._loadAntigravityModels(model);
+          this._toast("✓ Antigravity API key saved to secrets.yaml", "ok");
+        } catch (err) {
+          this._toast("✗ API key was not saved — " + (err?.message || err), "err");
+        } finally { saveKey.disabled = false; }
+      });
+    }
+  }
+
+  _wireDelegatedBackendControls() {
+    const backends = [
+      { id: "claude-backend", modelKey: "claude_backend_model", workspaceKey: "claude_backend_workspace", backend: "claude", label: "Claude" },
+      { id: "openai-backend", modelKey: "openai_backend_model", workspaceKey: "openai_backend_workspace", backend: "openai", label: "OpenAI" },
+    ];
+    for (const b of backends) {
+      const model = this.shadowRoot?.getElementById(`${b.id}-model`);
+      const workspace = this.shadowRoot?.getElementById(`${b.id}-workspace`);
+      const key = this.shadowRoot?.getElementById(`${b.id}-api-key`);
+      const saveKey = this.shadowRoot?.getElementById(`${b.id}-save-key`);
+      const testButton = this.shadowRoot?.getElementById(`${b.id}-test`);
+      const testResult = this.shadowRoot?.getElementById(`${b.id}-test-result`);
+      if (model && !model._wired) {
+        model._wired = true;
+        model.addEventListener("change", async () => {
+          const value = model.value.trim();
+          if (!value) { this._toast("✗ A model ID is required", "err"); return; }
+          await this._saveConfig(b.modelKey, value);
+        });
+      }
+      if (workspace && !workspace._wired) {
+        workspace._wired = true;
+        workspace.addEventListener("change", async () => {
+          const value = workspace.value.trim();
+          if (!value) { this._toast("✗ A value is required", "err"); return; }
+          await this._saveConfig(b.workspaceKey, value);
+          await this._fetchAndRender();
+        });
+      }
+      if (testButton && !testButton._wired) {
+        testButton._wired = true;
+        testButton.addEventListener("click", async () => {
+          if (!this._hass) return;
+          testButton.disabled = true;
+          testButton.textContent = "Testing…";
+          if (testResult) testResult.textContent = "Checking SDK, provider response and JARVIS delegation…";
+          try {
+            const res = await this._hass.callWS({ type: "jarvis/test_delegated_backend", backend: b.backend });
+            const passed = !!res?.ok;
+            if (testResult) testResult.textContent = passed
+              ? `✓ PASS — ${res.model || b.label} responded through JARVIS delegation.`
+              : `✗ FAIL (${res.stage || "unknown"}): ${res.error || "Diagnostic did not pass."}`;
+            this._toast(passed ? `✓ ${b.label} pipeline test passed` : `✗ ${b.label} test failed — see result`, passed ? "ok" : "err");
+          } catch (err) {
+            if (testResult) testResult.textContent = "✗ Test request failed: " + (err?.message || err);
+            this._toast(`✗ ${b.label} test request failed`, "err");
+          } finally {
+            testButton.disabled = false;
+            testButton.textContent = "Test connection & JARVIS pipeline";
+          }
+        });
+      }
+      if (saveKey && !saveKey._wired) {
+        saveKey._wired = true;
+        saveKey.addEventListener("click", async () => {
+          const value = key?.value.trim() || "";
+          if (!value || !this._hass) { this._toast("Enter an API key first.", "err"); return; }
+          saveKey.disabled = true;
+          try {
+            await this._hass.callWS({ type: "jarvis/set_delegated_backend_key", backend: b.backend, api_key: value });
+            if (key) key.value = "";
+            this._toast(`✓ ${b.label} API key saved to secrets.yaml`, "ok");
+          } catch (err) {
+            this._toast("✗ API key was not saved — " + (err?.message || err), "err");
+          } finally { saveKey.disabled = false; }
+        });
+      }
+    }
+  }
+
   // ── Governance tab: the kernel enforce kill-switches ──────────────────────
   // Fetches jarvis/get_enforcement and renders a toggle + explanation per
   // switch into #gov-body. Called when the Settings tab renders and when the
@@ -9345,6 +9524,39 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             </button>
           </div>
         </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>Antigravity delegated backend<span class="cfg-hint cfg-warn">⚠ High-risk, advanced. Off by default. When enabled and you delegate a task, a remote Google Antigravity agent runs with ALL built-in tools and an allow-all policy — it can run arbitrary commands, read/write files, and use the network on this Home Assistant host, with this process's privileges. The workspace is NOT a security sandbox. Enable only if you fully understand and accept that this is privileged remote code execution on your server.</span></label>
+            <button class="toggle-btn ${d.config?.antigravity_enabled ? 'on' : 'off'}" data-cfg-key="antigravity_enabled" data-cfg-val="${d.config?.antigravity_enabled ? 'false' : 'true'}">${d.config?.antigravity_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="antigravity-model">Model</label><select id="antigravity-model" class="cfg-field model-select" data-current="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}"><option value="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}" selected>${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}</option><option value="" disabled>loading models…</option><option value="__custom__">✎ Custom…</option></select><input id="antigravity-model-custom" class="cfg-field model-custom" type="text" maxlength="200" value="" placeholder="Enter model ID" style="display:none"></div>
+          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="antigravity-api-key">Gemini Developer API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="antigravity-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="antigravity-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-row"><button id="antigravity-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="antigravity-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
+          <div class="cfg-hint">The delegated agent runs with the SDK's full built-in toolset (shell, file read/write, web, subagents) in the workspace, but receives no JARVIS Home Assistant entity or service tools, so it cannot control your devices directly.</div>
+        </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>Claude (Anthropic) delegated backend<span class="cfg-hint cfg-warn">⚠ High-risk, advanced. Off by default. When enabled and you delegate a task, a Claude Agent SDK agent runs with bypass-permissions and its full built-in toolset — it can run arbitrary commands, read/write files, and use the network on this Home Assistant host, with this process's privileges. The workspace is NOT a security sandbox. Enable only if you fully understand and accept that this is privileged code execution on your server.</span></label>
+            <button class="toggle-btn ${d.config?.claude_backend_enabled ? 'on' : 'off'}" data-cfg-key="claude_backend_enabled" data-cfg-val="${d.config?.claude_backend_enabled ? 'false' : 'true'}">${d.config?.claude_backend_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="claude-backend-model">Model</label><input id="claude-backend-model" class="cfg-field" type="text" maxlength="200" list="claude-backend-model-list" value="${this._esc(d.config?.claude_backend_model || 'sonnet')}" placeholder="sonnet"><datalist id="claude-backend-model-list"><option value="sonnet"></option><option value="opus"></option><option value="haiku"></option></datalist></div>
+          <div class="cfg-row"><label for="claude-backend-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="claude-backend-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.claude_backend_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="claude-backend-api-key">Anthropic API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="claude-backend-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="claude-backend-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-row"><button id="claude-backend-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="claude-backend-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
+          <div class="cfg-hint">Runs the Claude Agent SDK (needs a Node.js runtime and the Claude Code CLI on the host). The agent receives no JARVIS Home Assistant device tools.</div>
+        </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>OpenAI delegated backend<span class="cfg-hint cfg-warn">⚠ High-risk, advanced. Off by default. When enabled and you delegate a task, an OpenAI Agents SDK agent runs with a workspace-scoped shell tool — it can run arbitrary commands, read/write files, and use the network on this Home Assistant host, with this process's privileges. The workspace is NOT a security sandbox. Enable only if you fully understand and accept that this is privileged code execution on your server.</span></label>
+            <button class="toggle-btn ${d.config?.openai_backend_enabled ? 'on' : 'off'}" data-cfg-key="openai_backend_enabled" data-cfg-val="${d.config?.openai_backend_enabled ? 'false' : 'true'}">${d.config?.openai_backend_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="openai-backend-model">Model</label><input id="openai-backend-model" class="cfg-field" type="text" maxlength="200" list="openai-backend-model-list" value="${this._esc(d.config?.openai_backend_model || 'gpt-5.1')}" placeholder="gpt-5.1"><datalist id="openai-backend-model-list"><option value="gpt-5.1"></option><option value="gpt-5"></option></datalist></div>
+          <div class="cfg-row"><label for="openai-backend-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="openai-backend-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.openai_backend_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="openai-backend-api-key">OpenAI API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="openai-backend-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="openai-backend-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-row"><button id="openai-backend-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="openai-backend-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
+          <div class="cfg-hint">Runs the OpenAI Agents SDK with a workspace-scoped shell tool. The agent receives no JARVIS Home Assistant device tools.</div>
+        </div>
       </div>
 
       <!-- ANTICIPATION & MEMORY (v7.94.0) -->
@@ -9766,6 +9978,15 @@ ${this._renderExcludedEntities(d)}
           <button class="cam-diag-btn" id="diag-refresh">⟳ RUN CHECK</button>
           <button class="cam-diag-btn" id="diag-download" title="Download JARVIS's full diagnostics as a JSON file (credential-redacted) — for sharing when reporting an issue.">⬇ DOWNLOAD DIAG</button>
           <button class="cam-diag-btn" id="soak-export" title="Export MCU certification soak evidence as one JSON file (metrics-only, credential- and PII-scrubbed) — for an M23 certification soak and sign-off.">⬇ EXPORT SOAK</button>
+        </div>
+        <div class="toggle-row">
+          <span class="toggle-label">Restart-tolerant soak</span>
+          <span class="toggle-desc">Accrue certification-soak uptime across restarts instead of resetting on every reboot. Qualifying hours add up on one frozen build, so an install without multi-hour backup power can still reach the 72h soak. Switching builds or a crash-loop still restarts the window.</span>
+          <button class="toggle-btn ${(d.config?.soak_restart_tolerant !== false) ? 'on' : 'off'}"
+            data-cfg-key="soak_restart_tolerant"
+            data-cfg-val="${(d.config?.soak_restart_tolerant !== false) ? 'false' : 'true'}">
+            ${(d.config?.soak_restart_tolerant !== false) ? 'ON' : 'OFF'}
+          </button>
         </div>
         <div class="diag-body" id="diag-body">
           <div class="mmwave-empty">Loading…</div>
@@ -11378,6 +11599,8 @@ ${this._renderExcludedEntities(d)}
     this._wirePickers();
 
     this._wireConfigToggles(this.shadowRoot);
+    this._wireAntigravityControls();
+    this._wireDelegatedBackendControls();
 
     this._wireSip(this.shadowRoot);
 
@@ -19437,6 +19660,11 @@ ${this._renderExcludedEntities(d)}
   .settings-page .rule-row .rule-desc {
     display: block; font-size: 11px; font-weight: 400; line-height: 1.4;
     color: rgba(140,180,200,0.78); grid-column: 1; margin-top: 2px;
+  }
+  .settings-page .cfg-row > label .cfg-hint.cfg-warn {
+    color: #ffb4a2; font-weight: 600; font-size: 11.5px;
+    border-left: 3px solid #ff5c5c; padding: 4px 8px; margin-top: 4px;
+    background: rgba(120,20,20,0.22); border-radius: 0 4px 4px 0;
   }
   .settings-page .toggle-row > .toggle-btn,
   .settings-page .toggle-row > .cfg-field,

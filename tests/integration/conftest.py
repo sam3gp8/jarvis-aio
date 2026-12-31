@@ -15,6 +15,19 @@ import pathlib
 
 import pytest
 
+# PHACC 0.13.375's autouse Bluetooth fixture still patches
+# habluetooth.util.recover_adapter, which was removed from newer
+# habluetooth releases pulled in by the current Home Assistant test stack.
+# These JARVIS lifecycle tests do not exercise Bluetooth; provide the legacy
+# patch target so PHACC can install its normal mock without changing runtime HA.
+try:
+    import habluetooth.util as _habluetooth_util
+
+    if not hasattr(_habluetooth_util, "recover_adapter"):
+        _habluetooth_util.recover_adapter = lambda *args, **kwargs: None
+except ImportError:
+    pass
+
 # Skip this entire directory unless PHACC is installed.
 pytest.importorskip(
     "pytest_homeassistant_custom_component",
