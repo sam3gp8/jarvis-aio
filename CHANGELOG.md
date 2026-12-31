@@ -1,3 +1,13 @@
+## [9.365.0] — 3D Residence Weather Tier 4: Localized Forecast Scrubber & Local Sensor Overrides
+
+Extends the clean-room, 100% local (MIT, zero external APIs) 3D weather overlay with a localized hourly forecast time-scrubber and optional local-sensor overrides — all configured under **Settings → 3D Weather**:
+
+- **Forecast time-scrubber (`/jarvis` + `/jarvis-kiosk`).** A slim scrubber on the 3D Residence weather overlay steps through the coming hours drawn from your own weather entity's hourly forecast (via Home Assistant's local `weather.get_forecasts` service — no external call), re-grading the sky, clouds, precipitation and the baked architectural tint to each hour, with a one-tap **Now** return to live. On by default (`weather3d_forecast_scrubber`); throttled to one fetch per entity every 15 minutes; degrades silently when no forecast is available.
+- **Local sensor overrides (`JARVISWeather3D.applyLocalOverrides`).** Point the overlay at your own ground-truth sensors to refine the live picture — cloud-cover % (`weather3d_cloud_sensor`), precipitation rate (`weather3d_precip_sensor`), wind speed (`weather3d_wind_sensor`) and outdoor illuminance (`weather3d_illuminance_sensor`, a lux sensor that gently grades the scene's overall brightness: overcast daylight dimmer, full sun a touch brighter) — each unit-aware and applied on both `/jarvis` and `/jarvis-kiosk`. An explicit weather entity (`weather3d_weather_entity`) overrides the auto-pick.
+- **New shared engine API + settings.** `JARVISWeather3D.applyLocalOverrides` / `normalizeForecastList` and stage-controller `setForecast` / `setScrubIndex` / `getScrubState`, backed by new unit + controller tests; six panel-writable keys surfaced in `get_panel_data` with their controls on a new **3D Weather** settings card.
+
+Frontend-only display enhancement — no changes to the safety kernel, actuation seam, or backend WebSocket schema beyond the new display-only settings keys. The forecast scrubber slider ships on both `/jarvis` and `/jarvis-kiosk`.
+
 ## [9.364.0] — 3D Residence Weather Tier 2: Celestial Sky Backdrop, Atmospheric Grading + 3D Camera Cones & Floor-plan Ghost Outlines
 
 Builds on v9.355.0's live weather overlay with clean-room, 100% local (MIT, zero external APIs) Tier 2 atmospheric parity across `/jarvis` and `/jarvis-kiosk`, and folds in two contributor 3D/floor-plan improvements (@illuminaticaxt-glitch, #877 / #880):
@@ -53,16 +63,6 @@ Adds an **optional** Google Antigravity delegated reasoning backend, contributed
 - **Delegated backend (`antigravity_adapter.py`).** When enabled, a task can be delegated to the Google Antigravity SDK, which runs on a private event loop in a worker thread (never blocking the HA event loop), with a bounded timeout and a response-size cap. Credentials are stored write-only in `secrets.yaml` via `ha_secrets` (`jarvis_antigravity_*`), never echoed back to the panel, logs, or diagnostics. Default off (`antigravity_enabled` defaults to `False`).
 - **Settings UI with a strong user warning (`jarvis-panel.js`).** The Conversation panel gains an Antigravity section (enable toggle, model dropdown, workspace directory, write-only API key, and a connectivity test button). The enable toggle now carries a prominent, explicit warning: enabling it grants a remote Google Antigravity agent **all built-in tools and an allow-all policy** — arbitrary command execution, file read/write, and network access on the Home Assistant host with this process's privileges — and the workspace directory is **not** a security boundary. Users must opt in knowing it is privileged remote code execution on their server.
 - **CI contract.** Keeps the full `py 3.13` + `py 3.14` audit/test matrix and adds the `Antigravity SDK contract (py 3.14)` job (`scripts/check_antigravity_sdk.py`, pinned `google-antigravity==0.1.24`) so SDK API drift is caught.
-
-## [9.360.0] — 3D Residence Weather Tier 4: Localized Forecast Scrubber & Local Sensor Overrides
-
-Extends the clean-room, 100% local (MIT, zero external APIs) 3D weather overlay with a localized hourly forecast time-scrubber and optional local-sensor overrides — all configured under **Settings → 3D Weather**:
-
-- **Forecast time-scrubber (`/jarvis` + `/jarvis-kiosk`).** A slim scrubber on the 3D Residence weather overlay steps through the coming hours drawn from your own weather entity's hourly forecast (via Home Assistant's local `weather.get_forecasts` service — no external call), re-grading the sky, clouds, precipitation and the baked architectural tint to each hour, with a one-tap **Now** return to live. On by default (`weather3d_forecast_scrubber`); throttled to one fetch per entity every 15 minutes; degrades silently when no forecast is available.
-- **Local sensor overrides (`JARVISWeather3D.applyLocalOverrides`).** Point the overlay at your own ground-truth sensors to refine the live picture — cloud-cover % (`weather3d_cloud_sensor`), precipitation rate (`weather3d_precip_sensor`), wind speed (`weather3d_wind_sensor`) and outdoor illuminance (`weather3d_illuminance_sensor`, a lux sensor that gently grades the scene's overall brightness: overcast daylight dimmer, full sun a touch brighter) — each unit-aware and applied on both `/jarvis` and `/jarvis-kiosk`. An explicit weather entity (`weather3d_weather_entity`) overrides the auto-pick.
-- **New shared engine API + settings.** `JARVISWeather3D.applyLocalOverrides` / `normalizeForecastList` and stage-controller `setForecast` / `setScrubIndex` / `getScrubState`, backed by new unit + controller tests; six panel-writable keys surfaced in `get_panel_data` with their controls on a new **3D Weather** settings card.
-
-Frontend-only display enhancement — no changes to the safety kernel, actuation seam, or backend WebSocket schema beyond the new display-only settings keys. The forecast scrubber slider ships on both `/jarvis` and `/jarvis-kiosk`.
 
 ## [9.356.0] — Fix `/jarvis-kiosk` black screen (container-sized frame collapsed to 0 height)
 
