@@ -18,7 +18,7 @@ function grab(name) {
   return src.slice(i, j + 4);
 }
 const ctx = {};
-for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl']) {
+for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc']) {
   ctx[k] = eval('(' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ')');
 }
 // Controllable state the extracted methods read via `this`.
@@ -100,6 +100,16 @@ check('wms fill sets SR/size', /bboxSR=3857/.test(wmsUrl) && /imageSR=3857/.test
 const bm = wmsUrl.match(/bbox=([^&]+)/);
 const bb = bm ? bm[1].split(',').map(Number) : [];
 check('wms bbox is 4 ordered mercator metres', bb.length === 4 && bb.every(Number.isFinite) && bb[0] < bb[2] && bb[1] < bb[3], bm && bm[1]);
+
+// 9) The tile URL is escaped at the SVG href sink: a WMS URL's &-separated query
+//    must become &amp; (raw & would mangle SVG parsing), and a hostile custom
+//    URL must not break out of the href attribute (XSS).
+const tile = { x: 1, y: 2, w: 3, h: 4, url: 'https://h/export?bbox=1,2,3,4&f=image&layers=show:3' };
+let inner = ctx._satTilesInner([tile], { rot: 0, opacity: 1 });
+check('wms href keeps query, & escaped', inner.includes('bbox=1,2,3,4&amp;f=image&amp;layers=show:3') && !/&(?!amp;)/.test(inner.split('href="')[1].split('"')[0] || ''));
+const evil = { x: 0, y: 0, w: 1, h: 1, url: 'https://h/{z}"/><script>alert(1)</script>' };
+inner = ctx._satTilesInner([evil], { rot: 0, opacity: 1 });
+check('custom href cannot break out of the attribute', !inner.includes('"/><script>') && inner.includes('&quot;/&gt;&lt;script&gt;'));
 
 console.log(fails ? ('\n' + fails + ' FAIL') : '\nALL PASS');
 process.exit(fails ? 1 : 0);
