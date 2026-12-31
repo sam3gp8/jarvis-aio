@@ -179,12 +179,20 @@ def test_floor_plan_sat_is_writable_and_echoed():
         line = next((ln for ln in js.splitlines() if frag in ln), "")
         assert line and "+ dis +" not in line, (
             f"{frag} still disabled-gated — coordinates unreachable when off")
-    # Esri REST API tile order is level/row/column (z/ty/tx), NOT OGC XYZ
-    # z/x/y: the latter loads a tile near lat -10, lon -61 (Amazon rainforest)
-    # instead of the house. Verified against live Esri tiles (Harvesse village
-    # vs. Amazon forest).
-    assert "/MapServer/tile/' + z + '/' + ty + '/' + tx" in js, (
-        "satellite tile URL uses z/x/y order — Esri expects z/y/x")
+    # The hard-wired Esri World Imagery hotlink was removed (its tiles aren't
+    # licensed for this re-use). The layer now fills a resolved open-licensed /
+    # custom tile template via _satFillTileUrl, which substitutes {z}/{x}/{y}
+    # and flips the row for TMS (y = 2^z - 1 - y, i.e. "n - 1 - ty") — so
+    # ArcGIS-style z/y/x caches and plain XYZ both work by what the template
+    # encodes, not by a provider-specific code path.
+    assert "server.arcgisonline.com" not in js, (
+        "the built-in Esri World Imagery hotlink should be gone")
+    assert "_satFillTileUrl(" in js, "tile-URL builder _satFillTileUrl missing"
+    assert "n - 1 - ty" in js, (
+        "TMS row flip (y = 2^z - 1 - y) missing from _satFillTileUrl")
+    # The imagery-source picker and the custom tile-URL field must be present.
+    for frag in ('id="fp-sat-src"', 'id="fp-sat-custom-url"'):
+        assert frag in js, f"satellite imagery control {frag} missing"
 
 
 def test_diagnostics_service_buttons_present():

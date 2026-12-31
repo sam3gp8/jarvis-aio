@@ -116,6 +116,7 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_step_up_set_pin)
         websocket_api.async_register_command(hass, ws_set_sip_secret)
         websocket_api.async_register_command(hass, ws_sip_probe)
+        websocket_api.async_register_command(hass, ws_resolve_imagery)
         websocket_api.async_register_command(hass, ws_floorplan_sources)
         websocket_api.async_register_command(hass, ws_import_floorplan)
         websocket_api.async_register_command(hass, ws_segment_floorplan_rooms)
@@ -1923,7 +1924,7 @@ PANEL_WRITABLE_KEYS = {
     "floor_plan_bg_opacity",     # 0-1: opacity of the imported floor-plan background image
     "floor_plan_bg",             # JSON: base64 background images per floor
     "floor_plan_bg_transform",    # JSON: {floor: {x,y,w,h,rot}} imported-plan placement
-    "floor_plan_sat",              # JSON: Esri World Imagery satellite overlay settings {enabled,lat,lon,rot,zoom,opacity,mpu,ox,oy} (display only)
+    "floor_plan_sat",              # JSON: satellite overlay settings {enabled,lat,lon,rot,zoom,opacity,mpu,ox,oy,src,custom_url,custom_maxzoom} (display only; open-imagery or custom tile URL)
     # Residence model (the 3D house on the Residence tab)
     "residence_style",           # str: home style template (cape_cod, ranch, …)
     "floor_plan_sqft",           # str/int: estimated square footage
@@ -3417,6 +3418,71 @@ async def ws_enable_ready_shadows(
         _LOGGER.warning("ws_enable_ready_shadows failed: %s", exc)
         connection.send_error(
             msg["id"], "enable_ready_shadows_failed", str(exc))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/floorplan/resolve_imagery",
+    vol.Optional("latitude"): vol.Coerce(float),
+    vol.Optional("longitude"): vol.Coerce(float),
+    vol.Optional("open_only", default=True): bool,
+    vol.Optional("include_historic", default=False): bool,
+    vol.Optional("force_refresh", default=False): bool,
+    vol.Optional("limit", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=25)),
+})
+@websocket_api.async_response
+async def ws_resolve_imagery(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Resolve keyless, open-licensed aerial imagery layers for the home's
+    coordinates, for the floor-plan satellite background.
+
+    Discovery is done by eli_imagery_resolver against the OSM Editor Layer
+    Index (cached on disk). Proprietary/API-key/OSM-editor-only sources are
+    filtered out so only re-usable open-data orthophotos (USGS, state/national
+    GIS, etc.) are returned. Admin-gated; read-only (no config write). On a
+    network failure with no cache it returns an empty layer list plus a vector
+    fallback and a warning, so the panel degrades cleanly instead of erroring."""
+    from .eli_imagery_resolver import async_resolve_home_imagery
+
+    try:
+        payload = await async_resolve_home_imagery(
+            hass,
+            latitude=msg.get("latitude"),
+            longitude=msg.get("longitude"),
+            open_only=msg["open_only"],
+            include_historic=msg["include_historic"],
+            limit=msg["limit"],
+            force_refresh=msg["force_refresh"],
+        )
+    except ValueError:
+        connection.send_error(
+            msg["id"], "no_location",
+            "Home Assistant latitude/longitude is not configured",
+        )
+        return
+    except Exception as exc:  # network/parse failure with no usable cache
+        _LOGGER.warning("ws_resolve_imagery degraded: %s", exc)
+        lat = msg.get("latitude")
+        lon = msg.get("longitude")
+        connection.send_result(msg["id"], {
+            "latitude": lat if lat is not None else hass.config.latitude,
+            "longitude": lon if lon is not None else hass.config.longitude,
+            "source": "osm_editor_layer_index",
+            "open_only": msg["open_only"],
+            "count": 0,
+            "layers": [],
+            "error": str(exc),
+            "fallback": {
+                "vector_style": "https://tiles.openfreemap.org/styles/liberty",
+                "oam_xyz": "https://global.imagery.hotosm.org/{z}/{x}/{y}.png",
+            },
+        })
+        return
+
+    connection.send_result(msg["id"], payload)
 
 
 @websocket_api.websocket_command({

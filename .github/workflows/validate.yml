@@ -212,6 +212,8 @@ jobs:
           node tests/unit/cam-3d-garage-render.test.js
           node tests/unit/cam-fov.test.js
           node tests/unit/cam-models.test.js
+          node tests/unit/sat-calib.test.js
+          node tests/unit/sat-source.test.js
       - name: Panel & kiosk smoke tests
         run: |
           mkdir -p /tmp/jsdomtest && cd /tmp/jsdomtest
