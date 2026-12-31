@@ -9820,19 +9820,54 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const s = this._satSettings();
     if (s.src === 'custom') {
       const u = (s.custom_url || '').trim();
-      // Only http(s) XYZ/TMS templates — blocks other URL schemes and
-      // templates missing the tile tokens (which would 404 every tile).
-      if (!/^https?:\/\//i.test(u) || !/\{z\}/.test(u) || !/\{x\}/.test(u) || !/\{-?y\}/.test(u)) return null;
+      if (!/^https?:\/\//i.test(u)) return null;
+      // A {bbox} template is an OGC-WMS / ArcGIS-export source: each tile is a
+      // GetMap/export request for that tile's EPSG:3857 extent (built in
+      // _satFillTileUrl). Otherwise require {z}/{x}/{y} (or {-y} for TMS) — a
+      // token-less URL would 404 every tile, so reject it.
+      if (/\{bbox(-epsg-3857)?\}/i.test(u)) return { template: u, scheme: 'wms', maxzoom: s.custom_maxzoom || 19 };
+      if (!/\{z\}/.test(u) || !/\{x\}/.test(u) || !/\{-?y\}/.test(u)) return null;
       return { template: u, scheme: /\{-y\}/.test(u) ? 'tms' : 'xyz', maxzoom: s.custom_maxzoom || 19 };
     }
     const r = this._satResolved;
-    if (r && r.url) return { template: r.url, scheme: (r.tile_scheme === 'tms') ? 'tms' : 'xyz', maxzoom: (r.max_zoom >= 12 && r.max_zoom <= 23) ? r.max_zoom : 19 };
+    if (r && r.url) {
+      const scheme = (r.tile_scheme === 'tms') ? 'tms' : ((r.tile_scheme === 'wms' || r.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz');
+      // _eff_maxzoom is the zoom the layer was PROVED to serve at these
+      // coordinates (_satPickWorkingLayer). It overrides ELI's advertised
+      // max_zoom, which over-promises often enough to blank the layer (USGS
+      // advertises z20 but its tile cache 404s above z16 in rural areas — the
+      // original "no image on auto" bug).
+      const mz = (r._eff_maxzoom >= 12 && r._eff_maxzoom <= 23) ? r._eff_maxzoom
+               : ((r.max_zoom >= 12 && r.max_zoom <= 23) ? r.max_zoom : 19);
+      return { template: r.url, scheme, maxzoom: mz };
+    }
     return null;
   }
   // Substitute {z}/{x}/{y} (and {-y}) in a tile template. XYZ keeps the row as
   // computed; TMS flips it (y = 2^z - 1 - y), matching normalize_tile_url.
   _satFillTileUrl(act, z, tx, ty) {
     const n = Math.pow(2, z);
+    // WMS / ArcGIS-export: the template has no {z}/{x}/{y}. Request this slippy
+    // tile's exact EPSG:3857 extent as a 256px image — it drops into the same
+    // grid slot the XYZ path uses (the renderer stretches every tile with
+    // preserveAspectRatio="none", so a per-tile bbox request aligns tile-for-
+    // tile). Pure math (no `this`) so the unit test can extract this by name.
+    if (act.scheme === 'wms') {
+      const d2r = Math.PI / 180, R = 6378137;
+      const lon = (X) => X / n * 360 - 180;
+      const lat = (Y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / n))) * 180 / Math.PI;
+      const mx = (lo) => R * lo * d2r;
+      const my = (la) => { const c = Math.max(-85.05112878, Math.min(85.05112878, la)); return R * Math.log(Math.tan(Math.PI / 4 + c * d2r / 2)); };
+      const w = mx(lon(tx)), e = mx(lon(tx + 1)), north = my(lat(ty)), south = my(lat(ty + 1));
+      const bbox = w.toFixed(3) + ',' + south.toFixed(3) + ',' + e.toFixed(3) + ',' + north.toFixed(3);
+      return String(act.template)
+        .replace(/\{bbox-epsg-3857\}/gi, bbox)
+        .replace(/\{bbox\}/gi, bbox)
+        .replace(/\{proj\}/gi, 'EPSG:3857')
+        .replace(/\{(wkid|bboxsr|imagesr|srs|crs)\}/gi, '3857')
+        .replace(/\{width\}/gi, '256')
+        .replace(/\{height\}/gi, '256');
+    }
     const flip = n - 1 - ty;
     const yy = (act.scheme === 'tms') ? flip : ty;
     return String(act.template)
@@ -9852,9 +9887,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     try {
       const res = await this._hass.callWS({ type: 'jarvis/floorplan/resolve_imagery', force_refresh: !!force });
       const layers = (res && res.layers) || [];
-      this._satResolved = layers.length ? layers[0] : null;
-      this._satResolveMeta = { count: layers.length, error: res && res.error, layers };
-      this._satResolveFailed = !this._satResolved;
+      // Don't blindly take layers[0]: ELI's advertised max_zoom over-promises,
+      // and some providers 404 at the detail zoom for a given location (the
+      // "no image" bug). Probe candidates in the browser and keep the sharpest
+      // one whose tiles actually load here.
+      const picked = await this._satPickWorkingLayer(layers, s);
+      this._satResolved = picked;
+      this._satResolveMeta = { count: layers.length, error: (res && res.error) || ((layers.length && !picked) ? 'imagery found but its tiles did not load' : null), layers, picked_id: picked && picked.id };
+      this._satResolveFailed = !picked;
     } catch (e) {
       this._satResolved = null;
       this._satResolveFailed = true;
@@ -9864,6 +9904,56 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._satTileKeyCache = null;
       try { this._rerenderFloorEditor(); } catch (_) {}
     }
+  }
+  // Choose the sharpest open layer whose imagery ACTUALLY loads at the home
+  // coordinates, probing in the browser (same host the tiles come from, so no
+  // new data leaves). ELI ranks by metadata, but advertised zoom/coverage lie
+  // often enough that layers[0] can be blank (USGS advertises z20, serves z16).
+  // Pass 1: the first candidate that renders at the detail zoom wins — nothing
+  // can beat the detail zoom, so the earliest such layer is optimal. Pass 2
+  // (none did): the deepest-serving tiled layer. `_eff_maxzoom` records the
+  // proven ceiling so the tile builder never asks for a zoom the provider 404s.
+  async _satPickWorkingLayer(layers, s) {
+    if (!Array.isArray(layers) || !layers.length) return null;
+    if (!Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return null;
+    const zT = (s.zoom >= 12 && s.zoom <= 19) ? s.zoom : 17;
+    const cand = layers.slice(0, 6);
+    const actFor = (L) => ({ template: L.url, scheme: (L.tile_scheme === 'tms') ? 'tms' : ((L.tile_scheme === 'wms' || L.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz'), maxzoom: 23 });
+    const homeUrl = (act, z) => { const t = this._satTileXY(s.lat, s.lon, z); return this._satFillTileUrl(act, z, t.x, t.y); };
+    for (const L of cand) {
+      if (!L || !L.url) continue;
+      const act = actFor(L);
+      if (await this._probeTile(homeUrl(act, zT))) {
+        const eff = (act.scheme === 'wms') ? Math.min(Math.max(L.max_zoom || 20, zT), 21) : zT;
+        return Object.assign({}, L, { _eff_maxzoom: eff });
+      }
+    }
+    let best = null;
+    for (const L of cand) {
+      if (!L || !L.url) continue;
+      const act = actFor(L);
+      if (act.scheme === 'wms') continue; // export serves any zoom; a zT miss means unreachable
+      for (let z = zT - 1; z >= 12; z--) {
+        if (await this._probeTile(homeUrl(act, z))) { if (!best || z > best.z) best = { L, z }; break; }
+      }
+    }
+    return best ? Object.assign({}, best.L, { _eff_maxzoom: best.z }) : null;
+  }
+  // Does this tile URL return a usable image in the browser? Resolves false on
+  // 404 / network error / timeout, so a dead provider is skipped (not left
+  // blank). No crossOrigin — display-only, so no CORS round-trip is needed.
+  _probeTile(url) {
+    return new Promise((resolve) => {
+      try {
+        const img = new Image();
+        let done = false;
+        const fin = (v) => { if (!done) { done = true; resolve(v); } };
+        img.onload = () => fin((img.naturalWidth || 0) > 0);
+        img.onerror = () => fin(false);
+        setTimeout(() => fin(false), 7000);
+        img.src = url;
+      } catch (_) { resolve(false); }
+    });
   }
   // Robust house centre: median of the room centres. A bounding-box centre
   // is dragged off the house by huge lot/outdoor rooms (Garten, Strasse,
@@ -10123,7 +10213,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       h += '<div class="fp-bg-row"><label class="cam-lbl" style="flex:1 1 100%;min-width:0;">Tile URL template '
         + '<input id="fp-sat-custom-url" class="op-field" type="text" placeholder="https://.../{z}/{x}/{y}.jpg" value="' + this._esc(s.custom_url || '') + '"' + dis + ' style="width:100%;"></label></div>'
         + '<div class="fp-bg-row"><label class="cam-lbl">Max zoom <input id="fp-sat-custom-mz" class="op-field" type="number" min="12" max="23" step="1" value="' + s.custom_maxzoom + '"' + dis + '></label></div>'
-        + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Use {z}/{x}/{y} for standard XYZ, or {-y} for TMS row order. Only your browser fetches these tiles \u2014 make sure the source permits your use.</div>';
+        + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Use {z}/{x}/{y} for standard XYZ, or {-y} for TMS row order. For an ArcGIS/WMS server, paste its export URL with a {bbox} token \u2014 e.g. \u2026/MapServer/export?f=image&format=jpg&bbox={bbox}&bboxSR=3857&imageSR=3857&size={width},{height} \u2014 and each tile is requested in EPSG:3857. Only your browser fetches these tiles \u2014 make sure the source permits your use.</div>';
     } else if (s.enabled) {
       if (r && r.url) {
         const yr = String(r.end_date || r.start_date || '').slice(0, 4);

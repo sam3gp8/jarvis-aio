@@ -77,5 +77,29 @@ check('xyz fill keeps row', ctx._satFillTileUrl({ template: 'a/{z}/{x}/{y}', sch
 check('tms fill flips row', ctx._satFillTileUrl({ template: 'a/{z}/{x}/{y}', scheme: 'tms' }, 3, 2, 1) === 'a/3/2/6');
 check('{-y} always flips', ctx._satFillTileUrl({ template: 'a/{z}/{x}/{-y}', scheme: 'xyz' }, 3, 2, 1) === 'a/3/2/6');
 
+// 8) WMS/ArcGIS-export source (regression for "no image on auto"): a resolved
+//    layer whose tiles 404 as XYZ must still render as per-tile bbox requests.
+//    8a) auto resolve of a wms layer -> scheme 'wms'.
+ctx._cfg = { enabled: true, lat: 40.77, lon: -75.57 };
+ctx._satResolved = { url: 'https://g/export?bbox={bbox}&bboxSR={wkid}&imageSR={wkid}&size={width},{height}&f=image', tile_scheme: 'wms', max_zoom: 18 };
+act = ctx._satActiveSource();
+check('auto wms -> scheme wms', !!act && act.scheme === 'wms' && act.maxzoom === 18);
+//    8b) _eff_maxzoom (proven ceiling) overrides ELI's over-promised max_zoom.
+ctx._satResolved = { url: 'https://usgs/{z}/{y}/{x}', tile_scheme: 'xyz', max_zoom: 20, _eff_maxzoom: 16 };
+act = ctx._satActiveSource();
+check('eff_maxzoom overrides advertised', !!act && act.maxzoom === 16);
+//    8c) custom {bbox} URL is accepted as a wms source.
+ctx._satResolved = null;
+ctx._cfg = { enabled: true, lat: 1, lon: 2, src: 'custom', custom_url: 'https://h/export?bbox={bbox}&bboxSR={wkid}&size={width},{height}&f=image', custom_maxzoom: 20 };
+act = ctx._satActiveSource();
+check('custom {bbox} -> wms', !!act && act.scheme === 'wms' && act.maxzoom === 20);
+//    8d) wms fill substitutes every token with a valid EPSG:3857 tile bbox.
+const wmsUrl = ctx._satFillTileUrl({ template: 'E?bbox={bbox}&bboxSR={wkid}&imageSR={wkid}&size={width},{height}&f=image', scheme: 'wms' }, 15, 9602, 12221);
+check('wms fill leaves no tokens', !/\{[^}]+\}/.test(wmsUrl), wmsUrl);
+check('wms fill sets SR/size', /bboxSR=3857/.test(wmsUrl) && /imageSR=3857/.test(wmsUrl) && /size=256,256/.test(wmsUrl));
+const bm = wmsUrl.match(/bbox=([^&]+)/);
+const bb = bm ? bm[1].split(',').map(Number) : [];
+check('wms bbox is 4 ordered mercator metres', bb.length === 4 && bb.every(Number.isFinite) && bb[0] < bb[2] && bb[1] < bb[3], bm && bm[1]);
+
 console.log(fails ? ('\n' + fails + ' FAIL') : '\nALL PASS');
 process.exit(fails ? 1 : 0);
