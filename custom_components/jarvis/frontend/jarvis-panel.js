@@ -9480,12 +9480,178 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // tan(h/2) = tan(diag/2) * (sensor width / sensor diagonal)
     return 2 * Math.atan(Math.tan(diagDeg * Math.PI / 360) * aspectW / Math.hypot(aspectW, aspectH)) * 180 / Math.PI;
   }
+  // ── Camera-model presets ────────────────────────────────────────────────
+  // A local, vendor-neutral table of common surveillance cameras and video
+  // doorbells. Picking a model in the FOV helper fills the camera's field-of-
+  // view (and, when the spec publishes one, its night range) so a household
+  // doesn't have to dig out a manual. LOCAL ONLY — no network lookup.
+  //
+  // CONTRACT for every entry (keep it honest; this ships in a public repo):
+  //  • `hfov` is the HORIZONTAL field of view in degrees. The cones use the
+  //    horizontal angle, so a spec that only quotes a DIAGONAL goes in as
+  //    `diag` (+ `aspect`, default 16:9) and is converted at fill time — never
+  //    dropped in as if it were horizontal.
+  //  • VARIFOCAL (zoomable) lenses: `hfov` = the WIDEST angle, `hfov_tele` =
+  //    the narrowest. The picker fills the widest; the note says it's a range.
+  //  • `ir_range_ft` is the manufacturer's INFRARED night-vision range (the
+  //    worst-case reach in darkness), in feet. Omit it when the spec doesn't
+  //    publish a distance — the picker then fills FOV only and leaves range.
+  //  • `pan_tilt: true` for a PTZ / pan-tilt body — its angle covers only the
+  //    current facing, so we fill the instantaneous FOV and never invent a
+  //    pan range.
+  //  • `source` is the exact spec page/datasheet the figures came from.
+  //  • A model with no published horizontal (or convertible diagonal) FOV is
+  //    left out, not estimated.
+  // Adding a model = one more object below. Which model a given household's
+  // cameras are is never stored here — it lives in their own saved floor plan.
+  _cameraModels() {
+    return [
+      // Lorex — horizontal FOV; IR range quoted in total darkness.
+      { key: 'lorex-e893dd', brand: 'Lorex', model: 'E893DD', form: 'dome', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://www.lorex.com/products/lorex-4k-ip-wired-dome-security-camera-with-smart-deterrence-and-smart-motion-detection' },
+      { key: 'lorex-e892ab', brand: 'Lorex', model: 'E892AB', form: 'bullet', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/1163/1976/files/E892AB_Spec_Sheet_R1.pdf' },
+      { key: 'lorex-w462aqc-e', brand: 'Lorex', model: 'W462AQC-E', form: 'ptz', hfov: 92, ir_range_ft: 33, pan_tilt: true, source: 'https://cdn.lorex.com/downloads/security-cameras/W462AQC/W462AQC_Series_Specs_R1.pdf' },
+      { key: 'lorex-e841cab', brand: 'Lorex', model: 'E841CAB', hfov: 105, ir_range_ft: 90, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/1163/1976/files/E841CAB_Specs.pdf' },
+      { key: 'lorex-lkb383a', brand: 'Lorex', model: 'LKB383A', form: 'bullet', hfov: 93, ir_range_ft: 90, pan_tilt: false, source: 'https://www.lorextechnology.com/downloads/ip-cameras/LKB383A/LKB383A_Specs_R1.pdf' },
+      // Ring — horizontal FOV; Ring does not publish an IR distance.
+      { key: 'ring-video-doorbell-2', brand: 'Ring', model: 'Video Doorbell (2nd Gen)', form: 'doorbell', hfov: 155, pan_tilt: false, source: 'https://ring.com/support/articles/043lt/Ring-Video-Doorbell-2nd-Generation-Information' },
+      { key: 'ring-video-doorbell-4', brand: 'Ring', model: 'Video Doorbell 4', form: 'doorbell', hfov: 160, pan_tilt: false, source: 'https://ring.com/support/articles/uc381/Learn-About-Video-Doorbell-4' },
+      { key: 'ring-video-doorbell-pro-2', brand: 'Ring', model: 'Video Doorbell Pro 2', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://ring.com/support/articles/oio52/Learn-About-Ring-Video-Doorbell-Pro-2' },
+      { key: 'ring-battery-doorbell-plus', brand: 'Ring', model: 'Battery Doorbell Plus', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://ring.com/us/en/support/articles/o8f47/Ring-Battery-Doorbell-Plus-Information' },
+      { key: 'ring-battery-doorbell-pro', brand: 'Ring', model: 'Battery Doorbell Pro', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://ring.com/support/products/doorbells/battery-doorbell-pro' },
+      { key: 'ring-stick-up-cam-2', brand: 'Ring', model: 'Stick Up Cam (2nd Gen)', form: 'bullet', hfov: 110, pan_tilt: false, source: 'https://ring.com/support/products/cameras/stick-up-cam-gen-2' },
+      { key: 'ring-stick-up-cam-pro', brand: 'Ring', model: 'Stick Up Cam Pro', form: 'bullet', hfov: 139, pan_tilt: false, source: 'https://ring.com/support/articles/n951v/Stick-Up-Cam-Pro-Information' },
+      { key: 'ring-spotlight-cam-plus', brand: 'Ring', model: 'Spotlight Cam Plus', form: 'bullet', hfov: 140, pan_tilt: false, source: 'https://ring.com/support/articles/731m0/Learn-About-Spotlight-Cam-Plus' },
+      { key: 'ring-spotlight-cam-pro', brand: 'Ring', model: 'Spotlight Cam Pro', form: 'bullet', hfov: 140, pan_tilt: false, source: 'https://ring.com/support/articles/ul24r/Spotlight-Cam-Pro-Information' },
+      { key: 'ring-floodlight-cam-pro', brand: 'Ring', model: 'Floodlight Cam Pro', form: 'floodlight', hfov: 140, pan_tilt: false, source: 'https://ring.com/support/products/cameras/floodlight-cam-pro' },
+      { key: 'ring-indoor-cam-2', brand: 'Ring', model: 'Indoor Cam (2nd Gen)', form: 'cube', hfov: 115, pan_tilt: false, source: 'https://ring.com/us/en/support/articles/et42e/Indoor-Cam-Information' },
+      // Google Nest — spec gives a diagonal FOV; aspect follows the published resolution.
+      { key: 'nest-cam-indoor-wired', brand: 'Google Nest', model: 'Nest Cam (indoor, wired)', form: 'cube', diag: 135, aspect: '16:9', ir_range_ft: 15, pan_tilt: false, source: 'https://store.google.com/us/product/nest_cam_indoor_specs' },
+      { key: 'nest-cam-battery', brand: 'Google Nest', model: 'Nest Cam (battery)', form: 'bullet', diag: 130, aspect: '16:9', ir_range_ft: 20, pan_tilt: false, source: 'https://store.google.com/us/product/nest_cam_battery_specs' },
+      { key: 'nest-cam-floodlight', brand: 'Google Nest', model: 'Nest Cam with floodlight', form: 'floodlight', diag: 130, aspect: '16:9', ir_range_ft: 20, pan_tilt: false, source: 'https://store.google.com/us/product/nest_cam_floodlight_specs' },
+      { key: 'nest-doorbell-battery', brand: 'Google Nest', model: 'Nest Doorbell (battery)', form: 'doorbell', diag: 145, aspect: '3:4', ir_range_ft: 10, pan_tilt: false, source: 'https://store.google.com/us/product/nest_doorbell_battery_specs' },
+      // Blink
+      { key: 'blink-mini-2', brand: 'Blink', model: 'Mini 2', form: 'cube', hfov: 115, pan_tilt: false, source: 'https://support.blinkforhome.com/en_US/mini-2-tech-specs' },
+      { key: 'blink-outdoor-4', brand: 'Blink', model: 'Outdoor 4', form: 'cube', diag: 143, aspect: '16:9', pan_tilt: false, source: 'https://support.blinkforhome.com/en_US/outdoor4-camera-tech-specs' },
+      { key: 'blink-video-doorbell', brand: 'Blink', model: 'Video Doorbell', form: 'doorbell', hfov: 135, pan_tilt: false, source: 'https://support.blinkforhome.com/en_US/blink-video-doorbell-technical-specifications' },
+      // Arlo — datasheets give a diagonal FOV; aspect follows the video resolution (16:9).
+      { key: 'arlo-pro-4', brand: 'Arlo', model: 'Pro 4 Spotlight', form: 'bullet', diag: 160, aspect: '16:9', ir_range_ft: 25, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/0543/3996/1021/files/Arlo_Pro4_Data_Sheet_110920_75973.pdf' },
+      { key: 'arlo-pro-5s', brand: 'Arlo', model: 'Pro 5S 2K', form: 'bullet', diag: 160, aspect: '16:9', ir_range_ft: 25, pan_tilt: false, source: 'https://downloads.arlo.com/en-us/support/docs/arlopro5/Arlo_Pro5S_DS_TM_191022.pdf' },
+      // Wyze
+      { key: 'wyze-cam-v3', brand: 'Wyze', model: 'Cam v3', form: 'cube', diag: 121, aspect: '16:9', pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/360051119371-Wyze-Cam-v3-Tech-Specs' },
+      { key: 'wyze-cam-v4', brand: 'Wyze', model: 'Cam v4', form: 'cube', hfov: 98.5, pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/23746258989851-Wyze-Cam-v4-Tech-Specs' },
+      { key: 'wyze-cam-og', brand: 'Wyze', model: 'Cam OG', form: 'cube', diag: 121.4, aspect: '16:9', pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/18607971695003-Wyze-Cam-OG-Tech-Specs' },
+      { key: 'wyze-video-doorbell-pro', brand: 'Wyze', model: 'Video Doorbell Pro', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/4408384651931-What-is-the-field-of-view-for-Wyze-Video-Doorbell-Pro' },
+      { key: 'wyze-battery-video-doorbell', brand: 'Wyze', model: 'Battery Video Doorbell', form: 'doorbell', hfov: 148, pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/42474680967835-Wyze-Battery-Video-Doorbell-Tech-Specs' },
+      // TP-Link Tapo — horizontal FOV.
+      { key: 'tapo-c100', brand: 'TP-Link Tapo', model: 'C100', form: 'cube', hfov: 98.8, ir_range_ft: 40, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2024/202404/20240410/Tapo%20C100%205.0&5.6&5.8_Datasheet.pdf' },
+      { key: 'tapo-c110', brand: 'TP-Link Tapo', model: 'C110', form: 'cube', hfov: 112, ir_range_ft: 30, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2023/202308/20230804/Tapo%20C110%202.0_Datasheet.pdf' },
+      { key: 'tapo-c120', brand: 'TP-Link Tapo', model: 'C120', form: 'cube', hfov: 103, ir_range_ft: 30, pan_tilt: false, source: 'https://www.tapo.com/vn/product/tapo-c120-security-camera/specs/' },
+      { key: 'tapo-c200', brand: 'TP-Link Tapo', model: 'C200', form: 'ptz', hfov: 75.2, ir_range_ft: 30, pan_tilt: true, source: 'https://tapo.com/uk/product/tapo-c200-security-camera/v3.20/1-pack/specs' },
+      { key: 'tapo-c210', brand: 'TP-Link Tapo', model: 'C210', form: 'ptz', hfov: 83, ir_range_ft: 40, pan_tilt: true, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260813/Tapo%20C210%203.0_Datasheet.pdf' },
+      { key: 'tapo-c220', brand: 'TP-Link Tapo', model: 'C220', form: 'ptz', hfov: 76.2, ir_range_ft: 40, pan_tilt: true, source: 'https://tapo.com/us/product/tapo-c220-security-camera/v2/1-pack/specs/' },
+      { key: 'tapo-c225', brand: 'TP-Link Tapo', model: 'C225', form: 'ptz', hfov: 83, ir_range_ft: 30, pan_tilt: true, source: 'https://tapo.com/us/product/tapo-c225-security-camera/specs/' },
+      { key: 'tapo-c310', brand: 'TP-Link Tapo', model: 'C310', form: 'bullet', hfov: 84, ir_range_ft: 98, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260813/Tapo%20C310%202.0&2.20&2.26&2.28&2.40_Datasheet%20(for%20EG).pdf' },
+      { key: 'tapo-c320ws', brand: 'TP-Link Tapo', model: 'C320WS', form: 'bullet', hfov: 97, ir_range_ft: 98, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260814/Tapo%20C320WS%202.0&2.20&2.6&2.28_Datasheet%20(for%20EG).pdf' },
+      { key: 'tapo-c325wb', brand: 'TP-Link Tapo', model: 'C325WB', form: 'bullet', hfov: 105, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260814/Tapo%20C325WB%202.0&2.6&2.8_Datasheet%20(for%20EG).pdf' },
+      { key: 'tapo-d130', brand: 'TP-Link Tapo', model: 'Video Doorbell D130', form: 'doorbell', hfov: 172, ir_range_ft: 30, pan_tilt: false, source: 'https://www.tapo.com/uk/product/tapo-d130-smart-doorbell/specs' },
+      { key: 'tapo-d230', brand: 'TP-Link Tapo', model: 'Video Doorbell D230', form: 'doorbell', hfov: 135, ir_range_ft: 25, pan_tilt: false, source: 'https://www.tp-link.com/uk/products/details/tapo-d230s1.html' },
+      // TP-Link Kasa
+      { key: 'kasa-kc410s', brand: 'TP-Link Kasa', model: 'Spot Pan Tilt KC410S', form: 'ptz', hfov: 85.4, ir_range_ft: 30, pan_tilt: true, source: 'https://static.tp-link.com/upload/product-overview/2024/202403/20240318/KC410S%201.6_Datasheet.pdf' },
+      { key: 'kasa-kc420ws', brand: 'TP-Link Kasa', model: 'Cam Outdoor KC420WS', form: 'bullet', hfov: 97, ir_range_ft: 98, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2024/202403/20240318/KC420WS%201.6_Datasheet.pdf' },
+      { key: 'kasa-kd110', brand: 'TP-Link Kasa', model: 'Video Doorbell KD110', form: 'doorbell', diag: 160, aspect: '16:9', ir_range_ft: 30, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2024/202409/20240904/KD110(US)3.0%20&%204.0_Datasheet.pdf' },
+      // Reolink — horizontal FOV unless noted; varifocal models give a wide..tele range.
+      { key: 'reolink-rlc-510a', brand: 'Reolink', model: 'RLC-510A', form: 'dome', hfov: 80, ir_range_ft: 100, pan_tilt: false, source: 'https://reolink.com/us/product/rlc-510a/' },
+      { key: 'reolink-rlc-520a', brand: 'Reolink', model: 'RLC-520A', form: 'dome', hfov: 80, ir_range_ft: 100, pan_tilt: false, source: 'https://reolink.com/product/rlc-520a/' },
+      { key: 'reolink-rlc-810a', brand: 'Reolink', model: 'RLC-810A', form: 'bullet', hfov: 87, ir_range_ft: 100, pan_tilt: false, source: 'https://reolink.com/us/product/rlc-810a/' },
+      { key: 'reolink-rlc-811a', brand: 'Reolink', model: 'RLC-811A', form: 'bullet', hfov: 105, hfov_tele: 31, ir_range_ft: 98, pan_tilt: false, source: 'https://reolink.com/product/rlc-811a/' },
+      { key: 'reolink-rlc-823a', brand: 'Reolink', model: 'RLC-823A', form: 'ptz', hfov: 105, hfov_tele: 31, ir_range_ft: 190, pan_tilt: true, source: 'https://reolink.com/product/rlc-823a/' },
+      { key: 'reolink-argus-3-pro', brand: 'Reolink', model: 'Argus 3 Pro', form: 'bullet', hfov: 105, ir_range_ft: 33, pan_tilt: false, source: 'https://reolink.com/product/argus-3-pro/' },
+      { key: 'reolink-doorbell-wifi', brand: 'Reolink', model: 'Video Doorbell WiFi', form: 'doorbell', hfov: 135, pan_tilt: false, source: 'https://reolink.com/product/reolink-video-doorbell-wifi/' },
+      { key: 'reolink-trackmix-wifi', brand: 'Reolink', model: 'TrackMix WiFi', form: 'ptz', hfov: 104, hfov_tele: 38, ir_range_ft: 100, pan_tilt: true, source: 'https://reolink.com/us/product/reolink-trackmix-wifi/' },
+      { key: 'reolink-duo-2', brand: 'Reolink', model: 'Duo 2', form: 'bullet', hfov: 170, ir_range_ft: 98, pan_tilt: false, source: 'https://reolink.com/product/reolink-duo/' },
+      { key: 'reolink-e1-pro', brand: 'Reolink', model: 'E1 Pro', form: 'ptz', hfov: 82, ir_range_ft: 40, pan_tilt: true, source: 'https://cdn.reolink.com/files/docs/specs/E1-Pro-IP-Camera-Specifications.pdf' },
+      // Amcrest
+      { key: 'amcrest-ip5m-1176e', brand: 'Amcrest', model: 'IP5M-1176E (2.8 mm)', form: 'bullet', hfov: 96, ir_range_ft: 98, pan_tilt: false, source: 'https://s3.amazonaws.com/amcrest-files/Documentation/IP5M-1176E%20Technical%20Specification.pdf' },
+      // Swann — SwannBuddy 4K publishes a 165 deg VERTICAL FOV at a 1:1 (square) aspect, so horizontal == vertical.
+      { key: 'swann-swannbuddy-4k', brand: 'Swann', model: 'SwannBuddy 4K', form: 'doorbell', hfov: 165, ir_range_ft: 16, pan_tilt: false, source: 'https://au.swann.com/products/swifi-4kbuddy-gl' },
+      // Ubiquiti UniFi Protect — horizontal FOV; varifocal models give a wide..tele range.
+      { key: 'unifi-g4-pro', brand: 'Ubiquiti UniFi Protect', model: 'G4 Pro', form: 'bullet', hfov: 109.9, hfov_tele: 35, ir_range_ft: 50, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-pro' },
+      { key: 'unifi-g4-bullet', brand: 'Ubiquiti UniFi Protect', model: 'G4 Bullet', form: 'bullet', hfov: 86, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-bullet' },
+      { key: 'unifi-g4-dome', brand: 'Ubiquiti UniFi Protect', model: 'G4 Dome', form: 'dome', hfov: 102.4, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-dome' },
+      { key: 'unifi-g4-doorbell', brand: 'Ubiquiti UniFi Protect', model: 'G4 Doorbell', form: 'doorbell', hfov: 138, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-doorbell' },
+      { key: 'unifi-g4-doorbell-pro', brand: 'Ubiquiti UniFi Protect', model: 'G4 Doorbell Pro', form: 'doorbell', hfov: 138, pan_tilt: false, source: 'https://dl.ui.com/ds/g4-doorbell-pro-ds' },
+      { key: 'unifi-g5-bullet', brand: 'Ubiquiti UniFi Protect', model: 'G5 Bullet', form: 'bullet', hfov: 84.4, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g5-bullet' },
+      { key: 'unifi-g5-pro', brand: 'Ubiquiti UniFi Protect', model: 'G5 Pro', form: 'bullet', hfov: 109.9, hfov_tele: 35, ir_range_ft: 82, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g5-pro' },
+      { key: 'unifi-g5-dome', brand: 'Ubiquiti UniFi Protect', model: 'G5 Dome', form: 'dome', hfov: 102.4, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g5-dome' },
+      // Hikvision — horizontal FOV at the listed fixed lens (2.8 mm = the common wide option); IR max range.
+      { key: 'hikvision-ds-2cd2143g2-i', brand: 'Hikvision', model: 'DS-2CD2143G2-I (2.8 mm)', form: 'turret', hfov: 103, ir_range_ft: 98, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/sm000058937/DS-2CD2143G2-I-Black_Datasheet_20251021.pdf' },
+      { key: 'hikvision-ds-2cd2083g2-iu', brand: 'Hikvision', model: 'DS-2CD2083G2-IU (2.8 mm)', form: 'bullet', hfov: 107, ir_range_ft: 131, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/sm000058951/DS-2CD2083G2-IU-Black_Datasheet_20260105.pdf' },
+      { key: 'hikvision-ds-2cd2t83g2-2i', brand: 'Hikvision', model: 'DS-2CD2T83G2-2I (2.8 mm)', form: 'bullet', hfov: 107, ir_range_ft: 197, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/m000037911/DS-2CD2T83G2-2I_4I_Datasheet_20260210.pdf' },
+      { key: 'hikvision-ds-2cd3743g2-izs', brand: 'Hikvision', model: 'DS-2CD3743G2-IZS (varifocal)', form: 'dome', hfov: 102, hfov_tele: 31, ir_range_ft: 131, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/m000050314/DS-2CD3743G2-IZS_Datasheet_20250910.pdf' },
+      // Dahua — horizontal FOV; IR max range.
+      { key: 'dahua-ipc-hdw2431t-as-s2', brand: 'Dahua', model: 'IPC-HDW2431T-AS-S2 (2.8 mm)', form: 'turret', hfov: 102, ir_range_ft: 98, pan_tilt: false, source: 'https://material.dahuasecurity.com/uploads/soft/20210705/IPC-HDW2431T-AS-S2_datasheet_ITA.pdf' },
+      { key: 'dahua-ipc-hfw2431t-zs-s2', brand: 'Dahua', model: 'IPC-HFW2431T-ZS-S2 (varifocal)', form: 'bullet', hfov: 104, hfov_tele: 27, ir_range_ft: 197, pan_tilt: false, source: 'https://dahuasecurity.com/asset/upload/uploads/soft/20191206/DH-IPC-HFW2431T-ZS-S2-datasheet-191205.pdf' },
+      { key: 'dahua-ipc-hdbw2431f-as-s2', brand: 'Dahua', model: 'IPC-HDBW2431F-AS-S2 (2.8 mm)', form: 'dome', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://www.dahuasecurity.com/asset/upload/uploads/cpq/prm-os-srv-res/smart/datasheetzipfiles/IPC-HDBW2431F-AS-S2_S2_datasheet_20230110.pdf' },
+      // Axis — horizontal FOV; M-series mini-domes have no IR illuminator (range left blank).
+      { key: 'axis-p3245-lve', brand: 'Axis', model: 'P3245-LVE (varifocal)', form: 'dome', hfov: 100, hfov_tele: 36, ir_range_ft: 130, pan_tilt: false, source: 'https://www.axis.com/dam/public/52/dc/fa/datasheet-axis-p3245-lve-network-camera-en-US-411899.pdf' },
+      { key: 'axis-m3085-v', brand: 'Axis', model: 'M3085-V', form: 'dome', hfov: 102, pan_tilt: false, source: 'https://www.axis.com/dam/public/a4/0b/24/datasheet-axis-m3085-v-dome-camera-en-US-555391.pdf' },
+      { key: 'axis-m3086-v', brand: 'Axis', model: 'M3086-V', form: 'dome', hfov: 130, pan_tilt: false, source: 'https://www.axis.com/dam/public/b2/9f/e9/datasheet-axis-m3086-v-dome-camera-en-US-555390.pdf' },
+    ];
+  }
+  // Horizontal FOV to fill for a model: the stored horizontal, or the
+  // published diagonal converted via its aspect ratio. null if neither.
+  _cameraModelHfov(m) {
+    if (!m) return null;
+    if (m.hfov != null && isFinite(m.hfov)) return m.hfov;
+    if (m.diag != null && isFinite(m.diag)) {
+      const a = String(m.aspect || '16:9').split(':').map(Number);
+      return this._camFovDiagToHorizontal(m.diag, a[0], a[1]);
+    }
+    return null;
+  }
+  _cameraModelName(m) { return m ? (m.brand + ' ' + m.model) : ''; }
+  // One-line spec detail shown beside a model in the picker list.
+  _cameraModelDetail(m) {
+    const d = [];
+    if (m.form) d.push(m.form);
+    const hw = this._cameraModelHfov(m);
+    if (hw != null) {
+      if (m.hfov_tele != null) d.push(Math.round(Math.min(hw, m.hfov_tele)) + '\u2013' + Math.round(Math.max(hw, m.hfov_tele)) + '\u00b0 varifocal');
+      else d.push(Math.round(hw) + '\u00b0' + (m.diag != null && m.hfov == null ? ' (diag ' + m.diag + '\u00b0)' : ''));
+    }
+    if (m.pan_tilt) d.push('pan/tilt');
+    if (m.ir_range_ft != null) d.push(Math.round(m.ir_range_ft) + ' ft IR');
+    return d.join(' \u00b7 ');
+  }
+  // Caveats shown under the picker once a model is applied.
+  _cameraModelNote(m) {
+    const bits = [];
+    const hw = this._cameraModelHfov(m);
+    if (m.hfov_tele != null && hw != null)
+      bits.push('Varifocal ' + Math.round(Math.min(hw, m.hfov_tele)) + '\u2013' + Math.round(Math.max(hw, m.hfov_tele)) + '\u00b0 \u2014 filled at the widest setting; set your zoom\u2019s angle by hand if different.');
+    if (m.pan_tilt)
+      bits.push('\u27f3 Pans/tilts \u2014 the angle covers only its current facing; aim it where it usually rests.');
+    if (m.diag != null && m.hfov == null)
+      bits.push('From the published ' + m.diag + '\u00b0 diagonal (' + (m.aspect || '16:9') + '), converted to horizontal.');
+    if (m.ir_range_ft == null)
+      bits.push('No night-vision range published \u2014 FOV filled, range left as it was.');
+    else
+      bits.push('Range = ' + Math.round(m.ir_range_ft) + ' ft infrared night reach (dark worst case); raise it for daytime.');
+    return bits.join(' ');
+  }
+  // Feet \u2192 internal plan units (0.2 ft/unit), independent of the display unit
+  // system \u2014 model specs are published in feet. Mirrors _fpFromReal's floor
+  // so a seeded range is never below the cone minimum.
+  _fpUnitsFromFeet(ft) {
+    return Math.max(8, Math.round((ft || 0) / 0.2));
+  }
   _renderCameras(floor) {
     const cams = this._camsFor(floor), uL = this._fpUnitLabel();
     const geo = cams.length ? this._planGeometry(floor) : null;
     const zoneNames = new Set((((this._getEditingPlan()[floor] || {}).rooms) || []).filter(r => r.type === 'outdoor').map(r => r.name));
     const rows = cams.map((c, i) => {
       const cov = geo ? this._computeCoverage(floor, c, geo) : {};
+      const selModel = c.model ? this._cameraModels().find(m => m.key === c.model) : null;
       const order = Object.keys(cov).sort((a, b) => cov[b] - cov[a]);
       const covLine = order.length
         ? '<div class="cam-cov">sees: ' + order.map(rn => '<span class="cam-cov-room' + (cov[rn] >= 0.7 ? ' full' : '') + (zoneNames.has(rn) ? ' zone' : '') + '">' + this._esc(rn) + ' ' + Math.round(cov[rn] * 100) + '%</span>').join(' \u00b7 ') + '</div>'
@@ -9495,8 +9661,13 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + ' <select class="cam-field" data-cam="entity" data-ci="' + i + '" title="camera entity">' + this._cameraEntityOptions(c.entity || '') + '</select>'
         + ' <label class="cam-lbl">aim <input class="cam-field" data-cam="angle" data-ci="' + i + '" type="range" min="0" max="359" step="1" value="' + (c.angle != null ? c.angle : 270) + '" title="facing direction"></label>'
         + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="5" max="170" step="1" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
-        + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
-        + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
+        + (c.fov_src && c.fov_src !== 'manual'
+            ? (c.fov_src === 'model'
+                ? ' <span class="cam-fov-src spec" title="FOV' + (selModel && selModel.ir_range_ft != null ? ' + range' : '') + ' from the camera model\u2019s published spec \u2014 cones are advisory approximations">spec</span>'
+                : ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') \u2014 cones are advisory approximations">~est</span>')
+            : '')
+        + (selModel && selModel.pan_tilt ? ' <span class="cam-ptz" title="Pan/tilt camera \u2014 this angle is only its current facing">\u27f3 PTZ</span>' : '')
+        + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="Pick your camera model to fill FOV + range, or estimate FOV from the lens">\ud83d\udccc Model &amp; FOV</button>'
         + ' <label class="cam-lbl">range <input class="cam-field cam-num fp-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
         + ' <label class="cam-lbl">height <input class="cam-field cam-num fp-num" data-cam="height" data-ci="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(c.height != null ? c.height : 43) + '" title="mounting height above this floor (3D cone)"> ' + uL + '</label>'
         + ' <label class="cam-lbl">tilt <input class="cam-field cam-num fp-num" data-cam="tilt" data-ci="' + i + '" type="number" min="-60" max="30" step="1" value="' + (c.tilt != null ? c.tilt : 0) + '" title="down-tilt in degrees (negative = looking down)">°</label>'
@@ -9515,9 +9686,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + (rows || '<div class="op-empty">No cameras placed on this floor yet \u2014 add one above.</div>')
       + '</div>';
   }
-  // FOV helper (no manual needed): lens calculator, presets, and a
-  // diagonal->horizontal converter for manual quotes. Collapsed by default;
-  // which camera's panel is open survives re-renders via _camFovHelpOpen.
+  // Camera setup helper: a type-to-search camera-model picker (fills FOV +
+  // night range from the manufacturer's published spec), plus a lens
+  // calculator, presets, and a diagonal->horizontal converter for manual
+  // quotes. Collapsed by default; which camera's panel is open survives
+  // re-renders via _camFovHelpOpen.
   _renderCamFovHelp(c, i) {
     const sensors = [
       { k: '5.6', label: '1/2.8\u2033 \u00b7 5.6 mm' },
@@ -9531,7 +9704,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const hLens = this._camFovFromLens(lens, parseFloat(sensor));
     const _asp = c.fov_aspect || '16:9';
     const hDiag = this._camFovDiagToHorizontal(110, ..._asp.split(':').map(Number));
+    const _models = this._cameraModels().sort((a, b) => this._cameraModelName(a).localeCompare(this._cameraModelName(b)));
+    const _selM = c.model ? _models.find(m => m.key === c.model) : null;
+    const _dlId = 'cam-models-' + i;
+    const _modelOpts = _models.map(m => '<option value="' + this._esc(this._cameraModelName(m)) + '" label="' + this._esc(this._cameraModelDetail(m)) + '"></option>').join('');
     return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
+      + '<div class="fp-bg-row cam-fh-modelrow"><span class="cam-lbl">Camera model</span>'
+      + '<input class="cam-fh-model" data-ci="' + i + '" list="' + _dlId + '" type="text" autocomplete="off" placeholder="type a camera or doorbell model\u2026" value="' + (_selM ? this._esc(this._cameraModelName(_selM)) : '') + '" title="Fills the field-of-view (and night range, when the spec gives one) from the manufacturer\u2019s published figures. Range = infrared night reach; raise it for daytime. Manual entry still works.">'
+      + '<datalist id="' + _dlId + '">' + _modelOpts + '</datalist>'
+      + (_selM ? '<button class="ctrl cam-fh-model-clear" data-ci="' + i + '" title="forget the model label (keeps the filled values)">\u00d7</button>' : '')
+      + '</div>'
+      + (_selM ? '<div class="cam-fh-model-note">' + this._esc(this._cameraModelNote(_selM)) + '</div>' : '')
+      + '<div class="op-hint" style="margin:3px 0 7px;">Pick your exact model to fill its field-of-view and night range. No match in the list? Use the lens calculator or presets below.</div>'
       + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens fp-num" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
       + '<label class="cam-lbl">Sensor <select class="cam-fh-sensor" data-ci="' + i + '">' + sensors.map(s => '<option value="' + s.k + '"' + (s.k === sensor ? ' selected' : '') + '>' + s.label + '</option>').join('') + '</select></label>'
@@ -14734,6 +14918,31 @@ ${this._renderExcludedEntities(d)}
     this.shadowRoot.querySelectorAll('.cam-fh-default').forEach(b => b.addEventListener('click', () => {
       _fhApply(_fhCam(b.getAttribute('data-ci')), 100, 'default');
     }));
+    // Camera-model picker (type-to-search): fill FOV + night range from the
+    // manufacturer's published spec. Leaves manual entry untouched otherwise.
+    this.shadowRoot.querySelectorAll('.cam-fh-model').forEach(inp => inp.addEventListener('change', () => {
+      const ci = inp.getAttribute('data-ci'), cam = _fhCam(ci);
+      if (!cam) return;
+      const v = (inp.value || '').trim();
+      if (!v) return;   // empty — leave as-is; the \u00d7 button forgets a stored model
+      const m = this._cameraModels().find(mm => this._cameraModelName(mm).toLowerCase() === v.toLowerCase());
+      if (!m) { this._toast('No camera model \u201c' + v + '\u201d \u2014 pick from the list, or set FOV + range by hand', 'err'); return; }
+      const hw = this._cameraModelHfov(m);
+      if (hw == null || !isFinite(hw)) { this._toast('That model has no usable FOV figure', 'err'); return; }
+      cam.fov = _fhSnap(hw);
+      cam.fov_src = 'model';
+      cam.model = m.key;
+      let rngTxt = '';
+      if (m.ir_range_ft != null) { cam.range = this._fpUnitsFromFeet(m.ir_range_ft); rngTxt = ', ' + this._fpToReal(cam.range) + ' ' + this._fpUnitLabel() + ' range'; }
+      this._toast('\u2713 ' + this._cameraModelName(m) + ': ' + cam.fov + '\u00b0 FOV' + rngTxt + (m.pan_tilt ? ' (pans \u2014 current facing only)' : ''), 'ok');
+      this._rerenderFloorEditor();
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-model-clear').forEach(b => b.addEventListener('click', () => {
+      const cam = _fhCam(b.getAttribute('data-ci'));
+      if (!cam) return;
+      delete cam.model;   // forget the label; the filled fov/range stay as-is
+      this._rerenderFloorEditor();
+    }));
 
     // Devices on plan: add / remove (positions saved with the plan) + bg opacity (saved immediately)
     const _eadd = this.shadowRoot.querySelector('#ent-add');
@@ -19411,7 +19620,14 @@ ${this._renderExcludedEntities(d)}
   .fp-cameras { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
   .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
+  .cam-fov-src.spec { color: #7cffb2; border-color: rgba(124,255,178,0.5); }
+  .cam-ptz { font-family: var(--font-mono); font-size: 8px; color: #8fd0ff; border: 1px solid rgba(143,208,255,0.5); border-radius: 4px; padding: 1px 4px; }
   .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px 10px; margin: 4px 0; font-size: 10px; }
+  .cam-fh-modelrow { align-items: center; gap: 6px; flex-wrap: wrap; }
+  .cam-fh-model { min-width: 240px; max-width: 320px; background: rgba(3,9,15,0.92); border: 1px solid rgba(0,242,254,0.26); border-radius: 4px; color: #daf8ff; font-family: var(--font-mono); font-size: 11.5px; padding: 6px 10px; }
+  .cam-fh-model:focus { border-color: #00f2fe; box-shadow: 0 0 10px rgba(0,242,254,0.26); outline: none; }
+  .cam-fh-model-note { font-size: 9.5px; color: #ffd166; margin: 2px 0 4px; line-height: 1.4; }
+  .ctrl.cam-fh-model-clear { padding: 3px 8px; font-size: 11px; }
   .ctrl.cam-fh-toggle { padding: 3px 8px; font-size: 9px; letter-spacing: 0.08em; }
   .cam-fovhelp select { font-size: 11.5px; box-sizing: border-box; padding: 6px 10px; min-width: 0; max-width: 160px; }
   .cam-fh-lens, .cam-fh-diag { width: 72px; }
