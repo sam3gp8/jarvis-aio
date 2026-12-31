@@ -28,10 +28,11 @@ CALL, TEXT, UNCLEAR = "call", "text", "unclear"
 _SERVICE_KEYS = ("action", "service", "service_template")
 _PAYLOAD_KEYS = ("data", "data_template", "variables", "response_variable")
 _NUMBER_KEYS = ("number", "to", "target", "phone", "phone_number", "recipient",
-                "recipients")
+                "recipients", "destination", "mobile", "msisdn")
 _ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 # A companion-app command that makes the phone itself open a call or text.
-_PHONE_INTENT = re.compile(r"tel:|sms(to)?:|intent\.action\.(call|dial|send)|\{[{%]")
+_PHONE_INTENT = re.compile(r"tel:|sms(to)?:|intent\.action\.(call|dial|send)")
+_URI_PREFIX = re.compile(r"^\s*(tel|sms|smsto|whatsapp):", re.I)
 
 
 @dataclass
@@ -120,27 +121,35 @@ def _classify(hass, service: str, step: dict, seen: frozenset = frozenset()) -> 
     """(kind or "", the script or service it goes through)."""
     call = sip_call.call_service(hass).casefold()
     domain, _, name = service.partition(".")
-    if _is_template(domain) or (_is_template(name) and domain in (
-            "script", "homeassistant", GV_DOMAIN, DOMAIN, call.partition(".")[0])):
+    if domain == "homeassistant" and _is_template(name):
+        name = "turn_on"                   # the only one that can pass a number on
+    elif _is_template(domain) or (_is_template(name) and domain in (
+            "script", GV_DOMAIN, DOMAIN, call.partition(".")[0])):
         return UNCLEAR, "a service chosen when it runs"
     if call and service == call:
         return CALL, ""
     if domain == GV_DOMAIN:
-        return (TEXT if name == GV_SEND else "" if name == sip_call.PROBE_SERVICE
-                else CALL), ""
+        return (TEXT if name == GV_SEND else CALL if "call" in name
+                and name != sip_call.PROBE_SERVICE else ""), ""
     if service == f"{DOMAIN}.create_automation":
         return UNCLEAR, service
     if domain in ("script", "homeassistant"):
         return _classify_script(hass, domain, name, step, call, seen)
-    text = json.dumps(step, default=str).casefold()
-    if '"intent_' in text and _PHONE_INTENT.search(text):
-        return CALL, service
     given = _payload(step)
-    if isinstance(given, dict) and any(
-            key in _NUMBER_KEYS and _phone_number(value)
-            for key, value in _scalars({**step, **given})):
+    if isinstance(given, str):
+        return (UNCLEAR, service) if domain == "notify" else ("", "")
+    text = json.dumps(step, default=str).casefold()
+    if '"intent_' in text:
+        if _PHONE_INTENT.search(text):
+            return CALL, service
+        if any(k.startswith("intent_") and _is_template(v) for k, v in _scalars(given)):
+            return UNCLEAR, service
+    if "telegram" in service:              # its chat ids look like phone numbers
+        return "", ""
+    to = [v for k, v in _scalars(given) if k in _NUMBER_KEYS]
+    if any(map(_phone_like, to)):
         return TEXT if domain == "notify" else UNCLEAR, service
-    return "", ""
+    return (UNCLEAR, service) if any(map(_is_template, to)) else ("", "")
 
 
 def _classify_script(hass, domain, name, step, call, seen) -> tuple:
@@ -165,6 +174,8 @@ def _classify_script(hass, domain, name, step, call, seen) -> tuple:
         return "", ""
     if not known:
         return UNCLEAR, "scripts chosen when it runs"
+    # Handed a phone number, a script is taken to use it, whatever is inside.
+    numbers = any(_phone_like(v) for _, v in _scalars(given))
     for script, steps in scripts:
         if script in seen:
             continue
@@ -174,6 +185,8 @@ def _classify_script(hass, domain, name, step, call, seen) -> tuple:
             kind, _via = _classify(hass, inner, inner_step, seen | {script})
             if kind:
                 return kind, script
+        if numbers:
+            return UNCLEAR, script
     return "", ""
 
 
@@ -188,8 +201,16 @@ def _scalars(node: Any, key: str = "") -> Iterator[tuple]:
         yield key, node
 
 
-def _phone_number(value: Any) -> bool:
-    return (sip_call.normalize_number(value) or "").startswith("+")
+def _numbers_in(value: Any) -> list:
+    """The number, or comma-separated numbers, that a value consists of. Text that
+    merely mentions one ("humidity in room 211") has none."""
+    parts = [_URI_PREFIX.sub("", p).strip() for p in str(value).split(",")]
+    return parts if all(re.fullmatch(r"\+?[\d\s().-]*\d[\d\s().-]*", p)
+                        for p in parts) else []
+
+
+def _phone_like(value: Any) -> bool:
+    return any(10 <= len(re.sub(r"\D", "", n)) <= 15 for n in _numbers_in(value))
 
 
 def phone_steps(hass, actions: Any) -> list:
@@ -215,14 +236,15 @@ def phone_steps(hass, actions: Any) -> list:
             for key, value in _scalars(given):
                 if key in message_keys:
                     item.message = str(value)
-                elif key in number_keys or _phone_number(value):
+                elif key in number_keys or _phone_like(value):
                     item.values.append((key, value))
         found.append(item)
     return found
 
 
 def has_blocked_number(steps: list) -> bool:
-    return any(sip_call.is_blocked_number(v) for s in steps for _, v in s.values)
+    return any(sip_call.is_blocked_number(n) for s in steps for _, v in s.values
+               for n in (_numbers_in(v) or ([] if s.via else [v])))
 
 
 def _plain(value: Any, limit: int = 60) -> str:

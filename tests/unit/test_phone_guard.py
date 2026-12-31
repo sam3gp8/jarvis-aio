@@ -94,6 +94,13 @@ async def test_nobody_there_means_no_automation(home):
     [{"action": "notify.twilio_sms", "data": {"message": "x", "target": [STRANGER]}}],
     [{"action": "notify.mobile_app_p", "data": {"message": "command_activity", "data": {
         "intent_action": "android.intent.action.CALL", "intent_uri": "tel:" + STRANGER}}}],
+    [{"action": "notify.twilio_sms", "data": {"message": "x", "target": "{{ n }}"}}],
+    [{"action": "notify.twilio_sms", "data": "{{ {'target': n} }}"}],
+    [{"action": "notify.twilio_sms", "data": {"message": "x", "target": "07911123456"}}],
+    [{"action": "notify.twilio_sms", "data": {
+        "message": "x", "target": "+15551112222,+447911123456"}}],
+    [{"action": "notify.wa", "data": {"message": "x", "target": "whatsapp:+15551112222"}}],
+    [{"action": "rest_command.send_sms", "data": {"mobile": "447911123456"}}],
     [{"action": "script.turn_on", "target": {"entity_id": "{{ x }}"},
       "data": {"variables": {"number": STRANGER}}}],
 ])
@@ -137,6 +144,12 @@ async def test_a_contact_is_named(home):
         "message": "use voip.call", "data": {"actions": [{"action": "{{ a }}"}]}}}],
     [{"action": "script.turn_on", "target": {"entity_id": "script.goodnight"}}],
     [{"action": "light.turn_{{ 'on' }}", "target": {"entity_id": "light.hall"}}],
+    [{"action": "homeassistant.turn_{{ s }}", "target": {"entity_id": "light.hall"}}],
+    [{"action": "telegram_bot.send_message", "data": {"target": 5551234567, "message": "x"}}],
+    [{"action": "notify.telegram", "data": {"target": 6123456789, "message": "x"}}],
+    [{"action": "google_voice.refresh"}],
+    [{"action": "notify.send_message", "target": {"entity_id": "{{ e }}"},
+      "data": {"message": "room 211 at 5551112222"}}],
     [{"action": "homeassistant.turn_on", "target": {"area_id": "hall"},
       "data": {"brightness": 5}}],
     [{"delay": "00:00:05"}, {"scene": "scene.movie"}],

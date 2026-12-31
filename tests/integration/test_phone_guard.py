@@ -47,11 +47,16 @@ async def home(hass, tmp_path, monkeypatch):
     async def _dial(call):
         home.dialled.append(call.data)
     hass.services.async_register("voip", "call", _dial)
+    hass.services.async_register("notify", "twilio_sms", _dial)
     assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "script", {"script": {
         "ring": {"sequence": [{"action": "voip.call", "data": {"number": "{{ who }}"}}]},
         "generic": {"sequence": [{"action": "{{ svc }}", "data": {"number": "{{ who }}"}}]},
         "relay": {"sequence": [{"action": "script.ring", "data": {"who": "{{ who }}"}}]},
+        "sms": {"sequence": [
+            {"variables": {"dest": "{{ to }}"}},
+            {"action": "notify.twilio_sms",
+             "data": {"message": "{{ msg }}", "target": ["{{ dest }}"]}}]},
         "quiet": {"sequence": [{"delay": 0}]}}})
     assert await async_setup_component(
         hass, "group", {"group": {"g": {"entities": ["script.ring"]}}})
@@ -85,6 +90,8 @@ async def test_a_call_through_the_owners_script_needs_a_yes(home):
      "data": "{{ {'variables': {'who': '%s'}} }}" % NUMBER},
     {"action": "script.generic", "data": {"svc": "voip.call", "who": NUMBER}},
     {"action": "script.relay", "data": {"who": NUMBER}},
+    {"action": "script.sms", "data": {"to": NUMBER, "msg": "hi"}},
+    {"action": "script.quiet", "data": {"who": NUMBER}},
 ])
 async def test_roundabout_calls_need_a_yes(home, action):
     res = await home.author(action)
@@ -106,8 +113,19 @@ async def test_every_value_a_script_is_given_is_said(home):
     assert 'who "442079460000"' in res["ask_user"]
 
 
+async def test_a_message_that_mentions_a_number_is_not_an_emergency_call(home):
+    res = await home.author({"action": "script.ring", "data": {
+        "who": NUMBER, "message": "Humidity in room 211 is high"}})
+    assert "room 211" in res["ask_user"]
+
+
+async def test_an_emergency_number_for_a_script_is_refused(home):
+    res = await home.author({"action": "script.ring", "data": {"who": "tel:911"}})
+    assert "emergency" in res["error"] and "ask_user" not in res
+
+
 @pytest.mark.parametrize("action", [
-    {"action": "script.quiet", "data": {"who": NUMBER}},
+    {"action": "script.quiet", "data": {"seconds": 211}},
     {"action": "script.turn_on", "target": {"entity_id": "script.ring"}},
 ])
 async def test_scripts_that_pass_nothing_on_are_not_held(home, action):
@@ -120,6 +138,7 @@ async def test_scripts_that_pass_nothing_on_are_not_held(home, action):
     ("script", "turn_on", "script.quiet", {"entity_id": "all", **WHO}),
     ("homeassistant", "turn_on", "script.quiet", {"entity_id": ["group.g"], **WHO}),
     ("script", "ring", "script.ring", {"who": NUMBER}),
+    ("script", "sms", "script.sms", {"to": NUMBER, "msg": "hi"}),
 ])
 async def test_a_plan_cannot_reach_the_call_through_a_script(home, step):
     res = await home.plan(*step)
