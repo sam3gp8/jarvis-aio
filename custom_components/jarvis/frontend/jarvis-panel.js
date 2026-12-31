@@ -9480,12 +9480,91 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // tan(h/2) = tan(diag/2) * (sensor width / sensor diagonal)
     return 2 * Math.atan(Math.tan(diagDeg * Math.PI / 360) * aspectW / Math.hypot(aspectW, aspectH)) * 180 / Math.PI;
   }
+  // ── Camera-model presets ────────────────────────────────────────────────
+  // A local, vendor-neutral table of common surveillance cameras and video
+  // doorbells. Picking a model in the FOV helper fills the camera's field-of-
+  // view (and, when the spec publishes one, its night range) so a household
+  // doesn't have to dig out a manual. LOCAL ONLY — no network lookup.
+  //
+  // CONTRACT for every entry (keep it honest; this ships in a public repo):
+  //  • `hfov` is the HORIZONTAL field of view in degrees. The cones use the
+  //    horizontal angle, so a spec that only quotes a DIAGONAL goes in as
+  //    `diag` (+ `aspect`, default 16:9) and is converted at fill time — never
+  //    dropped in as if it were horizontal.
+  //  • VARIFOCAL (zoomable) lenses: `hfov` = the WIDEST angle, `hfov_tele` =
+  //    the narrowest. The picker fills the widest; the note says it's a range.
+  //  • `ir_range_ft` is the manufacturer's INFRARED night-vision range (the
+  //    worst-case reach in darkness), in feet. Omit it when the spec doesn't
+  //    publish a distance — the picker then fills FOV only and leaves range.
+  //  • `pan_tilt: true` for a PTZ / pan-tilt body — its angle covers only the
+  //    current facing, so we fill the instantaneous FOV and never invent a
+  //    pan range.
+  //  • `source` is the exact spec page/datasheet the figures came from.
+  //  • A model with no published horizontal (or convertible diagonal) FOV is
+  //    left out, not estimated.
+  // Adding a model = one more object below. Which model a given household's
+  // cameras are is never stored here — it lives in their own saved floor plan.
+  _cameraModels() {
+    return [
+      { key: 'lorex-e893dd', brand: 'Lorex', model: 'E893DD', form: 'dome', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://www.lorex.com/products/lorex-4k-ip-wired-dome-security-camera-with-smart-deterrence-and-smart-motion-detection' },
+      { key: 'lorex-e892ab', brand: 'Lorex', model: 'E892AB', form: 'bullet', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/1163/1976/files/E892AB_Spec_Sheet_R1.pdf' },
+      { key: 'lorex-w462aqc-e', brand: 'Lorex', model: 'W462AQC-E', form: 'ptz', hfov: 92, ir_range_ft: 33, pan_tilt: true, source: 'https://cdn.lorex.com/downloads/security-cameras/W462AQC/W462AQC_Series_Specs_R1.pdf' },
+    ];
+  }
+  // Horizontal FOV to fill for a model: the stored horizontal, or the
+  // published diagonal converted via its aspect ratio. null if neither.
+  _cameraModelHfov(m) {
+    if (!m) return null;
+    if (m.hfov != null && isFinite(m.hfov)) return m.hfov;
+    if (m.diag != null && isFinite(m.diag)) {
+      const a = String(m.aspect || '16:9').split(':').map(Number);
+      return this._camFovDiagToHorizontal(m.diag, a[0], a[1]);
+    }
+    return null;
+  }
+  _cameraModelName(m) { return m ? (m.brand + ' ' + m.model) : ''; }
+  // One-line spec detail shown beside a model in the picker list.
+  _cameraModelDetail(m) {
+    const d = [];
+    if (m.form) d.push(m.form);
+    const hw = this._cameraModelHfov(m);
+    if (hw != null) {
+      if (m.hfov_tele != null) d.push(Math.round(Math.min(hw, m.hfov_tele)) + '\u2013' + Math.round(Math.max(hw, m.hfov_tele)) + '\u00b0 varifocal');
+      else d.push(Math.round(hw) + '\u00b0' + (m.diag != null && m.hfov == null ? ' (diag ' + m.diag + '\u00b0)' : ''));
+    }
+    if (m.pan_tilt) d.push('pan/tilt');
+    if (m.ir_range_ft != null) d.push(Math.round(m.ir_range_ft) + ' ft IR');
+    return d.join(' \u00b7 ');
+  }
+  // Caveats shown under the picker once a model is applied.
+  _cameraModelNote(m) {
+    const bits = [];
+    const hw = this._cameraModelHfov(m);
+    if (m.hfov_tele != null && hw != null)
+      bits.push('Varifocal ' + Math.round(Math.min(hw, m.hfov_tele)) + '\u2013' + Math.round(Math.max(hw, m.hfov_tele)) + '\u00b0 \u2014 filled at the widest setting; set your zoom\u2019s angle by hand if different.');
+    if (m.pan_tilt)
+      bits.push('\u27f3 Pans/tilts \u2014 the angle covers only its current facing; aim it where it usually rests.');
+    if (m.diag != null && m.hfov == null)
+      bits.push('From the published ' + m.diag + '\u00b0 diagonal (' + (m.aspect || '16:9') + '), converted to horizontal.');
+    if (m.ir_range_ft == null)
+      bits.push('No night-vision range published \u2014 FOV filled, range left as it was.');
+    else
+      bits.push('Range = ' + Math.round(m.ir_range_ft) + ' ft infrared night reach (dark worst case); raise it for daytime.');
+    return bits.join(' ');
+  }
+  // Feet \u2192 internal plan units (0.2 ft/unit), independent of the display unit
+  // system \u2014 model specs are published in feet. Mirrors _fpFromReal's floor
+  // so a seeded range is never below the cone minimum.
+  _fpUnitsFromFeet(ft) {
+    return Math.max(8, Math.round((ft || 0) / 0.2));
+  }
   _renderCameras(floor) {
     const cams = this._camsFor(floor), uL = this._fpUnitLabel();
     const geo = cams.length ? this._planGeometry(floor) : null;
     const zoneNames = new Set((((this._getEditingPlan()[floor] || {}).rooms) || []).filter(r => r.type === 'outdoor').map(r => r.name));
     const rows = cams.map((c, i) => {
       const cov = geo ? this._computeCoverage(floor, c, geo) : {};
+      const selModel = c.model ? this._cameraModels().find(m => m.key === c.model) : null;
       const order = Object.keys(cov).sort((a, b) => cov[b] - cov[a]);
       const covLine = order.length
         ? '<div class="cam-cov">sees: ' + order.map(rn => '<span class="cam-cov-room' + (cov[rn] >= 0.7 ? ' full' : '') + (zoneNames.has(rn) ? ' zone' : '') + '">' + this._esc(rn) + ' ' + Math.round(cov[rn] * 100) + '%</span>').join(' \u00b7 ') + '</div>'
@@ -9495,8 +9574,13 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + ' <select class="cam-field" data-cam="entity" data-ci="' + i + '" title="camera entity">' + this._cameraEntityOptions(c.entity || '') + '</select>'
         + ' <label class="cam-lbl">aim <input class="cam-field" data-cam="angle" data-ci="' + i + '" type="range" min="0" max="359" step="1" value="' + (c.angle != null ? c.angle : 270) + '" title="facing direction"></label>'
         + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="5" max="170" step="1" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
-        + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
-        + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
+        + (c.fov_src && c.fov_src !== 'manual'
+            ? (c.fov_src === 'model'
+                ? ' <span class="cam-fov-src spec" title="FOV' + (selModel && selModel.ir_range_ft != null ? ' + range' : '') + ' from the camera model\u2019s published spec \u2014 cones are advisory approximations">spec</span>'
+                : ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') \u2014 cones are advisory approximations">~est</span>')
+            : '')
+        + (selModel && selModel.pan_tilt ? ' <span class="cam-ptz" title="Pan/tilt camera \u2014 this angle is only its current facing">\u27f3 PTZ</span>' : '')
+        + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="Pick your camera model to fill FOV + range, or estimate FOV from the lens">\ud83d\udccc Model &amp; FOV</button>'
         + ' <label class="cam-lbl">range <input class="cam-field cam-num fp-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
         + ' <label class="cam-lbl">height <input class="cam-field cam-num fp-num" data-cam="height" data-ci="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(c.height != null ? c.height : 43) + '" title="mounting height above this floor (3D cone)"> ' + uL + '</label>'
         + ' <label class="cam-lbl">tilt <input class="cam-field cam-num fp-num" data-cam="tilt" data-ci="' + i + '" type="number" min="-60" max="30" step="1" value="' + (c.tilt != null ? c.tilt : 0) + '" title="down-tilt in degrees (negative = looking down)">°</label>'
@@ -9515,9 +9599,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + (rows || '<div class="op-empty">No cameras placed on this floor yet \u2014 add one above.</div>')
       + '</div>';
   }
-  // FOV helper (no manual needed): lens calculator, presets, and a
-  // diagonal->horizontal converter for manual quotes. Collapsed by default;
-  // which camera's panel is open survives re-renders via _camFovHelpOpen.
+  // Camera setup helper: a type-to-search camera-model picker (fills FOV +
+  // night range from the manufacturer's published spec), plus a lens
+  // calculator, presets, and a diagonal->horizontal converter for manual
+  // quotes. Collapsed by default; which camera's panel is open survives
+  // re-renders via _camFovHelpOpen.
   _renderCamFovHelp(c, i) {
     const sensors = [
       { k: '5.6', label: '1/2.8\u2033 \u00b7 5.6 mm' },
@@ -9531,7 +9617,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const hLens = this._camFovFromLens(lens, parseFloat(sensor));
     const _asp = c.fov_aspect || '16:9';
     const hDiag = this._camFovDiagToHorizontal(110, ..._asp.split(':').map(Number));
+    const _models = this._cameraModels().sort((a, b) => this._cameraModelName(a).localeCompare(this._cameraModelName(b)));
+    const _selM = c.model ? _models.find(m => m.key === c.model) : null;
+    const _dlId = 'cam-models-' + i;
+    const _modelOpts = _models.map(m => '<option value="' + this._esc(this._cameraModelName(m)) + '" label="' + this._esc(this._cameraModelDetail(m)) + '"></option>').join('');
     return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
+      + '<div class="fp-bg-row cam-fh-modelrow"><span class="cam-lbl">Camera model</span>'
+      + '<input class="cam-fh-model" data-ci="' + i + '" list="' + _dlId + '" type="text" autocomplete="off" placeholder="type a camera or doorbell model\u2026" value="' + (_selM ? this._esc(this._cameraModelName(_selM)) : '') + '" title="Fills the field-of-view (and night range, when the spec gives one) from the manufacturer\u2019s published figures. Range = infrared night reach; raise it for daytime. Manual entry still works.">'
+      + '<datalist id="' + _dlId + '">' + _modelOpts + '</datalist>'
+      + (_selM ? '<button class="ctrl cam-fh-model-clear" data-ci="' + i + '" title="forget the model label (keeps the filled values)">\u00d7</button>' : '')
+      + '</div>'
+      + (_selM ? '<div class="cam-fh-model-note">' + this._esc(this._cameraModelNote(_selM)) + '</div>' : '')
+      + '<div class="op-hint" style="margin:3px 0 7px;">Pick your exact model to fill its field-of-view and night range. No match in the list? Use the lens calculator or presets below.</div>'
       + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens fp-num" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
       + '<label class="cam-lbl">Sensor <select class="cam-fh-sensor" data-ci="' + i + '">' + sensors.map(s => '<option value="' + s.k + '"' + (s.k === sensor ? ' selected' : '') + '>' + s.label + '</option>').join('') + '</select></label>'
@@ -14734,6 +14831,31 @@ ${this._renderExcludedEntities(d)}
     this.shadowRoot.querySelectorAll('.cam-fh-default').forEach(b => b.addEventListener('click', () => {
       _fhApply(_fhCam(b.getAttribute('data-ci')), 100, 'default');
     }));
+    // Camera-model picker (type-to-search): fill FOV + night range from the
+    // manufacturer's published spec. Leaves manual entry untouched otherwise.
+    this.shadowRoot.querySelectorAll('.cam-fh-model').forEach(inp => inp.addEventListener('change', () => {
+      const ci = inp.getAttribute('data-ci'), cam = _fhCam(ci);
+      if (!cam) return;
+      const v = (inp.value || '').trim();
+      if (!v) return;   // empty — leave as-is; the \u00d7 button forgets a stored model
+      const m = this._cameraModels().find(mm => this._cameraModelName(mm).toLowerCase() === v.toLowerCase());
+      if (!m) { this._toast('No camera model \u201c' + v + '\u201d \u2014 pick from the list, or set FOV + range by hand', 'err'); return; }
+      const hw = this._cameraModelHfov(m);
+      if (hw == null || !isFinite(hw)) { this._toast('That model has no usable FOV figure', 'err'); return; }
+      cam.fov = _fhSnap(hw);
+      cam.fov_src = 'model';
+      cam.model = m.key;
+      let rngTxt = '';
+      if (m.ir_range_ft != null) { cam.range = this._fpUnitsFromFeet(m.ir_range_ft); rngTxt = ', ' + this._fpToReal(cam.range) + ' ' + this._fpUnitLabel() + ' range'; }
+      this._toast('\u2713 ' + this._cameraModelName(m) + ': ' + cam.fov + '\u00b0 FOV' + rngTxt + (m.pan_tilt ? ' (pans \u2014 current facing only)' : ''), 'ok');
+      this._rerenderFloorEditor();
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-model-clear').forEach(b => b.addEventListener('click', () => {
+      const cam = _fhCam(b.getAttribute('data-ci'));
+      if (!cam) return;
+      delete cam.model;   // forget the label; the filled fov/range stay as-is
+      this._rerenderFloorEditor();
+    }));
 
     // Devices on plan: add / remove (positions saved with the plan) + bg opacity (saved immediately)
     const _eadd = this.shadowRoot.querySelector('#ent-add');
@@ -19411,7 +19533,14 @@ ${this._renderExcludedEntities(d)}
   .fp-cameras { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
   .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
+  .cam-fov-src.spec { color: #7cffb2; border-color: rgba(124,255,178,0.5); }
+  .cam-ptz { font-family: var(--font-mono); font-size: 8px; color: #8fd0ff; border: 1px solid rgba(143,208,255,0.5); border-radius: 4px; padding: 1px 4px; }
   .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px 10px; margin: 4px 0; font-size: 10px; }
+  .cam-fh-modelrow { align-items: center; gap: 6px; flex-wrap: wrap; }
+  .cam-fh-model { min-width: 240px; max-width: 320px; background: rgba(3,9,15,0.92); border: 1px solid rgba(0,242,254,0.26); border-radius: 4px; color: #daf8ff; font-family: var(--font-mono); font-size: 11.5px; padding: 6px 10px; }
+  .cam-fh-model:focus { border-color: #00f2fe; box-shadow: 0 0 10px rgba(0,242,254,0.26); outline: none; }
+  .cam-fh-model-note { font-size: 9.5px; color: #ffd166; margin: 2px 0 4px; line-height: 1.4; }
+  .ctrl.cam-fh-model-clear { padding: 3px 8px; font-size: 11px; }
   .ctrl.cam-fh-toggle { padding: 3px 8px; font-size: 9px; letter-spacing: 0.08em; }
   .cam-fovhelp select { font-size: 11.5px; box-sizing: border-box; padding: 6px 10px; min-width: 0; max-width: 160px; }
   .cam-fh-lens, .cam-fh-diag { width: 72px; }
