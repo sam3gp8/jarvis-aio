@@ -380,6 +380,13 @@ class SafetyManager:
         self._last_intrusion_alert = 0.0
         self._investigation = None   # active intrusion investigation, or None
         self._freeze_warned = False
+        # Per-opening intrusion de-dup (false-alarm fix).
+        # _alerted_breaches: openings already alerted on while open — cleared the
+        #   moment the opening AFFIRMATIVELY closes, so one sustained open alerts
+        #   once (not every 5 min) yet a genuine close→reopen re-alerts. An
+        #   unavailable/unknown dropout is non-committal (neither open nor a
+        #   close), so it neither seeds a new alert nor clears the de-dup.
+        self._alerted_breaches: set[str] = set()
 
     async def tick(self, sleeping: bool, anyone_home: bool) -> list[dict]:
         """Run all safety checks. Returns list of actions taken."""
@@ -592,6 +599,86 @@ class SafetyManager:
         st = self.hass.states.get(eid)
         return ((st.attributes.get("friendly_name") if st else None) or eid)
 
+    @staticmethod
+    def _breach_stable_state(st) -> Optional[str]:
+        """'open' or 'closed' for a perimeter-opening entity (a door/window/
+        garage contact binary_sensor, or a door/garage cover), or None when the
+        entity is in a non-committal state — unavailable, unknown, or anything
+        that is neither a confident open nor a confident closed. A sensor that
+        drops to unavailable/unknown is NOT 'open'; returning None here is what
+        stops a comms/battery dropout from being read as a door opening."""
+        dc = st.attributes.get("device_class")
+        s = str(st.state).lower()
+        eid = st.entity_id
+        if eid.startswith("binary_sensor.") and dc in (
+                "door", "window", "garage_door", "opening"):
+            if s == "on":
+                return "open"
+            if s == "off":
+                return "closed"
+            return None
+        if eid.startswith("cover.") and dc in (
+                "door", "garage", "garage_door", "gate"):
+            if s in ("open", "opening"):
+                return "open"
+            if s in ("closed", "closing"):
+                return "closed"
+            return None
+        return None
+
+    def _refresh_breach_tracking(self) -> list:
+        """Scan perimeter openings once and return the entity_ids that are
+        confidently OPEN and have not already been alerted on — a genuine new
+        opening, the only thing that seeds a brand-new intrusion alert.
+
+        The two things that make a flaky sensor stop crying wolf, both via
+        ``_alerted_breaches``:
+
+        * A confident ``open`` seeds at most ONCE. Once alerted, the opening is
+          held in ``_alerted_breaches`` and does not re-seed on every tick/
+          cooldown — this ends the "every five minutes" storm from one sensor.
+        * The de-dup clears only on an AFFIRMATIVE ``closed`` read, so a genuine
+          close→reopen re-alerts, but an ``unavailable``/``unknown`` dropout —
+          which is neither a confident open nor a confident close — changes
+          nothing: it never seeds an alert, and it never re-arms one.
+
+        A sensor that actually reads ``open`` alerts immediately, dropout or not
+        (no settle/hold delay) — so a real door opening is never delayed, and a
+        door opened while the sensor was briefly offline is not missed. A contact
+        that only ever flaps closed→unknown→closed (never ``open``) can never
+        seed, which is the reported false-alarm case. Never raises."""
+        new_openings: list = []
+        try:
+            from . import outdoor
+            for domain in ("binary_sensor", "cover"):
+                for st in self.hass.states.async_all(domain):
+                    dc = st.attributes.get("device_class")
+                    if dc not in ("door", "window", "garage_door", "opening",
+                                  "garage", "gate"):
+                        continue
+                    eid = st.entity_id
+                    stable = self._breach_stable_state(st)
+                    if stable is None:
+                        # Dropout / non-committal (unavailable/unknown): not an
+                        # opening and not a close — leave the de-dup untouched.
+                        continue
+                    if stable == "closed":
+                        # A real, confident close re-arms the alert for the next
+                        # opening (so a genuine close→reopen re-alerts).
+                        self._alerted_breaches.discard(eid)
+                        continue
+                    # stable == "open": only the house envelope seeds an intrusion.
+                    fname = st.attributes.get("friendly_name") or ""
+                    if not ("garage" in (eid + " " + fname).lower()
+                            or not outdoor.is_outdoor(self.hass, eid, fname)):
+                        continue
+                    if eid not in self._alerted_breaches:
+                        # A confident open we have not alerted on yet → seed now.
+                        new_openings.append(eid)
+        except Exception:   # pragma: no cover - defensive, never blocks detection
+            pass
+        return new_openings
+
     def _open_entry(self) -> Optional[str]:
         """The entity_id of an exterior door/window that's currently open — the
         breach point a real entry would come through. None if all are shut.
@@ -757,6 +844,27 @@ class SafetyManager:
         except Exception:
             pass
 
+    def _log_intrusion_trigger(self, eid: Optional[str], where: str,
+                               anchor: Optional[str], *,
+                               armed: bool = False) -> None:
+        """Diagnostic only: name the exact entity that triggered an intrusion
+        alert, its current state and device_class, and how it anchored (breach /
+        motion / person). A flaky sensor that fires a false alarm is then
+        provable from the LOGS tab — the triggering entity and its state, not a
+        guess. Never affects the decision; never raises."""
+        try:
+            from .websocket import jarvis_log
+            st = self.hass.states.get(eid) if eid else None
+            state = st.state if st else "?"
+            dc = (st.attributes.get("device_class") if st else None) or "—"
+            jarvis_log(
+                "SECURITY",
+                f"intrusion alert triggered by {eid or '?'} "
+                f"(state={state}, class={dc}, anchor={anchor or '?'}"
+                f"{', armed' if armed else ''}) at {where}")
+        except Exception:
+            pass
+
     def _resident_tracked_home(self) -> bool:
         """A household resident is POSITIVELY tracked home — a person or
         device_tracker reading ``home`` (never motion/occupancy, which is what
@@ -904,17 +1012,31 @@ class SafetyManager:
                     and self._confinement_is_home_posture()):
                 away = True
 
-        # A recent user "false alarm" call-off suppresses new intrusion alerts.
+        # Refresh per-opening breach tracking EVERY tick (before any early return)
+        # so the alerted-already de-dup stays live through investigations and
+        # call-off windows (a close re-arms even while we're busy elsewhere).
+        # Returns the openings that are a GENUINE new entry this tick — a
+        # confident 'open' we haven't alerted on yet — as opposed to a still-open
+        # opening we already alerted on, or a sensor sitting at unavailable/
+        # unknown, neither of which is a new event.
+        new_breaches = self._refresh_breach_tracking()
+
+        # A recent user "false alarm" call-off suppresses new intrusion alerts —
+        # EXCEPT a genuinely new opening. The owner dismissing a nuisance alert
+        # must not blind the house to a real door being opened minutes later, so
+        # the call-off silences the still-open / flapping case, never a fresh
+        # entry (coordinator: a real entry must always alert).
         try:
             from . import intrusion as _intr
-            if _intr.is_called_off():
+            if _intr.is_called_off() and not new_breaches:
                 return None
             # R3c — durable call-off: the in-memory window above is lost on a
             # reload, so also honour a recent false-alarm dismissal recorded in the
             # kernel situation store (a BENIGN intrusion episode). Additive and
             # fail-safe: a None/error read suppresses nothing (never over-suppresses
-            # a real intrusion); kill-switch INTRUSION_SITUATION_ENFORCE.
-            if INTRUSION_SITUATION_ENFORCE:
+            # a real intrusion); kill-switch INTRUSION_SITUATION_ENFORCE. A
+            # genuinely new opening pierces this too.
+            if INTRUSION_SITUATION_ENFORCE and not new_breaches:
                 if await self.hass.async_add_executor_job(
                         _intr.kernel_calloff_active_sync, self.hass, now):
                     return None
@@ -943,25 +1065,41 @@ class SafetyManager:
         # the legacy motion-seeded behavior. Once a genuine breach/person IS the
         # trigger, the existing investigation + vision veto are unchanged — tracking
         # movement after a real breach is sound, so this does NOT blind a break-in.
+        # new_breaches (the genuinely-new openings this tick) was computed above,
+        # before the call-off check, so a fresh entry pierces a nuisance call-off.
+        _anchor = None
+        _breach = None
         if self.config.get("intrusion_breach_only", True):
-            _breach = self._open_entry()
+            _open_now = self._open_entry()
             _person_cam = self._person_camera_entity(indoor_only=True)
-            if not (_breach or _person_cam):
+            if not (_open_now or _person_cam):
                 return None
             # Anchor on the motion zone when there IS qualifying indoor motion, so
-            # the investigation's route tracking is unchanged from the legacy path;
-            # only when there's no motion do we anchor on the breach entity, then on
-            # the camera showing the person.
+            # the investigation's route tracking is unchanged from the legacy path.
+            # Otherwise a GENUINELY NEW opening anchors it, then a person on camera.
+            # A breach that is merely still-open (already alerted), or a sensor
+            # sitting at unavailable/unknown (never a confident open), is NOT a new
+            # event — with no motion and no person, stay silent. This is the fix
+            # for a flaky contact crying wolf every few minutes all day: one
+            # opening → one alert, and a real close→reopen still alerts.
             if motion:
                 eid, where = motion[0]
-            elif _breach:
+                _anchor = "motion"
+                _breach = _open_now
+            elif new_breaches:
+                _breach = new_breaches[0]
                 eid, where = _breach, (self._friendly(_breach) or "an entry point")
-            else:
+                _anchor = "breach"
+            elif _person_cam:
                 eid, where = _person_cam, (self._friendly(_person_cam) or "inside the house")
+                _anchor = "person"
+            else:
+                return None
         else:
             if not motion:
                 return None
             eid, where = motion[0]
+            _anchor = "motion"
         honorific = self.config.get("honorific", "sir")
 
         if away:
@@ -971,7 +1109,10 @@ class SafetyManager:
             _breach_only = self.config.get("intrusion_breach_only", True)
             if _require_corr or _breach_only:
                 armed = self._alarm_armed()
-                entry = self._open_entry()
+                # Point the breach at the opening we're actually alerting on (a
+                # genuinely new one under breach-only), falling back to any open
+                # entry for corroboration/area on the motion/person anchors.
+                entry = _breach or self._open_entry()
             # MCU Phase R (R3b) — the kernel intrusion entry-gate is authoritative.
             # The legacy precondition would open iff corroboration is satisfied;
             # the kernel gate adds the residents-tracked-home veto that stops a
@@ -1025,6 +1166,15 @@ class SafetyManager:
             # ONE alert, then investigate. An intentionally-open window is still
             # a valid entry point — alert once and watch, rather than ignore it.
             self._last_intrusion_alert = now
+            # Record the opening we alerted on so a sustained open doesn't re-fire
+            # a fresh alert every tick/cooldown — it stays suppressed until it
+            # affirmatively closes (then a real reopen re-alerts).
+            if _breach:
+                self._alerted_breaches.add(_breach)
+            # Diagnostic: name the exact triggering entity, its current state and
+            # device_class, and how it anchored the alert — so a future false
+            # alarm is provable from the LOGS tab, not guessed.
+            self._log_intrusion_trigger(eid, where, _anchor, armed=armed)
             start_zone = self._motion_key(eid)
             # deepest room motion has reached so far (breach itself = 0)
             start_depth = hops.get(start_zone, 0) if hops else 0
@@ -1037,15 +1187,29 @@ class SafetyManager:
             }
             _i18n = _notify_i18n()
             _lang = _hass_lang(self.hass)
-            if breach_name:
-                ctx = _i18n.message("intrusion_ctx_open", _lang, name=breach_name)
-            elif armed:
-                ctx = _i18n.message("intrusion_ctx_armed", _lang)
+            # Word the alert by what actually triggered it. Only a genuine motion
+            # sensor says "motion at …"; a breach (a door/window/garage opening)
+            # or a person on camera says "a possible entry at …" — a door contact
+            # must never be reported as "motion" (Sam's report). Mirrors the
+            # night-watch wording, which already draws this distinction.
+            if _anchor == "motion":
+                if breach_name:
+                    ctx = _i18n.message("intrusion_ctx_open", _lang, name=breach_name)
+                elif armed:
+                    ctx = _i18n.message("intrusion_ctx_armed", _lang)
+                else:
+                    ctx = ""
+                msg = _i18n.message(
+                    "intrusion_alert", _lang, honorific=honorific.title(),
+                    where=where, ctx=ctx)
             else:
-                ctx = ""
-            msg = _i18n.message(
-                "intrusion_alert", _lang, honorific=honorific.title(),
-                where=where, ctx=ctx)
+                # Breach/person anchor: the opening IS the `where`, so the
+                # "({name} open)" context would be redundant — keep only the
+                # armed context, if any.
+                ctx = _i18n.message("intrusion_ctx_armed", _lang) if armed else ""
+                msg = _i18n.message(
+                    "intrusion_alert_entry", _lang, honorific=honorific.title(),
+                    where=where, ctx=ctx)
             # Decision Record (v7.39.0): log the proactive intrusion judgement. Best-effort;
             # a logging failure must never affect the alert. The generation is
             # captured before the executor job so a stale call-off cannot publish an
@@ -1109,9 +1273,25 @@ class SafetyManager:
             if self.config.get("intrusion_vision_veto", True):
                 try:
                     _bcam = self._breach_camera(breach_area)
+                    _verdict = None
                     if _bcam:
-                        vision_clear = (
-                            await self._confirm_person_with_vision(_bcam)) is False
+                        _verdict = await self._confirm_person_with_vision(_bcam)
+                        vision_clear = _verdict is False
+                    # Diagnostic: did JARVIS get eyes on the breach, and what did
+                    # vision say? Makes "it didn't look at the camera" provable —
+                    # no camera covering the breach vs. an inconclusive look (which
+                    # fails toward alerting, by design) read very differently.
+                    try:
+                        from .websocket import jarvis_log
+                        _vtxt = ("no person" if _verdict is False
+                                 else "person" if _verdict is True
+                                 else "inconclusive")
+                        jarvis_log(
+                            "SECURITY",
+                            f"intrusion vision veto: camera={_bcam or 'none covering breach'}"
+                            f" area={breach_area or '—'} verdict={_vtxt}")
+                    except Exception:
+                        pass
                 except Exception:
                     vision_clear = False
             # Learned damping (v6.76.0): if this location/time pattern has been
@@ -1147,18 +1327,20 @@ class SafetyManager:
 
         if sleeping:
             self._last_intrusion_alert = now
+            if _breach:
+                self._alerted_breaches.add(_breach)
             # Localize the body (#633): the away path above already routes through
             # notify_i18n, but the sleep path hardcoded English. `_lang`/`_i18n`
             # are bound in the away branch, which doesn't run when sleeping, so
-            # resolve them here. Under breach-only the seed is a real breach/person,
-            # not bare motion, so phrase it as a possible entry rather than motion.
+            # resolve them here. Phrase by the real anchor: a breach/person is a
+            # possible entry, only a motion sensor is "motion".
             _i18n = _notify_i18n()
             _lang = _hass_lang(self.hass)
-            _sleep_key = ("intrusion_sleep_entry"
-                          if self.config.get("intrusion_breach_only", True)
-                          else "intrusion_sleep_motion")
+            _sleep_key = ("intrusion_sleep_motion" if _anchor == "motion"
+                          else "intrusion_sleep_entry")
             msg = _i18n.message(_sleep_key, _lang,
                                 honorific=honorific.title(), where=where)
+            self._log_intrusion_trigger(eid, where, _anchor)
             self._log_standdown_reason(where)
             return {
                 "type": "intrusion_sleep", "urgency": "high",

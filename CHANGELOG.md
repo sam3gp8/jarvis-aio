@@ -1,3 +1,15 @@
+## [9.369.0] — Stop false intrusion alarms from a flaky perimeter sensor
+
+Fixes a class of nuisance intrusion alerts where a flaky door/window/garage contact (or tilt) sensor that keeps dropping to `unavailable`/`unknown` and bouncing back was misread as a door opening, re-alerting roughly every few minutes even though the opening never actually happened. A door contact was also sometimes announced as "motion." The guardrails are unchanged: a real break-in still alerts, including when the camera is offline or cannot see the entry.
+
+- **A dropout is not an opening.** A perimeter opening that reads `unavailable`/`unknown` is non-committal, never "open" — a comms/battery/pairing blip can no longer seed an intrusion. A sensor that only ever flaps `closed`→`unknown`→`closed` (never `open`) can never raise an alarm, which is the reported false-alarm case.
+- **A real opening is never delayed or swallowed.** A sensor that actually reads `open` alerts immediately — dropout or not, with no settle/hold delay — so a genuine door opening, including one that happens while the sensor is briefly offline, is never missed.
+- **One opening, one alert.** A sustained opening alerts once and re-arms only on an affirmative `closed` read; a real close→reopen alerts again. An `unavailable`/`unknown` blip neither seeds an alert nor re-arms one. This ends the "every few minutes" storm from a single stuck/flapping sensor.
+- **Correct wording.** A door/window/garage breach is phrased as "a possible entry at …", never "motion at …"; only a genuine motion sensor is worded as motion.
+- **Dismissals teach.** Declaring an alert a false alarm now contributes a learning label for that place/time pattern, so repeatedly calling off the same nuisance opening eventually quiets its low-confidence ping. A single confirmed-real event cancels that damping, and learning can never silence a confirmed intrusion.
+- **A new opening pierces a call-off.** A "false alarm" call-off still quiets the still-open/flapping noise, but a genuinely new opening during the quiet window always alerts — dismissing a nuisance can't blind the house to a real door opening minutes later.
+- **Provable triggers.** The intrusion trigger (exact entity, its state and device class, and how it anchored) and the vision-veto verdict (which camera, and what it saw) are now logged, so a false alarm is diagnosable from the logs rather than guessed.
+
 ## [9.368.0] — 3D Residence Weather Tier 3: Sun-Position Directional Shadows
 
 Completes the clean-room, 100% local (MIT, zero external APIs) 3D weather tiers: the 3D Residence now casts a soft ground shadow from the sun's real position, on both `/jarvis` and `/jarvis-kiosk`.
