@@ -2412,13 +2412,15 @@ setTimeout(async () => {
     );
   }
 
-  // ── Tier 1: live 3D weather overlay on Residence tab ──
+  // ── Tier 1 & Tier 2: live 3D weather overlay + celestial backdrop + scene grading on Residence tab ──
   {
     const prevTab = el._currentTab;
+    const prevFloor = el._currentFloor;
     const prevWx = el._hass.states["weather.home"];
     const prevSun = el._hass.states["sun.sun"];
     try { window.localStorage.removeItem("jarvis_house3d_wx"); } catch (_) {}
     el._house3dShowWeather = true;
+    el._currentFloor = "all";
     el._hass.states["weather.home"] = { state: "rainy", attributes: { cloud_coverage: 85, wind_speed: 20 } };
     el._hass.states["sun.sun"] = { state: "above_horizon", attributes: { elevation: 30, azimuth: 160 } };
     el._currentTab = "residence";
@@ -2443,9 +2445,19 @@ setTimeout(async () => {
     const orbitUpdatesSun = !!(sunX0 && sunX90 && sunX0 !== sunX90);
     el._house3dTheta = prevTheta;
 
-    let toggleOffOk = false, toggleOnOk = false;
+    // Tier 2: celestial backdrop + baked architectural palette grading (golden hour vs off)
+    el._hass.states["weather.home"] = { state: "sunny", attributes: { cloud_coverage: 5 } };
+    el._hass.states["sun.sun"] = { state: "above_horizon", attributes: { elevation: 7, azimuth: 255 } };
+    el.hass = el._hass;
+    const celGoldenOk = !!(scene && scene.getAttribute("data-jwx-mood") === "golden" &&
+      scene.querySelector(".jwx3d-celestial .jwx3d-sun-disc"));
+    const svgGraded = el.shadowRoot.querySelector("#res-iso svg")?.innerHTML || "";
+
+    let toggleOffOk = false, toggleOnOk = false, ungradedDiffers = false;
     if (wxBtn && scene) {
       wxBtn.click();
+      const svgPlain = el.shadowRoot.querySelector("#res-iso svg")?.innerHTML || "";
+      ungradedDiffers = !!(svgGraded && svgPlain && svgGraded !== svgPlain);
       toggleOffOk = !wxBtn.classList.contains("active") && !scene.hasAttribute("data-jwx-on") &&
         window.localStorage.getItem("jarvis_house3d_wx") === "0";
       wxBtn.click();
@@ -2459,6 +2471,7 @@ setTimeout(async () => {
 
     if (prevWx === undefined) delete el._hass.states["weather.home"]; else el._hass.states["weather.home"] = prevWx;
     if (prevSun === undefined) delete el._hass.states["sun.sun"]; else el._hass.states["sun.sun"] = prevSun;
+    el._currentFloor = prevFloor;
     el._currentTab = prevTab;
 
     checks.push(
@@ -2467,6 +2480,8 @@ setTimeout(async () => {
       ["3D weather: #house3d-scene mounts back/front layers and tracks rainy HA state", mountedRain],
       ["3D weather: hass state update switches condition to snowy without full re-render", updatedSnow],
       ["3D weather: orbiting Residence updates --jwx-sun-x immediately", orbitUpdatesSun],
+      ["3D weather (Tier 2): golden-hour celestial arc + sun disc renders in backdrop", celGoldenOk],
+      ["3D weather (Tier 2): baked scene grading tints 3D house and resets when toggled off", ungradedDiffers],
       ["3D weather: Weather toggle disables/re-enables overlay and persists localStorage", toggleOffOk && toggleOnOk],
       ["3D weather: leaving Residence tab cleans up stage controller", cleanedOffTab],
     );

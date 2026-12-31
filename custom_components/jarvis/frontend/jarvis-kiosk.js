@@ -1764,6 +1764,11 @@
       this._syncDockButtons();
     }
 
+    _house3dWeatherGrade() {
+      return (this._showWx && this._wx3dCtl && typeof this._wx3dCtl.getGrade === "function")
+        ? this._wx3dCtl.getGrade() : null;
+    }
+
     _compute3dStateSig() {
       const st = (this._hass && this._hass.states) || {};
       const lit = [];
@@ -1775,7 +1780,9 @@
       }
       const doors = (this._liveData && this._liveData.doors) ? JSON.stringify(this._liveData.doors) : "";
       const mm = this._mmwave && this._mmwave.summary ? this._mmwave.summary.rooms_detecting : 0;
-      return `${this._floor}|${this._showRoof}|${this._showCams}|${lit.join(",")}|${doors}|${mm}`;
+      const wg = this._house3dWeatherGrade();
+      const wgs = wg ? wg.sig : "";
+      return `${this._floor}|${this._showRoof}|${this._showCams}|${this._showWx}|${wgs}|${lit.join(",")}|${doors}|${mm}`;
     }
 
     _syncFromStates() {
@@ -2181,6 +2188,8 @@
         e.currentTarget.classList.toggle("on", this._showWx);
         try { window.localStorage.setItem("jarvis_house3d_wx", this._showWx ? "1" : "0"); } catch (_) {}
         this._syncResidence3dWeather();
+        this._renderResidence3d();
+        this._last3dSig = this._compute3dStateSig();
       });
       this._el("tool-orbit").addEventListener("click", (e) => {
         if (this._animFrame) { cancelAnimationFrame(this._animFrame); this._animFrame = null; }
@@ -2624,6 +2633,8 @@
         this._box = window.JARVIS3D.fixedBox({ floor, spec, plan, elements, garage, tilt: true });
         this._boxKey = key;
       }
+      if (!this._wx3dCtl) this._syncResidence3dWeather();
+      const wxGrade = this._house3dWeatherGrade();
       mount.innerHTML = window.JARVIS3D.renderSVG({
         theta: this._theta,
         pitch: this._pitch,
@@ -2640,12 +2651,11 @@
         lights: h._house3dLights(),
         devicePins: null,
         cameraCones: this._showCams ? h._house3dCameraCones(floor) : null,
+        weatherGrade: wxGrade,
       });
       this._applyZoom();
       if (this._wx3dCtl) {
         this._wx3dCtl.setView({ thetaDeg: this._theta });
-      } else {
-        this._syncResidence3dWeather();
       }
     }
 

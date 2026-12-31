@@ -361,12 +361,14 @@ back to the full Command Center).
   (**Wx** in kiosk / **☁ Weather** on `/jarvis` Residence, persisted locally in
   the browser) as the main panel — drag to orbit, pinch/wheel to zoom, and tap
   lit lamp dots to toggle room lights.
-- **Live weather & cameras.** Picks up your Home Assistant `weather.*` and
-  `sun.sun` entities for live atmospheric animations across both the Weather
-  tile and the 3D Residence stage (100% local, zero external APIs, honouring
-  `prefers-reduced-motion` and pausing when hidden), and uses your configured
-  `camera_streams` / `camera_overrides` with automatic MJPEG → still → snapshot
-  fallback.
+- **Live weather & cameras.** Picks up your Home Assistant `weather.*`,
+  `sun.sun`, and optional `sensor.moon_phase` entities for live atmospheric
+  animations across both the Weather tile and the 3D Residence stage — including
+  time-of-day sky gradients, sun/moon horizon arc with accurate lunar phase, and
+  baked architectural scene grading that preserves semantic room/door/light
+  indicators (100% local, zero external APIs, honouring `prefers-reduced-motion`
+  and pausing when hidden) — and uses your configured `camera_streams` /
+  `camera_overrides` with automatic MJPEG → still → snapshot fallback.
 - **Tap to Talk.** Uses the browser microphone via Web Speech when served over
   **HTTPS**, and automatically switches to tap‑a‑chip / text input on plain HTTP
   LAN connections — both routed through JARVIS's HA `conversation/process` agent.
