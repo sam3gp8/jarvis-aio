@@ -65,6 +65,9 @@ async def home(hass, tmp_path, monkeypatch):
     home.turn = owner_confirm.begin_turn(home.me)
     yield home
     owner_confirm._PENDING.clear()
+    # An installed automation would leave its 08:00 timer running.
+    await hass.services.async_call(
+        "automation", "turn_off", {"entity_id": "all"}, blocking=True)
 
 
 async def test_a_call_through_the_owners_script_needs_a_yes(home):
