@@ -2571,6 +2571,48 @@ setTimeout(async () => {
     );
   }
 
+  // ── XSS hardening regression ────────────────────────────────────────────────
+  // Area/room names, person names and status descriptors are user/integration/
+  // entity-supplied and are interpolated into innerHTML templates (dom-name,
+  // dom-sub, status rows, presence rows). A crafted name must be HTML-escaped, or
+  // a compromised integration/device could land stored XSS in the admin panel
+  // (same class as the Logs-tab finding). Poison the live data, re-render the
+  // dashboard, and assert the raw payload never reaches the DOM.
+  {
+    const XSS = '<img src=x onerror="window.__jarvis_pwned=1">';
+    const _sDom = el._liveData.dominant;
+    const _sStatus = el._liveData.status;
+    const _sObs = el._liveData.config.observer_stats;
+    const _sTab = el._currentTab;
+    try {
+      el._liveData.dominant = { ...el._liveData.dominant, name: XSS, subtitle: XSS };
+      el._liveData.status = {
+        ...el._liveData.status,
+        observer: { state: XSS, level: "live" },
+      };
+      el._liveData.config.observer_stats = {
+        cog_presence: 1,
+        presence: [{ name: XSS, zone: XSS, gps: false, distance_km: null }],
+      };
+      el._currentTab = "dashboard";
+      el._render();
+      const xhtml = el.shadowRoot.innerHTML;
+      const rawLeaked = xhtml.includes('<img src=x onerror=');
+      const escaped = xhtml.includes('&lt;img src=x onerror=');
+      checks.push(
+        ["XSS: untrusted names/states never reach the DOM unescaped", !rawLeaked],
+        ["XSS: the crafted value is present but HTML-escaped (test not vacuous)", escaped],
+      );
+    } finally {
+      el._liveData.dominant = _sDom;
+      el._liveData.status = _sStatus;
+      if (_sObs === undefined) delete el._liveData.config.observer_stats;
+      else el._liveData.config.observer_stats = _sObs;
+      el._currentTab = _sTab;
+      el._render();
+    }
+  }
+
   let ok = true;
   for (const [n, p] of checks) { console.log((p ? "  PASS  " : "  FAIL  ") + n); if (!p) ok = false; }
   if (typeof el._stopIntervals === "function") el._stopIntervals();

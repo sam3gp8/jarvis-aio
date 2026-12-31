@@ -10801,7 +10801,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const statusRow = (key, stateObj) => `
       <div class="status-row ${stateObj.level}">
         <span class="k"><span class="dot ${stateObj.level}"></span>${key}</span>
-        <span class="v">${stateObj.state}</span>
+        <span class="v">${this._esc(stateObj.state)}</span>
       </div>`;
 
     // Capability icons + labels — option C: icons above text codes
@@ -11062,8 +11062,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
 
       <div class="dom-info">
         <div class="dom-left">
-          <div class="dom-name" id="dom-name">${d.dominantRoom.name}</div>
-          <div class="dom-sub" id="dom-sub">${d.dominantRoom.subtitle}</div>
+          <div class="dom-name" id="dom-name">${this._esc(d.dominantRoom.name)}</div>
+          <div class="dom-sub" id="dom-sub">${this._esc(d.dominantRoom.subtitle)}</div>
         </div>
         <div class="dom-gauges">
           ${this._domGauges(d.dominantRoom)}
@@ -11819,8 +11819,8 @@ ${this._renderExcludedEntities(d)}
           </div>
           ${(d.config?.observer_stats?.presence || []).map(p => `
           <div class="status-row live">
-            <span class="k">${p.name}${p.gps ? ' 📍' : ''}</span>
-            <span class="v">${p.zone}${p.distance_km != null ? ' · ' + p.distance_km + ' km' : ''}</span>
+            <span class="k">${this._esc(p.name)}${p.gps ? ' 📍' : ''}</span>
+            <span class="v">${this._esc(p.zone)}${p.distance_km != null ? ' · ' + p.distance_km + ' km' : ''}</span>
           </div>`).join('')}
           <div class="status-row live">
             <span class="k">Cog Escalated</span>
