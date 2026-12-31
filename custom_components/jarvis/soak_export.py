@@ -179,14 +179,30 @@ def accumulate_sessions(sessions: Optional[List[Mapping[str, Any]]],
         durs.append(_session_duration_s(s, now_ts=now_ts, is_current=(i == len(tail) - 1)))
     cumulative = sum(durs)
     continuous = durs[-1] if durs else 0.0
+    # A crash-loop is several very short sessions BACK-TO-BACK (the build boots,
+    # dies, reboots, dies — real instability). It is NOT a running total of short
+    # sessions across the whole window: on flaky power without a UPS, isolated
+    # outages spread over days each leave a short session, and counting those
+    # cumulatively would permanently fail an otherwise-stable build. So flag the
+    # loop on the longest run of CONSECUTIVE sub-threshold sessions instead.
     short = sum(1 for d in durs if d < MIN_QUALIFYING_SESSION_S)
+    max_consecutive_short = 0
+    _run = 0
+    for d in durs:
+        if d < MIN_QUALIFYING_SESSION_S:
+            _run += 1
+            max_consecutive_short = max(max_consecutive_short, _run)
+        else:
+            _run = 0
     return {
         "cumulative_s": round(cumulative, 1),
         "continuous_s": round(continuous, 1),
         "max_session_s": round(max(durs), 1) if durs else 0.0,
         "session_count": len(durs),
+        "short_session_count": short,
+        "max_consecutive_short": max_consecutive_short,
         "restart_count": max(0, len(durs) - 1),
-        "crash_loop": bool(short >= CRASH_LOOP_SHORT_SESSIONS),
+        "crash_loop": bool(max_consecutive_short >= CRASH_LOOP_SHORT_SESSIONS),
     }
 
 

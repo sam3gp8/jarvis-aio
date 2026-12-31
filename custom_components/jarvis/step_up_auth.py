@@ -15,14 +15,27 @@ Every read and write is best-effort and never raises into its caller.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import logging
+import os
 import time
 from typing import Optional
 
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+# Step-up PINs are stored as a salted PBKDF2 hash, never in cleartext. Format:
+#   pbkdf2_<algo>$<iterations>$<salt_hex>$<derived_hex>
+# A stored value that doesn't match this shape is treated as a LEGACY plaintext
+# PIN and transparently re-hashed on the next successful verify or on set, so a
+# PIN is never kept in cleartext at rest where filesystem/backup access could
+# recover it. PINs are short, so the KDF cost is paired with the existing
+# failed-attempt lockout rather than relied on alone.
+_PBKDF2_ALGO = "sha256"
+_PBKDF2_ITERS = 210_000
+_HASH_PREFIX = "pbkdf2_"
 
 # hass.data[DOMAIN] sub-keys.
 _AUTH_KEY = "_step_up_auth"          # {person_subject: expiry_ts}
@@ -212,9 +225,40 @@ def effective_tier(hass, person: str, method: Optional[str]) -> str:
 
 # ── PIN verification (the panel step-up challenge) ───────────────────────────
 
+def hash_pin(pin: str) -> str:
+    """Return a salted PBKDF2 hash of ``pin`` for storage. Each call uses a fresh
+    random salt, so the same PIN hashes differently every time."""
+    salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac(
+        _PBKDF2_ALGO, str(pin or "").encode("utf-8"), salt, _PBKDF2_ITERS)
+    return f"{_HASH_PREFIX}{_PBKDF2_ALGO}${_PBKDF2_ITERS}${salt.hex()}${dk.hex()}"
+
+
+def _is_hashed(value) -> bool:
+    return isinstance(value, str) and value.startswith(_HASH_PREFIX)
+
+
+def _verify_value(stored: str, pin: str) -> bool:
+    """Constant-time check of ``pin`` against a stored value, whether that value
+    is a PBKDF2 hash (current) or a legacy plaintext PIN."""
+    if _is_hashed(stored):
+        try:
+            algo_tag, iters, salt_hex, dk_hex = stored.split("$", 3)
+            algo = algo_tag[len(_HASH_PREFIX):] or _PBKDF2_ALGO
+            dk = hashlib.pbkdf2_hmac(
+                algo, str(pin or "").encode("utf-8"),
+                bytes.fromhex(salt_hex), int(iters))
+            return hmac.compare_digest(dk, bytes.fromhex(dk_hex))
+        except Exception:   # pragma: no cover - defensive
+            return False
+    # legacy plaintext — still constant-time, migrated away on first success
+    return hmac.compare_digest(str(pin or ""), str(stored))
+
+
 def _pin_for(person: str) -> Optional[str]:
-    """The configured PIN for ``person``: the per-person ``step_up_pins`` entry if
-    set, else the household ``step_up_pin``. ``None`` when neither is configured."""
+    """The stored PIN value for ``person`` (a PBKDF2 hash, or a legacy plaintext
+    string): the per-person ``step_up_pins`` entry if set, else the household
+    ``step_up_pin``. ``None`` when neither is configured."""
     from . import jarvis_config
     key = _subject(person)
     try:
@@ -227,6 +271,27 @@ def _pin_for(person: str) -> Optional[str]:
         return str(house) if house not in (None, "") else None
     except Exception:   # pragma: no cover - defensive
         return None
+
+
+def _migrate_plaintext(person: str, pin: str) -> None:
+    """Replace a just-verified legacy plaintext PIN with a salted hash in place,
+    so a correct PIN is only ever stored in cleartext until its first use.
+    Best-effort — a failure here must never block authentication."""
+    from . import jarvis_config, identity as _id
+    try:
+        key = _subject(person)
+        pins = jarvis_config.get("step_up_pins", None)
+        if isinstance(pins, dict):
+            for k, v in list(pins.items()):
+                if _subject(k) == key and v not in (None, "") and not _is_hashed(v):
+                    pins[k] = hash_pin(pin)
+                    jarvis_config.set_many({"step_up_pins": pins})
+                    return
+        house = jarvis_config.get("step_up_pin", None)
+        if house not in (None, "") and not _is_hashed(house):
+            jarvis_config.set_many({"step_up_pin": hash_pin(pin)})
+    except Exception:   # pragma: no cover - defensive
+        pass
 
 
 def can_authenticate(person: str) -> bool:
@@ -274,9 +339,11 @@ def verify_pin(hass, person: str, pin: str) -> tuple[bool, str]:
         configured = _pin_for(person)
         if not configured:
             return (False, "no_pin_set")
-        if hmac.compare_digest(str(pin or ""), str(configured)):
+        if _verify_value(configured, pin):
             authenticate(hass, person)
             _fail_store(hass).pop(key, None)        # reset on success
+            if not _is_hashed(configured):
+                _migrate_plaintext(person, pin)     # upgrade legacy plaintext in place
             return (True, "ok")
         _record_fail(hass, key)
         _LOGGER.warning("step-up: failed PIN for %s", key)

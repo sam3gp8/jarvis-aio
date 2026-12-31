@@ -829,11 +829,16 @@ const JARVIS3D = (function () {
 
   // Which y-edge carries the garage bay doors? A placed BAY door element on
   // the garage room wins (editor placement, elements in FEET — a bay door is
-  // >5 ft, pedestrian doors ~4 ft). Otherwise the edge bordering an outdoor
-  // room (the driveway): the opening faces the drive, not the global plan
-  // extents — outdoor rooms (Strasse/Garten/Einfahrt) make miny/maxy a
-  // useless heuristic, and the old g.y fallback put every bay on the north
-  // edge. Last resort: the global-extremes heuristic.
+  // >5 ft, pedestrian doors ~4 ft). Otherwise the edge bordering the DRIVEWAY
+  // (the bays face the drive). A plain yard/garden must NOT vote: the opening
+  // faces the street, not whatever outdoor room happens to touch the garage.
+  // Last resort: the global-extremes heuristic, front-biased.
+  //
+  // Regression guard (garage-doors-on-rear): the previous version treated ANY
+  // outdoor room as "the driveway" AND tested the rear edge first, so a back
+  // yard bordering the garage's rear wall dragged every bay door to the back
+  // of the house. Now a yard is ignored; only a named driveway pins a wall,
+  // and the generic fallbacks prefer the front.
   function _garageDoorWall(plan, elements, miny, maxy, outdoorRects) {
     var g = null;
     (plan['1f'] || []).forEach(function (r) { if (!g && String(r.name).toLowerCase().indexOf('garage') >= 0) g = r; });
@@ -847,16 +852,28 @@ const JARVIS3D = (function () {
     // _planToFeet drops outdoor rooms, so adjacency must come from the
     // caller-supplied feet rects (Einfahrt etc.) — not from plan['1f'].
     var outs = Array.isArray(outdoorRects) ? outdoorRects : [];
-    var sharesOutdoorEdge = function (yEdge) {
+    // Only a driveway/parking/carport names the wall the bays face. A garden,
+    // back yard, patio, lawn etc. is deliberately excluded.
+    var isDrive = function (nm) {
+      return /driveway|\bdrive\b|parking|carport|motor\s*court|einfahrt|auffahrt|uppfart|oprit|cochera|all[e\u00e9]e/.test(String(nm || '').toLowerCase());
+    };
+    var edgeHasOutdoor = function (yEdge, driveOnly) {
       for (var i = 0; i < outs.length; i++) {
         var r = outs[i];
-        var sharesY = Math.abs(r.y - yEdge) < 1.5 || Math.abs((r.y + (r.d || r.h || 0)) - yEdge) < 1.5;
+        if (driveOnly && !isDrive(r.name)) continue;
+        var rd = (r.d != null ? r.d : r.h) || 0;
+        var sharesY = Math.abs(r.y - yEdge) < 1.5 || Math.abs((r.y + rd) - yEdge) < 1.5;
         if (sharesY && r.x <= g.x + g.w + 1.5 && r.x + r.w >= g.x - 1.5) return true;
       }
       return false;
     };
-    if (sharesOutdoorEdge(g.y + g.d)) return { gy: g.y + g.d, side: 'back' }; // driveway (south)
-    if (sharesOutdoorEdge(g.y)) return { gy: g.y, side: 'front' };
+    // 1) A named driveway pins the wall; front wins when both edges touch one.
+    if (edgeHasOutdoor(g.y, true)) return { gy: g.y, side: 'front' };
+    if (edgeHasOutdoor(g.y + g.d, true)) return { gy: g.y + g.d, side: 'back' };
+    // 2) Any other outdoor room implies FRONT only (bays face out); a rear yard
+    //    is never allowed to pull the doors to the back.
+    if (edgeHasOutdoor(g.y, false)) return { gy: g.y, side: 'front' };
+    // 3) Global-extremes fallback, front-first (pre-#877 behavior).
     if (Math.abs(g.y - miny) < 1.5) return { gy: miny, side: 'front' };
     if (Math.abs(g.y + g.d - maxy) < 1.5) return { gy: maxy, side: 'back' };
     return { gy: g.y, side: 'front' };
@@ -4948,6 +4965,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="panel feature-panel">
         <div class="head"><span>Devices</span><span class="side">GEAR</span></div>
         <div class="toggle-list">
+          ${this._exposureGuardRow(c)}
           ${this._robotsRows(c)}
           ${this._workshopRows(c)}
           ${this._carRows(c)}
@@ -5200,6 +5218,22 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
         <label>Image generation provider <span class="cfg-sub">leave blank for data-only (local). Type openai or gemini to offer generate_image with that provider's key, or openai:model-name to pick the model.</span></label>
         <input class="cfg-field" type="text" data-cfg-key="ai_task_image_provider" value="${this._esc(img)}" placeholder="(none — data only)">
+      </div>`;
+  }
+
+  // Assist-exposure guard: restrict JARVIS to acting only on entities you have
+  // exposed to Assist (Settings → Voice assistants → Expose). A security control
+  // that shrinks the blast radius if a prompt-injection or a compromised turn
+  // ever tries to actuate something — JARVIS can still SEE and talk about any
+  // entity, but control/press/vacuum/bulk actions refuse anything you haven't
+  // explicitly exposed. Off by default so nothing changes until you turn it on.
+  _exposureGuardRow(cfg) {
+    const on = !!(cfg && cfg.restrict_agent_to_exposed_entities);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Only control entities exposed to Assist</span>
+        <span class="toggle-desc">Limit what JARVIS can actuate to the entities you've exposed to Assist (Home Assistant → Settings → Voice assistants → Expose). JARVIS can still see and talk about every entity, but turning things on/off, pressing buttons, sending a vacuum and bulk actions will refuse any entity you haven't exposed — so a prompt-injection or a hijacked turn can't reach devices you never meant to hand it. Scenes and scripts are not filtered (people often keep those unexposed on purpose). Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="restrict_agent_to_exposed_entities" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
       </div>`;
   }
 
@@ -7476,7 +7510,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const FT = 0.2;
     return (((rawPlan || {})['1f'] || {}).rooms || [])
       .filter(r => r.type === 'outdoor')
-      .map(r => ({ x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT }));
+      .map(r => ({ x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT, name: r.name || '' }));
   }
 
   // Placed openings -> feet, with open/closed resolved from each mapped sensor
@@ -9573,7 +9607,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       // Amcrest
       { key: 'amcrest-ip5m-1176e', brand: 'Amcrest', model: 'IP5M-1176E (2.8 mm)', form: 'bullet', hfov: 96, ir_range_ft: 98, pan_tilt: false, source: 'https://s3.amazonaws.com/amcrest-files/Documentation/IP5M-1176E%20Technical%20Specification.pdf' },
       // Swann — SwannBuddy 4K publishes a 165 deg VERTICAL FOV at a 1:1 (square) aspect, so horizontal == vertical.
-      { key: 'swann-swannbuddy-4k', brand: 'Swann', model: 'SwannBuddy 4K', form: 'doorbell', hfov: 165, ir_range_ft: 16, pan_tilt: false, source: 'https://au.swann.com/products/swifi-4kbuddy-gl' },
+      { key: 'swann-swannbuddy-4k', brand: 'Swann', model: 'SwannBuddy 4K', form: 'doorbell', hfov: 165, aspect: '1:1', ir_range_ft: 16, pan_tilt: false, source: 'https://au.swann.com/products/swifi-4kbuddy-gl' },
       // Ubiquiti UniFi Protect — horizontal FOV; varifocal models give a wide..tele range.
       { key: 'unifi-g4-pro', brand: 'Ubiquiti UniFi Protect', model: 'G4 Pro', form: 'bullet', hfov: 109.9, hfov_tele: 35, ir_range_ft: 50, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-pro' },
       { key: 'unifi-g4-bullet', brand: 'Ubiquiti UniFi Protect', model: 'G4 Bullet', form: 'bullet', hfov: 86, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-bullet' },
@@ -10014,7 +10048,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     let h = '';
     tiles.forEach(t => {
       h += '<g transform="translate(' + t.x.toFixed(2) + ' ' + t.y.toFixed(2) + ') rotate(' + (-s.rot).toFixed(2) + ')">'
-        + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + t.url + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
+        + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + this._esc(t.url) + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
     });
     return h;
   }
@@ -10876,7 +10910,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const statusRow = (key, stateObj) => `
       <div class="status-row ${stateObj.level}">
         <span class="k"><span class="dot ${stateObj.level}"></span>${key}</span>
-        <span class="v">${stateObj.state}</span>
+        <span class="v">${this._esc(stateObj.state)}</span>
       </div>`;
 
     // Capability icons + labels — option C: icons above text codes
@@ -11137,8 +11171,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
 
       <div class="dom-info">
         <div class="dom-left">
-          <div class="dom-name" id="dom-name">${d.dominantRoom.name}</div>
-          <div class="dom-sub" id="dom-sub">${d.dominantRoom.subtitle}</div>
+          <div class="dom-name" id="dom-name">${this._esc(d.dominantRoom.name)}</div>
+          <div class="dom-sub" id="dom-sub">${this._esc(d.dominantRoom.subtitle)}</div>
         </div>
         <div class="dom-gauges">
           ${this._domGauges(d.dominantRoom)}
@@ -11894,8 +11928,8 @@ ${this._renderExcludedEntities(d)}
           </div>
           ${(d.config?.observer_stats?.presence || []).map(p => `
           <div class="status-row live">
-            <span class="k">${p.name}${p.gps ? ' 📍' : ''}</span>
-            <span class="v">${p.zone}${p.distance_km != null ? ' · ' + p.distance_km + ' km' : ''}</span>
+            <span class="k">${this._esc(p.name)}${p.gps ? ' 📍' : ''}</span>
+            <span class="v">${this._esc(p.zone)}${p.distance_km != null ? ' · ' + p.distance_km + ' km' : ''}</span>
           </div>`).join('')}
           <div class="status-row live">
             <span class="k">Cog Escalated</span>
@@ -15061,6 +15095,11 @@ ${this._renderExcludedEntities(d)}
       cam.fov = _fhSnap(hw);
       cam.fov_src = 'model';
       cam.model = m.key;
+      // Carry the model's sensor aspect so the 3D cone's VERTICAL FOV is right
+      // for non-16:9 bodies (e.g. the portrait 3:4 Nest Doorbell, the square 1:1
+      // SwannBuddy), and so a stale aspect left by the diagonal calculator can't
+      // skew a 16:9 model. hfov entries without an explicit aspect are 16:9.
+      cam.fov_aspect = m.aspect || '16:9';
       let rngTxt = '';
       if (m.ir_range_ft != null) { cam.range = this._fpUnitsFromFeet(m.ir_range_ft); rngTxt = ', ' + this._fpToReal(cam.range) + ' ' + this._fpUnitLabel() + ' range'; }
       this._toast('\u2713 ' + this._cameraModelName(m) + ': ' + cam.fov + '\u00b0 FOV' + rngTxt + (m.pan_tilt ? ' (pans \u2014 current facing only)' : ''), 'ok');
@@ -18544,7 +18583,11 @@ ${this._renderExcludedEntities(d)}
   /* MASTHEAD */
   .masthead {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    /* minmax(0, 1fr) lets the brand column shrink BELOW its content's
+       min-width — without it the "J·A·R·V·I·S // v… [ STATUS ]" row (the
+       status badge is nowrap) forces the grid wider than a phone and the
+       app's overflow:hidden clips the version + badge off the right edge. */
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 24px;
     padding: 16px 20px;
@@ -18611,6 +18654,7 @@ ${this._renderExcludedEntities(d)}
     font-size: 19px;
     letter-spacing: 0.35em;
     color: var(--text);
+    min-width: 0;   /* allow the brand column to shrink + wrap on narrow screens */
   }
   .brand > span:not(.status-badge) {
     color: var(--cyan);
@@ -20007,7 +20051,17 @@ ${this._renderExcludedEntities(d)}
     gap: 2px;
     border-bottom: 1px solid var(--line);
     padding: 0 4px;
+    /* The nine tabs are wider than a phone or portrait-tablet viewport. Contain
+       them in a single horizontally-scrollable row at EVERY width (not only the
+       ≤600px rule below) so they never push the whole page sideways — the
+       tablet-width horizontal-scroll regression. On desktop they fit, so no
+       scrollbar shows. */
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
   }
+  .tab-bar::-webkit-scrollbar { display: none; }
   .tab {
     padding: 10px 24px;
     background: transparent;
@@ -20021,6 +20075,8 @@ ${this._renderExcludedEntities(d)}
     text-transform: uppercase;
     cursor: pointer;
     transition: all 0.25s;
+    flex: 0 0 auto;        /* don't let tabs shrink/squish; scroll the row instead */
+    white-space: nowrap;
   }
   .tab:hover {
     color: var(--text);
@@ -21001,13 +21057,27 @@ ${this._renderExcludedEntities(d)}
     .gsearch-results { right: auto; left: 0; }
     .app { padding: 12px; gap: 12px; }
     .grid { grid-template-columns: 1fr; }
+    /* On mobile the hamburger appears, so the masthead would have four grid
+       children fighting over three columns — the brand (the flexible middle
+       track) got starved to 0 and its title/version spilled off-screen. Use a
+       simple wrapping flex row instead: menu + brand share row 1 (brand takes
+       priority and may wrap its badge to a second line), the greeting shrinks,
+       and the clock/kiosk/lockdown cluster wraps to its own full-width row. */
     .masthead {
-      grid-template-columns: auto 1fr auto;
-      gap: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
       padding: 10px 12px;
     }
-    .brand { font-size: 14px; letter-spacing: 0.25em; }
-    .greeting { font-size: 11px; letter-spacing: 0.15em; }
+    .menu-btn { order: 0; flex: 0 0 auto; }
+    .brand { order: 1; flex: 1 1 auto; min-width: 0; font-size: 14px; letter-spacing: 0.25em; }
+    .greeting { order: 2; flex: 0 1 auto; min-width: 0; font-size: 11px; letter-spacing: 0.15em; }
+    /* Own full-width row; let it wrap and let the search shrink so a narrow
+       phone can't clip the lockdown toggle off the right edge. */
+    .masthead-right { order: 3; flex: 1 0 100%; justify-content: flex-start; flex-wrap: wrap; }
+    .masthead-right .gsearch { flex: 1 1 auto; min-width: 0; }
+    .masthead-right .gsearch-input { width: 100%; max-width: 100%; min-width: 0; }
     .clock .time { font-size: 18px; }
     .clock .date { display: none; }
     .room-name { font-size: 28px; }
@@ -21247,13 +21317,19 @@ ${this._renderExcludedEntities(d)}
     .tab { padding: 11px 13px; font-size: 10px; letter-spacing: 0.1em; white-space: nowrap; flex: 0 0 auto; }
 
     /* masthead compact */
-    .masthead { padding: 9px 10px; gap: 8px; }
+    .masthead { padding: 9px 10px; gap: 6px 8px; }
     .ld-state { display: none; }
+    /* hide the secondary greeting on phones — the brand title + version need the
+       whole top row; the clock already conveys time-of-day context. */
+    .greeting { display: none; }
     /* Let the brand row wrap and ellipsize instead of spilling the version badge
-       off the right edge on a phone (#717 "version doesn't fit the screen"). */
-    .brand { font-size: 13px; letter-spacing: 0.2em; gap: 8px; flex-wrap: wrap; row-gap: 2px; }
+       off the right edge on a phone (#717 "version doesn't fit the screen"; the
+       masthead grid's middle track is minmax(0,1fr) so this column can shrink). */
+    .brand { font-size: 13px; letter-spacing: 0.2em; gap: 8px; flex-wrap: wrap; row-gap: 2px; min-width: 0; }
+    .brand-logo { width: 30px; height: 30px; }
     .brand > span:not(.status-badge) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .status-badge { margin-left: 0; padding: 2px 6px; font-size: 0.58rem; letter-spacing: 0.5px; }
+    /* the status badge keeps its own text intact but may wrap to its own line */
+    .status-badge { margin-left: 0; padding: 2px 6px; font-size: 0.58rem; letter-spacing: 0.5px; flex: 0 1 auto; }
     .greeting { font-size: 10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .clock .time { font-size: 16px; }
     /* hide the search box on phones — too little room beside the clock/lockdown */
@@ -21355,9 +21431,25 @@ ${this._renderExcludedEntities(d)}
     /* residence controls stack full-width; floor pills wrap with bigger tap targets */
     .res-controls { flex-direction: column; align-items: stretch; gap: 8px; }
     .res-style { width: 100%; }
-    .res-style-sel { flex: 1 1 auto; }
+    /* min-width:0 + max-width:100% keep the Home Style <select> inside the card
+       instead of poking past its right padding (its longest option used to set
+       an intrinsic min-width wider than the column). */
+    .res-style-sel { flex: 1 1 auto; min-width: 0; max-width: 100%; width: 100%; }
     .floor-tabs { flex-wrap: wrap; gap: 6px; }
     .floor-tab { padding: 8px 14px; font-size: 9px; }
+
+    /* 3D nav toolbar: the full button row is wider than a phone scene, so it
+       used to be clipped at both ends. Shrink the buttons and let the pill wrap
+       within the scene width so every control stays reachable. */
+    .nav3d .navbar { max-width: calc(100% - 16px); flex-wrap: nowrap; justify-content: flex-start;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+      padding: 3px 6px; gap: 1px; bottom: 10px; }
+    .nav3d .navbar::-webkit-scrollbar { display: none; }
+    .nav3d .nav-b { width: 28px; height: 28px; flex: 0 0 auto; }
+    .nav3d .nav-sep { margin: 0 2px; flex: 0 0 auto; }
+    /* view cube: the 124px cube buried the house on a narrow scene; shrink it
+       and lift it clear of the single-row toolbar. */
+    .nav3d .viewcube { width: 72px; height: 72px; right: 8px; bottom: 54px; }
 
     /* let dense settings rows shrink within the viewport instead of overflowing */
     .model-row > *, .dbt-row > *, .ar-line2 > * { min-width: 0; }

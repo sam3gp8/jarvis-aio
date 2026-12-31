@@ -2353,10 +2353,16 @@ def recognition_context_string(hass: HomeAssistant, *,
     tier. A caller that must not let a best-effort guess colour its output —
     notably the camera scene-reasoning path when the home is armed away — passes
     False to keep only trusted recognitions (MQTT cache + Frigate face sensors)."""
+    from . import prompt_safety
+
     bits = []
     seen_names = set()
     recognized_display: dict[str, str] = {}   # lower -> display, for #549 notes
 
+    # A recognised-person name is a label that can come from an untrusted source
+    # (a face backend, a guest-enrolled name), so declaw it before it reaches the
+    # agent's system prompt — it must not smuggle newlines or a fake "system:"
+    # turn into the recent-faces line (prompt-injection hardening, GHSA review).
     # MQTT/DoubleTake cache
     current = who_is_where(hass)
     for entity_id, name in (current or {}).items():
@@ -2369,7 +2375,8 @@ def recognition_context_string(hass: HomeAssistant, *,
         else:
             when = f"{age // 3600}h ago"
         friendly_cam = entity_id.replace("camera.", "").replace("_", " ")
-        bits.append(f"{name} ({_roster_role(name)}) seen at {friendly_cam} ({when})")
+        safe_name = prompt_safety.safe_label(name, limit=80)
+        bits.append(f"{safe_name} ({_roster_role(name)}) seen at {friendly_cam} ({when})")
         seen_names.add(name.lower())
         recognized_display.setdefault(name.lower(), name)
 
@@ -2381,7 +2388,8 @@ def recognition_context_string(hass: HomeAssistant, *,
                 friendly_cam = f["camera"].replace("_", " ")
                 conf = f.get("confidence", 0)
                 tail = f" ~{conf:.0f}%" if conf else ""
-                bits.append(f"{nm} ({_roster_role(nm)}) recognized at {friendly_cam}{tail}")
+                bits.append(f"{prompt_safety.safe_label(nm, limit=80)} "
+                            f"({_roster_role(nm)}) recognized at {friendly_cam}{tail}")
                 seen_names.add(nm.lower())
                 recognized_display.setdefault(nm.lower(), nm)
     except Exception:
@@ -2409,7 +2417,8 @@ def recognition_context_string(hass: HomeAssistant, *,
                 continue
             friendly_cam = cam.replace("camera.", "").replace("_", " ")
             conf = float(g.get("confidence", 0.0) or 0.0)
-            bits.append(f"{nm} ({_roster_role(nm)}, {tag} ~{conf:.0f}%) "
+            bits.append(f"{prompt_safety.safe_label(nm, limit=80)} "
+                        f"({_roster_role(nm)}, {tag} ~{conf:.0f}%) "
                         f"seen at {friendly_cam}")
             seen_names.add(nm.lower())
             recognized_display.setdefault(nm.lower(), nm)
@@ -2442,7 +2451,8 @@ def recognition_context_string(hass: HomeAssistant, *,
             for display in recognized_display.values():
                 note = guest_roster.note_for(display)
                 if note:
-                    guest_bits.append(f"{display}: {json.dumps(str(note), ensure_ascii=False)}")
+                    guest_bits.append(f"{prompt_safety.safe_label(display, limit=80)}: "
+                                      f"{json.dumps(str(note), ensure_ascii=False)}")
             if guest_bits:
                 out += (
                     " Known guests present — the household's own notes on these "

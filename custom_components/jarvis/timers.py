@@ -263,9 +263,9 @@ def store_cancel(ids: list[int]) -> int:
         return 0
     try:
         with _connect() as conn:
-            marks = ",".join("?" for _ in ids)
+            marks = ",".join("?" for _ in ids)   # placeholders only — values bound below
             cur = conn.execute(
-                f"DELETE FROM timers WHERE fired = 0 AND id IN ({marks})",
+                f"DELETE FROM timers WHERE fired = 0 AND id IN ({marks})",  # nosec B608
                 [int(i) for i in ids],
             )
             return cur.rowcount

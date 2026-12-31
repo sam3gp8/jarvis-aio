@@ -18,7 +18,7 @@ function grab(name) {
   return src.slice(i, j + 4);
 }
 const ctx = {};
-for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl']) {
+for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc']) {
   ctx[k] = eval('(' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ')');
 }
 // Controllable state the extracted methods read via `this`.
@@ -76,6 +76,16 @@ for (const bad of ['javascript:alert(1)//{z}/{x}/{y}', 'ftp://h/{z}/{x}/{y}', 'h
 check('xyz fill keeps row', ctx._satFillTileUrl({ template: 'a/{z}/{x}/{y}', scheme: 'xyz' }, 3, 2, 1) === 'a/3/2/1');
 check('tms fill flips row', ctx._satFillTileUrl({ template: 'a/{z}/{x}/{y}', scheme: 'tms' }, 3, 2, 1) === 'a/3/2/6');
 check('{-y} always flips', ctx._satFillTileUrl({ template: 'a/{z}/{x}/{-y}', scheme: 'xyz' }, 3, 2, 1) === 'a/3/2/6');
+
+// 8) Tile-URL XSS hardening: a custom tile URL that passes the scheme+token guard
+//    can still carry an attribute-breakout payload (the guard only checks the
+//    scheme and the {z}/{x}/{y} tokens). The filled URL must be HTML-escaped where
+//    it lands in the SVG <image href="..."> so it cannot inject an event handler.
+const evilTpl = 'https://evil/{z}/{x}/{y}.png"onload="alert(1)';
+const filled = ctx._satFillTileUrl({ template: evilTpl, scheme: 'xyz' }, 3, 2, 1);
+const inner = ctx._satTilesInner([{ x: 0, y: 0, w: 10, h: 10, url: filled }], { rot: 0, opacity: 0.8 });
+check('tile href escapes an attribute-breakout payload',
+  inner.includes('&quot;onload=') && !/\.png"onload=/.test(inner), filled);
 
 console.log(fails ? ('\n' + fails + ' FAIL') : '\nALL PASS');
 process.exit(fails ? 1 : 0);
