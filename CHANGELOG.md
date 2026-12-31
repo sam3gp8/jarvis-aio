@@ -1,3 +1,15 @@
+## [9.371.0] — Sharper floor-plan satellite imagery (open data)
+
+The floor planner's satellite background now draws from keyless, **open-licensed** aerial imagery instead of one hard-wired provider. When you turn the satellite layer on, JARVIS resolves the sharpest re-usable orthophoto published for your Home Assistant home coordinates (national/state GIS, USGS, and the like — often sub-metre) from the OpenStreetMap Editor Layer Index, shows its name and attribution, and loads the tiles straight to your browser. A **Custom tile URL** option lets you point the layer at any XYZ/TMS source you prefer.
+
+- New **Imagery source** control in the floor planner's *Satellite* panel: *Auto — open data* (resolved for your location) or *Custom tile URL* (`{z}/{x}/{y}`, or `{-y}` for TMS row order), with a Max-zoom field and a *Refresh sources* button.
+- The resolved layer's name, attribution and licence link are shown in the panel (CC-BY / OGL and similar require visible attribution).
+- Proprietary, API-key and OSM-editor-only sources are filtered out — only open-data layers are used, and non-commercial (CC BY-NC / BY-ND) layers are excluded.
+- The layer stays **off by default**, and the alignment (lat/lon, rotation, scale, 2-point calibration) is unchanged, so saved floor plans line up exactly as before. The previous built-in Esri layer was removed — its tiles aren't licensed for this re-use; paste an Esri (or other) URL into the Custom field if you hold the rights.
+- Tiles load directly in your browser from the imagery provider — no data goes to JARVIS, though your approximate coordinates reach that provider, as the panel notes.
+
+Thanks to **@illuminaticaxt-glitch** for starting the floor-plan satellite view and prompting this work.
+
 ## [9.370.0] — Floor-planner camera-model picker
 
 Set a camera's coverage cone from its make and model instead of hunting for lens specs. Each camera in the floor planner's **📌 Model & FOV** helper now has a type-to-search **camera model** picker; choosing a model fills its horizontal field-of-view and, when the manufacturer publishes one, its night-vision range. Typing the FOV and range by hand still works, and existing saved floor plans are untouched.
