@@ -16,6 +16,7 @@ Follow-up to 9.371.0's open-imagery floor-plan background, which drew **no satel
 ### Also in this release
 
 - Floor-plan view locks now default to closed on a fresh start (#904).
+- **Kiosk 3-D weather: the forecast scrubber's "Now" button no longer covers the orbit-angle readout (#905).** While scrubbing the forecast on `/jarvis-kiosk`, the "Now" button overlapped the "180° · 30°" readout in the bottom-left corner; the readout now lifts above the scrubber whenever it is showing, so neither is obscured. A headless-Chromium regression test guards the spacing.
 
 Credit to **@illuminaticaxt-glitch** for starting the satellite view and for the worldwide WMS source work.
 
