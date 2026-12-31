@@ -10048,7 +10048,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     let h = '';
     tiles.forEach(t => {
       h += '<g transform="translate(' + t.x.toFixed(2) + ' ' + t.y.toFixed(2) + ') rotate(' + (-s.rot).toFixed(2) + ')">'
-        + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + t.url + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
+        + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + this._esc(t.url) + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
     });
     return h;
   }
