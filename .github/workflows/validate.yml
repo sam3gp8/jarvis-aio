@@ -248,6 +248,10 @@ jobs:
         # jsdom computes no layout, so this is the only gate that catches a CSS
         # clip/overflow at a given screen width (e.g. the cut-off version number).
         run: NODE_PATH=/tmp/pwtest/node_modules node tests/visual/panel_widths.test.js
+      - name: Kiosk 3D-stage HUD does not collide (scrubber vs angle readout)
+        # Also layout-only: the forecast scrubber's "Now" button used to sit on
+        # top of the orbit-angle readout in the kiosk 3D view.
+        run: NODE_PATH=/tmp/pwtest/node_modules node tests/visual/kiosk_scrub_overlap.test.js
 
   security-scan:
     name: Security scan (bandit static analysis)
