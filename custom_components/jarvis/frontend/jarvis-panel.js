@@ -14776,10 +14776,16 @@ ${this._renderExcludedEntities(d)}
     };
     const _satOn = this.shadowRoot.querySelector('#fp-sat-on');
     if (_satOn) _satOn.addEventListener('change', _satSave);
-    ['fp-sat-lat', 'fp-sat-lon', 'fp-sat-mpu'].forEach(id => {
+    // Coordinate changes re-resolve imagery: the Auto/WMS pick depends on
+    // lat/lon (German preset inside a state bbox, else the best ELI layer
+    // for the new location), so a stale resolved list must not survive a move.
+    const _satCoordsChanged = async () => { await _satSave(); this._ensureSatResolved(true); this._ensureSatWmsResolved(true); };
+    ['fp-sat-lat', 'fp-sat-lon'].forEach(id => {
       const el = this.shadowRoot.querySelector('#' + id);
-      if (el) el.addEventListener('change', _satSave);
+      if (el) el.addEventListener('change', _satCoordsChanged);
     });
+    const _satMpu = this.shadowRoot.querySelector('#fp-sat-mpu');
+    if (_satMpu) _satMpu.addEventListener('change', _satSave);
     // Imagery source picker, custom tile URL, and manual re-resolve.
     const _satSrc = this.shadowRoot.querySelector('#fp-sat-src');
     if (_satSrc) _satSrc.addEventListener('change', async () => { await _satSave(); this._ensureSatResolved(); this._ensureSatWmsResolved(); });
@@ -14824,6 +14830,8 @@ ${this._renderExcludedEntities(d)}
         await this._saveSatSettings(s);
         this._satCalib = null;
         this._rerenderFloorEditor();
+        // Calibration moves the geo anchor — re-resolve imagery for it.
+        this._ensureSatResolved(true); this._ensureSatWmsResolved(true);
         this._toast('Satellite calibrated — map aligned to the house', 'ok');
       } catch (err) { this._toast('\u2717 Could not save calibration', 'err'); }
     });
@@ -14844,7 +14852,7 @@ ${this._renderExcludedEntities(d)}
       const la = this.shadowRoot.querySelector('#fp-sat-lat'), lo = this.shadowRoot.querySelector('#fp-sat-lon');
       if (la) la.value = Number(hc.latitude).toFixed(5);
       if (lo) lo.value = Number(hc.longitude).toFixed(5);
-      await _satSave();
+      await _satCoordsChanged();
     });
     const _satCenter = this.shadowRoot.querySelector('#fp-sat-center');
     if (_satCenter) _satCenter.addEventListener('click', async () => {
