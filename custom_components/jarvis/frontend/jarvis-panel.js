@@ -829,11 +829,16 @@ const JARVIS3D = (function () {
 
   // Which y-edge carries the garage bay doors? A placed BAY door element on
   // the garage room wins (editor placement, elements in FEET — a bay door is
-  // >5 ft, pedestrian doors ~4 ft). Otherwise the edge bordering an outdoor
-  // room (the driveway): the opening faces the drive, not the global plan
-  // extents — outdoor rooms (Strasse/Garten/Einfahrt) make miny/maxy a
-  // useless heuristic, and the old g.y fallback put every bay on the north
-  // edge. Last resort: the global-extremes heuristic.
+  // >5 ft, pedestrian doors ~4 ft). Otherwise the edge bordering the DRIVEWAY
+  // (the bays face the drive). A plain yard/garden must NOT vote: the opening
+  // faces the street, not whatever outdoor room happens to touch the garage.
+  // Last resort: the global-extremes heuristic, front-biased.
+  //
+  // Regression guard (garage-doors-on-rear): the previous version treated ANY
+  // outdoor room as "the driveway" AND tested the rear edge first, so a back
+  // yard bordering the garage's rear wall dragged every bay door to the back
+  // of the house. Now a yard is ignored; only a named driveway pins a wall,
+  // and the generic fallbacks prefer the front.
   function _garageDoorWall(plan, elements, miny, maxy, outdoorRects) {
     var g = null;
     (plan['1f'] || []).forEach(function (r) { if (!g && String(r.name).toLowerCase().indexOf('garage') >= 0) g = r; });
@@ -847,16 +852,28 @@ const JARVIS3D = (function () {
     // _planToFeet drops outdoor rooms, so adjacency must come from the
     // caller-supplied feet rects (Einfahrt etc.) — not from plan['1f'].
     var outs = Array.isArray(outdoorRects) ? outdoorRects : [];
-    var sharesOutdoorEdge = function (yEdge) {
+    // Only a driveway/parking/carport names the wall the bays face. A garden,
+    // back yard, patio, lawn etc. is deliberately excluded.
+    var isDrive = function (nm) {
+      return /driveway|\bdrive\b|parking|carport|motor\s*court|einfahrt|auffahrt|uppfart|oprit|cochera|all[e\u00e9]e/.test(String(nm || '').toLowerCase());
+    };
+    var edgeHasOutdoor = function (yEdge, driveOnly) {
       for (var i = 0; i < outs.length; i++) {
         var r = outs[i];
-        var sharesY = Math.abs(r.y - yEdge) < 1.5 || Math.abs((r.y + (r.d || r.h || 0)) - yEdge) < 1.5;
+        if (driveOnly && !isDrive(r.name)) continue;
+        var rd = (r.d != null ? r.d : r.h) || 0;
+        var sharesY = Math.abs(r.y - yEdge) < 1.5 || Math.abs((r.y + rd) - yEdge) < 1.5;
         if (sharesY && r.x <= g.x + g.w + 1.5 && r.x + r.w >= g.x - 1.5) return true;
       }
       return false;
     };
-    if (sharesOutdoorEdge(g.y + g.d)) return { gy: g.y + g.d, side: 'back' }; // driveway (south)
-    if (sharesOutdoorEdge(g.y)) return { gy: g.y, side: 'front' };
+    // 1) A named driveway pins the wall; front wins when both edges touch one.
+    if (edgeHasOutdoor(g.y, true)) return { gy: g.y, side: 'front' };
+    if (edgeHasOutdoor(g.y + g.d, true)) return { gy: g.y + g.d, side: 'back' };
+    // 2) Any other outdoor room implies FRONT only (bays face out); a rear yard
+    //    is never allowed to pull the doors to the back.
+    if (edgeHasOutdoor(g.y, false)) return { gy: g.y, side: 'front' };
+    // 3) Global-extremes fallback, front-first (pre-#877 behavior).
     if (Math.abs(g.y - miny) < 1.5) return { gy: miny, side: 'front' };
     if (Math.abs(g.y + g.d - maxy) < 1.5) return { gy: maxy, side: 'back' };
     return { gy: g.y, side: 'front' };
@@ -7476,7 +7493,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const FT = 0.2;
     return (((rawPlan || {})['1f'] || {}).rooms || [])
       .filter(r => r.type === 'outdoor')
-      .map(r => ({ x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT }));
+      .map(r => ({ x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT, name: r.name || '' }));
   }
 
   // Placed openings -> feet, with open/closed resolved from each mapped sensor
@@ -18415,7 +18432,11 @@ ${this._renderExcludedEntities(d)}
   /* MASTHEAD */
   .masthead {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    /* minmax(0, 1fr) lets the brand column shrink BELOW its content's
+       min-width — without it the "J·A·R·V·I·S // v… [ STATUS ]" row (the
+       status badge is nowrap) forces the grid wider than a phone and the
+       app's overflow:hidden clips the version + badge off the right edge. */
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 24px;
     padding: 16px 20px;
@@ -18482,6 +18503,7 @@ ${this._renderExcludedEntities(d)}
     font-size: 19px;
     letter-spacing: 0.35em;
     color: var(--text);
+    min-width: 0;   /* allow the brand column to shrink + wrap on narrow screens */
   }
   .brand > span:not(.status-badge) {
     color: var(--cyan);
@@ -20872,13 +20894,23 @@ ${this._renderExcludedEntities(d)}
     .gsearch-results { right: auto; left: 0; }
     .app { padding: 12px; gap: 12px; }
     .grid { grid-template-columns: 1fr; }
+    /* On mobile the hamburger appears, so the masthead would have four grid
+       children fighting over three columns — the brand (the flexible middle
+       track) got starved to 0 and its title/version spilled off-screen. Use a
+       simple wrapping flex row instead: menu + brand share row 1 (brand takes
+       priority and may wrap its badge to a second line), the greeting shrinks,
+       and the clock/kiosk/lockdown cluster wraps to its own full-width row. */
     .masthead {
-      grid-template-columns: auto 1fr auto;
-      gap: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
       padding: 10px 12px;
     }
-    .brand { font-size: 14px; letter-spacing: 0.25em; }
-    .greeting { font-size: 11px; letter-spacing: 0.15em; }
+    .menu-btn { order: 0; flex: 0 0 auto; }
+    .brand { order: 1; flex: 1 1 auto; min-width: 0; font-size: 14px; letter-spacing: 0.25em; }
+    .greeting { order: 2; flex: 0 1 auto; min-width: 0; font-size: 11px; letter-spacing: 0.15em; }
+    .masthead-right { order: 3; flex: 1 0 100%; justify-content: flex-start; }
     .clock .time { font-size: 18px; }
     .clock .date { display: none; }
     .room-name { font-size: 28px; }
@@ -21118,13 +21150,19 @@ ${this._renderExcludedEntities(d)}
     .tab { padding: 11px 13px; font-size: 10px; letter-spacing: 0.1em; white-space: nowrap; flex: 0 0 auto; }
 
     /* masthead compact */
-    .masthead { padding: 9px 10px; gap: 8px; }
+    .masthead { padding: 9px 10px; gap: 6px 8px; }
     .ld-state { display: none; }
+    /* hide the secondary greeting on phones — the brand title + version need the
+       whole top row; the clock already conveys time-of-day context. */
+    .greeting { display: none; }
     /* Let the brand row wrap and ellipsize instead of spilling the version badge
-       off the right edge on a phone (#717 "version doesn't fit the screen"). */
-    .brand { font-size: 13px; letter-spacing: 0.2em; gap: 8px; flex-wrap: wrap; row-gap: 2px; }
+       off the right edge on a phone (#717 "version doesn't fit the screen"; the
+       masthead grid's middle track is minmax(0,1fr) so this column can shrink). */
+    .brand { font-size: 13px; letter-spacing: 0.2em; gap: 8px; flex-wrap: wrap; row-gap: 2px; min-width: 0; }
+    .brand-logo { width: 30px; height: 30px; }
     .brand > span:not(.status-badge) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .status-badge { margin-left: 0; padding: 2px 6px; font-size: 0.58rem; letter-spacing: 0.5px; }
+    /* the status badge keeps its own text intact but may wrap to its own line */
+    .status-badge { margin-left: 0; padding: 2px 6px; font-size: 0.58rem; letter-spacing: 0.5px; flex: 0 1 auto; }
     .greeting { font-size: 10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .clock .time { font-size: 16px; }
     /* hide the search box on phones — too little room beside the clock/lockdown */
@@ -21226,9 +21264,25 @@ ${this._renderExcludedEntities(d)}
     /* residence controls stack full-width; floor pills wrap with bigger tap targets */
     .res-controls { flex-direction: column; align-items: stretch; gap: 8px; }
     .res-style { width: 100%; }
-    .res-style-sel { flex: 1 1 auto; }
+    /* min-width:0 + max-width:100% keep the Home Style <select> inside the card
+       instead of poking past its right padding (its longest option used to set
+       an intrinsic min-width wider than the column). */
+    .res-style-sel { flex: 1 1 auto; min-width: 0; max-width: 100%; width: 100%; }
     .floor-tabs { flex-wrap: wrap; gap: 6px; }
     .floor-tab { padding: 8px 14px; font-size: 9px; }
+
+    /* 3D nav toolbar: the full button row is wider than a phone scene, so it
+       used to be clipped at both ends. Shrink the buttons and let the pill wrap
+       within the scene width so every control stays reachable. */
+    .nav3d .navbar { max-width: calc(100% - 16px); flex-wrap: nowrap; justify-content: flex-start;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+      padding: 3px 6px; gap: 1px; bottom: 10px; }
+    .nav3d .navbar::-webkit-scrollbar { display: none; }
+    .nav3d .nav-b { width: 28px; height: 28px; flex: 0 0 auto; }
+    .nav3d .nav-sep { margin: 0 2px; flex: 0 0 auto; }
+    /* view cube: the 124px cube buried the house on a narrow scene; shrink it
+       and lift it clear of the single-row toolbar. */
+    .nav3d .viewcube { width: 72px; height: 72px; right: 8px; bottom: 54px; }
 
     /* let dense settings rows shrink within the viewport instead of overflowing */
     .model-row > *, .dbt-row > *, .ar-line2 > * { min-width: 0; }

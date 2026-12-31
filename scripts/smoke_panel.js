@@ -2413,6 +2413,34 @@ setTimeout(async () => {
     );
   }
 
+  // ── garage bay-door wall placement (regression: doors drifted to the REAR) ──
+  // A back yard bordering the garage's rear wall used to drag the bay doors to
+  // the back of the house, because any outdoor room counted as "the driveway"
+  // and the rear edge was tested first. A yard must not vote; only a named
+  // driveway pins a wall, and the fallbacks prefer the front.
+  {
+    const J = window.JARVIS3D;
+    const gplan = { '1f': [ { name: 'Garage', x: 0, y: 0, w: 30, d: 24 }, { name: 'Kitchen', x: 30, y: 0, w: 33, d: 24 } ] };
+    const gside = (opts) => {
+      const res = J.build(Object.assign({ plan: gplan, elements: {}, floor: 'all', garage: {} }, opts));
+      const g = res.faces.filter(f => f.cls && /gdoor/.test(f.cls));
+      if (!g.length) return 'NONE';
+      let lo = 1e9, hi = -1e9;
+      g.forEach(f => (f.p || []).forEach(p => { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }));
+      return (lo + hi) / 2 > 12 ? 'REAR' : 'FRONT';
+    };
+    checks.push(
+      ["garage: driveway front + back yard rear -> doors on FRONT",
+        gside({ outdoorRects: [ { x: 0, y: -20, w: 30, d: 20, name: 'Driveway' }, { x: 0, y: 24, w: 63, d: 25, name: 'Backyard' } ] }) === 'FRONT'],
+      ["garage: a back yard alone never pulls the bay doors to the REAR",
+        gside({ outdoorRects: [ { x: 0, y: 24, w: 63, d: 25, name: 'Backyard' } ] }) === 'FRONT'],
+      ["garage: explicit rear bay-door element still renders on the REAR",
+        gside({ elements: { '1f': [ { type: 'door', kind: 'exterior', room: 'Garage', wall: 'back', pos: 0.5, w: 16 } ] }, outdoorRects: [ { x: 0, y: 24, w: 63, d: 25, name: 'Backyard' } ] }) === 'REAR'],
+      ["garage: a rear alley driveway still renders on the REAR",
+        gside({ outdoorRects: [ { x: 0, y: 24, w: 30, d: 20, name: 'Driveway' } ] }) === 'REAR'],
+    );
+  }
+
   // ── Tier 1 & Tier 2: live 3D weather overlay + celestial backdrop + scene grading on Residence tab ──
   {
     const prevTab = el._currentTab;
