@@ -18,7 +18,10 @@ def intr(load, tmp_path, monkeypatch):
     m._log_loaded = True          # skip disk load; we control state
     m._called_off_until = 0.0
     m._false_alarms = []
-    return m
+    yield m
+    # A dismiss test sets the module-global call-off window; don't leak a future
+    # call-off into the next file (it would suppress that file's intrusions).
+    m._called_off_until = 0.0
 
 
 # ── event log ────────────────────────────────────────────────────────────────

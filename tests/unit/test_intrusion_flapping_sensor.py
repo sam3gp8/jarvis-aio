@@ -6,10 +6,13 @@ cried wolf about a "possible intrusion" all day — re-alerting roughly every fi
 minutes, wording a door contact as "motion", and not stood down by call-offs.
 
 These pin the fixes:
-  * a perimeter opening that read unavailable/unknown is NOT an opening — a
-    recovery from that dropout must not seed a NEW intrusion alert;
-  * one sustained opening alerts ONCE (not every cooldown) — it re-arms only
-    when it AFFIRMATIVELY closes, then a genuine reopen alerts again;
+  * a perimeter opening that reads unavailable/unknown is NOT an opening — a
+    sensor that only ever flaps closed→unknown→closed (never "open") can never
+    seed an intrusion;
+  * but a sensor that actually reads OPEN alerts right away, dropout or not — a
+    real door opening is never delayed or swallowed (no settle/hold window);
+  * one opening alerts ONCE (not every cooldown) — it re-arms only when it
+    AFFIRMATIVELY closes, then a genuine reopen alerts again;
   * a breach/person-anchored away alert says "a possible entry", never "motion";
   * a true motion anchor still says "motion".
 
@@ -19,6 +22,22 @@ the veto has its own tests.
 import pytest
 
 CFG = {"honorific": "sir", "intrusion_vision_veto": False}
+
+
+@pytest.fixture(autouse=True)
+def _reset_calloff():
+    """The intrusion module's call-off window is a module global; a test that
+    sets it must not leak a future call-off into the next test/file (which would
+    silently suppress its intrusions). Reset before and after each test."""
+    import sys
+
+    def _reset():
+        m = sys.modules.get("jc.intrusion")
+        if m is not None:
+            m._called_off_until = 0.0
+    _reset()
+    yield
+    _reset()
 
 
 @pytest.fixture
@@ -43,48 +62,53 @@ def _is_intrusion(a):
 
 # ── a sensor dropping to unavailable/unknown is not an opening ────────────────
 
-async def test_dropout_recovery_is_not_a_new_opening(safety, fake_hass):
-    # The reported failure mode: the contact reads "unavailable", then bounces
-    # back to "on" within the dropout-settle window. That recovery must NOT be
-    # read as a door opening and must NOT seed an intrusion.
+async def test_unavailable_or_unknown_is_not_an_opening(safety, fake_hass):
+    # A sensor reading unavailable/unknown is non-committal — not "open". With no
+    # confident open and no person, there is nothing to seed an intrusion.
     _away(fake_hass)
-    fake_hass.states.set("binary_sensor.garage_door_2_contact", "unavailable",
-                         device_class="door")
-    assert not _is_intrusion(await _check(safety, fake_hass))   # nothing open
-
-    # It recovers to "on" (open) moments later — a dropout artifact, not entry.
-    safety._last_intrusion_alert = 0.0
-    safety._investigation = None
-    fake_hass.states.set("binary_sensor.garage_door_2_contact", "on",
-                         device_class="door")
-    assert not _is_intrusion(await _check(safety, fake_hass))
+    for state in ("unavailable", "unknown"):
+        safety._last_intrusion_alert = 0.0
+        safety._investigation = None
+        fake_hass.states.set("binary_sensor.garage_door_2_contact", state,
+                             device_class="door")
+        assert not _is_intrusion(await _check(safety, fake_hass))
 
 
-async def test_open_after_dropout_that_stays_open_still_alerts(
-        safety, fake_hass, cognitive_core):
-    # SAFETY (the other side of the dropout guard): a door genuinely OPENED while
-    # the sensor was offline must NOT be swallowed. The settle window only HOLDS a
-    # just-recovered open briefly; an open that persists past it alerts — someone
-    # could have opened the door during the dropout.
+async def test_open_right_after_a_dropout_still_alerts(safety, fake_hass):
+    # SAFETY (the point the hold would have broken): a sensor that drops out and
+    # comes back reading a CONFIDENT open must alert immediately — someone could
+    # have opened the door while it was briefly offline. No settle/hold delay.
     _away(fake_hass)
     eid = "binary_sensor.garage_door_2_contact"
     fake_hass.states.set(eid, "unavailable", device_class="door")
     assert not _is_intrusion(await _check(safety, fake_hass))
 
-    # It comes back OPEN. On the first tick right after the dropout it is HELD.
+    safety._last_intrusion_alert = 0.0
+    safety._investigation = None
+    fake_hass.states.set(eid, "on", device_class="door")   # back, and OPEN
+    assert _is_intrusion(await _check(safety, fake_hass))
+
+
+async def test_unknown_then_open_then_closed_quickly_still_alerts(safety, fake_hass):
+    # The coordinator's case: a door that reads unknown, then open, then closed in
+    # quick succession (someone opens the door and steps in while the sensor is
+    # flaky) must STILL alert on the open — the open is a real entry, not held.
+    _away(fake_hass)
+    eid = "binary_sensor.garage_door_2_contact"
+    fake_hass.states.set(eid, "unknown", device_class="door")
+    assert not _is_intrusion(await _check(safety, fake_hass))
+
     safety._last_intrusion_alert = 0.0
     safety._investigation = None
     fake_hass.states.set(eid, "on", device_class="door")
-    assert not _is_intrusion(await _check(safety, fake_hass))
+    assert _is_intrusion(await _check(safety, fake_hass))
 
-    # But the door STAYS open past the settle window → it must now alert.
-    settle = cognitive_core.INTRUSION_BREACH_DROPOUT_SETTLE
-    import time as _t
-    safety._breach_open_since[eid] = _t.time() - settle - 5
-    safety._breach_dropout_ts[eid] = _t.time() - settle - 5
+    # It closes seconds later; the alert already fired (it is not retroactively
+    # swallowed), and the close simply re-arms the de-dup for the next opening.
     safety._last_intrusion_alert = 0.0
     safety._investigation = None
-    assert _is_intrusion(await _check(safety, fake_hass))
+    fake_hass.states.set(eid, "off", device_class="door")
+    assert not _is_intrusion(await _check(safety, fake_hass))
 
 
 # ── a call-off quiets the nuisance, but a genuinely new opening pierces it ─────
