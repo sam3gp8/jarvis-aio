@@ -11,6 +11,15 @@ The soak window now **accrues qualifying uptime across restarts** instead of res
 The fourteen certification scenario classes, the failure-injection checklist, the sign-off gate's anti-inflation core (no verdict on a subset), and the metrics-only privacy contract are unchanged. New unit tests in `tests/unit/test_soak_export.py`.
 
 
+## [9.358.0] — Opt-in Antigravity delegated backend (advanced, off by default)
+
+Adds an **optional** Google Antigravity delegated reasoning backend, contributed by **@crashoveride720** (original PR #849). This is an advanced, high-risk capability that is **off by default** and never a runtime dependency — the SDK is imported lazily only when a user explicitly enables the backend, so JARVIS loads and runs fully offline and local-first exactly as before when it is disabled.
+
+- **Delegated backend (`antigravity_adapter.py`).** When enabled, a task can be delegated to the Google Antigravity SDK, which runs on a private event loop in a worker thread (never blocking the HA event loop), with a bounded timeout and a response-size cap. Credentials are stored write-only in `secrets.yaml` via `ha_secrets` (`jarvis_antigravity_*`), never echoed back to the panel, logs, or diagnostics. Default off (`antigravity_enabled` defaults to `False`).
+- **Settings UI with a strong user warning (`jarvis-panel.js`).** The Conversation panel gains an Antigravity section (enable toggle, model dropdown, workspace directory, write-only API key, and a connectivity test button). The enable toggle now carries a prominent, explicit warning: enabling it grants a remote Google Antigravity agent **all built-in tools and an allow-all policy** — arbitrary command execution, file read/write, and network access on the Home Assistant host with this process's privileges — and the workspace directory is **not** a security boundary. Users must opt in knowing it is privileged remote code execution on their server.
+- **CI contract.** Keeps the full `py 3.13` + `py 3.14` audit/test matrix and adds the `Antigravity SDK contract (py 3.14)` job (`scripts/check_antigravity_sdk.py`, pinned `google-antigravity==0.1.24`) so SDK API drift is caught.
+
+
 ## [9.356.0] — Fix `/jarvis-kiosk` black screen (container-sized frame collapsed to 0 height)
 
 Fixes the released Wall-Tablet Kiosk (`/jarvis-kiosk`, v9.354.0+) rendering as a black screen inside Home Assistant.
