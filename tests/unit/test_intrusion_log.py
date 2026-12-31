@@ -18,7 +18,10 @@ def intr(load, tmp_path, monkeypatch):
     m._log_loaded = True          # skip disk load; we control state
     m._called_off_until = 0.0
     m._false_alarms = []
-    return m
+    yield m
+    # A dismiss test sets the module-global call-off window; don't leak a future
+    # call-off into the next file (it would suppress that file's intrusions).
+    m._called_off_until = 0.0
 
 
 # ── event log ────────────────────────────────────────────────────────────────
@@ -140,3 +143,39 @@ def test_learning_summary_shape(intr):
 
 def test_should_damp_never_raises(intr):
     assert intr.should_damp_weak_alert(None, None) in (True, False)
+
+
+# ── a call-off feeds the learning (Sam: "it never sank in") ──────────────────
+
+def test_calloff_labels_the_episode_false(intr):
+    # The gap Sam hit: dismissing an intrusion as a false alarm set only the
+    # 10-minute window and produced NO learning label. Now it labels the
+    # episode's event 'false' in the log.
+    ev = intr.record_event("investigating", breach_area="garage")
+    assert ev["label"] is None
+    res = intr.dismiss_intrusion("not an intruder")
+    assert res["learned_false_event"] == ev["id"]
+    assert intr.get_log()[0]["label"] == "false"
+    assert intr.get_log()[0]["label_source"] == "calloff"
+
+
+def test_repeated_calloffs_eventually_damp(intr):
+    # Repeatedly calling off the same place/time pattern must eventually quiet its
+    # weak ping — exactly what "declaring it a false alarm many times" should do.
+    for _ in range(intr._LEARN_MIN_FALSE - 1):
+        intr.record_event("investigating", breach_area="garage")
+        intr.dismiss_intrusion()
+    assert intr.should_damp_weak_alert("garage", None) is False
+    intr.record_event("investigating", breach_area="garage")
+    intr.dismiss_intrusion()
+    assert intr.should_damp_weak_alert("garage", None) is True
+
+
+def test_calloff_never_overrides_a_real_label(intr):
+    # SAFETY: if the current episode was confirmed a real intrusion, a call-off
+    # must not rewrite it to 'false' and teach JARVIS to ignore that place.
+    ev = intr.record_event("confirmed", breach_area="garage")
+    intr.label_event(ev["id"], "real")
+    res = intr.dismiss_intrusion()
+    assert res["learned_false_event"] is None
+    assert intr.get_log()[0]["label"] == "real"
