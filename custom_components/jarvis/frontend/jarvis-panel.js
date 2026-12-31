@@ -9506,9 +9506,96 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // cameras are is never stored here — it lives in their own saved floor plan.
   _cameraModels() {
     return [
+      // Lorex — horizontal FOV; IR range quoted in total darkness.
       { key: 'lorex-e893dd', brand: 'Lorex', model: 'E893DD', form: 'dome', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://www.lorex.com/products/lorex-4k-ip-wired-dome-security-camera-with-smart-deterrence-and-smart-motion-detection' },
       { key: 'lorex-e892ab', brand: 'Lorex', model: 'E892AB', form: 'bullet', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/1163/1976/files/E892AB_Spec_Sheet_R1.pdf' },
       { key: 'lorex-w462aqc-e', brand: 'Lorex', model: 'W462AQC-E', form: 'ptz', hfov: 92, ir_range_ft: 33, pan_tilt: true, source: 'https://cdn.lorex.com/downloads/security-cameras/W462AQC/W462AQC_Series_Specs_R1.pdf' },
+      { key: 'lorex-e841cab', brand: 'Lorex', model: 'E841CAB', hfov: 105, ir_range_ft: 90, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/1163/1976/files/E841CAB_Specs.pdf' },
+      { key: 'lorex-lkb383a', brand: 'Lorex', model: 'LKB383A', form: 'bullet', hfov: 93, ir_range_ft: 90, pan_tilt: false, source: 'https://www.lorextechnology.com/downloads/ip-cameras/LKB383A/LKB383A_Specs_R1.pdf' },
+      // Ring — horizontal FOV; Ring does not publish an IR distance.
+      { key: 'ring-video-doorbell-2', brand: 'Ring', model: 'Video Doorbell (2nd Gen)', form: 'doorbell', hfov: 155, pan_tilt: false, source: 'https://ring.com/support/articles/043lt/Ring-Video-Doorbell-2nd-Generation-Information' },
+      { key: 'ring-video-doorbell-4', brand: 'Ring', model: 'Video Doorbell 4', form: 'doorbell', hfov: 160, pan_tilt: false, source: 'https://ring.com/support/articles/uc381/Learn-About-Video-Doorbell-4' },
+      { key: 'ring-video-doorbell-pro-2', brand: 'Ring', model: 'Video Doorbell Pro 2', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://ring.com/support/articles/oio52/Learn-About-Ring-Video-Doorbell-Pro-2' },
+      { key: 'ring-battery-doorbell-plus', brand: 'Ring', model: 'Battery Doorbell Plus', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://ring.com/us/en/support/articles/o8f47/Ring-Battery-Doorbell-Plus-Information' },
+      { key: 'ring-battery-doorbell-pro', brand: 'Ring', model: 'Battery Doorbell Pro', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://ring.com/support/products/doorbells/battery-doorbell-pro' },
+      { key: 'ring-stick-up-cam-2', brand: 'Ring', model: 'Stick Up Cam (2nd Gen)', form: 'bullet', hfov: 110, pan_tilt: false, source: 'https://ring.com/support/products/cameras/stick-up-cam-gen-2' },
+      { key: 'ring-stick-up-cam-pro', brand: 'Ring', model: 'Stick Up Cam Pro', form: 'bullet', hfov: 139, pan_tilt: false, source: 'https://ring.com/support/articles/n951v/Stick-Up-Cam-Pro-Information' },
+      { key: 'ring-spotlight-cam-plus', brand: 'Ring', model: 'Spotlight Cam Plus', form: 'bullet', hfov: 140, pan_tilt: false, source: 'https://ring.com/support/articles/731m0/Learn-About-Spotlight-Cam-Plus' },
+      { key: 'ring-spotlight-cam-pro', brand: 'Ring', model: 'Spotlight Cam Pro', form: 'bullet', hfov: 140, pan_tilt: false, source: 'https://ring.com/support/articles/ul24r/Spotlight-Cam-Pro-Information' },
+      { key: 'ring-floodlight-cam-pro', brand: 'Ring', model: 'Floodlight Cam Pro', form: 'floodlight', hfov: 140, pan_tilt: false, source: 'https://ring.com/support/products/cameras/floodlight-cam-pro' },
+      { key: 'ring-indoor-cam-2', brand: 'Ring', model: 'Indoor Cam (2nd Gen)', form: 'cube', hfov: 115, pan_tilt: false, source: 'https://ring.com/us/en/support/articles/et42e/Indoor-Cam-Information' },
+      // Google Nest — spec gives a diagonal FOV; aspect follows the published resolution.
+      { key: 'nest-cam-indoor-wired', brand: 'Google Nest', model: 'Nest Cam (indoor, wired)', form: 'cube', diag: 135, aspect: '16:9', ir_range_ft: 15, pan_tilt: false, source: 'https://store.google.com/us/product/nest_cam_indoor_specs' },
+      { key: 'nest-cam-battery', brand: 'Google Nest', model: 'Nest Cam (battery)', form: 'bullet', diag: 130, aspect: '16:9', ir_range_ft: 20, pan_tilt: false, source: 'https://store.google.com/us/product/nest_cam_battery_specs' },
+      { key: 'nest-cam-floodlight', brand: 'Google Nest', model: 'Nest Cam with floodlight', form: 'floodlight', diag: 130, aspect: '16:9', ir_range_ft: 20, pan_tilt: false, source: 'https://store.google.com/us/product/nest_cam_floodlight_specs' },
+      { key: 'nest-doorbell-battery', brand: 'Google Nest', model: 'Nest Doorbell (battery)', form: 'doorbell', diag: 145, aspect: '3:4', ir_range_ft: 10, pan_tilt: false, source: 'https://store.google.com/us/product/nest_doorbell_battery_specs' },
+      // Blink
+      { key: 'blink-mini-2', brand: 'Blink', model: 'Mini 2', form: 'cube', hfov: 115, pan_tilt: false, source: 'https://support.blinkforhome.com/en_US/mini-2-tech-specs' },
+      { key: 'blink-outdoor-4', brand: 'Blink', model: 'Outdoor 4', form: 'cube', diag: 143, aspect: '16:9', pan_tilt: false, source: 'https://support.blinkforhome.com/en_US/outdoor4-camera-tech-specs' },
+      { key: 'blink-video-doorbell', brand: 'Blink', model: 'Video Doorbell', form: 'doorbell', hfov: 135, pan_tilt: false, source: 'https://support.blinkforhome.com/en_US/blink-video-doorbell-technical-specifications' },
+      // Arlo — datasheets give a diagonal FOV; aspect follows the video resolution (16:9).
+      { key: 'arlo-pro-4', brand: 'Arlo', model: 'Pro 4 Spotlight', form: 'bullet', diag: 160, aspect: '16:9', ir_range_ft: 25, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/0543/3996/1021/files/Arlo_Pro4_Data_Sheet_110920_75973.pdf' },
+      { key: 'arlo-pro-5s', brand: 'Arlo', model: 'Pro 5S 2K', form: 'bullet', diag: 160, aspect: '16:9', ir_range_ft: 25, pan_tilt: false, source: 'https://downloads.arlo.com/en-us/support/docs/arlopro5/Arlo_Pro5S_DS_TM_191022.pdf' },
+      // Wyze
+      { key: 'wyze-cam-v3', brand: 'Wyze', model: 'Cam v3', form: 'cube', diag: 121, aspect: '16:9', pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/360051119371-Wyze-Cam-v3-Tech-Specs' },
+      { key: 'wyze-cam-v4', brand: 'Wyze', model: 'Cam v4', form: 'cube', hfov: 98.5, pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/23746258989851-Wyze-Cam-v4-Tech-Specs' },
+      { key: 'wyze-cam-og', brand: 'Wyze', model: 'Cam OG', form: 'cube', diag: 121.4, aspect: '16:9', pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/18607971695003-Wyze-Cam-OG-Tech-Specs' },
+      { key: 'wyze-video-doorbell-pro', brand: 'Wyze', model: 'Video Doorbell Pro', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/4408384651931-What-is-the-field-of-view-for-Wyze-Video-Doorbell-Pro' },
+      { key: 'wyze-battery-video-doorbell', brand: 'Wyze', model: 'Battery Video Doorbell', form: 'doorbell', hfov: 148, pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/42474680967835-Wyze-Battery-Video-Doorbell-Tech-Specs' },
+      // TP-Link Tapo — horizontal FOV.
+      { key: 'tapo-c100', brand: 'TP-Link Tapo', model: 'C100', form: 'cube', hfov: 98.8, ir_range_ft: 40, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2024/202404/20240410/Tapo%20C100%205.0&5.6&5.8_Datasheet.pdf' },
+      { key: 'tapo-c110', brand: 'TP-Link Tapo', model: 'C110', form: 'cube', hfov: 112, ir_range_ft: 30, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2023/202308/20230804/Tapo%20C110%202.0_Datasheet.pdf' },
+      { key: 'tapo-c120', brand: 'TP-Link Tapo', model: 'C120', form: 'cube', hfov: 103, ir_range_ft: 30, pan_tilt: false, source: 'https://www.tapo.com/vn/product/tapo-c120-security-camera/specs/' },
+      { key: 'tapo-c200', brand: 'TP-Link Tapo', model: 'C200', form: 'ptz', hfov: 75.2, ir_range_ft: 30, pan_tilt: true, source: 'https://tapo.com/uk/product/tapo-c200-security-camera/v3.20/1-pack/specs' },
+      { key: 'tapo-c210', brand: 'TP-Link Tapo', model: 'C210', form: 'ptz', hfov: 83, ir_range_ft: 40, pan_tilt: true, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260813/Tapo%20C210%203.0_Datasheet.pdf' },
+      { key: 'tapo-c220', brand: 'TP-Link Tapo', model: 'C220', form: 'ptz', hfov: 76.2, ir_range_ft: 40, pan_tilt: true, source: 'https://tapo.com/us/product/tapo-c220-security-camera/v2/1-pack/specs/' },
+      { key: 'tapo-c225', brand: 'TP-Link Tapo', model: 'C225', form: 'ptz', hfov: 83, ir_range_ft: 30, pan_tilt: true, source: 'https://tapo.com/us/product/tapo-c225-security-camera/specs/' },
+      { key: 'tapo-c310', brand: 'TP-Link Tapo', model: 'C310', form: 'bullet', hfov: 84, ir_range_ft: 98, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260813/Tapo%20C310%202.0&2.20&2.26&2.28&2.40_Datasheet%20(for%20EG).pdf' },
+      { key: 'tapo-c320ws', brand: 'TP-Link Tapo', model: 'C320WS', form: 'bullet', hfov: 97, ir_range_ft: 98, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260814/Tapo%20C320WS%202.0&2.20&2.6&2.28_Datasheet%20(for%20EG).pdf' },
+      { key: 'tapo-c325wb', brand: 'TP-Link Tapo', model: 'C325WB', form: 'bullet', hfov: 105, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260814/Tapo%20C325WB%202.0&2.6&2.8_Datasheet%20(for%20EG).pdf' },
+      { key: 'tapo-d130', brand: 'TP-Link Tapo', model: 'Video Doorbell D130', form: 'doorbell', hfov: 172, ir_range_ft: 30, pan_tilt: false, source: 'https://www.tapo.com/uk/product/tapo-d130-smart-doorbell/specs' },
+      { key: 'tapo-d230', brand: 'TP-Link Tapo', model: 'Video Doorbell D230', form: 'doorbell', hfov: 135, ir_range_ft: 25, pan_tilt: false, source: 'https://www.tp-link.com/uk/products/details/tapo-d230s1.html' },
+      // TP-Link Kasa
+      { key: 'kasa-kc410s', brand: 'TP-Link Kasa', model: 'Spot Pan Tilt KC410S', form: 'ptz', hfov: 85.4, ir_range_ft: 30, pan_tilt: true, source: 'https://static.tp-link.com/upload/product-overview/2024/202403/20240318/KC410S%201.6_Datasheet.pdf' },
+      { key: 'kasa-kc420ws', brand: 'TP-Link Kasa', model: 'Cam Outdoor KC420WS', form: 'bullet', hfov: 97, ir_range_ft: 98, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2024/202403/20240318/KC420WS%201.6_Datasheet.pdf' },
+      { key: 'kasa-kd110', brand: 'TP-Link Kasa', model: 'Video Doorbell KD110', form: 'doorbell', diag: 160, aspect: '16:9', ir_range_ft: 30, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2024/202409/20240904/KD110(US)3.0%20&%204.0_Datasheet.pdf' },
+      // Reolink — horizontal FOV unless noted; varifocal models give a wide..tele range.
+      { key: 'reolink-rlc-510a', brand: 'Reolink', model: 'RLC-510A', form: 'dome', hfov: 80, ir_range_ft: 100, pan_tilt: false, source: 'https://reolink.com/us/product/rlc-510a/' },
+      { key: 'reolink-rlc-520a', brand: 'Reolink', model: 'RLC-520A', form: 'dome', hfov: 80, ir_range_ft: 100, pan_tilt: false, source: 'https://reolink.com/product/rlc-520a/' },
+      { key: 'reolink-rlc-810a', brand: 'Reolink', model: 'RLC-810A', form: 'bullet', hfov: 87, ir_range_ft: 100, pan_tilt: false, source: 'https://reolink.com/us/product/rlc-810a/' },
+      { key: 'reolink-rlc-811a', brand: 'Reolink', model: 'RLC-811A', form: 'bullet', hfov: 105, hfov_tele: 31, ir_range_ft: 98, pan_tilt: false, source: 'https://reolink.com/product/rlc-811a/' },
+      { key: 'reolink-rlc-823a', brand: 'Reolink', model: 'RLC-823A', form: 'ptz', hfov: 105, hfov_tele: 31, ir_range_ft: 190, pan_tilt: true, source: 'https://reolink.com/product/rlc-823a/' },
+      { key: 'reolink-argus-3-pro', brand: 'Reolink', model: 'Argus 3 Pro', form: 'bullet', hfov: 105, ir_range_ft: 33, pan_tilt: false, source: 'https://reolink.com/product/argus-3-pro/' },
+      { key: 'reolink-doorbell-wifi', brand: 'Reolink', model: 'Video Doorbell WiFi', form: 'doorbell', hfov: 135, pan_tilt: false, source: 'https://reolink.com/product/reolink-video-doorbell-wifi/' },
+      { key: 'reolink-trackmix-wifi', brand: 'Reolink', model: 'TrackMix WiFi', form: 'ptz', hfov: 104, hfov_tele: 38, ir_range_ft: 100, pan_tilt: true, source: 'https://reolink.com/us/product/reolink-trackmix-wifi/' },
+      { key: 'reolink-duo-2', brand: 'Reolink', model: 'Duo 2', form: 'bullet', hfov: 170, ir_range_ft: 98, pan_tilt: false, source: 'https://reolink.com/product/reolink-duo/' },
+      { key: 'reolink-e1-pro', brand: 'Reolink', model: 'E1 Pro', form: 'ptz', hfov: 82, ir_range_ft: 40, pan_tilt: true, source: 'https://cdn.reolink.com/files/docs/specs/E1-Pro-IP-Camera-Specifications.pdf' },
+      // Amcrest
+      { key: 'amcrest-ip5m-1176e', brand: 'Amcrest', model: 'IP5M-1176E (2.8 mm)', form: 'bullet', hfov: 96, ir_range_ft: 98, pan_tilt: false, source: 'https://s3.amazonaws.com/amcrest-files/Documentation/IP5M-1176E%20Technical%20Specification.pdf' },
+      // Swann — SwannBuddy 4K publishes a 165 deg VERTICAL FOV at a 1:1 (square) aspect, so horizontal == vertical.
+      { key: 'swann-swannbuddy-4k', brand: 'Swann', model: 'SwannBuddy 4K', form: 'doorbell', hfov: 165, ir_range_ft: 16, pan_tilt: false, source: 'https://au.swann.com/products/swifi-4kbuddy-gl' },
+      // Ubiquiti UniFi Protect — horizontal FOV; varifocal models give a wide..tele range.
+      { key: 'unifi-g4-pro', brand: 'Ubiquiti UniFi Protect', model: 'G4 Pro', form: 'bullet', hfov: 109.9, hfov_tele: 35, ir_range_ft: 50, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-pro' },
+      { key: 'unifi-g4-bullet', brand: 'Ubiquiti UniFi Protect', model: 'G4 Bullet', form: 'bullet', hfov: 86, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-bullet' },
+      { key: 'unifi-g4-dome', brand: 'Ubiquiti UniFi Protect', model: 'G4 Dome', form: 'dome', hfov: 102.4, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-dome' },
+      { key: 'unifi-g4-doorbell', brand: 'Ubiquiti UniFi Protect', model: 'G4 Doorbell', form: 'doorbell', hfov: 138, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-doorbell' },
+      { key: 'unifi-g4-doorbell-pro', brand: 'Ubiquiti UniFi Protect', model: 'G4 Doorbell Pro', form: 'doorbell', hfov: 138, pan_tilt: false, source: 'https://dl.ui.com/ds/g4-doorbell-pro-ds' },
+      { key: 'unifi-g5-bullet', brand: 'Ubiquiti UniFi Protect', model: 'G5 Bullet', form: 'bullet', hfov: 84.4, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g5-bullet' },
+      { key: 'unifi-g5-pro', brand: 'Ubiquiti UniFi Protect', model: 'G5 Pro', form: 'bullet', hfov: 109.9, hfov_tele: 35, ir_range_ft: 82, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g5-pro' },
+      { key: 'unifi-g5-dome', brand: 'Ubiquiti UniFi Protect', model: 'G5 Dome', form: 'dome', hfov: 102.4, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g5-dome' },
+      // Hikvision — horizontal FOV at the listed fixed lens (2.8 mm = the common wide option); IR max range.
+      { key: 'hikvision-ds-2cd2143g2-i', brand: 'Hikvision', model: 'DS-2CD2143G2-I (2.8 mm)', form: 'turret', hfov: 103, ir_range_ft: 98, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/sm000058937/DS-2CD2143G2-I-Black_Datasheet_20251021.pdf' },
+      { key: 'hikvision-ds-2cd2083g2-iu', brand: 'Hikvision', model: 'DS-2CD2083G2-IU (2.8 mm)', form: 'bullet', hfov: 107, ir_range_ft: 131, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/sm000058951/DS-2CD2083G2-IU-Black_Datasheet_20260105.pdf' },
+      { key: 'hikvision-ds-2cd2t83g2-2i', brand: 'Hikvision', model: 'DS-2CD2T83G2-2I (2.8 mm)', form: 'bullet', hfov: 107, ir_range_ft: 197, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/m000037911/DS-2CD2T83G2-2I_4I_Datasheet_20260210.pdf' },
+      { key: 'hikvision-ds-2cd3743g2-izs', brand: 'Hikvision', model: 'DS-2CD3743G2-IZS (varifocal)', form: 'dome', hfov: 102, hfov_tele: 31, ir_range_ft: 131, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/m000050314/DS-2CD3743G2-IZS_Datasheet_20250910.pdf' },
+      // Dahua — horizontal FOV; IR max range.
+      { key: 'dahua-ipc-hdw2431t-as-s2', brand: 'Dahua', model: 'IPC-HDW2431T-AS-S2 (2.8 mm)', form: 'turret', hfov: 102, ir_range_ft: 98, pan_tilt: false, source: 'https://material.dahuasecurity.com/uploads/soft/20210705/IPC-HDW2431T-AS-S2_datasheet_ITA.pdf' },
+      { key: 'dahua-ipc-hfw2431t-zs-s2', brand: 'Dahua', model: 'IPC-HFW2431T-ZS-S2 (varifocal)', form: 'bullet', hfov: 104, hfov_tele: 27, ir_range_ft: 197, pan_tilt: false, source: 'https://dahuasecurity.com/asset/upload/uploads/soft/20191206/DH-IPC-HFW2431T-ZS-S2-datasheet-191205.pdf' },
+      { key: 'dahua-ipc-hdbw2431f-as-s2', brand: 'Dahua', model: 'IPC-HDBW2431F-AS-S2 (2.8 mm)', form: 'dome', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://www.dahuasecurity.com/asset/upload/uploads/cpq/prm-os-srv-res/smart/datasheetzipfiles/IPC-HDBW2431F-AS-S2_S2_datasheet_20230110.pdf' },
+      // Axis — horizontal FOV; M-series mini-domes have no IR illuminator (range left blank).
+      { key: 'axis-p3245-lve', brand: 'Axis', model: 'P3245-LVE (varifocal)', form: 'dome', hfov: 100, hfov_tele: 36, ir_range_ft: 130, pan_tilt: false, source: 'https://www.axis.com/dam/public/52/dc/fa/datasheet-axis-p3245-lve-network-camera-en-US-411899.pdf' },
+      { key: 'axis-m3085-v', brand: 'Axis', model: 'M3085-V', form: 'dome', hfov: 102, pan_tilt: false, source: 'https://www.axis.com/dam/public/a4/0b/24/datasheet-axis-m3085-v-dome-camera-en-US-555391.pdf' },
+      { key: 'axis-m3086-v', brand: 'Axis', model: 'M3086-V', form: 'dome', hfov: 130, pan_tilt: false, source: 'https://www.axis.com/dam/public/b2/9f/e9/datasheet-axis-m3086-v-dome-camera-en-US-555390.pdf' },
     ];
   }
   // Horizontal FOV to fill for a model: the stored horizontal, or the
