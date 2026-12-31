@@ -12,6 +12,11 @@
  *   - the brand block ("J·A·R·V·I·S // v… [ STATUS ]") is fully on-screen; and
  *   - the version span is visible (non-zero box) and its right edge is on-screen.
  *
+ * It also guards the portrait-tablet overflow clip (#906): at a 601–900px width a
+ * stray unbreakable child (long log line, wide settings row) inside .app must be
+ * clipped by `.app { overflow-x: hidden }` rather than pushing the whole page
+ * sideways. Without that rule in the ≤900px media query this scrolls the page.
+ *
  * Invariants are geometric, not pixel screenshots, so they're stable across
  * fonts and engines. Run: node tests/visual/panel_widths.test.js
  */
@@ -82,6 +87,54 @@ async function measureAt(browser, w) {
   return { m, errs };
 }
 
+// #906 regression: render at a portrait-tablet width, inject a stray child far
+// wider than the panel into .app, and assert it is clipped (no sideways page
+// scroll). Without `.app { overflow-x: hidden }` in the ≤900px media query the
+// stray child overflows up to the document and the whole page scrolls sideways.
+async function measureOverflowClip(browser, w) {
+  const context = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const errs = [];
+  page.on("pageerror", (e) => errs.push(String(e)));
+  await page.setContent("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body></body></html>");
+  await page.addScriptTag({ path: FIXTURE });
+  await page.addScriptTag({ path: PANEL });
+
+  await page.evaluate(async () => {
+    const el = document.createElement("jarvis-panel");
+    document.body.appendChild(el);
+    el.hass = window.__JARVIS_PANEL_FIXTURE__.makeHass();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 5000) {
+      const sr = el.shadowRoot;
+      if (sr && sr.querySelector(".app")) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("panel did not render .app within 5s");
+  });
+
+  const m = await page.evaluate(() => {
+    const el = document.querySelector("jarvis-panel");
+    const sr = el.shadowRoot;
+    const app = sr.querySelector(".app");
+    const stray = document.createElement("div");
+    // Far wider than any 601–900px viewport and unbreakable, like a long log line.
+    stray.style.cssText = "width: 3000px; height: 4px; flex: none;";
+    app.appendChild(stray);
+    void document.documentElement.scrollWidth; // force layout
+    const out = {
+      appOverflowX: getComputedStyle(app).overflowX,
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+    };
+    stray.remove();
+    return out;
+  });
+
+  await context.close();
+  return { m, errs };
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ["--no-sandbox"] });
   try {
@@ -102,6 +155,15 @@ async function measureAt(browser, w) {
       check(m.version && m.version.w > 0 && m.version.h > 0 && m.version.right <= m.innerWidth + 1,
         `version number visible & not cut off (w ${m.version?.w?.toFixed(0)}, right ${m.version?.right?.toFixed(0)} ≤ ${m.innerWidth})`);
     }
+
+    // #906 — portrait-tablet stray-overflow clip (601–900px range).
+    console.log(`\n[portrait-tablet stray-overflow — 800px]`);
+    const { m: c, errs: cerrs } = await measureOverflowClip(browser, 800);
+    check(cerrs.length === 0, `no uncaught page errors (${cerrs.join("; ") || "none"})`);
+    check(c.appOverflowX === "hidden",
+      `.app clips horizontal overflow at 800px (overflow-x: ${c.appOverflowX})`);
+    check(c.docScroll <= c.docClient + 1,
+      `stray wide child does not push the page sideways (scrollWidth ${c.docScroll} ≤ clientWidth ${c.docClient} + 1)`);
   } finally {
     await browser.close();
   }

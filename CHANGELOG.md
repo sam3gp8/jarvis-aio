@@ -1,3 +1,11 @@
+## [9.374.0] — Portrait-tablet layout: clip stray horizontal overflow (601–900px)
+
+### Fixed
+
+- **A stray wide element no longer shoves the whole page sideways on a portrait tablet.** `.app` only clipped horizontal overflow at ≤600px, so between 601 and 900px a single unbreakable child — a long log line, a wide settings row — could push the page over instead of scrolling inside the panel. The clip now covers the whole ≤900px mobile range. The tab bar and masthead already scroll/wrap at every width (9.372.0); this closes the last gap. CSS-only — the desktop layout is untouched. (thanks **@illuminaticaxt-glitch**)
+
+A headless-Chromium regression test now injects an over-wide child at 800px and asserts the page cannot scroll sideways, so this class of overflow can't quietly return.
+
 ## [9.373.0] — Floor-plan satellite: imagery that actually renders, plus worldwide open-data sources
 
 Follow-up to 9.371.0's open-imagery floor-plan background, which drew **no satellite tiles** for some locations and in a custom URL.
