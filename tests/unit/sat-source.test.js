@@ -117,14 +117,10 @@ const evil = { x: 0, y: 0, w: 1, h: 1, url: 'https://h/{z}"/><script>alert(1)</s
 inner = ctx._satTilesInner([evil], { rot: 0, opacity: 1 });
 check('custom href cannot break out of the attribute', !inner.includes('"/><script>') && inner.includes('&quot;/&gt;&lt;script&gt;'));
 
-// 9b) ESRI (opt-in) + German WMS presets — the two fixed choices added next
-//     to Custom. ESRI is never the default; unknown src values fall back to auto.
+// 9b) No built-in proprietary provider: 'esri' (and any unknown src)
+//     falls back to auto — open data only. German WMS presets next.
 ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'esri' };
-s = ctx._satSettings();
-check('esri src survives settings', s.src === 'esri');
-let esriAct = ctx._satActiveSource();
-check('esri -> World_Imagery z/row/col template', !!esriAct && esriAct.template === 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}' && esriAct.scheme === 'xyz' && esriAct.maxzoom === 19);
-check('esri fill maps {y}->row, {x}->col', ctx._satFillTileUrl(esriAct, 3, 2, 1) === 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/3/1/2');
+check('esri src falls back to auto (removed)', ctx._satSettings().src === 'auto');
 ctx._cfg = { enabled: true, lat: 1, lon: 2, src: 'nonsense' };
 check('unknown src falls back to auto', ctx._satSettings().src === 'auto');
 

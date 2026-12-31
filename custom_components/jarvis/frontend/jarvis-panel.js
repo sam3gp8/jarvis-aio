@@ -9790,13 +9790,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const cmz = parseInt(s.custom_maxzoom, 10);
     // `src` chooses the imagery provider. 'auto' (default) = keyless
     // open-licensed orthophotos resolved for the home's coordinates (OSM
-    // Editor Layer Index). 'esri' = Esri World Imagery, opt-in only: its
-    // tiles are free to fetch but NOT open-licensed (proprietary Esri /
-    // Maxar terms — no open-data reuse right), so it is never the default.
-    // 'wms' = a German state DOP20 WMS preset (the Autogarden preset list,
-    // rendered as per-tile EPSG:3857 GetMap requests like Auto's WMS path).
-    // 'custom' = a user-supplied XYZ/TMS/{bbox} tile URL template. Legacy
-    // settings saved before this field default to 'auto'.
+    // Editor Layer Index). 'wms' = strictly GetMap: German state DOP20
+    // presets (the Autogarden preset list) plus ELI WMS layers, rendered
+    // as per-tile EPSG:3857 requests like Auto's WMS path. 'custom' = a
+    // user-supplied XYZ/TMS/{bbox} tile URL template. Legacy settings
+    // saved before this field default to 'auto'. No built-in proprietary
+    // provider (e.g. Esri) — open data only.
     return {
       enabled: s.enabled === true,
       lat: num(s.lat), lon: num(s.lon),
@@ -9805,7 +9804,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       zoom: (zoom >= 12 && zoom <= 19) ? zoom : 17,
       opacity: (op != null && op >= 0.1 && op <= 1) ? op : 0.85,
       ox: num(s.ox), oy: num(s.oy),
-      src: (['auto', 'esri', 'wms', 'custom'].includes(s.src) ? s.src : 'auto'),
+      src: (['auto', 'wms', 'custom'].includes(s.src) ? s.src : 'auto'),
       custom_url: (typeof s.custom_url === 'string') ? s.custom_url.trim() : '',
       custom_maxzoom: (cmz >= 12 && cmz <= 23) ? cmz : 19,
       wms_preset: (typeof s.wms_preset === 'string') ? s.wms_preset.trim() : '',
@@ -9948,12 +9947,6 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
   _satActiveSource() {
     const s = this._satSettings();
-    if (s.src === 'esri') {
-      // Esri REST tile order is z/row/col (z/ty/tx) — NOT OGC XYZ z/x/y.
-      // _satFillTileUrl substitutes by token name, so {z}/{y}/{x} maps
-      // {y}->row, {x}->col correctly. Opt-in only (see _satSettings).
-      return { template: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', scheme: 'xyz', maxzoom: 19 };
-    }
     if (s.src === 'wms') return this._satWmsChoice();
     if (s.src === 'custom') {
       const u = (s.custom_url || '').trim();
@@ -10351,22 +10344,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const r = this._satResolved, meta = this._satResolveMeta || {};
     // Privacy, on hover: tiles are fetched by the browser directly from the
     // provider, so the provider sees the browser's IP and can infer the
-    // approximate location from the tiles requested. ESRI additionally is
-    // proprietary (not open data). Shown as a hover tooltip on the ⓘ next
-    // to the source picker, plus a persistent line for ESRI.
-    const privacy = 'Privacy: tiles are loaded directly by your browser from the imagery provider — the provider sees your IP address and can work out your approximate location from the tiles requested. Nothing goes to JARVIS. ESRI is proprietary (Esri/Maxar terms), not open data — opt-in only, attribution required. Open-data sources (Auto, German WMS presets) are CC-BY / dl-de.';
+    // approximate location from the tiles requested. Shown as a hover
+    // tooltip on the ⓘ next to the source picker.
+    const privacy = 'Privacy: tiles are loaded directly by your browser from the imagery provider — the provider sees your IP address and can work out your approximate location from the tiles requested. Nothing goes to JARVIS. All built-in sources are open data (CC-BY / dl-de).';
     let h = '<div class="fp-bg-row"><label class="cam-lbl">Imagery source <select id="fp-sat-src" class="op-field"' + dis + '>'
       + '<option value="auto"' + (s.src === 'auto' ? ' selected' : '') + '>Auto \u2014 open data</option>'
-      + '<option value="esri"' + (s.src === 'esri' ? ' selected' : '') + '>ESRI World Imagery (opt-in)</option>'
       + '<option value="wms"' + (s.src === 'wms' ? ' selected' : '') + '>WMS \u2014 open data (all countries)</option>'
       + '<option value="custom"' + (s.src === 'custom' ? ' selected' : '') + '>Custom tile URL</option>'
       + '</select></label>'
       + '<span title="' + privacy + '" style="cursor:help;color:var(--text-dim);font-size:11px;">\u24d8</span>'
       + ((s.src === 'auto' || s.src === 'wms') ? '<button class="ctrl" id="fp-sat-refresh" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Re-check for open imagery at your coordinates">\u21bb Refresh sources</button>' : '')
       + '</div>';
-    if (s.src === 'esri') {
-      h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">ESRI World Imagery \u2014 proprietary, not open data (Esri/Maxar terms). Your browser fetches the tiles directly from Esri, so Esri sees your IP and your approximate location. Opt-in only; attribution: Esri, Maxar, Earthstar Geographics.</div>';
-    } else if (s.src === 'wms') {
+    if (s.src === 'wms') {
       // Contextual picker: only the areas the coordinates detect. German
       // presets appear only inside a state bbox; ELI layers (already
       // coordinate-resolved, German-preset duplicates removed) are grouped
@@ -14778,7 +14767,7 @@ ${this._renderExcludedEntities(d)}
       // from the auto view never wipes a saved custom URL, and vice-versa.
       const cur = this._satSettings();
       const _srcVal = q('fp-sat-src') ? q('fp-sat-src').value : cur.src;
-      const _src = ['auto', 'esri', 'wms', 'custom'].includes(_srcVal) ? _srcVal : cur.src;
+      const _src = ['auto', 'wms', 'custom'].includes(_srcVal) ? _srcVal : cur.src;
       return {
         enabled: !!(q('fp-sat-on') && q('fp-sat-on').checked),
         lat: _pf(q('fp-sat-lat')), lon: _pf(q('fp-sat-lon')),
