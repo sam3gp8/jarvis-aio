@@ -21332,7 +21332,11 @@ ${this._renderExcludedEntities(d)}
     /* the search box wraps to the left edge here; a right-aligned dropdown
        would hang off the left side of the screen */
     .gsearch-results { right: auto; left: 0; }
-    .app { padding: 12px; gap: 12px; }
+    /* Belt-and-braces for portrait tablets (601–900px): a stray unbreakable
+       child (long log line, wide settings row) must clip inside the panel
+       instead of pushing the whole page sideways. The ≤600px rule below
+       already did this; extend it to the whole MOBILE range. */
+    .app { padding: 12px; gap: 12px; overflow-x: hidden; }
     .grid { grid-template-columns: 1fr; }
     /* On mobile the hamburger appears, so the masthead would have four grid
        children fighting over three columns — the brand (the flexible middle
