@@ -1317,6 +1317,7 @@ async def ws_get_panel_data(
                 "floor_plan_bg_opacity": _runtime_opt(hass, entry, "floor_plan_bg_opacity", ""),
                 "floor_plan_property":  _get_runtime_json(hass, entry, "floor_plan_property", {}),
                 "weather3d_forecast_scrubber": bool(_runtime_opt(hass, entry, "weather3d_forecast_scrubber", True)),
+                "weather3d_sun_shadows":       bool(_runtime_opt(hass, entry, "weather3d_sun_shadows", True)),
                 "weather3d_weather_entity":    _runtime_opt(hass, entry, "weather3d_weather_entity", []),
                 "weather3d_cloud_sensor":      _runtime_opt(hass, entry, "weather3d_cloud_sensor", []),
                 "weather3d_precip_sensor":     _runtime_opt(hass, entry, "weather3d_precip_sensor", []),
@@ -2060,6 +2061,7 @@ PANEL_WRITABLE_KEYS = {
     "arrival_greeting_cooldown_min", # int: minutes before the same resident is greeted again
     # 3D Residence weather overlay — Tier 4 (localized forecast + local sensor overrides, display-only)
     "weather3d_forecast_scrubber",   # bool: show the hourly forecast time-scrubber on the 3D weather overlay (default on)
+    "weather3d_sun_shadows",         # bool: cast a sun-position ground shadow across the 3D Residence (default on, display-only)
     "weather3d_weather_entity",      # list (first used): explicit weather.* entity for the overlay (blank = auto: weather.home → forecast_home → first)
     "weather3d_cloud_sensor",        # list (first used): local cloud-cover % sensor to override the weather entity's cloud coverage
     "weather3d_precip_sensor",       # list (first used): local precipitation-rate sensor (mm/h etc.) to override precipitation intensity

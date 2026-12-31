@@ -955,5 +955,55 @@ check('exposes normalizeForecastList', typeof WX.normalizeForecastList === 'func
   check('controller.destroy after scrub does not throw', true);
 }
 
+// ── Tier 3: sun-position directional ground shadow ──────────────────────────
+if (typeof WX.computeSunShadow === 'function') {
+  check('Tier 3 exports computeSunShadow', typeof WX.computeSunShadow === 'function');
+
+  const mk = (elev, az, cond, extra) => WX.extractWeatherSample({
+    'weather.home': { state: cond || 'sunny', attributes: Object.assign({ cloud_coverage: 0 }, extra || {}) },
+    'sun.sun': { state: elev > 0 ? 'above_horizon' : 'below_horizon', attributes: { elevation: elev, azimuth: az } },
+  });
+
+  // no meaningful cast: night, sun at/under the horizon, unavailable, or no azimuth
+  check('no shadow at night (sun below horizon)', WX.computeSunShadow(mk(-10, 180, 'clear-night'), 0) === null);
+  check('no shadow when the sun is at/under the horizon (<=3 deg)', WX.computeSunShadow(mk(2, 180, 'sunny'), 0) === null);
+  check('no shadow when the sample is unavailable', WX.computeSunShadow(WX.extractWeatherSample({}), 0) === null);
+  check('no shadow without a sun azimuth', WX.computeSunShadow(mk(40, null, 'sunny'), 0) === null);
+
+  // direction: the sun to the right of the view casts the shadow left (ox<0), and vice versa
+  const sRight = WX.computeSunShadow(mk(35, 90, 'sunny'), 0);   // az-theta=90  -> su=+1
+  const sLeft  = WX.computeSunShadow(mk(35, 270, 'sunny'), 0);  // az-theta=-90 -> su=-1
+  check('sun on the right casts the shadow left (ox<0)', !!sRight && sRight.ox < 0, sRight);
+  check('sun on the left casts the shadow right (ox>0)', !!sLeft && sLeft.ox > 0, sLeft);
+  check('shadow direction tracks the view angle (theta)',
+    (() => { const a = WX.computeSunShadow(mk(35, 90, 'sunny'), 0); const b = WX.computeSunShadow(mk(35, 90, 'sunny'), 90); return !!a && !!b && Math.abs(a.ox) > Math.abs(b.ox); })());
+
+  // elevation: a low sun casts a longer, farther-offset shadow than a high sun
+  const sLow = WX.computeSunShadow(mk(8, 90, 'sunny'), 0);
+  const sHigh = WX.computeSunShadow(mk(65, 90, 'sunny'), 0);
+  check('low sun casts a longer shadow than a high sun', sLow.elong > sHigh.elong, { low: sLow.elong, high: sHigh.elong });
+  check('low sun offsets the shadow farther than a high sun', Math.abs(sLow.ox) > Math.abs(sHigh.ox), { low: sLow.ox, high: sHigh.ox });
+
+  // clarity: heavy overcast washes the shadow out relative to a clear sky
+  const sClear = WX.computeSunShadow(mk(40, 120, 'sunny', { cloud_coverage: 0 }), 0);
+  const sCloud = WX.computeSunShadow(mk(40, 120, 'cloudy', { cloud_coverage: 100 }), 0);
+  check('a clear sky casts a stronger shadow than heavy overcast',
+    !!sClear && (sCloud === null || sClear.opacity > sCloud.opacity), { clear: sClear && sClear.opacity, cloud: sCloud && sCloud.opacity });
+
+  // bounds + a stable signature for cheap re-render gating
+  check('shadow opacity stays within 0..0.5', sClear.opacity >= 0 && sClear.opacity <= 0.5, sClear.opacity);
+  check('shadow spec carries a stable signature string', typeof sClear.sig === 'string' && sClear.sig.length > 0, sClear.sig);
+
+  // renderSVG honours the spec: a rotated, opacity-scaled ground-shadow ellipse
+  if (typeof window.JARVIS3D !== 'undefined' && typeof window.JARVIS3D.renderSVG === 'function') {
+    const svgSun = window.JARVIS3D.renderSVG({ theta: 35, sunShadow: sRight });
+    const svgNone = window.JARVIS3D.renderSVG({ theta: 35 });
+    check('renderSVG applies a rotated, faded shadow when a sun spec is given',
+      /url\(#sh3\)/.test(svgSun) && /opacity=/.test(svgSun) && /rotate\(/.test(svgSun));
+    check('renderSVG keeps a plain centered shadow when no sun spec is given',
+      /url\(#sh3\)/.test(svgNone), true);
+  }
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
