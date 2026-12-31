@@ -9788,11 +9788,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const rot = num(s.rot), mpu = num(s.mpu), op = num(s.opacity);
     const zoom = parseInt(s.zoom, 10);
     const cmz = parseInt(s.custom_maxzoom, 10);
-    // `src` chooses the imagery provider. 'auto' = keyless open-licensed
-    // orthophotos resolved for the home's coordinates (OSM Editor Layer
-    // Index); 'custom' = a user-supplied XYZ/TMS tile URL template. Legacy
-    // settings saved before this field default to 'auto' (the old built-in
-    // Esri layer was removed — its tiles aren't licensed for this re-use).
+    // `src` chooses the imagery provider. 'auto' (default) = keyless
+    // open-licensed orthophotos resolved for the home's coordinates (OSM
+    // Editor Layer Index). 'esri' = Esri World Imagery, opt-in only: its
+    // tiles are free to fetch but NOT open-licensed (proprietary Esri /
+    // Maxar terms — no open-data reuse right), so it is never the default.
+    // 'wms' = a German state DOP20 WMS preset (the Autogarden preset list,
+    // rendered as per-tile EPSG:3857 GetMap requests like Auto's WMS path).
+    // 'custom' = a user-supplied XYZ/TMS/{bbox} tile URL template. Legacy
+    // settings saved before this field default to 'auto'.
     return {
       enabled: s.enabled === true,
       lat: num(s.lat), lon: num(s.lon),
@@ -9801,9 +9805,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       zoom: (zoom >= 12 && zoom <= 19) ? zoom : 17,
       opacity: (op != null && op >= 0.1 && op <= 1) ? op : 0.85,
       ox: num(s.ox), oy: num(s.oy),
-      src: (s.src === 'custom') ? 'custom' : 'auto',
+      src: (['auto', 'esri', 'wms', 'custom'].includes(s.src) ? s.src : 'auto'),
       custom_url: (typeof s.custom_url === 'string') ? s.custom_url.trim() : '',
       custom_maxzoom: (cmz >= 12 && cmz <= 23) ? cmz : 19,
+      wms_preset: (typeof s.wms_preset === 'string') ? s.wms_preset.trim() : '',
     };
   }
   async _saveSatSettings(s) {
@@ -9816,8 +9821,59 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // usable yet (auto not resolved / invalid custom URL). Pure + synchronous so
   // the tile builder can call it on every pan. Returns {template, scheme,
   // maxzoom}; `scheme === 'tms'` means the row (y) is flipped.
+  // The German-state DOP20 WMS presets (Autogarden's preset list, verbatim
+  // url/layers/attribution/bbox). Rendered through the same per-tile
+  // EPSG:3857 GetMap path as Auto's WMS layers — no single-image special
+  // case. `bbox` is [minLon, minLat, maxLon, maxLat] for the auto-pick.
+  _satWmsPresets() {
+    return [
+      { key: 'bb', name: 'Berlin/Brandenburg (DOP20)', url: 'https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms', layers: 'bebb_dop20c', attribution: '© GeoBasis-DE/LGB, © Geoportal Berlin, dl-de/by-2-0', bbox: [11.229, 51.306, 14.77, 53.573] },
+      { key: 'by', name: 'Bayern (DOP20)', url: 'https://geoservices.bayern.de/od/wms/dop/v1/dop20', layers: 'by_dop20c', attribution: '© Bayerische Vermessungsverwaltung, CC BY 4.0', bbox: [8.958, 47.163, 14.033, 50.588] },
+      { key: 'bw', name: 'Baden-Württemberg (DOP20)', url: 'https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C', layers: 'IMAGES_DOP_20_RGB', attribution: 'LGL-BW ({year}) Datenlizenz Deutschland – Namensnennung – Version 2.0, www.lgl-bw.de', bbox: [7.5, 47.5, 10.5, 49.8] },
+      { key: 'hb', name: 'Bremen (DOP20)', url: 'https://geodienste.bremen.de/wms_dop20_2023', layers: 'DOP20_2023_HB,DOP20_2023_BHV', attribution: '© Landesamt GeoInformation Bremen, CC BY', bbox: [8.46, 53.006, 9.014, 53.613] },
+      { key: 'he', name: 'Hessen (DOP)', url: 'https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows', layers: 'he_dop_rgb', attribution: 'Geobasisdaten © HVBG', bbox: [7.419, 49.25, 10.5, 51.76] },
+      { key: 'mv', name: 'Mecklenburg-Vorpommern (DOP)', url: 'https://www.geodaten-mv.de/dienste/adv_dop', layers: 'mv_dop', attribution: '© GeoBasis-DE/M-V {year}', bbox: [10.339, 53.039, 14.477, 54.821] },
+      { key: 'ni', name: 'Niedersachsen (DOP20)', url: 'https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms', layers: 'ni_dop20', attribution: '© LGLN ({year}), CC BY 4.0', bbox: [6.506, 51.153, 11.754, 54.148] },
+      { key: 'nw', name: 'Nordrhein-Westfalen (DOP)', url: 'https://www.wms.nrw.de/geobasis/wms_nw_dop', layers: 'nw_dop_rgb', attribution: '© Geobasis NRW, dl-de/zero-2-0', bbox: [5.593, 50.058, 9.742, 52.8] },
+      { key: 'rp', name: 'Rheinland-Pfalz (DOP20)', url: 'https://geo4.service24.rlp.de/wms/rp_dop20.fcgi', layers: 'rp_dop20', attribution: '© GeoBasis-DE / LVermGeoRP ({year}), dl-de/by-2-0, www.lvermgeo.rlp.de', bbox: [6.038, 48.898, 8.618, 51.001] },
+      { key: 'sl', name: 'Saarland (DOP20)', url: 'https://geoportal.saarland.de/freewms/dop2023', layers: 'sl_dop20_rgb', attribution: '© LVGL Saarland', bbox: [6.341, 49.083, 7.438, 49.66] },
+      { key: 'sh', name: 'Schleswig-Holstein (DOP20)', url: 'https://service.gdi-sh.de/WMS_SH_DOP20col_OpenGBD', layers: 'sh_dop20_rgb', attribution: '© GeoBasis-DE/LVermGeo SH/CC BY 4.0', bbox: [7.823, 53.299, 11.416, 55.154] },
+      { key: 'th', name: 'Thüringen (DOP)', url: 'https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP', layers: 'th_dop', attribution: '© GDI-Th, CC BY 4.0', bbox: [9.855, 50.154, 12.712, 51.664] },
+    ];
+  }
+  // The preset for a point: a stored manual pick wins; otherwise the
+  // smallest state bbox containing (lat, lon) (Autogarden's rule). Pure
+  // except for the preset table, so it is unit-testable by extraction.
+  _satWmsPresetFor(lat, lon) {
+    const presets = this._satWmsPresets();
+    const s = this._satSettings();
+    if (s.wms_preset) { const hit = presets.find((p) => p.key === s.wms_preset); if (hit) return hit; }
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const area = (p) => (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]);
+    return presets.slice().sort((a, b) => area(a) - area(b))
+      .find((p) => lon >= p.bbox[0] && lon <= p.bbox[2] && lat >= p.bbox[1] && lat <= p.bbox[3]) || null;
+  }
+  _satWmsTemplate(p) {
+    // GetMap template the per-tile {bbox}/{proj}/{width}/{height} filler
+    // understands — the same shape ELI's DOP20 URL takes, built from the
+    // preset's own url + layers.
+    return p.url + (p.url.includes('?') ? '&' : '?')
+      + 'SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=' + encodeURIComponent(p.layers)
+      + '&STYLES=&CRS={proj}&WIDTH={width}&HEIGHT={height}&BBOX={bbox}&FORMAT=image/png';
+  }
   _satActiveSource() {
     const s = this._satSettings();
+    if (s.src === 'esri') {
+      // Esri REST tile order is z/row/col (z/ty/tx) — NOT OGC XYZ z/x/y.
+      // _satFillTileUrl substitutes by token name, so {z}/{y}/{x} maps
+      // {y}->row, {x}->col correctly. Opt-in only (see _satSettings).
+      return { template: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', scheme: 'xyz', maxzoom: 19 };
+    }
+    if (s.src === 'wms') {
+      const p = this._satWmsPresetFor(s.lat, s.lon);
+      if (!p) return null;
+      return { template: this._satWmsTemplate(p), scheme: 'wms', maxzoom: 19 };
+    }
     if (s.src === 'custom') {
       const u = (s.custom_url || '').trim();
       if (!/^https?:\/\//i.test(u)) return null;
@@ -10212,18 +10268,38 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _renderSatImagerySource(s) {
     const dis = s.enabled ? '' : ' disabled';
     const r = this._satResolved, meta = this._satResolveMeta || {};
+    // Privacy, on hover: tiles are fetched by the browser directly from the
+    // provider, so the provider sees the browser's IP and can infer the
+    // approximate location from the tiles requested. ESRI additionally is
+    // proprietary (not open data). Shown as a hover tooltip on the ⓘ next
+    // to the source picker, plus a persistent line for ESRI.
+    const privacy = 'Privacy: tiles are loaded directly by your browser from the imagery provider — the provider sees your IP address and can work out your approximate location from the tiles requested. Nothing goes to JARVIS. ESRI is proprietary (Esri/Maxar terms), not open data — opt-in only, attribution required. Open-data sources (Auto, German WMS presets) are CC-BY / dl-de.';
     let h = '<div class="fp-bg-row"><label class="cam-lbl">Imagery source <select id="fp-sat-src" class="op-field"' + dis + '>'
-      + '<option value="auto"' + (s.src !== 'custom' ? ' selected' : '') + '>Auto \u2014 open data</option>'
+      + '<option value="auto"' + (s.src === 'auto' ? ' selected' : '') + '>Auto \u2014 open data</option>'
+      + '<option value="esri"' + (s.src === 'esri' ? ' selected' : '') + '>ESRI World Imagery (opt-in)</option>'
+      + '<option value="wms"' + (s.src === 'wms' ? ' selected' : '') + '>WMS \u2014 German states (DOP20)</option>'
       + '<option value="custom"' + (s.src === 'custom' ? ' selected' : '') + '>Custom tile URL</option>'
       + '</select></label>'
-      + (s.src !== 'custom' ? '<button class="ctrl" id="fp-sat-refresh" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Re-check for open imagery at your coordinates">\u21bb Refresh sources</button>' : '')
+      + '<span title="' + privacy + '" style="cursor:help;color:var(--text-dim);font-size:11px;">\u24d8</span>'
+      + (s.src === 'auto' ? '<button class="ctrl" id="fp-sat-refresh" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Re-check for open imagery at your coordinates">\u21bb Refresh sources</button>' : '')
       + '</div>';
+    if (s.src === 'esri') {
+      h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">ESRI World Imagery \u2014 proprietary, not open data (Esri/Maxar terms). Your browser fetches the tiles directly from Esri, so Esri sees your IP and your approximate location. Opt-in only; attribution: Esri, Maxar, Earthstar Geographics.</div>';
+    } else if (s.src === 'wms') {
+      const p = this._satWmsPresetFor(s.lat, s.lon);
+      h += '<div class="fp-bg-row"><label class="cam-lbl">State preset <select id="fp-sat-wms-preset" class="op-field"' + dis + '>'
+        + '<option value=""' + (!s.wms_preset ? ' selected' : '') + '>Auto \u2014 by coordinates</option>'
+        + this._satWmsPresets().map((pr) => '<option value="' + pr.key + '"' + (s.wms_preset === pr.key ? ' selected' : '') + '>' + this._esc(pr.name) + '</option>').join('')
+        + '</select></label></div>';
+      if (p) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Using <b>' + this._esc(p.name) + '</b> \u00b7 \u00a9 ' + this._esc(String(p.attribution || '').replace('{year}', String(new Date().getFullYear()))) + '</div>';
+      else h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">No German state preset covers these coordinates \u2014 pick a state manually or use Custom.</div>';
+    }
     if (s.src === 'custom') {
       h += '<div class="fp-bg-row"><label class="cam-lbl" style="flex:1 1 100%;min-width:0;">Tile URL template '
         + '<input id="fp-sat-custom-url" class="op-field" type="text" placeholder="https://.../{z}/{x}/{y}.jpg" value="' + this._esc(s.custom_url || '') + '"' + dis + ' style="width:100%;"></label></div>'
         + '<div class="fp-bg-row"><label class="cam-lbl">Max zoom <input id="fp-sat-custom-mz" class="op-field" type="number" min="12" max="23" step="1" value="' + s.custom_maxzoom + '"' + dis + '></label></div>'
         + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Use {z}/{x}/{y} for standard XYZ, or {-y} for TMS row order. For an ArcGIS/WMS server, paste its export URL with a {bbox} token \u2014 e.g. \u2026/MapServer/export?f=image&format=jpg&bbox={bbox}&bboxSR=3857&imageSR=3857&size={width},{height} \u2014 and each tile is requested in EPSG:3857. Only your browser fetches these tiles \u2014 make sure the source permits your use.</div>';
-    } else if (s.enabled) {
+    } else if (s.enabled && s.src === 'auto') {
       if (r && r.url) {
         const yr = String(r.end_date || r.start_date || '').slice(0, 4);
         const attr = r.attribution_text || r.name || '';
@@ -14609,7 +14685,8 @@ ${this._renderExcludedEntities(d)}
       // (the custom-URL inputs only exist when src === 'custom'), so a save
       // from the auto view never wipes a saved custom URL, and vice-versa.
       const cur = this._satSettings();
-      const _src = q('fp-sat-src') ? (q('fp-sat-src').value === 'custom' ? 'custom' : 'auto') : cur.src;
+      const _srcVal = q('fp-sat-src') ? q('fp-sat-src').value : cur.src;
+      const _src = ['auto', 'esri', 'wms', 'custom'].includes(_srcVal) ? _srcVal : cur.src;
       return {
         enabled: !!(q('fp-sat-on') && q('fp-sat-on').checked),
         lat: _pf(q('fp-sat-lat')), lon: _pf(q('fp-sat-lon')),
@@ -14621,6 +14698,7 @@ ${this._renderExcludedEntities(d)}
         src: _src,
         custom_url: q('fp-sat-custom-url') ? q('fp-sat-custom-url').value.trim() : cur.custom_url,
         custom_maxzoom: q('fp-sat-custom-mz') ? (parseInt(q('fp-sat-custom-mz').value, 10) || cur.custom_maxzoom) : cur.custom_maxzoom,
+        wms_preset: q('fp-sat-wms-preset') ? q('fp-sat-wms-preset').value : cur.wms_preset,
       };
     };
     const _satSave = async () => {
@@ -14640,6 +14718,8 @@ ${this._renderExcludedEntities(d)}
     if (_satCustomUrl) _satCustomUrl.addEventListener('change', _satSave);
     const _satCustomMz = this.shadowRoot.querySelector('#fp-sat-custom-mz');
     if (_satCustomMz) _satCustomMz.addEventListener('change', _satSave);
+    const _satWmsPreset = this.shadowRoot.querySelector('#fp-sat-wms-preset');
+    if (_satWmsPreset) _satWmsPreset.addEventListener('change', _satSave);
     const _satRefresh = this.shadowRoot.querySelector('#fp-sat-refresh');
     if (_satRefresh) _satRefresh.addEventListener('click', () => { this._ensureSatResolved(true); });
     // When the layer is on and set to auto, make sure a layer is resolved.

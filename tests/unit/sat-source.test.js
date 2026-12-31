@@ -18,7 +18,7 @@ function grab(name) {
   return src.slice(i, j + 4);
 }
 const ctx = {};
-for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc']) {
+for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc', '_satWmsPresets', '_satWmsPresetFor', '_satWmsTemplate']) {
   ctx[k] = eval('(' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ')');
 }
 // _satPickWorkingLayer is an async method — extract it handling the `async ` prefix.
@@ -116,6 +116,32 @@ check('wms href keeps query, & escaped', inner.includes('bbox=1,2,3,4&amp;f=imag
 const evil = { x: 0, y: 0, w: 1, h: 1, url: 'https://h/{z}"/><script>alert(1)</script>' };
 inner = ctx._satTilesInner([evil], { rot: 0, opacity: 1 });
 check('custom href cannot break out of the attribute', !inner.includes('"/><script>') && inner.includes('&quot;/&gt;&lt;script&gt;'));
+
+// 9b) ESRI (opt-in) + German WMS presets — the two fixed choices added next
+//     to Custom. ESRI is never the default; unknown src values fall back to auto.
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'esri' };
+s = ctx._satSettings();
+check('esri src survives settings', s.src === 'esri');
+let esriAct = ctx._satActiveSource();
+check('esri -> World_Imagery z/row/col template', !!esriAct && esriAct.template === 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}' && esriAct.scheme === 'xyz' && esriAct.maxzoom === 19);
+check('esri fill maps {y}->row, {x}->col', ctx._satFillTileUrl(esriAct, 3, 2, 1) === 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/3/1/2');
+ctx._cfg = { enabled: true, lat: 1, lon: 2, src: 'nonsense' };
+check('unknown src falls back to auto', ctx._satSettings().src === 'auto');
+
+// 9c) WMS presets: auto-pick by coordinates (smallest containing bbox),
+//     a stored manual pick wins, outside Germany -> null.
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' };
+check('wms auto-pick -> Niedersachsen', ctx._satWmsPresetFor(52.34539, 10.39986) && ctx._satWmsPresetFor(52.34539, 10.39986).key === 'ni');
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms', wms_preset: 'bw' };
+check('stored wms_preset wins over coordinates', ctx._satWmsPresetFor(52.34539, 10.39986).key === 'bw');
+ctx._cfg = { enabled: true, lat: 40.1, lon: -75.2, src: 'wms' };
+check('wms outside Germany -> null', ctx._satWmsPresetFor(40.1, -75.2) === null);
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' };
+let wmsAct = ctx._satActiveSource();
+check('wms -> ni GetMap template, scheme wms', !!wmsAct && wmsAct.scheme === 'wms' && wmsAct.template.includes('opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms') && wmsAct.template.includes('LAYERS=ni_dop20') && wmsAct.template.includes('{bbox}'));
+let wmsFill = ctx._satFillTileUrl(wmsAct, 18, 136000, 88000);
+check('wms preset fill leaves no tokens', !/\{(bbox|proj|width|height)\}/.test(wmsFill) && wmsFill.includes('CRS=EPSG:3857') && wmsFill.includes('WIDTH=256') && wmsFill.includes('BBOX='), wmsFill.slice(0, 120));
+check('preset table has 12 states', ctx._satWmsPresets().length === 12);
 
 // 10) _satPickWorkingLayer selection (async; _probeTile + tile math stubbed so
 //     the choice is tested without a network). Locks in: pick the earliest layer
