@@ -9855,6 +9855,15 @@ ${this._renderExcludedEntities(d)}
           <button class="cam-diag-btn" id="diag-download" title="Download JARVIS's full diagnostics as a JSON file (credential-redacted) — for sharing when reporting an issue.">⬇ DOWNLOAD DIAG</button>
           <button class="cam-diag-btn" id="soak-export" title="Export MCU certification soak evidence as one JSON file (metrics-only, credential- and PII-scrubbed) — for an M23 certification soak and sign-off.">⬇ EXPORT SOAK</button>
         </div>
+        <div class="toggle-row">
+          <span class="toggle-label">Restart-tolerant soak</span>
+          <span class="toggle-desc">Accrue certification-soak uptime across restarts instead of resetting on every reboot. Qualifying hours add up on one frozen build, so an install without multi-hour backup power can still reach the 72h soak. Switching builds or a crash-loop still restarts the window.</span>
+          <button class="toggle-btn ${(d.config?.soak_restart_tolerant !== false) ? 'on' : 'off'}"
+            data-cfg-key="soak_restart_tolerant"
+            data-cfg-val="${(d.config?.soak_restart_tolerant !== false) ? 'false' : 'true'}">
+            ${(d.config?.soak_restart_tolerant !== false) ? 'ON' : 'OFF'}
+          </button>
+        </div>
         <div class="diag-body" id="diag-body">
           <div class="mmwave-empty">Loading…</div>
         </div>
