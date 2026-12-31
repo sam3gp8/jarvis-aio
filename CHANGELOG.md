@@ -1,3 +1,11 @@
+## [9.370.0] — Floor-planner camera-model picker
+
+Set a camera's coverage cone from its make and model instead of hunting for lens specs. Each camera in the floor planner's **📌 Model & FOV** helper now has a type-to-search **camera model** picker; choosing a model fills its horizontal field-of-view and, when the manufacturer publishes one, its night-vision range. Typing the FOV and range by hand still works, and existing saved floor plans are untouched.
+
+- **75 models across 15 brands**, cameras and video doorbells — Lorex, Ring, Google Nest, Blink, Arlo, Wyze, TP-Link Tapo & Kasa, Reolink, Amcrest, Swann, Ubiquiti UniFi Protect, Hikvision, Dahua and Axis. Every entry's field-of-view and range come from the manufacturer's published spec sheet; the list is local (no network) and extended by one object per model.
+- **Honest figures.** Horizontal angles are used directly; a spec that publishes only a diagonal is converted with the sensor aspect ratio; a varifocal lens fills at its widest angle and notes the range; a pan/tilt (PTZ) camera fills only its current-facing angle and is flagged, with no invented pan range. The range is seeded from the published infrared night-vision reach (the dark worst case) — raise it for daytime. A model whose only published angle is unlabelled or otherwise not convertible to a horizontal figure is left out rather than estimated.
+- Frontend-only: no config schema, WebSocket, or stored-data change. The chosen model is an optional per-camera field that appears only once a model is picked, so older saved plans load unchanged. New unit tests (`tests/unit/cam-models.test.js`) and the previously-orphaned `cam-fov.test.js` are wired into frontend CI.
+
 ## [9.369.0] — Stop false intrusion alarms from a flaky perimeter sensor
 
 Fixes a class of nuisance intrusion alerts where a flaky door/window/garage contact (or tilt) sensor that keeps dropping to `unavailable`/`unknown` and bouncing back was misread as a door opening, re-alerting roughly every few minutes even though the opening never actually happened. A door contact was also sometimes announced as "motion." The guardrails are unchanged: a real break-in still alerts, including when the camera is offline or cannot see the entry.
