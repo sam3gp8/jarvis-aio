@@ -9922,6 +9922,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
   // One ELI layer as an active source, with display name/attribution.
   _satLayerAct(L) {
+    // Defense-in-depth: the ELI resolver only ever yields http(s) URLs, but
+    // never promote a non-http(s) string to a tile template (mirrors the
+    // Custom-URL guard). A bad URL returns null so the caller fails closed.
+    if (!L || typeof L.url !== 'string' || !/^https?:/i.test(L.url)) return null;
     return {
       template: L.url,
       scheme: (L.tile_scheme === 'tms') ? 'tms' : ((L.tile_scheme === 'wms' || L.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz'),
@@ -9946,7 +9950,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // for the detected area (German presets in Germany, ELI layers elsewhere).
     if (s.wms_preset && s.wms_preset.startsWith('eli:')) {
       const L = layers.find((l) => l && ('eli:' + l.id) === s.wms_preset);
-      if (L) return this._satLayerAct(L);
+      if (L) { const a = this._satLayerAct(L); if (a) return a; }
     } else if (s.wms_preset) {
       const p = this._satWmsPresets().find((pr) => pr.key === s.wms_preset);
       if (p && Number.isFinite(s.lat) && Number.isFinite(s.lon)

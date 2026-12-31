@@ -169,6 +169,22 @@ ctx._satWmsLayers = [];
 check('wms choice: no layers, outside Germany -> null', ctx._satWmsChoice() === null);
 check('wms choice via _satActiveSource (German)', (ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' }, ctx._satActiveSource()).name === 'Niedersachsen (DOP20)');
 
+// 9f) Defense-in-depth: _satLayerAct refuses a non-http(s) resolver URL
+//     (mirrors the Custom-URL guard). A sole bad WMS layer fails closed to
+//     null; a bad manual 'eli:' pick falls through to a valid WMS layer.
+check('layer act: http(s) url -> act', (() => { const a = ctx._satLayerAct({ url: 'https://ok/?BBOX={bbox}', tile_scheme: 'wms', max_zoom: 18, name: 'OK' }); return a && a.template === 'https://ok/?BBOX={bbox}' && a.scheme === 'wms'; })());
+check('layer act: javascript: url -> null', ctx._satLayerAct({ url: 'javascript:alert(1)//{bbox}', tile_scheme: 'wms', max_zoom: 18 }) === null);
+check('layer act: protocol-relative url -> null', ctx._satLayerAct({ url: '//evil/?BBOX={bbox}', tile_scheme: 'wms' }) === null);
+ctx._satWmsLayers = [{ id: 'bad', name: 'Bad', url: 'javascript:evil//{bbox}', tile_scheme: 'wms', max_zoom: 18, country_code: 'US' }];
+ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms' };
+check('wms choice: a non-http(s) WMS layer fails closed to null', ctx._satWmsChoice() === null);
+ctx._satWmsLayers = [
+  { id: 'naip', name: 'NAIP', url: 'https://naip/?BBOX={bbox}', tile_scheme: 'wms', max_zoom: 18, country_code: 'US' },
+  { id: 'bad', name: 'Bad', url: 'javascript:evil//{bbox}', tile_scheme: 'wms', max_zoom: 18, country_code: 'US' },
+];
+ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms', wms_preset: 'eli:bad' };
+check('wms choice: a bad eli: pick falls through to a valid WMS layer', ctx._satWmsChoice() && ctx._satWmsChoice().name === 'NAIP');
+
 // 9e) ELI picker list drops duplicates of the German presets (same service
 //     hostname, e.g. the ELI Niedersachsen DOP20 vs the Autogarden preset).
 ctx._satWmsLayers = [
