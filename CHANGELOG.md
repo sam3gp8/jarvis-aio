@@ -1,6 +1,6 @@
-## [9.372.0] — Soak build: security hardening, bug & regression fixes, and a visual CI gate
+## [9.372.0] — Security hardening, bug & regression fixes, and a visual CI gate
 
-This is the frozen certification soak build. It fixes the reported display bugs, clears a batch of audit findings, closes a set of privately-reported security gaps **with full disclosure below**, and adds a CI regression gate so these classes of bug can't return unnoticed. No change to the safety kernel's guarantees — unlock/disarm/garage still require confirmation and step-up regardless of any setting here.
+This release fixes the reported display bugs, clears a batch of audit findings, closes a set of privately-reported security gaps **with full disclosure below**, and adds CI regression gates so these classes of bug can't return unnoticed. No change to the safety kernel's guarantees — unlock/disarm/garage still require confirmation and step-up regardless of any setting here.
 
 ### Display & layout fixes
 
