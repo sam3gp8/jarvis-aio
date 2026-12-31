@@ -9826,11 +9826,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const rot = num(s.rot), mpu = num(s.mpu), op = num(s.opacity);
     const zoom = parseInt(s.zoom, 10);
     const cmz = parseInt(s.custom_maxzoom, 10);
-    // `src` chooses the imagery provider. 'auto' = keyless open-licensed
-    // orthophotos resolved for the home's coordinates (OSM Editor Layer
-    // Index); 'custom' = a user-supplied XYZ/TMS tile URL template. Legacy
-    // settings saved before this field default to 'auto' (the old built-in
-    // Esri layer was removed — its tiles aren't licensed for this re-use).
+    // `src` chooses the imagery provider. 'auto' (default) = keyless
+    // open-licensed orthophotos resolved for the home's coordinates (OSM
+    // Editor Layer Index). 'wms' = strictly GetMap: German state DOP20
+    // presets (the Autogarden preset list) plus ELI WMS layers, rendered
+    // as per-tile EPSG:3857 requests like Auto's WMS path. 'custom' = a
+    // user-supplied XYZ/TMS/{bbox} tile URL template. Legacy settings
+    // saved before this field default to 'auto'. No built-in proprietary
+    // provider (e.g. Esri) — open data only.
     return {
       enabled: s.enabled === true,
       lat: num(s.lat), lon: num(s.lon),
@@ -9839,9 +9842,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       zoom: (zoom >= 12 && zoom <= 19) ? zoom : 17,
       opacity: (op != null && op >= 0.1 && op <= 1) ? op : 0.85,
       ox: num(s.ox), oy: num(s.oy),
-      src: (s.src === 'custom') ? 'custom' : 'auto',
+      src: (['auto', 'wms', 'custom'].includes(s.src) ? s.src : 'auto'),
       custom_url: (typeof s.custom_url === 'string') ? s.custom_url.trim() : '',
       custom_maxzoom: (cmz >= 12 && cmz <= 23) ? cmz : 19,
+      wms_preset: (typeof s.wms_preset === 'string') ? s.wms_preset.trim() : '',
     };
   }
   async _saveSatSettings(s) {
@@ -9854,23 +9858,188 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // usable yet (auto not resolved / invalid custom URL). Pure + synchronous so
   // the tile builder can call it on every pan. Returns {template, scheme,
   // maxzoom}; `scheme === 'tms'` means the row (y) is flipped.
+  // The German-state DOP20 WMS presets (Autogarden's preset list, verbatim
+  // url/layers/attribution/bbox). Rendered through the same per-tile
+  // EPSG:3857 GetMap path as Auto's WMS layers — no single-image special
+  // case. `bbox` is [minLon, minLat, maxLon, maxLat] for the auto-pick.
+  _satWmsPresets() {
+    return [
+      { key: 'bb', name: 'Berlin/Brandenburg (DOP20)', url: 'https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms', layers: 'bebb_dop20c', attribution: '© GeoBasis-DE/LGB, © Geoportal Berlin, dl-de/by-2-0', bbox: [11.229, 51.306, 14.77, 53.573] },
+      { key: 'by', name: 'Bayern (DOP20)', url: 'https://geoservices.bayern.de/od/wms/dop/v1/dop20', layers: 'by_dop20c', attribution: '© Bayerische Vermessungsverwaltung, CC BY 4.0', bbox: [8.958, 47.163, 14.033, 50.588] },
+      { key: 'bw', name: 'Baden-Württemberg (DOP20)', url: 'https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C', layers: 'IMAGES_DOP_20_RGB', attribution: 'LGL-BW ({year}) Datenlizenz Deutschland – Namensnennung – Version 2.0, www.lgl-bw.de', bbox: [7.5, 47.5, 10.5, 49.8] },
+      { key: 'hb', name: 'Bremen (DOP20)', url: 'https://geodienste.bremen.de/wms_dop20_2023', layers: 'DOP20_2023_HB,DOP20_2023_BHV', attribution: '© Landesamt GeoInformation Bremen, CC BY', bbox: [8.46, 53.006, 9.014, 53.613] },
+      { key: 'he', name: 'Hessen (DOP)', url: 'https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows', layers: 'he_dop_rgb', attribution: 'Geobasisdaten © HVBG', bbox: [7.419, 49.25, 10.5, 51.76] },
+      { key: 'mv', name: 'Mecklenburg-Vorpommern (DOP)', url: 'https://www.geodaten-mv.de/dienste/adv_dop', layers: 'mv_dop', attribution: '© GeoBasis-DE/M-V {year}', bbox: [10.339, 53.039, 14.477, 54.821] },
+      { key: 'ni', name: 'Niedersachsen (DOP20)', url: 'https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms', layers: 'ni_dop20', attribution: '© LGLN ({year}), CC BY 4.0', bbox: [6.506, 51.153, 11.754, 54.148] },
+      { key: 'nw', name: 'Nordrhein-Westfalen (DOP)', url: 'https://www.wms.nrw.de/geobasis/wms_nw_dop', layers: 'nw_dop_rgb', attribution: '© Geobasis NRW, dl-de/zero-2-0', bbox: [5.593, 50.058, 9.742, 52.8] },
+      { key: 'rp', name: 'Rheinland-Pfalz (DOP20)', url: 'https://geo4.service24.rlp.de/wms/rp_dop20.fcgi', layers: 'rp_dop20', attribution: '© GeoBasis-DE / LVermGeoRP ({year}), dl-de/by-2-0, www.lvermgeo.rlp.de', bbox: [6.038, 48.898, 8.618, 51.001] },
+      { key: 'sl', name: 'Saarland (DOP20)', url: 'https://geoportal.saarland.de/freewms/dop2023', layers: 'sl_dop20_rgb', attribution: '© LVGL Saarland', bbox: [6.341, 49.083, 7.438, 49.66] },
+      { key: 'sh', name: 'Schleswig-Holstein (DOP20)', url: 'https://service.gdi-sh.de/WMS_SH_DOP20col_OpenGBD', layers: 'sh_dop20_rgb', attribution: '© GeoBasis-DE/LVermGeo SH/CC BY 4.0', bbox: [7.823, 53.299, 11.416, 55.154] },
+      { key: 'th', name: 'Thüringen (DOP)', url: 'https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP', layers: 'th_dop', attribution: '© GDI-Th, CC BY 4.0', bbox: [9.855, 50.154, 12.712, 51.664] },
+    ];
+  }
+  // The preset for a point: a stored manual pick wins; otherwise the
+  // smallest state bbox containing (lat, lon) (Autogarden's rule). Pure
+  // except for the preset table, so it is unit-testable by extraction.
+  _satWmsPresetFor(lat, lon) {
+    const presets = this._satWmsPresets();
+    const s = this._satSettings();
+    if (s.wms_preset) { const hit = presets.find((p) => p.key === s.wms_preset); if (hit) return hit; }
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const area = (p) => (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]);
+    return presets.slice().sort((a, b) => area(a) - area(b))
+      .find((p) => lon >= p.bbox[0] && lon <= p.bbox[2] && lat >= p.bbox[1] && lat <= p.bbox[3]) || null;
+  }
+  _satWmsTemplate(p) {
+    // GetMap template the per-tile {bbox}/{proj}/{width}/{height} filler
+    // understands — the same shape ELI's DOP20 URL takes, built from the
+    // preset's own url + layers.
+    return p.url + (p.url.includes('?') ? '&' : '?')
+      + 'SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=' + encodeURIComponent(p.layers)
+      + '&STYLES=&CRS={proj}&WIDTH={width}&HEIGHT={height}&BBOX={bbox}&FORMAT=image/png';
+  }
+  // German preset by coordinates only (smallest containing bbox) — the
+  // worldwide auto-pick's German half. Pure.
+  _satGermanPresetFor(lat, lon) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const area = (p) => (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]);
+    return this._satWmsPresets().slice().sort((a, b) => area(a) - area(b))
+      .find((p) => lon >= p.bbox[0] && lon <= p.bbox[2] && lat >= p.bbox[1] && lat <= p.bbox[3]) || null;
+  }
+  // ELI layers for the WMS picker — strictly WMS (GetMap), so this source
+  // is genuinely different from Auto (which may pick XYZ/TMS tile caches
+  // and probes for the sharpest working layer). Duplicates of the German
+  // presets are dropped: the ELI resolver returns the same state DOP20
+  // service (e.g. Niedersachsen DOP20) that the Autogarden preset already
+  // lists, so showing both was a confusing double entry. Match by service
+  // hostname — the same host means the same WMS endpoint.
+  _satWmsEliLayers() {
+    const hosts = new Set(this._satWmsPresets().map((p) => { try { return new URL(p.url).hostname; } catch (_) { return null; } }));
+    return (this._satWmsLayers || []).filter((l) => {
+      if (!l || !l.url || (l.tile_scheme !== 'wms' && l.tile_scheme !== 'wms_endpoint')) return false;
+      try { return !hosts.has(new URL(l.url).hostname); } catch (_) { return true; }
+    });
+  }
+  // One ELI layer as an active source, with display name/attribution.
+  _satLayerAct(L) {
+    // Defense-in-depth: the ELI resolver only ever yields http(s) URLs, but
+    // never promote a non-http(s) string to a tile template (mirrors the
+    // Custom-URL guard). A bad URL returns null so the caller fails closed.
+    if (!L || typeof L.url !== 'string' || !/^https?:/i.test(L.url)) return null;
+    return {
+      template: L.url,
+      scheme: (L.tile_scheme === 'tms') ? 'tms' : ((L.tile_scheme === 'wms' || L.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz'),
+      maxzoom: (L.max_zoom >= 12 && L.max_zoom <= 23) ? L.max_zoom : 19,
+      name: L.name || L.id || 'open layer',
+      attribution: L.attribution_text || '',
+    };
+  }
+  // The active WMS/open-data choice, worldwide: a stored manual pick wins
+  // (German preset key, or 'eli:<id>' for a resolved ELI layer); otherwise
+  // auto-pick — German preset when the coordinates are in a state bbox,
+  // else the best ELI layer for the coordinates (WMS first, else the
+  // resolver's top-ranked layer). Returns null when nothing is resolved yet
+  // (the caller shows the finding hint instead of rendering blank).
+  _satWmsChoice() {
+    const s = this._satSettings();
+    const layers = this._satWmsLayers || [];
+    // A stored manual pick only counts while it still fits the current
+    // coordinates: a German preset whose bbox no longer contains the point,
+    // or an 'eli:' layer no longer resolved for the location, falls back to
+    // the auto-pick — so the active map always matches what the picker shows
+    // for the detected area (German presets in Germany, ELI layers elsewhere).
+    if (s.wms_preset && s.wms_preset.startsWith('eli:')) {
+      const L = layers.find((l) => l && ('eli:' + l.id) === s.wms_preset);
+      if (L) { const a = this._satLayerAct(L); if (a) return a; }
+    } else if (s.wms_preset) {
+      const p = this._satWmsPresets().find((pr) => pr.key === s.wms_preset);
+      if (p && Number.isFinite(s.lat) && Number.isFinite(s.lon)
+          && s.lon >= p.bbox[0] && s.lon <= p.bbox[2] && s.lat >= p.bbox[1] && s.lat <= p.bbox[3]) {
+        return { template: this._satWmsTemplate(p), scheme: 'wms', maxzoom: 19, name: p.name, attribution: p.attribution };
+      }
+    }
+    const de = this._satGermanPresetFor(s.lat, s.lon);
+    if (de) return { template: this._satWmsTemplate(de), scheme: 'wms', maxzoom: 19, name: de.name, attribution: de.attribution };
+    // Strictly WMS: no XYZ/TMS fallback — if no WMS layer covers the
+    // location, return null so the UI hints instead of silently using Auto's
+    // tile-cache path (that is what Auto is for).
+    const L = layers.find((l) => l && (l.tile_scheme === 'wms' || l.tile_scheme === 'wms_endpoint'));
+    return L ? this._satLayerAct(L) : null;
+  }
+  // Resolve the open-licensed ELI layers covering the coordinates for the
+  // WMS source (worldwide). Same WS call as Auto, but keeps the raw layer
+  // list (no working-layer probe) so the user can pick any of them.
+  async _ensureSatWmsResolved(force) {
+    const s = this._satSettings();
+    if (!s.enabled || s.src !== 'wms') return;
+    if (!force && (this._satWmsLayers || this._satWmsResolveInflight || this._satWmsResolveFailed)) return;
+    this._satWmsResolveInflight = true;
+    try {
+      const res = await this._hass.callWS({ type: 'jarvis/floorplan/resolve_imagery', force_refresh: !!force, limit: 25 });
+      this._satWmsLayers = (res && res.layers) || [];
+      this._satWmsResolveFailed = !this._satWmsLayers.length;
+    } catch (_) {
+      this._satWmsLayers = [];
+      this._satWmsResolveFailed = true;
+    } finally {
+      this._satWmsResolveInflight = false;
+      this._satTileKeyCache = null;
+      try { this._rerenderFloorEditor(); } catch (_) {}
+    }
+  }
   _satActiveSource() {
     const s = this._satSettings();
+    if (s.src === 'wms') return this._satWmsChoice();
     if (s.src === 'custom') {
       const u = (s.custom_url || '').trim();
-      // Only http(s) XYZ/TMS templates — blocks other URL schemes and
-      // templates missing the tile tokens (which would 404 every tile).
-      if (!/^https?:\/\//i.test(u) || !/\{z\}/.test(u) || !/\{x\}/.test(u) || !/\{-?y\}/.test(u)) return null;
+      if (!/^https?:\/\//i.test(u)) return null;
+      // A {bbox} template is an OGC-WMS / ArcGIS-export source: each tile is a
+      // GetMap/export request for that tile's EPSG:3857 extent (built in
+      // _satFillTileUrl). Otherwise require {z}/{x}/{y} (or {-y} for TMS) — a
+      // token-less URL would 404 every tile, so reject it.
+      if (/\{bbox(-epsg-3857)?\}/i.test(u)) return { template: u, scheme: 'wms', maxzoom: s.custom_maxzoom || 19 };
+      if (!/\{z\}/.test(u) || !/\{x\}/.test(u) || !/\{-?y\}/.test(u)) return null;
       return { template: u, scheme: /\{-y\}/.test(u) ? 'tms' : 'xyz', maxzoom: s.custom_maxzoom || 19 };
     }
     const r = this._satResolved;
-    if (r && r.url) return { template: r.url, scheme: (r.tile_scheme === 'tms') ? 'tms' : 'xyz', maxzoom: (r.max_zoom >= 12 && r.max_zoom <= 23) ? r.max_zoom : 19 };
+    if (r && r.url) {
+      const scheme = (r.tile_scheme === 'tms') ? 'tms' : ((r.tile_scheme === 'wms' || r.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz');
+      // _eff_maxzoom is the zoom the layer was PROVED to serve at these
+      // coordinates (_satPickWorkingLayer). It overrides ELI's advertised
+      // max_zoom, which over-promises often enough to blank the layer (USGS
+      // advertises z20 but its tile cache 404s above z16 in rural areas — the
+      // original "no image on auto" bug).
+      const mz = (r._eff_maxzoom >= 12 && r._eff_maxzoom <= 23) ? r._eff_maxzoom
+               : ((r.max_zoom >= 12 && r.max_zoom <= 23) ? r.max_zoom : 19);
+      return { template: r.url, scheme, maxzoom: mz };
+    }
     return null;
   }
   // Substitute {z}/{x}/{y} (and {-y}) in a tile template. XYZ keeps the row as
   // computed; TMS flips it (y = 2^z - 1 - y), matching normalize_tile_url.
   _satFillTileUrl(act, z, tx, ty) {
     const n = Math.pow(2, z);
+    // WMS / ArcGIS-export: the template has no {z}/{x}/{y}. Request this slippy
+    // tile's exact EPSG:3857 extent as a 256px image — it drops into the same
+    // grid slot the XYZ path uses (the renderer stretches every tile with
+    // preserveAspectRatio="none", so a per-tile bbox request aligns tile-for-
+    // tile). Pure math (no `this`) so the unit test can extract this by name.
+    if (act.scheme === 'wms') {
+      const d2r = Math.PI / 180, R = 6378137;
+      const lon = (X) => X / n * 360 - 180;
+      const lat = (Y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / n))) * 180 / Math.PI;
+      const mx = (lo) => R * lo * d2r;
+      const my = (la) => { const c = Math.max(-85.05112878, Math.min(85.05112878, la)); return R * Math.log(Math.tan(Math.PI / 4 + c * d2r / 2)); };
+      const w = mx(lon(tx)), e = mx(lon(tx + 1)), north = my(lat(ty)), south = my(lat(ty + 1));
+      const bbox = w.toFixed(3) + ',' + south.toFixed(3) + ',' + e.toFixed(3) + ',' + north.toFixed(3);
+      return String(act.template)
+        .replace(/\{bbox-epsg-3857\}/gi, bbox)
+        .replace(/\{bbox\}/gi, bbox)
+        .replace(/\{proj\}/gi, 'EPSG:3857')
+        .replace(/\{(wkid|bboxsr|imagesr|srs|crs)\}/gi, '3857')
+        .replace(/\{width\}/gi, '256')
+        .replace(/\{height\}/gi, '256');
+    }
     const flip = n - 1 - ty;
     const yy = (act.scheme === 'tms') ? flip : ty;
     return String(act.template)
@@ -9890,9 +10059,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     try {
       const res = await this._hass.callWS({ type: 'jarvis/floorplan/resolve_imagery', force_refresh: !!force });
       const layers = (res && res.layers) || [];
-      this._satResolved = layers.length ? layers[0] : null;
-      this._satResolveMeta = { count: layers.length, error: res && res.error, layers };
-      this._satResolveFailed = !this._satResolved;
+      // Don't blindly take layers[0]: ELI's advertised max_zoom over-promises,
+      // and some providers 404 at the detail zoom for a given location (the
+      // "no image" bug). Probe candidates in the browser and keep the sharpest
+      // one whose tiles actually load here.
+      const picked = await this._satPickWorkingLayer(layers, s);
+      this._satResolved = picked;
+      this._satResolveMeta = { count: layers.length, error: (res && res.error) || ((layers.length && !picked) ? 'imagery found but its tiles did not load' : null), layers, picked_id: picked && picked.id };
+      this._satResolveFailed = !picked;
     } catch (e) {
       this._satResolved = null;
       this._satResolveFailed = true;
@@ -9902,6 +10076,60 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._satTileKeyCache = null;
       try { this._rerenderFloorEditor(); } catch (_) {}
     }
+  }
+  // Choose the sharpest open layer whose imagery ACTUALLY loads at the home
+  // coordinates, probing in the browser (same host the tiles come from, so no
+  // new data leaves). ELI ranks by metadata, but advertised zoom/coverage lie
+  // often enough that layers[0] can be blank (USGS advertises z20, serves z16).
+  // Pass 1: probe every candidate at the detail zoom IN PARALLEL — nothing beats
+  // the detail zoom, so the earliest loader is optimal. Pass 2 (none did): the
+  // deepest-serving tiled layer, a bounded parallel sweep. Both passes are
+  // bounded so a total provider outage gives up in one timeout window, not
+  // minutes of sequential probes. `_eff_maxzoom` records the proven ceiling so
+  // the tile builder never asks for a zoom the provider 404s.
+  async _satPickWorkingLayer(layers, s) {
+    if (!Array.isArray(layers) || !layers.length) return null;
+    if (!Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return null;
+    const zT = (s.zoom >= 12 && s.zoom <= 19) ? s.zoom : 17;
+    const cand = layers.slice(0, 6).filter((L) => L && L.url);
+    if (!cand.length) return null;
+    const actFor = (L) => ({ template: L.url, scheme: (L.tile_scheme === 'tms') ? 'tms' : ((L.tile_scheme === 'wms' || L.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz'), maxzoom: 23 });
+    const homeUrl = (act, z) => { const t = this._satTileXY(s.lat, s.lon, z); return this._satFillTileUrl(act, z, t.x, t.y); };
+    const p1 = await Promise.all(cand.map((L) => this._probeTile(homeUrl(actFor(L), zT))));
+    for (let i = 0; i < cand.length; i++) {
+      if (p1[i]) {
+        const L = cand[i], act = actFor(L);
+        const eff = (act.scheme === 'wms') ? Math.min(Math.max(L.max_zoom || 20, zT), 21) : zT;
+        return Object.assign({}, L, { _eff_maxzoom: eff });
+      }
+    }
+    // Degenerate path: nothing served the detail zoom. WMS export serves any
+    // zoom, so a zT miss means it is unreachable — only tiled layers can have a
+    // shallower ceiling. Probe a bounded set of lower zooms across them at once.
+    const tiled = cand.filter((L) => actFor(L).scheme !== 'wms');
+    const steps = [zT - 1, zT - 2, zT - 4, 12].filter((z, i, a) => z >= 12 && z < zT && a.indexOf(z) === i);
+    const jobs = [];
+    tiled.forEach((L, li) => steps.forEach((z) => jobs.push(this._probeTile(homeUrl(actFor(L), z)).then((ok) => ({ li, z, ok })))));
+    const res = await Promise.all(jobs);
+    let best = null;
+    res.forEach((r) => { if (r.ok && (!best || r.z > best.z || (r.z === best.z && r.li < best.li))) best = { li: r.li, z: r.z }; });
+    return best ? Object.assign({}, tiled[best.li], { _eff_maxzoom: best.z }) : null;
+  }
+  // Does this tile URL return a usable image in the browser? Resolves false on
+  // 404 / network error / timeout, so a dead provider is skipped (not left
+  // blank). No crossOrigin — display-only, so no CORS round-trip is needed.
+  _probeTile(url, timeoutMs) {
+    return new Promise((resolve) => {
+      try {
+        const img = new Image();
+        let done = false;
+        const fin = (v) => { if (!done) { done = true; resolve(v); } };
+        img.onload = () => fin((img.naturalWidth || 0) > 0);
+        img.onerror = () => fin(false);
+        setTimeout(() => fin(false), timeoutMs || 5000);
+        img.src = url;
+      } catch (_) { resolve(false); }
+    });
   }
   // Robust house centre: median of the room centres. A bounding-box centre
   // is dragged off the house by huge lot/outdoor rooms (Garten, Strasse,
@@ -10051,6 +10279,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _satTilesInner(tiles, s) {
     let h = '';
     tiles.forEach(t => {
+      // Escape the tile URL before it goes into the SVG href. Required both for
+      // safety (a custom URL is user input) and for correctness — WMS/export
+      // URLs carry &-separated query strings, and a raw & in an SVG attribute
+      // is an entity reference the parser would mangle. _esc turns & into
+      // &amp;, which the parser decodes back to & for the fetched src.
       h += '<g transform="translate(' + t.x.toFixed(2) + ' ' + t.y.toFixed(2) + ') rotate(' + (-s.rot).toFixed(2) + ')">'
         + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + this._esc(t.url) + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
     });
@@ -10142,7 +10375,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl" id="fp-sat-mpu-reset" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Reset to the plan scale (0.2 ft per unit)">Plan scale 0.06096</button></div>'
       + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">The plan itself is drawn at 0.06096 m/unit (0.2 ft) — only change this if your plan was drawn off-scale. A value ~14× larger zooms the satellite layer way out (forest instead of house).</div>'
       + (needGeo ? '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Enter lat/lon — or use HA home coordinates — then the satellite layer appears.</div>' : '')
-      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from the imagery provider — no data goes to JARVIS, but your approximate coordinates do reach that provider.</div>';
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from the imagery provider — no data goes to JARVIS, but your approximate coordinates reach the provider. On Auto, a quick check of a few open sources picks the sharpest that works, so the coordinates briefly reach those too.</div>';
   }
   // Imagery-source picker: Auto (keyless open-licensed layer resolved for the
   // home coordinates) or a user-supplied custom tile URL. Shows the resolved
@@ -10151,18 +10384,45 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _renderSatImagerySource(s) {
     const dis = s.enabled ? '' : ' disabled';
     const r = this._satResolved, meta = this._satResolveMeta || {};
+    // Privacy, on hover: tiles are fetched by the browser directly from the
+    // provider, so the provider sees the browser's IP and can infer the
+    // approximate location from the tiles requested. Shown as a hover
+    // tooltip on the ⓘ next to the source picker.
+    const privacy = 'Privacy: tiles are loaded directly by your browser from the imagery provider — the provider sees your IP address and can work out your approximate location from the tiles requested. Nothing goes to JARVIS. All built-in sources are open data (CC-BY / dl-de).';
     let h = '<div class="fp-bg-row"><label class="cam-lbl">Imagery source <select id="fp-sat-src" class="op-field"' + dis + '>'
-      + '<option value="auto"' + (s.src !== 'custom' ? ' selected' : '') + '>Auto \u2014 open data</option>'
+      + '<option value="auto"' + (s.src === 'auto' ? ' selected' : '') + '>Auto \u2014 open data</option>'
+      + '<option value="wms"' + (s.src === 'wms' ? ' selected' : '') + '>WMS \u2014 open data (all countries)</option>'
       + '<option value="custom"' + (s.src === 'custom' ? ' selected' : '') + '>Custom tile URL</option>'
       + '</select></label>'
-      + (s.src !== 'custom' ? '<button class="ctrl" id="fp-sat-refresh" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Re-check for open imagery at your coordinates">\u21bb Refresh sources</button>' : '')
+      + '<span title="' + privacy + '" style="cursor:help;color:var(--text-dim);font-size:11px;">\u24d8</span>'
+      + ((s.src === 'auto' || s.src === 'wms') ? '<button class="ctrl" id="fp-sat-refresh" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Re-check for open imagery at your coordinates">\u21bb Refresh sources</button>' : '')
       + '</div>';
+    if (s.src === 'wms') {
+      // Contextual picker: only the areas the coordinates detect. German
+      // presets appear only inside a state bbox; ELI layers (already
+      // coordinate-resolved, German-preset duplicates removed) are grouped
+      // by country. Outside Germany the German group is hidden entirely.
+      const inDE = !!this._satGermanPresetFor(s.lat, s.lon);
+      const layers = this._satWmsEliLayers();
+      const byCountry = new Map();
+      layers.forEach((l) => { const cc = l.country_code || 'Other'; if (!byCountry.has(cc)) byCountry.set(cc, []); byCountry.get(cc).push(l); });
+      h += '<div class="fp-bg-row"><label class="cam-lbl">Preset <select id="fp-sat-wms-preset" class="op-field"' + dis + '>'
+        + '<option value=""' + (!s.wms_preset ? ' selected' : '') + '>Auto \u2014 by coordinates</option>'
+        + (inDE ? '<optgroup label="German states (DOP20, Autogarden)">' + this._satWmsPresets().map((pr) => '<option value="' + pr.key + '"' + (s.wms_preset === pr.key ? ' selected' : '') + '>' + this._esc(pr.name) + '</option>').join('') + '</optgroup>' : '')
+        + Array.from(byCountry.entries()).map(([cc, ls]) => '<optgroup label="Open data \u2014 ' + this._esc(cc) + '">' + ls.map((l) => '<option value="eli:' + this._esc(l.id) + '"' + (s.wms_preset === 'eli:' + l.id ? ' selected' : '') + '>' + this._esc(l.name || l.id) + '</option>').join('') + '</optgroup>').join('')
+        + '</select></label></div>';
+      const choice = this._satWmsChoice();
+      if (choice) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Using <b>' + this._esc(choice.name) + '</b>' + (choice.attribution ? ' \u00b7 \u00a9 ' + this._esc(String(choice.attribution).replace('{year}', String(new Date().getFullYear()))) : '') + '</div>';
+      else if (this._satWmsResolveInflight) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Finding open imagery for your coordinates\u2026</div>';
+      else if (this._satWmsResolveFailed) h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">No open imagery found for your location \u2014 pick a German state preset manually or use Custom.</div>';
+      else if ((this._satWmsLayers || []).length) h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Open imagery exists here, but no WMS (GetMap) layer \u2014 WMS is strictly GetMap; switch to Auto for tile-cache layers.</div>';
+    }
     if (s.src === 'custom') {
       h += '<div class="fp-bg-row"><label class="cam-lbl" style="flex:1 1 100%;min-width:0;">Tile URL template '
         + '<input id="fp-sat-custom-url" class="op-field" type="text" placeholder="https://.../{z}/{x}/{y}.jpg" value="' + this._esc(s.custom_url || '') + '"' + dis + ' style="width:100%;"></label></div>'
         + '<div class="fp-bg-row"><label class="cam-lbl">Max zoom <input id="fp-sat-custom-mz" class="op-field" type="number" min="12" max="23" step="1" value="' + s.custom_maxzoom + '"' + dis + '></label></div>'
-        + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Use {z}/{x}/{y} for standard XYZ, or {-y} for TMS row order. Only your browser fetches these tiles \u2014 make sure the source permits your use.</div>';
-    } else if (s.enabled) {
+        + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Use {z}/{x}/{y} for standard XYZ, or {-y} for TMS row order. For an ArcGIS/WMS server, paste its export URL with a {bbox} token \u2014 e.g. \u2026/MapServer/export?f=image&format=jpg&bbox={bbox}&bboxSR=3857&imageSR=3857&size={width},{height} \u2014 and each tile is requested in EPSG:3857. Only your browser fetches these tiles \u2014 make sure the source permits your use.</div>';
+    } else if (s.enabled && s.src === 'auto') {
       if (r && r.url) {
         const yr = String(r.end_date || r.start_date || '').slice(0, 4);
         const attr = r.attribution_text || r.name || '';
@@ -14548,7 +14808,8 @@ ${this._renderExcludedEntities(d)}
       // (the custom-URL inputs only exist when src === 'custom'), so a save
       // from the auto view never wipes a saved custom URL, and vice-versa.
       const cur = this._satSettings();
-      const _src = q('fp-sat-src') ? (q('fp-sat-src').value === 'custom' ? 'custom' : 'auto') : cur.src;
+      const _srcVal = q('fp-sat-src') ? q('fp-sat-src').value : cur.src;
+      const _src = ['auto', 'wms', 'custom'].includes(_srcVal) ? _srcVal : cur.src;
       return {
         enabled: !!(q('fp-sat-on') && q('fp-sat-on').checked),
         lat: _pf(q('fp-sat-lat')), lon: _pf(q('fp-sat-lon')),
@@ -14560,6 +14821,7 @@ ${this._renderExcludedEntities(d)}
         src: _src,
         custom_url: q('fp-sat-custom-url') ? q('fp-sat-custom-url').value.trim() : cur.custom_url,
         custom_maxzoom: q('fp-sat-custom-mz') ? (parseInt(q('fp-sat-custom-mz').value, 10) || cur.custom_maxzoom) : cur.custom_maxzoom,
+        wms_preset: q('fp-sat-wms-preset') ? q('fp-sat-wms-preset').value : cur.wms_preset,
       };
     };
     const _satSave = async () => {
@@ -14568,22 +14830,31 @@ ${this._renderExcludedEntities(d)}
     };
     const _satOn = this.shadowRoot.querySelector('#fp-sat-on');
     if (_satOn) _satOn.addEventListener('change', _satSave);
-    ['fp-sat-lat', 'fp-sat-lon', 'fp-sat-mpu'].forEach(id => {
+    // Coordinate changes re-resolve imagery: the Auto/WMS pick depends on
+    // lat/lon (German preset inside a state bbox, else the best ELI layer
+    // for the new location), so a stale resolved list must not survive a move.
+    const _satCoordsChanged = async () => { await _satSave(); this._ensureSatResolved(true); this._ensureSatWmsResolved(true); };
+    ['fp-sat-lat', 'fp-sat-lon'].forEach(id => {
       const el = this.shadowRoot.querySelector('#' + id);
-      if (el) el.addEventListener('change', _satSave);
+      if (el) el.addEventListener('change', _satCoordsChanged);
     });
+    const _satMpu = this.shadowRoot.querySelector('#fp-sat-mpu');
+    if (_satMpu) _satMpu.addEventListener('change', _satSave);
     // Imagery source picker, custom tile URL, and manual re-resolve.
     const _satSrc = this.shadowRoot.querySelector('#fp-sat-src');
-    if (_satSrc) _satSrc.addEventListener('change', async () => { await _satSave(); this._ensureSatResolved(); });
+    if (_satSrc) _satSrc.addEventListener('change', async () => { await _satSave(); this._ensureSatResolved(); this._ensureSatWmsResolved(); });
     const _satCustomUrl = this.shadowRoot.querySelector('#fp-sat-custom-url');
     if (_satCustomUrl) _satCustomUrl.addEventListener('change', _satSave);
     const _satCustomMz = this.shadowRoot.querySelector('#fp-sat-custom-mz');
     if (_satCustomMz) _satCustomMz.addEventListener('change', _satSave);
+    const _satWmsPreset = this.shadowRoot.querySelector('#fp-sat-wms-preset');
+    if (_satWmsPreset) _satWmsPreset.addEventListener('change', _satSave);
     const _satRefresh = this.shadowRoot.querySelector('#fp-sat-refresh');
-    if (_satRefresh) _satRefresh.addEventListener('click', () => { this._ensureSatResolved(true); });
+    if (_satRefresh) _satRefresh.addEventListener('click', () => { this._ensureSatResolved(true); this._ensureSatWmsResolved(true); });
     // When the layer is on and set to auto, make sure a layer is resolved.
     // Guarded: a no-op unless enabled+auto and not already resolved/in-flight.
     this._ensureSatResolved();
+    this._ensureSatWmsResolved();
     const _satRot = this.shadowRoot.querySelector('#fp-sat-rot');
     if (_satRot) {
       const _rv = this.shadowRoot.querySelector('#fp-sat-rot-val');
@@ -14613,6 +14884,8 @@ ${this._renderExcludedEntities(d)}
         await this._saveSatSettings(s);
         this._satCalib = null;
         this._rerenderFloorEditor();
+        // Calibration moves the geo anchor — re-resolve imagery for it.
+        this._ensureSatResolved(true); this._ensureSatWmsResolved(true);
         this._toast('Satellite calibrated — map aligned to the house', 'ok');
       } catch (err) { this._toast('\u2717 Could not save calibration', 'err'); }
     });
@@ -14633,7 +14906,7 @@ ${this._renderExcludedEntities(d)}
       const la = this.shadowRoot.querySelector('#fp-sat-lat'), lo = this.shadowRoot.querySelector('#fp-sat-lon');
       if (la) la.value = Number(hc.latitude).toFixed(5);
       if (lo) lo.value = Number(hc.longitude).toFixed(5);
-      await _satSave();
+      await _satCoordsChanged();
     });
     const _satCenter = this.shadowRoot.querySelector('#fp-sat-center');
     if (_satCenter) _satCenter.addEventListener('click', async () => {
