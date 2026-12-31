@@ -4820,6 +4820,76 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }
   }
 
+  _wireDelegatedBackendControls() {
+    const backends = [
+      { id: "claude-backend", modelKey: "claude_backend_model", workspaceKey: "claude_backend_workspace", backend: "claude", label: "Claude" },
+      { id: "openai-backend", modelKey: "openai_backend_model", workspaceKey: "openai_backend_workspace", backend: "openai", label: "OpenAI" },
+    ];
+    for (const b of backends) {
+      const model = this.shadowRoot?.getElementById(`${b.id}-model`);
+      const workspace = this.shadowRoot?.getElementById(`${b.id}-workspace`);
+      const key = this.shadowRoot?.getElementById(`${b.id}-api-key`);
+      const saveKey = this.shadowRoot?.getElementById(`${b.id}-save-key`);
+      const testButton = this.shadowRoot?.getElementById(`${b.id}-test`);
+      const testResult = this.shadowRoot?.getElementById(`${b.id}-test-result`);
+      if (model && !model._wired) {
+        model._wired = true;
+        model.addEventListener("change", async () => {
+          const value = model.value.trim();
+          if (!value) { this._toast("✗ A model ID is required", "err"); return; }
+          await this._saveConfig(b.modelKey, value);
+        });
+      }
+      if (workspace && !workspace._wired) {
+        workspace._wired = true;
+        workspace.addEventListener("change", async () => {
+          const value = workspace.value.trim();
+          if (!value) { this._toast("✗ A value is required", "err"); return; }
+          await this._saveConfig(b.workspaceKey, value);
+          await this._fetchAndRender();
+        });
+      }
+      if (testButton && !testButton._wired) {
+        testButton._wired = true;
+        testButton.addEventListener("click", async () => {
+          if (!this._hass) return;
+          testButton.disabled = true;
+          testButton.textContent = "Testing…";
+          if (testResult) testResult.textContent = "Checking SDK, provider response and JARVIS delegation…";
+          try {
+            const res = await this._hass.callWS({ type: "jarvis/test_delegated_backend", backend: b.backend });
+            const passed = !!res?.ok;
+            if (testResult) testResult.textContent = passed
+              ? `✓ PASS — ${res.model || b.label} responded through JARVIS delegation.`
+              : `✗ FAIL (${res.stage || "unknown"}): ${res.error || "Diagnostic did not pass."}`;
+            this._toast(passed ? `✓ ${b.label} pipeline test passed` : `✗ ${b.label} test failed — see result`, passed ? "ok" : "err");
+          } catch (err) {
+            if (testResult) testResult.textContent = "✗ Test request failed: " + (err?.message || err);
+            this._toast(`✗ ${b.label} test request failed`, "err");
+          } finally {
+            testButton.disabled = false;
+            testButton.textContent = "Test connection & JARVIS pipeline";
+          }
+        });
+      }
+      if (saveKey && !saveKey._wired) {
+        saveKey._wired = true;
+        saveKey.addEventListener("click", async () => {
+          const value = key?.value.trim() || "";
+          if (!value || !this._hass) { this._toast("Enter an API key first.", "err"); return; }
+          saveKey.disabled = true;
+          try {
+            await this._hass.callWS({ type: "jarvis/set_delegated_backend_key", backend: b.backend, api_key: value });
+            if (key) key.value = "";
+            this._toast(`✓ ${b.label} API key saved to secrets.yaml`, "ok");
+          } catch (err) {
+            this._toast("✗ API key was not saved — " + (err?.message || err), "err");
+          } finally { saveKey.disabled = false; }
+        });
+      }
+    }
+  }
+
   // ── Governance tab: the kernel enforce kill-switches ──────────────────────
   // Fetches jarvis/get_enforcement and renders a toggle + explanation per
   // switch into #gov-body. Called when the Settings tab renders and when the
@@ -9433,6 +9503,28 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <div class="cfg-row"><button id="antigravity-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="antigravity-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
           <div class="cfg-hint">The delegated agent runs with the SDK's full built-in toolset (shell, file read/write, web, subagents) in the workspace, but receives no JARVIS Home Assistant entity or service tools, so it cannot control your devices directly.</div>
         </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>Claude (Anthropic) delegated backend<span class="cfg-hint cfg-warn">⚠ High-risk, advanced. Off by default. When enabled and you delegate a task, a Claude Agent SDK agent runs with bypass-permissions and its full built-in toolset — it can run arbitrary commands, read/write files, and use the network on this Home Assistant host, with this process's privileges. The workspace is NOT a security sandbox. Enable only if you fully understand and accept that this is privileged code execution on your server.</span></label>
+            <button class="toggle-btn ${d.config?.claude_backend_enabled ? 'on' : 'off'}" data-cfg-key="claude_backend_enabled" data-cfg-val="${d.config?.claude_backend_enabled ? 'false' : 'true'}">${d.config?.claude_backend_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="claude-backend-model">Model</label><input id="claude-backend-model" class="cfg-field" type="text" maxlength="200" list="claude-backend-model-list" value="${this._esc(d.config?.claude_backend_model || 'sonnet')}" placeholder="sonnet"><datalist id="claude-backend-model-list"><option value="sonnet"></option><option value="opus"></option><option value="haiku"></option></datalist></div>
+          <div class="cfg-row"><label for="claude-backend-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="claude-backend-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.claude_backend_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="claude-backend-api-key">Anthropic API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="claude-backend-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="claude-backend-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-row"><button id="claude-backend-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="claude-backend-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
+          <div class="cfg-hint">Runs the Claude Agent SDK (needs a Node.js runtime and the Claude Code CLI on the host). The agent receives no JARVIS Home Assistant device tools.</div>
+        </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>OpenAI delegated backend<span class="cfg-hint cfg-warn">⚠ High-risk, advanced. Off by default. When enabled and you delegate a task, an OpenAI Agents SDK agent runs with a workspace-scoped shell tool — it can run arbitrary commands, read/write files, and use the network on this Home Assistant host, with this process's privileges. The workspace is NOT a security sandbox. Enable only if you fully understand and accept that this is privileged code execution on your server.</span></label>
+            <button class="toggle-btn ${d.config?.openai_backend_enabled ? 'on' : 'off'}" data-cfg-key="openai_backend_enabled" data-cfg-val="${d.config?.openai_backend_enabled ? 'false' : 'true'}">${d.config?.openai_backend_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="openai-backend-model">Model</label><input id="openai-backend-model" class="cfg-field" type="text" maxlength="200" list="openai-backend-model-list" value="${this._esc(d.config?.openai_backend_model || 'gpt-5.1')}" placeholder="gpt-5.1"><datalist id="openai-backend-model-list"><option value="gpt-5.1"></option><option value="gpt-5"></option></datalist></div>
+          <div class="cfg-row"><label for="openai-backend-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="openai-backend-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.openai_backend_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="openai-backend-api-key">OpenAI API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="openai-backend-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="openai-backend-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-row"><button id="openai-backend-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="openai-backend-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
+          <div class="cfg-hint">Runs the OpenAI Agents SDK with a workspace-scoped shell tool. The agent receives no JARVIS Home Assistant device tools.</div>
+        </div>
       </div>
 
       <!-- ANTICIPATION & MEMORY (v7.94.0) -->
@@ -11476,6 +11568,7 @@ ${this._renderExcludedEntities(d)}
 
     this._wireConfigToggles(this.shadowRoot);
     this._wireAntigravityControls();
+    this._wireDelegatedBackendControls();
 
     this._wireSip(this.shadowRoot);
 
