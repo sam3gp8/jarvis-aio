@@ -7539,6 +7539,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dWxCtl = null;
       this._house3dWxEl = null;
     }
+    this._house3dFcEntity = null;
+    this._house3dFcAt = 0;
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    if (bar) bar.hidden = true;
   }
 
   _syncHouse3dWeather() {
@@ -7554,8 +7558,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (this._house3dWxCtl && this._house3dWxEl !== scene) {
       this._destroyHouse3dWeather();
     }
-    // Tier 4: local sensor overrides refine the live sample on /jarvis too (the
-    // forecast scrubber ships on /jarvis-kiosk first; a panel slider is a follow-up).
+    // Tier 4: local sensor overrides refine the live sample on /jarvis, and the
+    // hourly forecast scrubber (below the stage) previews the coming hours.
     const wxCfg = (this._data && this._data().config) || {};
     const wxEntity = Array.isArray(wxCfg.weather3d_weather_entity)
       ? wxCfg.weather3d_weather_entity[0]
@@ -7579,6 +7583,102 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       weatherEntity: wxEntity || undefined,
       cfg: wxCfg,
     });
+    this._refreshHouse3dForecast(wxCfg);
+    this._renderHouse3dScrub();
+  }
+
+  // Tier 4: fetch the weather entity's hourly forecast (local HA service, no
+  // external call) and feed it to the stage controller as scrub frames; throttled
+  // to every 15 min per entity. Mirrors the /jarvis-kiosk forecast scrubber.
+  _refreshHouse3dForecast(cfg) {
+    cfg = cfg || (this._data && this._data().config) || {};
+    const scrubOn = cfg.weather3d_forecast_scrubber !== false;
+    const ctl = this._house3dWxCtl;
+    if (!this._house3dShowWeather || !scrubOn || !ctl || !this._hass || typeof this._hass.callWS !== 'function') {
+      this._clearHouse3dScrub();
+      return;
+    }
+    const st = ctl.getState && ctl.getState();
+    const entityId = (st && st.sample && st.sample.entityId)
+      || (Array.isArray(cfg.weather3d_weather_entity) ? cfg.weather3d_weather_entity[0] : cfg.weather3d_weather_entity)
+      || null;
+    if (!entityId) { this._clearHouse3dScrub(); return; }
+    const nowMs = Date.now();
+    if (this._house3dFcEntity === entityId && this._house3dFcAt && (nowMs - this._house3dFcAt) < 15 * 60 * 1000) return;
+    this._house3dFcEntity = entityId;
+    this._house3dFcAt = nowMs;
+    const states = (this._hass && this._hass.states) || {};
+    Promise.resolve(this._hass.callWS({
+      type: 'call_service',
+      domain: 'weather',
+      service: 'get_forecasts',
+      service_data: { type: 'hourly' },
+      target: { entity_id: entityId },
+      return_response: true,
+    })).then((res) => {
+      if (!this._house3dWxCtl || typeof JARVISWeather3D.normalizeForecastList !== 'function') return;
+      const resp = (res && res.response) ? res.response : res;
+      const payload = (resp && resp[entityId]) ? resp[entityId] : null;
+      const list = (payload && Array.isArray(payload.forecast)) ? payload.forecast : [];
+      const wEnt = states[entityId];
+      const units = (wEnt && wEnt.attributes)
+        ? { precipitation_unit: wEnt.attributes.precipitation_unit, wind_speed_unit: wEnt.attributes.wind_speed_unit }
+        : {};
+      const frames = JARVISWeather3D.normalizeForecastList(list, states, { entityId: entityId, units: units, maxFrames: 24 });
+      this._house3dWxCtl.setForecast(frames);
+      this._renderHouse3dScrub();
+    }).catch(() => {
+      this._house3dFcAt = 0; // allow a retry on the next sync
+      this._clearHouse3dScrub();
+    });
+  }
+
+  _renderHouse3dScrub() {
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    const range = this.shadowRoot?.getElementById('house3d-scrub-range');
+    if (!bar || !range) return;
+    const ctl = this._house3dWxCtl;
+    const sc = (ctl && ctl.getScrubState) ? ctl.getScrubState() : { index: 0, count: 0 };
+    if (!this._house3dShowWeather || !sc.count) { bar.hidden = true; return; }
+    range.max = String(sc.count);
+    range.value = String(Math.min(sc.index || 0, sc.count));
+    bar.hidden = false;
+    this._updateHouse3dScrubLabel();
+  }
+
+  _clearHouse3dScrub() {
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    if (bar) bar.hidden = true;
+    const ctl = this._house3dWxCtl;
+    if (ctl && ctl.getScrubState && ctl.getScrubState().index !== 0 && ctl.setScrubIndex) {
+      ctl.setScrubIndex(0);
+    }
+    this._house3dFcEntity = null;
+  }
+
+  _updateHouse3dScrubLabel() {
+    const label = this.shadowRoot?.getElementById('house3d-scrub-label');
+    const ctl = this._house3dWxCtl;
+    if (!label || !ctl || !ctl.getScrubState) return;
+    const sc = ctl.getScrubState();
+    if (!sc.index || !sc.frame) { label.textContent = 'Now'; return; }
+    let txt = '+' + sc.index + 'h';
+    const dt = sc.frame.datetime;
+    if (dt) {
+      const d = new Date(dt);
+      if (!isNaN(d.getTime())) {
+        try { txt = d.toLocaleTimeString([], { hour: 'numeric' }); } catch (_) {}
+      }
+    }
+    label.textContent = txt;
+  }
+
+  _applyHouse3dScrub(idx) {
+    const ctl = this._house3dWxCtl;
+    if (!ctl || !ctl.setScrubIndex) return;
+    ctl.setScrubIndex(idx);
+    this._updateHouse3dScrubLabel();
+    this._renderHouse3d();
   }
 
   // #676: device pins for the 3D overlay — floor_plan_entities converted to feet
@@ -7766,6 +7866,22 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         this._renderHouse3d();
       });
     });
+    const scrubRange = this.shadowRoot.getElementById('house3d-scrub-range');
+    if (scrubRange && !scrubRange._wired) {
+      scrubRange._wired = true;
+      scrubRange.addEventListener('input', (e) => {
+        this._applyHouse3dScrub(parseInt(e.currentTarget.value, 10) || 0);
+      });
+    }
+    const scrubNow = this.shadowRoot.getElementById('house3d-scrub-now');
+    if (scrubNow && !scrubNow._wired) {
+      scrubNow._wired = true;
+      scrubNow.addEventListener('click', () => {
+        const r = this.shadowRoot.getElementById('house3d-scrub-range');
+        if (r) r.value = '0';
+        this._applyHouse3dScrub(0);
+      });
+    }
     const sel = this.shadowRoot.getElementById('res-style-sel');
     if (sel && !sel._wired) {
       sel._wired = true;
@@ -9578,6 +9694,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <div class="res-stat-i"><label>OCCUPIED</label><b id="res-occ">—</b></div>
           </div>
         </div>
+      </div>
+
+      <div class="house3d-scrub" id="house3d-scrub" hidden>
+        <button class="house3d-scrub-now" id="house3d-scrub-now" title="Back to now">Now</button>
+        <input class="house3d-scrub-range" id="house3d-scrub-range" type="range" min="0" max="0" value="0" step="1" aria-label="Forecast hour">
+        <span class="house3d-scrub-label" id="house3d-scrub-label">Now</span>
       </div>
 
       <div class="dom-info">
@@ -17503,6 +17625,39 @@ ${this._renderExcludedEntities(d)}
   .nav-b.off svg { stroke-dasharray: 2 2; }
   .nav-sep { width: 1px; height: 18px; background: rgba(0,242,254,0.2); margin: 0 4px; }
   .fp-3d-preview + .nav3d .viewcube { width: 72px; height: 72px; bottom: 50px; }
+  .house3d-scrub {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 2px 0;
+  }
+  .house3d-scrub[hidden] { display: none; }
+  .house3d-scrub-now {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    color: var(--text-2);
+    background: rgba(5, 12, 24, 0.8);
+    border: 1px solid rgba(120, 160, 210, 0.25);
+    border-radius: 6px;
+    padding: 3px 9px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .house3d-scrub-now:hover { color: #e8f0fb; }
+  .house3d-scrub-range {
+    flex: 1 1 auto;
+    min-width: 80px;
+    accent-color: #6ab6ff;
+    cursor: pointer;
+  }
+  .house3d-scrub-label {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+    min-width: 46px;
+    text-align: right;
+  }
   .house3d-scene {
     width: 100%;
     height: 450px;

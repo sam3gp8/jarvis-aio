@@ -2410,6 +2410,40 @@ setTimeout(async () => {
         window.localStorage.getItem("jarvis_house3d_wx") === "1";
     }
 
+    // Tier 4: /jarvis forecast scrubber — fetched hourly forecast → scrub frames
+    let scrubShows = false, scrubSpans = false, scrubToHour = false, scrubNowBack = false;
+    {
+      const prevCW = el._hass.callWS;
+      el._hass.callWS = async (m) => {
+        if (m && m.type === "call_service" && m.domain === "weather" && m.service === "get_forecasts") {
+          return { response: { "weather.home": { forecast: [
+            { datetime: "2026-12-31T19:00:00+00:00", condition: "partlycloudy", temperature: 4, cloud_coverage: 40, wind_speed: 12, wind_speed_unit: "km/h" },
+            { datetime: "2026-12-31T20:00:00+00:00", condition: "rainy", temperature: 3, precipitation: 1.4, precipitation_unit: "mm", wind_speed: 20, wind_speed_unit: "km/h" },
+            { datetime: "2026-12-31T21:00:00+00:00", condition: "snowy", temperature: 0, precipitation: 0.8, precipitation_unit: "mm", wind_speed: 8, wind_speed_unit: "km/h" },
+          ] } } };
+        }
+        return prevCW ? prevCW(m) : null;
+      };
+      el._liveData.config.weather3d_weather_entity = "weather.home";
+      el._house3dFcEntity = null; el._house3dFcAt = 0;   // bypass the 15-min throttle for the test
+      el._syncHouse3dWeather();
+      await new Promise(r => setTimeout(r, 40));          // let the forecast fetch resolve
+      const bar = el.shadowRoot.getElementById("house3d-scrub");
+      const range = el.shadowRoot.getElementById("house3d-scrub-range");
+      scrubShows = !!(bar && !bar.hidden);
+      scrubSpans = !!(range && Number(range.max) === 3);
+      if (range) {
+        range.value = "2";
+        range.dispatchEvent(new window.Event("input", { bubbles: true }));
+        scrubToHour = el._house3dWxCtl.getScrubState().index === 2 && el._house3dWxCtl.getState().sample.condition === "rainy";
+        const nowBtn = el.shadowRoot.getElementById("house3d-scrub-now");
+        if (nowBtn) nowBtn.click();
+        scrubNowBack = el._house3dWxCtl.getScrubState().index === 0;
+      }
+      delete el._liveData.config.weather3d_weather_entity;
+      el._hass.callWS = prevCW;
+    }
+
     el._currentTab = "dashboard";
     el._render();
     const cleanedOffTab = el._house3dWxCtl === null;
@@ -2428,6 +2462,10 @@ setTimeout(async () => {
       ["3D weather (Tier 2): golden-hour celestial arc + sun disc renders in backdrop", celGoldenOk],
       ["3D weather (Tier 2): baked scene grading tints 3D house and resets when toggled off", ungradedDiffers],
       ["3D weather: Weather toggle disables/re-enables overlay and persists localStorage", toggleOffOk && toggleOnOk],
+      ["3D weather (Tier 4): /jarvis forecast scrubber shows once the hourly forecast loads", scrubShows],
+      ["3D weather (Tier 4): panel scrubber range spans the fetched forecast hours", scrubSpans],
+      ["3D weather (Tier 4): scrubbing to hour 2 grades the forecast condition (rainy)", scrubToHour],
+      ["3D weather (Tier 4): the Now button returns the panel scrubber to live", scrubNowBack],
       ["3D weather: leaving Residence tab cleans up stage controller", cleanedOffTab],
     );
   }
