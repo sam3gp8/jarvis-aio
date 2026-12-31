@@ -120,6 +120,22 @@ MESSAGES: dict[str, dict[str, str]] = {
         "uk": "{honorific}, рух біля {where}, поки нікого немає вдома{ctx}. Перевіряю від точки входу — здійму тривогу по всьому будинку й на всіх пристроях лише в разі справжнього вторгнення.",
         "pl": "{honorific}, ruch przy {where}, gdy nikogo nie ma w domu{ctx}. Sprawdzam od punktu wejścia — podniosę alarm w całym domu i na wszystkich urządzeniach tylko przy prawdziwym włamaniu.",
     },
+    # Breach/person-anchored away alert (v9.369.0): the trigger is an OPENING (a
+    # door/window/garage contact or cover) or a person on camera, NOT a motion
+    # sensor — so it says "a possible entry", never "motion". Same {honorific}/
+    # {where}/{ctx} params as intrusion_alert.
+    "intrusion_alert_entry": {
+        "en": "{honorific}, a possible entry at {where} while no one is home{ctx}. Investigating from the point of entry — I'll alert the house and every device only if it's a real intrusion.",
+        "fr": "{honorific}, une possible entrée à {where} alors que personne n'est à la maison{ctx}. J'enquête depuis le point d'entrée — je n'alerterai la maison et tous les appareils que s'il s'agit d'une véritable intrusion.",
+        "de": "{honorific}, ein möglicher Zutritt bei {where}, während niemand zu Hause ist{ctx}. Ich untersuche vom Eintrittspunkt aus — ich alarmiere das Haus und alle Geräte nur bei einem echten Einbruch.",
+        "es": "{honorific}, un posible acceso en {where} cuando no hay nadie en casa{ctx}. Estoy investigando desde el punto de entrada; solo alertaré a la casa y a todos los dispositivos si es una intrusión real.",
+        "it": "{honorific}, un possibile ingresso a {where} mentre non c'è nessuno in casa{ctx}. Sto indagando dal punto di ingresso — avviserò la casa e tutti i dispositivi solo se si tratta di una vera intrusione.",
+        "nl": "{honorific}, een mogelijke toegang bij {where} terwijl er niemand thuis is{ctx}. Ik onderzoek het vanaf het toegangspunt — ik waarschuw het huis en alle apparaten alleen als het een echte inbraak is.",
+        "pt": "{honorific}, um possível acesso em {where} enquanto não está ninguém em casa{ctx}. Estou a investigar a partir do ponto de entrada — só alertarei a casa e todos os dispositivos se for uma intrusão real.",
+        "ru": "{honorific}, возможное проникновение в {where}, пока никого нет дома{ctx}. Проверяю от точки входа — подниму тревогу по всему дому и на всех устройствах только при реальном вторжении.",
+        "uk": "{honorific}, можливе проникнення біля {where}, поки нікого немає вдома{ctx}. Перевіряю від точки входу — здійму тривогу по всьому будинку й на всіх пристроях лише в разі справжнього вторгнення.",
+        "pl": "{honorific}, możliwe wejście przy {where}, gdy nikogo nie ma w domu{ctx}. Sprawdzam od punktu wejścia — podniosę alarm w całym domu i na wszystkich urządzeniach tylko przy prawdziwym włamaniu.",
+    },
     "intrusion_ctx_open": {
         "en": " ({name} open)", "fr": " ({name} ouvert)", "de": " ({name} offen)",
         "es": " ({name} abierto)", "it": " ({name} aperto)",

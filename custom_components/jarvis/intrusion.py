@@ -732,12 +732,18 @@ def _dismiss_intrusion_state(reason: str = "") -> tuple[dict, int | None, bool]:
     _false_alarms.append(rec)
     if len(_false_alarms) > 50:
         del _false_alarms[:-50]
+    # Feed the learning: a dismissal labels this episode a false alarm, so
+    # repeatedly calling off the same nuisance opening teaches the damping.
+    learned_id = _autolabel_calloff_false()
     _LOGGER.info("JARVIS: intrusion called off by user%s — suppressing escalation "
-                 "for %ds", f" ({reason})" if reason else "", int(_CALLOFF_COOLDOWN))
+                 "for %ds%s", f" ({reason})" if reason else "",
+                 int(_CALLOFF_COOLDOWN),
+                 f"; learned false for {learned_id}" if learned_id else "")
     decision_id = _last_decision_id
     _last_decision_id = None
     return ({"ok": True, "suppressed_seconds": int(_CALLOFF_COOLDOWN),
-             "recorded": rec}, decision_id, decision_pending)
+             "recorded": rec, "learned_false_event": learned_id},
+            decision_id, decision_pending)
 
 
 def _persist_dismissal(decision_id: int | None) -> None:
@@ -759,13 +765,27 @@ def _persist_dismissal(decision_id: int | None) -> None:
 
 def dismiss_intrusion(reason: str = "") -> dict:
     result, decision_id, decision_pending = _dismiss_intrusion_state(reason)
+    if result.get("learned_false_event"):
+        _save_log()
     if not decision_pending:
         _persist_dismissal(decision_id)
     return result
 
 
 async def async_dismiss_intrusion(hass, reason: str = "") -> dict:
+    # Load the event log off the loop so the auto-'false' label below does not
+    # touch disk on the event loop.
+    try:
+        await async_load(hass)
+    except Exception:
+        pass
     result, decision_id, decision_pending = _dismiss_intrusion_state(reason)
+    if result.get("learned_false_event"):
+        # Persist the auto-'false' label off the event loop.
+        try:
+            await _async_persist(hass)
+        except Exception:
+            pass
     if decision_pending:
         return result
     persist_task = hass.async_add_executor_job(
@@ -992,6 +1012,42 @@ async def async_label_event(hass, event_id: str, label: str) -> dict:
     if res.get("ok"):
         await _async_persist(hass)
     return res
+
+
+def _autolabel_calloff_false(max_age: float = 7200.0) -> Optional[str]:
+    """When the user calls off an intrusion as a false alarm, label the current
+    episode's most recent event 'false' IN THE LOG, so a dismissal actually
+    teaches the pattern — not just the 10-minute suppression window.
+
+    This closes the gap Sam hit ('I declared it a false alarm many times and it
+    never sank in'): the weak-alert damping needs ``_LEARN_MIN_FALSE`` false
+    *labels* for a place/time pattern, and before this a call-off produced none.
+    Now each dismissal contributes one, so repeatedly calling off the same
+    nuisance opening eventually quiets its initial ping.
+
+    SAFETY: never overrides a 'real' label, and because
+    :func:`should_damp_weak_alert` is consulted ONLY for the low-confidence
+    pings (never the confirmed path), an auto-'false' can never silence a
+    genuine, confirmed intrusion. Mutates ``_log`` in memory only; the caller
+    persists. Returns the labelled event id, or None. Never raises."""
+    try:
+        _load_log()
+        cutoff = time.time() - max_age
+        recent = [e for e in _log if e.get("ts", 0) >= cutoff]
+        if not recent:
+            return None
+        ev = recent[-1]            # the event of the episode being dismissed
+        if ev.get("label") == "real":
+            # Confirmed-real in-window: do not learn to ignore this place/time.
+            return None
+        if ev.get("label") == "false":
+            return ev.get("id")    # already counted toward the pattern
+        ev["label"] = "false"
+        ev["labeled_ts"] = time.time()
+        ev["label_source"] = "calloff"
+        return ev.get("id")
+    except Exception:
+        return None
 
 
 def pattern_verdict(area: Optional[str], camera: Optional[str],
