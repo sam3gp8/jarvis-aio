@@ -530,6 +530,57 @@ setTimeout(async () => {
     ["3D wall snap: nearly-touching rooms align in feet plan (seamless walls)", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'A', type: 'room', x: 0, y: 0, w: 50, h: 40 }, { name: 'B', type: 'room', x: 52.5, y: 0, w: 50, h: 40 } ] } }; const feet = el._planToFeet(el._getEditingPlan()); const a = feet['1f'][0], b = feet['1f'][1]; const closed = Math.abs((a.x + a.w) - b.x) < 0.001; el._editingPlan = { '1f': { rooms: [ { name: 'A', type: 'room', x: 0, y: 0, w: 50, h: 40 }, { name: 'C', type: 'room', x: 110, y: 0, w: 50, h: 40 } ] } }; const f2 = el._planToFeet(el._getEditingPlan()); const apart = Math.abs((f2['1f'][0].x + f2['1f'][0].w) - f2['1f'][1].x) > 5; el._editingPlan = sp; return closed && apart; } catch (e) { return false; } })()],
     ["i18n swap: translates standalone labels, leaves mixed/dynamic strings", (() => { try { const save = el._uiStrings; el._uiStrings = { "General": "Général", "Settings": "Paramètres", "Satellite → Speaker": "Satellite → Enceinte" }; const div = document.createElement("div"); div.innerHTML = '<span>General</span><button>Settings</button><span>Satellite → Speaker</span><span>Occupied 5/14</span>'; el._localizeDOM(div); const sp = div.querySelectorAll("span"); const ok = sp[0].textContent === "Général" && div.querySelector("button").textContent === "Paramètres" && sp[1].textContent === "Satellite → Enceinte" && sp[2].textContent === "Occupied 5/14"; el._uiStrings = save; return ok; } catch (e) { return false; } })()],
     ["floor-below ghost: 2f editor shows 1f footprint outline (red), zones excluded", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'Living', type: 'room', x: 0, y: 0, w: 120, h: 80 }, { name: 'Garage', type: 'room', x: 120, y: 0, w: 60, h: 80 }, { name: 'Yard', type: 'outdoor', x: 0, y: 100, w: 180, h: 100 } ] }, '2f': { rooms: [ { name: 'Master', type: 'room', x: 10, y: 10, w: 80, h: 60 } ] } }; const svg = el._renderEditableSVG({ '2f': el._editingPlan['2f'] }, '2f'); const ghosts = (svg.match(/stroke="rgba\(255,90,90,0\.45\)"/g) || []).length; const fb = el._floorBelow('2f') === '1f' && el._floorBelow('bsmt') === null; el._editingPlan = sp; return ghosts === 2 && /1F BELOW/.test(svg) && fb; } catch (e) { return false; } })()],
+    ["ghost above-floors: _floorsAbove ordering + yellow 2f/attic ghosts, outdoor excluded", (() => { try {
+      const sp = el._editingPlan, prev = el._fpGhostFloors;
+      el._editingPlan = {
+        '1f': { rooms: [{ name: 'Living', type: 'room', x: 10, y: 10, w: 80, h: 60 }] },
+        '2f': { rooms: [{ name: 'Master', type: 'room', x: 0, y: 0, w: 120, h: 80 }, { name: 'Yard', type: 'outdoor', x: 0, y: 100, w: 180, h: 100 }] },
+        'attic': { rooms: [{ name: 'Loft', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+      };
+      el._fpGhostFloors = true;
+      const svg = el._renderEditableSVG({ '1f': el._editingPlan['1f'] }, '1f');
+      const yellow = (svg.match(/stroke="rgba\(255,207,90,0\.55\)"/g) || []).length;
+      el._fpGhostFloors = prev; el._editingPlan = sp;
+      return JSON.stringify(el._floorsAbove('1f')) === '["2f","attic"]' && el._floorsAbove('attic').length === 0
+        && yellow === 2 && /↑ 2F ABOVE/.test(svg) && /↑ ATTIC ABOVE/.test(svg);
+    } catch (e) { return false; } })()],
+    ["ghost labels: aligned storeys get non-overlapping label y coords", (() => { try {
+      const sp = el._editingPlan, prev = el._fpGhostFloors;
+      el._editingPlan = {
+        'bsmt': { rooms: [{ name: 'Cellar', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+        '1f': { rooms: [{ name: 'Living', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+        '2f': { rooms: [{ name: 'Master', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+        'attic': { rooms: [{ name: 'Loft', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+      };
+      el._fpGhostFloors = true;
+      const svg = el._renderEditableSVG({ '1f': el._editingPlan['1f'] }, '1f');
+      const ys = [...svg.matchAll(/<text[^>]*y="(-?[\d.]+)"[^>]*>(?:↑|↓)/g)].map(m => parseFloat(m[1]));
+      el._fpGhostFloors = prev; el._editingPlan = sp;
+      return ys.length === 3 && ys.every((y, i) => ys.slice(i + 1).every(o => Math.abs(o - y) >= 6));
+    } catch (e) { return false; } })()],
+    ["ghost toggle: clicking #fp-ghost-floors hides red + yellow ghosts, persists to localStorage", (() => { try {
+      // Mount the editor in a scratch container (append, don't clobber the
+      // live shadowRoot — that would drop drag wiring on existing nodes).
+      const prevState = el._fpGhostFloors;
+      try { window.localStorage.removeItem('jarvis_fp_ghost_floors'); } catch (_) {}
+      el._fpGhostFloors = true;
+      const host = document.createElement('div');
+      host.innerHTML = '<div class="fp-editor" id="fp-editor-wrap">' + el._renderFloorPlanEditor(el._data()) + '</div>';
+      el.shadowRoot.appendChild(host);
+      el._wireFloorPlanControls();
+      const btn = host.querySelector('#fp-ghost-floors');
+      if (!btn) throw new Error('no ghost toggle button');
+      btn.click();
+      const flipped = el._fpGhostFloors === false;
+      const wrap = host.querySelector('#fp-editor-wrap');
+      const hidden = !/rgba\(255,90,90,0\.45\)/.test(wrap.innerHTML)
+        && !/rgba\(255,207,90,0\.55\)/.test(wrap.innerHTML);
+      const stored = window.localStorage.getItem('jarvis_fp_ghost_floors');
+      host.remove();
+      el._fpGhostFloors = prevState;
+      try { window.localStorage.removeItem('jarvis_fp_ghost_floors'); } catch (_) {}
+      return flipped && stored === '0' && hidden;
+    } catch (e) { return false; } })()],
     ["3b-1 polygon room in 3D: points carried to feet + preview renders", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'LRoom', type: 'room', x: 0, y: 0, w: 60, h: 60, points: [[0, 0], [60, 0], [60, 30], [30, 30], [30, 60], [0, 60]] } ] } }; const feet = el._planToFeet(el._getEditingPlan()); const r = feet['1f'][0]; const carried = Array.isArray(r.points) && r.points.length === 6 && r.points[1][0] === 12; const svg = el._renderEditorPreview(); el._editingPlan = sp; return carried && svg.length > 100; } catch (e) { return false; } })()],
     ["polygon rooms (3a): reshape materializes points + renders polygon + bbox syncs", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'Den', type: 'room', x: 10, y: 20, w: 40, h: 30 } ] } }; const rm = el._editingPlan['1f'].rooms[0]; el._ensureZonePoints(rm); const mat = rm.points.length === 4; rm.points[2] = [80, 80]; el._syncRoomBBox(rm); const bbox = rm.x === 10 && rm.y === 20 && rm.w === 70 && rm.h === 60; const svg = el._renderEditableSVG({ '1f': { rooms: el._editingPlan['1f'].rooms } }, '1f'); const poly = /class="fp-zone-path"/.test(svg) && (svg.match(/fp-zone-vtx/g) || []).length === 4; el._editingPlan = sp; return mat && bbox && poly; } catch (e) { return false; } })()],
     ["polygonal outdoor zones: render, point-in-poly, coverage", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'House', x: 0, y: 0, w: 100, h: 80, type: 'room' }, { name: 'Yard', type: 'outdoor', points: [[0, 100], [200, 100], [200, 200], [100, 200], [100, 300], [0, 300]] } ] } }; const svg = el._renderEditableSVG({ '1f': { rooms: el._editingPlan['1f'].rooms } }, '1f'); const polyOk = /class="fp-zone-path"/.test(svg) && (svg.match(/fp-zone-vtx/g) || []).length === 6; const pipOk = el._pointInPoly(50, 150, el._editingPlan['1f'].rooms[1].points) && !el._pointInPoly(150, 250, el._editingPlan['1f'].rooms[1].points); const cov = el._computeCoverage('1f', { x: 50, y: 150, angle: 90, fov: 170, range: 300, indoor: false }); const ez = el._ensureZonePoints({ x: 10, y: 10, w: 20, h: 20, type: 'outdoor' }); el._editingPlan = sp; return polyOk && pipOk && (cov.Yard || 0) > 0 && ez.length === 4; } catch (e) { return false; } })()],

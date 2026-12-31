@@ -2778,9 +2778,11 @@ class JarvisPanel extends HTMLElement {
       this._viewLock.editor = !!(_vl && _vl.editor);
       this._viewLock.editor3d = !!(_vl && _vl.editor3d);
     } catch (_) {}
+    this._fpGhostFloors = true;   // dashed ghost outlines of other storeys in the 2D editor (red below / yellow above) — opt-in toggle
     try {
       const _em = window.localStorage.getItem('jarvis_fp_edit_mode');
       this._fpEditMode = _em === null ? window.localStorage.getItem('jarvis_fp_pan_mode') === '0' : _em === '1';  // default Pan; migrate legacy pan='0' -> edit active
+      this._fpGhostFloors = window.localStorage.getItem('jarvis_fp_ghost_floors') !== '0';  // default ON (below ghost was always drawn); toggle hides both
     } catch (_) {}
     this._pendingRender = false;   // owed full render deferred during editing
     this._lastLogSig = null;       // signature of currently-rendered log
@@ -6351,6 +6353,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _setProperty(pts) { this._editingProperty = pts; }
   _propPathD(pts) { return pts.map((p, k) => (k ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ') + ' Z'; }
   _floorBelow(floor) { return ({ 'attic': '2f', '2f': '1f', '1f': 'bsmt' })[floor] || null; }
+  _floorsAbove(floor) { const ORDER = ['bsmt', '1f', '2f', 'attic']; const i = ORDER.indexOf(floor); return i < 0 ? [] : ORDER.slice(i + 1); }
 
   // ---------- opening anchors: a window/door sits on a wall EDGE ----------
   // An opening anchors to an edge of a room's polygon — or, with no room
@@ -8471,6 +8474,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
       + '<button class="ctrl' + (this._fpEditMode ? ' warn' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
+      + '<button class="ctrl' + (this._fpGhostFloors !== false ? ' primary' : '') + '" id="fp-ghost-floors" style="padding:4px 10px;font-size:9px;" title="' + this._t("Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle") + '">' + this._t("\u2191\u2193 Floors") + '</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Edit (orange) = move objects</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas">';
     html += this._renderEditableSVG(plan, floor);
@@ -9565,18 +9569,35 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       }
     }
 
-    // Ghost of the floor directly below — a red footprint reference so this floor's
-    // rooms can be kept within it (v7.94.0). Enclosed rooms only (not outdoor zones).
-    var _below = this._floorBelow(floor), _belowRooms = [];
-    if (_below) { try { _belowRooms = ((this._getEditingPlan()[_below] || {}).rooms || []).filter(function (r) { return r.type !== 'outdoor'; }); } catch (_) { _belowRooms = []; } }
-    if (_belowRooms.length) {
-      var _gbx = 1e9, _gby = 1e9;
-      _belowRooms.forEach(function (r) {
-        var gp = (r.points && r.points.length >= 3) ? r.points : [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
-        gp.forEach(function (p) { if (p[0] < _gbx) _gbx = p[0]; if (p[1] < _gby) _gby = p[1]; });
-        svg += '<path d="' + gp.map(function (p, k) { return (k ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + ' Z" fill="none" stroke="rgba(255,90,90,0.45)" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"/>';
-      });
-      svg += '<text x="' + _gbx.toFixed(1) + '" y="' + (_gby - 3).toFixed(1) + '" fill="rgba(255,120,120,0.85)" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">\u2193 ' + _below.toUpperCase() + ' BELOW (stay within)</text>';
+    // Ghosts of the OTHER storeys — dashed footprint references so this floor's
+    // rooms can be kept within / aligned to the floors around them. Red = the
+    // floor directly below; yellow = every floor above. Opt-in via the
+    // "Floors \u2191\u2193" toggle (default ON, matching the old always-on below ghost).
+    // Enclosed rooms only (not outdoor zones).
+    if (this._fpGhostFloors !== false) {
+      const _placedLabels = []; // {x1, x2, y} — ghost labels must not stack when storeys share a top-left corner
+      const _ghostDraw = (fk, stroke, label, labelFill) => {
+        var rooms = [];
+        try { rooms = ((this._getEditingPlan()[fk] || {}).rooms || []).filter(function (r) { return r.type !== 'outdoor'; }); } catch (_) { rooms = []; }
+        if (!rooms.length) return;
+        var _gbx = 1e9, _gby = 1e9;
+        rooms.forEach(function (r) {
+          const x = r.x || 0, y = r.y || 0, w = r.w || 0, h = r.h || r.d || 0;
+          var gp = (r.points && r.points.length >= 3) ? r.points : [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+          gp.forEach(function (p) { if (p[0] < _gbx) _gbx = p[0]; if (p[1] < _gby) _gby = p[1]; });
+          svg += '<path d="' + gp.map(function (p, k) { return (k ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + ' Z" fill="none" stroke="' + stroke + '" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"/>';
+        });
+        // Label above the footprint's top-left corner; step up while it
+        // collides with a previously placed ghost label (aligned storeys).
+        const estW = label.length * 2.6;
+        var lx = _gbx, ly = _gby - 3;
+        while (_placedLabels.some(p => Math.abs(p.y - ly) < 6 && lx < p.x2 && lx + estW > p.x1)) ly -= 7;
+        _placedLabels.push({ x1: lx, x2: lx + estW, y: ly });
+        svg += '<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" fill="' + labelFill + '" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">' + label + '</text>';
+      };
+      var _belowGhost = this._floorBelow(floor);
+      if (_belowGhost) _ghostDraw(_belowGhost, 'rgba(255,90,90,0.45)', '\u2193 ' + _belowGhost.toUpperCase() + ' BELOW (stay within)', 'rgba(255,120,120,0.85)');
+      this._floorsAbove(floor).forEach(function (afk) { _ghostDraw(afk, 'rgba(255,207,90,0.55)', '\u2191 ' + afk.toUpperCase() + ' ABOVE', 'rgba(255,220,120,0.9)'); });
     }
 
     // Rooms
@@ -13270,6 +13291,13 @@ ${this._renderExcludedEntities(d)}
       try { window.localStorage.setItem('jarvis_fp_edit_mode', this._fpEditMode ? '1' : '0'); } catch (_) {}
       this._rerenderFloorEditor();
       this._toast(this._fpEditMode ? 'Edit mode: drag moves objects' : 'Pan mode: drag pans the map, click selects', 'ok');
+    });
+    const fpGhost = this.shadowRoot.querySelector("#fp-ghost-floors");
+    if (fpGhost) fpGhost.addEventListener("click", () => {
+      this._fpGhostFloors = !(this._fpGhostFloors !== false);
+      try { window.localStorage.setItem('jarvis_fp_ghost_floors', this._fpGhostFloors ? '1' : '0'); } catch (_) {}
+      this._rerenderFloorEditor();
+      this._toast(this._fpGhostFloors ? this._t('Other storeys shown as dashed outlines (red below / yellow above)') : this._t('Other-storey outlines hidden'), 'ok');
     });
     // Collapsible side sections persist their open state.
     this.shadowRoot.querySelectorAll('.fp-side-sec').forEach(d => {
