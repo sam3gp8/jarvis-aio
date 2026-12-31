@@ -9869,6 +9869,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return this._satWmsPresets().slice().sort((a, b) => area(a) - area(b))
       .find((p) => lon >= p.bbox[0] && lon <= p.bbox[2] && lat >= p.bbox[1] && lat <= p.bbox[3]) || null;
   }
+  // ELI layers for the WMS picker, minus duplicates of the German presets:
+  // the ELI resolver returns the same state DOP20 service (e.g. Niedersachsen
+  // DOP20) that the Autogarden preset already lists, so showing both was a
+  // confusing double entry. Match by service hostname — the same host means
+  // the same WMS endpoint. Pure except for the preset table.
+  _satWmsEliLayers() {
+    const hosts = new Set(this._satWmsPresets().map((p) => { try { return new URL(p.url).hostname; } catch (_) { return null; } }));
+    return (this._satWmsLayers || []).filter((l) => { try { return l && l.url && !hosts.has(new URL(l.url).hostname); } catch (_) { return true; } });
+  }
   // One ELI layer as an active source, with display name/attribution.
   _satLayerAct(L) {
     return {
@@ -10343,7 +10352,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (s.src === 'esri') {
       h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">ESRI World Imagery \u2014 proprietary, not open data (Esri/Maxar terms). Your browser fetches the tiles directly from Esri, so Esri sees your IP and your approximate location. Opt-in only; attribution: Esri, Maxar, Earthstar Geographics.</div>';
     } else if (s.src === 'wms') {
-      const layers = this._satWmsLayers || [];
+      const layers = this._satWmsEliLayers();
       h += '<div class="fp-bg-row"><label class="cam-lbl">Preset <select id="fp-sat-wms-preset" class="op-field"' + dis + '>'
         + '<option value=""' + (!s.wms_preset ? ' selected' : '') + '>Auto \u2014 by coordinates</option>'
         + '<optgroup label="German states (DOP20, Autogarden)">' + this._satWmsPresets().map((pr) => '<option value="' + pr.key + '"' + (s.wms_preset === pr.key ? ' selected' : '') + '>' + this._esc(pr.name) + '</option>').join('') + '</optgroup>'

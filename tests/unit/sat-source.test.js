@@ -18,7 +18,7 @@ function grab(name) {
   return src.slice(i, j + 4);
 }
 const ctx = {};
-for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc', '_satWmsPresets', '_satWmsPresetFor', '_satWmsTemplate', '_satGermanPresetFor', '_satLayerAct', '_satWmsChoice']) {
+for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc', '_satWmsPresets', '_satWmsPresetFor', '_satWmsTemplate', '_satGermanPresetFor', '_satLayerAct', '_satWmsChoice', '_satWmsEliLayers']) {
   ctx[k] = eval('(' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ')');
 }
 // _satPickWorkingLayer is an async method — extract it handling the `async ` prefix.
@@ -163,6 +163,14 @@ check('wms choice: outside Germany auto-picks WMS layer first', wc && wc.name ==
 ctx._satWmsLayers = [];
 check('wms choice: no layers, outside Germany -> null', ctx._satWmsChoice() === null);
 check('wms choice via _satActiveSource (German)', (ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' }, ctx._satActiveSource()).name === 'Niedersachsen (DOP20)');
+
+// 9e) ELI picker list drops duplicates of the German presets (same service
+//     hostname, e.g. the ELI Niedersachsen DOP20 vs the Autogarden preset).
+ctx._satWmsLayers = [
+  { id: 'ni-eli', name: 'Niedersachsen DOP20', url: 'https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms?FORMAT=image/png&BBOX={bbox}', tile_scheme: 'wms', max_zoom: 18, country_code: 'DE' },
+  { id: 'naip', name: 'NAIP', url: 'https://naip.example/?BBOX={bbox}', tile_scheme: 'wms', max_zoom: 18, country_code: 'US' },
+];
+check('ELI list drops German-preset duplicate', ctx._satWmsEliLayers().length === 1 && ctx._satWmsEliLayers()[0].id === 'naip');
 
 // 10) _satPickWorkingLayer selection (async; _probeTile + tile math stubbed so
 //     the choice is tested without a network). Locks in: pick the earliest layer
