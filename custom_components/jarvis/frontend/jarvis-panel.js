@@ -9869,14 +9869,19 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return this._satWmsPresets().slice().sort((a, b) => area(a) - area(b))
       .find((p) => lon >= p.bbox[0] && lon <= p.bbox[2] && lat >= p.bbox[1] && lat <= p.bbox[3]) || null;
   }
-  // ELI layers for the WMS picker, minus duplicates of the German presets:
-  // the ELI resolver returns the same state DOP20 service (e.g. Niedersachsen
-  // DOP20) that the Autogarden preset already lists, so showing both was a
-  // confusing double entry. Match by service hostname — the same host means
-  // the same WMS endpoint. Pure except for the preset table.
+  // ELI layers for the WMS picker — strictly WMS (GetMap), so this source
+  // is genuinely different from Auto (which may pick XYZ/TMS tile caches
+  // and probes for the sharpest working layer). Duplicates of the German
+  // presets are dropped: the ELI resolver returns the same state DOP20
+  // service (e.g. Niedersachsen DOP20) that the Autogarden preset already
+  // lists, so showing both was a confusing double entry. Match by service
+  // hostname — the same host means the same WMS endpoint.
   _satWmsEliLayers() {
     const hosts = new Set(this._satWmsPresets().map((p) => { try { return new URL(p.url).hostname; } catch (_) { return null; } }));
-    return (this._satWmsLayers || []).filter((l) => { try { return l && l.url && !hosts.has(new URL(l.url).hostname); } catch (_) { return true; } });
+    return (this._satWmsLayers || []).filter((l) => {
+      if (!l || !l.url || (l.tile_scheme !== 'wms' && l.tile_scheme !== 'wms_endpoint')) return false;
+      try { return !hosts.has(new URL(l.url).hostname); } catch (_) { return true; }
+    });
   }
   // One ELI layer as an active source, with display name/attribution.
   _satLayerAct(L) {
@@ -9914,7 +9919,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }
     const de = this._satGermanPresetFor(s.lat, s.lon);
     if (de) return { template: this._satWmsTemplate(de), scheme: 'wms', maxzoom: 19, name: de.name, attribution: de.attribution };
-    const L = layers.find((l) => l && (l.tile_scheme === 'wms' || l.tile_scheme === 'wms_endpoint')) || layers[0];
+    // Strictly WMS: no XYZ/TMS fallback — if no WMS layer covers the
+    // location, return null so the UI hints instead of silently using Auto's
+    // tile-cache path (that is what Auto is for).
+    const L = layers.find((l) => l && (l.tile_scheme === 'wms' || l.tile_scheme === 'wms_endpoint'));
     return L ? this._satLayerAct(L) : null;
   }
   // Resolve the open-licensed ELI layers covering the coordinates for the
@@ -10376,6 +10384,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       if (choice) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Using <b>' + this._esc(choice.name) + '</b>' + (choice.attribution ? ' \u00b7 \u00a9 ' + this._esc(String(choice.attribution).replace('{year}', String(new Date().getFullYear()))) : '') + '</div>';
       else if (this._satWmsResolveInflight) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Finding open imagery for your coordinates\u2026</div>';
       else if (this._satWmsResolveFailed) h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">No open imagery found for your location \u2014 pick a German state preset manually or use Custom.</div>';
+      else if ((this._satWmsLayers || []).length) h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Open imagery exists here, but no WMS (GetMap) layer \u2014 WMS is strictly GetMap; switch to Auto for tile-cache layers.</div>';
     }
     if (s.src === 'custom') {
       h += '<div class="fp-bg-row"><label class="cam-lbl" style="flex:1 1 100%;min-width:0;">Tile URL template '

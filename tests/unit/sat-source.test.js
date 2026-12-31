@@ -162,6 +162,8 @@ check('wms choice: stored German preset outside its bbox ignored', ctx._satWmsCh
 ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms' };
 wc = ctx._satWmsChoice();
 check('wms choice: outside Germany auto-picks WMS layer first', wc && wc.name === 'NAIP');
+ctx._satWmsLayers = [{ id: 'bd', name: 'BD Ortho', url: 'https://ign/{z}/{x}/{y}', tile_scheme: 'xyz', max_zoom: 19, country_code: 'FR' }];
+check('wms choice: only XYZ layers -> null (strict WMS, Auto territory)', ctx._satWmsChoice() === null);
 ctx._satWmsLayers = [];
 check('wms choice: no layers, outside Germany -> null', ctx._satWmsChoice() === null);
 check('wms choice via _satActiveSource (German)', (ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' }, ctx._satActiveSource()).name === 'Niedersachsen (DOP20)');
