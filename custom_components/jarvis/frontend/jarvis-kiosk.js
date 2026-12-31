@@ -2746,12 +2746,14 @@
         cameraCones: this._showCams ? h._house3dCameraCones(floor) : null,
         weatherGrade: wxGrade,
         sunShadow: sunShadow,
-        // Pass the outdoor rects (driveway/yard adjacency) exactly as the panel
-        // does, so the shared 3D engine places the garage doors on the same wall
-        // in both views. Without this the kiosk fell through to the front-first
-        // fallback, so a named rear driveway (Einfahrt) would face front here
-        // while the panel drew it rear — the two views disagreed for the same plan.
-        outdoorRects: h._outdoorRects1f(h._getFloorPlan()),
+        // NB: the kiosk deliberately does NOT pass outdoorRects. Without them the
+        // shared engine places the garage doors on the front-first fallback wall,
+        // which is the correct result for a front-driveway house (the common case,
+        // and Sam's). Forwarding them would run the name-based driveway rule, which
+        // only differs for a plan whose driveway sits on the garage's rear edge —
+        // and we can't confirm that from a plan without inspecting it, so we don't
+        // risk moving a correct front-facing door to the rear. The main panel does
+        // pass them (it needs the rule for rear-driveway plans); see jarvis-panel.js.
       });
       this._applyZoom();
       if (this._wx3dCtl) {

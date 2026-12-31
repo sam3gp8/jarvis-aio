@@ -246,10 +246,6 @@ async function main() {
                 rooms: [
                   { name: "Main Kitchen", x: 10, y: 10, w: 60, h: 50, type: "room" },
                   { name: "Living Room", x: 75, y: 10, w: 70, h: 50, type: "room" },
-                  // A rear-adjacent driveway. The main panel feeds this to the 3D
-                  // engine so the garage doors face it; the kiosk must forward the
-                  // same outdoor rects (see section 5c) or the two views disagree.
-                  { name: "Driveway", x: 10, y: 65, w: 60, h: 25, type: "outdoor" },
                 ],
               },
             },
@@ -457,13 +453,13 @@ async function main() {
   root.getElementById("tool-cams").click();
   assert(root.getElementById("tool-cams").classList.contains("on"), "Cams tool toggles on");
 
-  // 5c. Garage-door parity with the main panel. The garage-door wall is computed
-  // INSIDE the shared JARVIS3D engine from the outdoor rects (driveway/yard
-  // adjacency) passed to renderSVG. The panel passes them; the kiosk used not to,
-  // so it fell through to the always-front fallback — drawing the doors on the
-  // front while the panel honoured a rear driveway and drew them on the rear.
-  // (This is the kiosk-vs-panel divergence Sam reported.) Guard that the kiosk now
-  // forwards the SAME rects, so the engine places the doors identically in both.
+  // 5c. Garage-door placement: the kiosk must NOT pass outdoorRects to the shared
+  // engine. It relies on the front-first fallback, which is correct for a
+  // front-driveway house (Sam's). Forwarding the rects would run the name-based
+  // driveway rule and could move a correct front door to the rear for a plan whose
+  // driveway reads as rear-adjacent. Guard the deliberate omission so it isn't
+  // "helpfully" re-added. (The panel's own driveway rule is covered by
+  // tests/unit/cam-3d-garage-door.test.js, including Sam's front-driveway plan.)
   let capturedOpts = null;
   const realRenderSVG = window.JARVIS3D.renderSVG;
   window.JARVIS3D.renderSVG = function (opts) { capturedOpts = opts; return realRenderSVG.call(this, opts); };
@@ -472,11 +468,7 @@ async function main() {
   } finally {
     window.JARVIS3D.renderSVG = realRenderSVG;
   }
-  assert(capturedOpts && Array.isArray(capturedOpts.outdoorRects), "kiosk passes outdoorRects to the 3D engine (garage-door parity with the panel)");
-  assert(
-    (capturedOpts.outdoorRects || []).some((r) => r && r.name === "Driveway"),
-    "kiosk forwards the rear driveway rect, so garage doors land on the same wall as the panel"
-  );
+  assert(capturedOpts && capturedOpts.outdoorRects === undefined, "kiosk does not pass outdoorRects (front-first fallback keeps a front-driveway house correct)");
 
   // 5b. Tier 1 & Tier 2 live 3D weather overlay + scene grading on Kiosk Residence stage (whole-house view)
   const resStage = root.getElementById("res-stage");

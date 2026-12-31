@@ -67,5 +67,53 @@ check('no outdoor rects: falls back to north edge (old behaviour, kept as last r
 r = _garageDoorWall(plan, { '1f': [] }, MINY, MAXY, [{ name: 'Garten', x: -26.6, y: 26.8, w: 86.6, d: 28.6 }]);
 check('rear garden (not a driveway) does NOT pull doors to the rear', r && near(r.gy, 4.2, 0.01) && r.side === 'front', JSON.stringify(r));
 
+// ---------------------------------------------------------------------------
+// Sam's house: garage wing, driveway at the FRONT (the engine's min-y edge),
+// backyard at the REAR. Sam reported the main panel drew the doors on the rear
+// while the kiosk (which uses the front-first fallback) drew them on the FRONT —
+// and the kiosk's front placement is the correct one. These cases prove the
+// name-based rule the panel uses ALSO lands on the front for a front-driveway
+// house, so both views agree, and that no plausible placement of a front
+// driveway (including one large enough to touch more than one wall) drags the
+// doors rearward. front = min-y edge (g.y); back = max-y edge (g.y + g.d).
+const samPlan = { '1f': [
+  { name: 'Garage', x: 0, y: 0, w: 20, d: 22, type: 'garage' },
+  { name: 'Living Room', x: 20, y: 0, w: 30, d: 40, type: 'room' },
+] };
+const SAM_MINY = 0, SAM_MAXY = 40;  // garage front edge (y=0) is the house's front extreme
+
+// Driveway in front of the garage (its far edge meets the garage's front wall);
+// backyard behind the garage. Must land on the front.
+const samOuts = [
+  { name: 'Driveway', x: 0, y: -25, w: 20, d: 25 },   // front: north edge at garage y=0
+  { name: 'Backyard', x: 0, y: 22, w: 20, d: 30 },    // rear: north edge at garage y+d=22
+];
+r = _garageDoorWall(samPlan, { '1f': [] }, SAM_MINY, SAM_MAXY, samOuts);
+check("Sam: front driveway + rear backyard -> doors on the FRONT", r && near(r.gy, 0, 0.01) && r.side === 'front', JSON.stringify(r));
+
+// The kiosk path (no outdoor rects -> front-first fallback) must give the SAME
+// front wall, so the two views agree for Sam's plan.
+r = _garageDoorWall(samPlan, { '1f': [] }, SAM_MINY, SAM_MAXY, []);
+check("Sam: kiosk fallback (no outdoor rects) also lands on the FRONT (both views agree)", r && near(r.gy, 0, 0.01) && r.side === 'front', JSON.stringify(r));
+
+// A driveway large enough to border more than one garage wall (its footprint
+// touches both the front AND the back edge): the front edge is checked first, so
+// it can never be dragged to the rear.
+r = _garageDoorWall(samPlan, { '1f': [] }, SAM_MINY, SAM_MAXY, [{ name: 'Driveway', x: 0, y: 0, w: 20, d: 22 }]);
+check("Sam: a driveway touching front AND back edges -> FRONT (front wins)", r && near(r.gy, 0, 0.01) && r.side === 'front', JSON.stringify(r));
+
+// Even a rear parking pad that is itself driveway-named cannot win when a front
+// driveway is present — the front edge is resolved first.
+r = _garageDoorWall(samPlan, { '1f': [] }, SAM_MINY, SAM_MAXY, [
+  { name: 'Driveway', x: 0, y: -25, w: 20, d: 25 },
+  { name: 'Parking', x: 0, y: 22, w: 20, d: 20 },
+]);
+check("Sam: front driveway beats a rear parking pad -> FRONT", r && near(r.gy, 0, 0.01) && r.side === 'front', JSON.stringify(r));
+
+// An explicitly placed bay door on the plan is authoritative and wins over any
+// adjacency guess, whichever wall the owner drew it on.
+r = _garageDoorWall(samPlan, { '1f': [{ type: 'door', kind: 'exterior', wall: 'front', room: 'Garage', w: 10 }] }, SAM_MINY, SAM_MAXY, samOuts);
+check("Sam: an explicitly placed front bay door wins over any guess", r && near(r.gy, 0, 0.01) && r.side === 'front', JSON.stringify(r));
+
 console.log(fails ? fails + ' FAILURES' : 'ALL PASS');
 process.exit(fails ? 1 : 0);
