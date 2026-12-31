@@ -1,3 +1,12 @@
+## [9.368.0] — 3D Residence Weather Tier 3: Sun-Position Directional Shadows
+
+Completes the clean-room, 100% local (MIT, zero external APIs) 3D weather tiers: the 3D Residence now casts a soft ground shadow from the sun's real position, on both `/jarvis` and `/jarvis-kiosk`.
+
+- **Sun-position ground shadow (`JARVISWeather3D.computeSunShadow`).** A soft cast shadow falls opposite the sun — its azimuth and elevation read from `sun.sun` — long and raking near sunrise and sunset, short at midday, tilting and shifting as the sun crosses the sky. It reuses the same `sin(azimuth − view angle)` term as the celestial sun disc, so the shadow and the drawn sun stay consistent and move together as the model is orbited. The shadow fades out under heavy cloud, rain/snow or fog, and disappears at night or when the sun is at/below the horizon. Rendered on the existing soft ground-shadow layer (no new geometry), so it is correctly occluded by the building and costs nothing when there is no cast.
+- **Panel control + settings parity.** A **Sun-position shadows** toggle (`weather3d_sun_shadows`, on by default) joins the **Settings → 3D Weather** card, surfaced in `get_panel_data` and `PANEL_WRITABLE_KEYS`.
+
+Frontend-only display enhancement — no changes to the safety kernel, actuation seam, or backend WebSocket schema beyond the new display-only setting. Backed by new `computeSunShadow` unit tests and a `renderSVG` shadow assertion in `tests/unit/weather-3d.test.js`.
+
 ## [9.367.0] — Split the arrival greeting and arrival briefing into separate settings
 
 Follow-up to #885: `arrival_greeting_enabled` had been overloaded to gate **two** unrelated features with different historical defaults — the short spoken "Welcome home, &lt;name&gt;" at a watched door (`arrival_greeting.py`, opt-in/off when unset) and the full proactive LLM **arrival briefing** (`proactive_briefing.py`, which fired whenever the key was not explicitly disabled, i.e. on when unset). One toggle could not honestly represent both, and the panel showed a single control whose state didn't match what actually ran.

@@ -1690,9 +1690,19 @@ const JARVIS3D = (function () {
          + '<radialGradient id="bg3" cx="50%" cy="40%" r="65%"><stop offset="0%" stop-color="rgba(0,60,90,0.20)"/><stop offset="100%" stop-color="rgba(0,0,0,0)"/></radialGradient>'
          + '<radialGradient id="sh3" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="rgba(0,0,0,0.55)"/><stop offset="100%" stop-color="rgba(0,0,0,0)"/></radialGradient></defs>';
     body += '<rect x="' + X0.toFixed(1) + '" y="' + Y0.toFixed(1) + '" width="' + W.toFixed(1) + '" height="' + H.toFixed(1) + '" fill="url(#bg3)"/>';
-    // ground shadow
+    // ground shadow — sun-directional when a Tier 3 sun-shadow spec is supplied
+    // (offset opposite the sun, stretched at low sun, faded by sky clarity);
+    // otherwise a soft centered blob (unchanged default, e.g. the editor preview).
     var gc = project([CENTER[0], CENTER[1], 0], theta);
-    body += '<ellipse cx="' + gc[0].toFixed(1) + '" cy="' + (mxy + pad * 0.2).toFixed(1) + '" rx="' + ((mxx - mnx) * 0.42).toFixed(1) + '" ry="20" fill="url(#sh3)"/>';
+    var _shSpan = (mxx - mnx), _shCx = gc[0], _shCy = (mxy + pad * 0.2), _shRx = _shSpan * 0.42, _shExtra = '';
+    var _sun = opts.sunShadow;
+    if (_sun) {
+      _shCx = gc[0] + (_sun.ox || 0) * _shSpan * 0.5;
+      _shRx = _shSpan * 0.42 * (_sun.elong || 1);
+      var _shO = Math.max(0, Math.min(1, (_sun.opacity == null ? 0.5 : _sun.opacity) / 0.5));
+      _shExtra = ' opacity="' + _shO.toFixed(3) + '" transform="rotate(' + (_sun.angleDeg || 0).toFixed(1) + ' ' + _shCx.toFixed(1) + ' ' + _shCy.toFixed(1) + ')"';
+    }
+    body += '<ellipse cx="' + _shCx.toFixed(1) + '" cy="' + _shCy.toFixed(1) + '" rx="' + _shRx.toFixed(1) + '" ry="20" fill="url(#sh3)"' + _shExtra + '/>';
     // glow
     for (i = 0; i < glow.length; i++) body += '<polygon points="' + pp(glow[i].p) + '" fill="' + glow[i].f + '" filter="url(#g3)"/>';
     // faces — house faces and camera-cone FILLS are merged into ONE
@@ -2033,6 +2043,40 @@ const JARVISWeather3D = (function () {
     if (sunAzimuthDeg === null || sunAzimuthDeg === undefined) return 0.36;
     var relRad = ((sunAzimuthDeg - thetaDeg) * Math.PI) / 180;
     return clamp(0.5 + 0.36 * Math.sin(relRad), 0.12, 0.88);
+  }
+
+  // Tier 3: a directional ground shadow cast opposite the sun's real position.
+  // Pure and stylized to match the celestial sun disc — it reuses the same
+  // sin(az - theta) horizontal term as projectSunU, so the shadow always falls
+  // opposite the drawn sun and the two move together as the model is orbited.
+  // Returns null when there is no meaningful cast (night, sun at/below the
+  // horizon, or so overcast/foggy the shadow would wash out). renderSVG maps the
+  // normalized result onto the existing soft ground-shadow ellipse: `ox` is a
+  // horizontal offset as a fraction of the model's screen width, `elong` stretches
+  // the long axis (low sun -> long, raking shadow; high sun -> short), `opacity`
+  // (0..0.5) fades it, and `angleDeg` tilts it toward the offset. 100% local —
+  // azimuth/elevation come from sun.sun, clarity from the same weather sample.
+  function computeSunShadow(sample, thetaDeg) {
+    if (!sample || !sample.available) return null;
+    var elev = finiteNum(sample.sunElevationDeg);
+    var az = finiteNum(sample.sunAzimuthDeg);
+    if (elev === null || az === null) return null;
+    if (sample.isNight || elev <= 3) return null;          // no cast at/below the horizon
+    var th = finiteNum(thetaDeg); if (th === null) th = 0;
+    var su = Math.sin(((az - th) * Math.PI) / 180);        // +1 = sun to the right of view
+    var sunHeight01 = clamp01(elev / 75);                  // 0 low, 1 near-overhead
+    var elong = lerpNum(2.25, 0.72, sunHeight01);          // low sun -> long shadow
+    var ox = -su * lerpNum(0.60, 0.14, sunHeight01);       // opposite the sun; wider at low sun
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var precip01 = clamp01(sample.precipIntensity || 0);
+    var fog01 = clamp01(sample.fogDensity || 0);
+    var clarity = clamp01(1 - cloud01 * 0.85 - precip01 * 0.6 - fog01 * 0.7);
+    var dayStrength = clamp01((elev - 3) / 38);            // ramps in just above the horizon
+    var opacity = clamp(0.5 * clarity * dayStrength, 0, 0.5);
+    if (opacity < 0.05) return null;                       // washed out -> no visible cast
+    var angleDeg = clamp(ox * 30, -30, 30);
+    var sig = [Math.round(ox * 100), Math.round(elong * 100), Math.round(opacity * 100), Math.round(angleDeg)].join(',');
+    return { ox: Number(ox.toFixed(4)), elong: Number(elong.toFixed(3)), opacity: Number(opacity.toFixed(3)), angleDeg: Number(angleDeg.toFixed(1)), sig: sig };
   }
 
   function skyArcPoint(u) {
@@ -3315,6 +3359,7 @@ const JARVISWeather3D = (function () {
     moonPhaseFromDate: moonPhaseFromDate,
     computeCelestial: computeCelestial,
     computeSceneGrade: computeSceneGrade,
+    computeSunShadow: computeSunShadow,
     gradeRgba: gradeRgba,
     styles: styles,
     createStageController: createStageController,
@@ -4922,11 +4967,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // external services (the forecast comes from your own weather entity).
   _weather3dRows(cfg) {
     const scrubOn = !(cfg && cfg.weather3d_forecast_scrubber === false);
+    const shadowOn = !(cfg && cfg.weather3d_sun_shadows === false);
     return `
       <div class="toggle-row">
         <span class="toggle-label">Forecast time-scrubber</span>
         <span class="toggle-desc">On the 3D Residence weather overlay (the ☁ Weather / Wx view), show a slider that scrubs through the coming hours so you can preview how the sky, clouds and precipitation change — drawn from your weather entity's own hourly forecast, with no external services. On by default.</span>
         <button class="toggle-btn ${scrubOn ? 'on' : 'off'}" data-cfg-key="weather3d_forecast_scrubber" data-cfg-val="${scrubOn ? 'false' : 'true'}">${scrubOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row">
+        <span class="toggle-label">Sun-position shadows</span>
+        <span class="toggle-desc">Cast a soft ground shadow from the sun's real position (azimuth and elevation from sun.sun) across the 3D Residence — long and raking near sunrise and sunset, short at midday, and fading out under heavy cloud or at night. Local only, no external services. On by default.</span>
+        <button class="toggle-btn ${shadowOn ? 'on' : 'off'}" data-cfg-key="weather3d_sun_shadows" data-cfg-val="${shadowOn ? 'false' : 'true'}">${shadowOn ? 'ON' : 'OFF'}</button>
       </div>
       <div class="cfg-row">
         <label>Weather entity <span class="mode-bind-sub">leave empty to auto-pick (weather.home, then forecast_home, then the first available)</span></label>
@@ -7941,6 +7992,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dBoxKey = key;
     }
     const wxGrade = (this._house3dShowWeather && this._house3dWxCtl) ? this._house3dWxCtl.getGrade() : null;
+    // Tier 3: sun-position ground shadow (display-only, default on). Opposite the
+    // sun, stretched at low sun, faded under cloud/at night; null = soft default blob.
+    const _wxCfg = (this._data && this._data().config) || {};
+    const _wxSt = (this._house3dShowWeather && this._house3dWxCtl && this._house3dWxCtl.getState) ? this._house3dWxCtl.getState() : null;
+    const sunShadow = (_wxSt && _wxCfg.weather3d_sun_shadows !== false && typeof JARVISWeather3D !== 'undefined' && typeof JARVISWeather3D.computeSunShadow === 'function')
+      ? JARVISWeather3D.computeSunShadow(_wxSt.sample, this._house3dTheta) : null;
     mount.innerHTML = JARVIS3D.renderSVG({
       theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
       openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(),
@@ -7948,7 +8005,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       outdoorRects: this._outdoorRects1f(this._getFloorPlan()),
       devicePins: this._house3dShowDevices ? this._house3dDevicePins(floor) : null,
       cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null,
-      weatherGrade: wxGrade
+      weatherGrade: wxGrade,
+      sunShadow: sunShadow
     });
     this._applyZoom(mount, (this._zoom || {}).residence || 1);
     this._drawViewCube('residence');
