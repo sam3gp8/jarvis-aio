@@ -9909,40 +9909,44 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // coordinates, probing in the browser (same host the tiles come from, so no
   // new data leaves). ELI ranks by metadata, but advertised zoom/coverage lie
   // often enough that layers[0] can be blank (USGS advertises z20, serves z16).
-  // Pass 1: the first candidate that renders at the detail zoom wins — nothing
-  // can beat the detail zoom, so the earliest such layer is optimal. Pass 2
-  // (none did): the deepest-serving tiled layer. `_eff_maxzoom` records the
-  // proven ceiling so the tile builder never asks for a zoom the provider 404s.
+  // Pass 1: probe every candidate at the detail zoom IN PARALLEL — nothing beats
+  // the detail zoom, so the earliest loader is optimal. Pass 2 (none did): the
+  // deepest-serving tiled layer, a bounded parallel sweep. Both passes are
+  // bounded so a total provider outage gives up in one timeout window, not
+  // minutes of sequential probes. `_eff_maxzoom` records the proven ceiling so
+  // the tile builder never asks for a zoom the provider 404s.
   async _satPickWorkingLayer(layers, s) {
     if (!Array.isArray(layers) || !layers.length) return null;
     if (!Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return null;
     const zT = (s.zoom >= 12 && s.zoom <= 19) ? s.zoom : 17;
-    const cand = layers.slice(0, 6);
+    const cand = layers.slice(0, 6).filter((L) => L && L.url);
+    if (!cand.length) return null;
     const actFor = (L) => ({ template: L.url, scheme: (L.tile_scheme === 'tms') ? 'tms' : ((L.tile_scheme === 'wms' || L.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz'), maxzoom: 23 });
     const homeUrl = (act, z) => { const t = this._satTileXY(s.lat, s.lon, z); return this._satFillTileUrl(act, z, t.x, t.y); };
-    for (const L of cand) {
-      if (!L || !L.url) continue;
-      const act = actFor(L);
-      if (await this._probeTile(homeUrl(act, zT))) {
+    const p1 = await Promise.all(cand.map((L) => this._probeTile(homeUrl(actFor(L), zT))));
+    for (let i = 0; i < cand.length; i++) {
+      if (p1[i]) {
+        const L = cand[i], act = actFor(L);
         const eff = (act.scheme === 'wms') ? Math.min(Math.max(L.max_zoom || 20, zT), 21) : zT;
         return Object.assign({}, L, { _eff_maxzoom: eff });
       }
     }
+    // Degenerate path: nothing served the detail zoom. WMS export serves any
+    // zoom, so a zT miss means it is unreachable — only tiled layers can have a
+    // shallower ceiling. Probe a bounded set of lower zooms across them at once.
+    const tiled = cand.filter((L) => actFor(L).scheme !== 'wms');
+    const steps = [zT - 1, zT - 2, zT - 4, 12].filter((z, i, a) => z >= 12 && z < zT && a.indexOf(z) === i);
+    const jobs = [];
+    tiled.forEach((L, li) => steps.forEach((z) => jobs.push(this._probeTile(homeUrl(actFor(L), z)).then((ok) => ({ li, z, ok })))));
+    const res = await Promise.all(jobs);
     let best = null;
-    for (const L of cand) {
-      if (!L || !L.url) continue;
-      const act = actFor(L);
-      if (act.scheme === 'wms') continue; // export serves any zoom; a zT miss means unreachable
-      for (let z = zT - 1; z >= 12; z--) {
-        if (await this._probeTile(homeUrl(act, z))) { if (!best || z > best.z) best = { L, z }; break; }
-      }
-    }
-    return best ? Object.assign({}, best.L, { _eff_maxzoom: best.z }) : null;
+    res.forEach((r) => { if (r.ok && (!best || r.z > best.z || (r.z === best.z && r.li < best.li))) best = { li: r.li, z: r.z }; });
+    return best ? Object.assign({}, tiled[best.li], { _eff_maxzoom: best.z }) : null;
   }
   // Does this tile URL return a usable image in the browser? Resolves false on
   // 404 / network error / timeout, so a dead provider is skipped (not left
   // blank). No crossOrigin — display-only, so no CORS round-trip is needed.
-  _probeTile(url) {
+  _probeTile(url, timeoutMs) {
     return new Promise((resolve) => {
       try {
         const img = new Image();
@@ -9950,7 +9954,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const fin = (v) => { if (!done) { done = true; resolve(v); } };
         img.onload = () => fin((img.naturalWidth || 0) > 0);
         img.onerror = () => fin(false);
-        setTimeout(() => fin(false), 7000);
+        setTimeout(() => fin(false), timeoutMs || 5000);
         img.src = url;
       } catch (_) { resolve(false); }
     });
@@ -10199,7 +10203,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl" id="fp-sat-mpu-reset" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Reset to the plan scale (0.2 ft per unit)">Plan scale 0.06096</button></div>'
       + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">The plan itself is drawn at 0.06096 m/unit (0.2 ft) — only change this if your plan was drawn off-scale. A value ~14× larger zooms the satellite layer way out (forest instead of house).</div>'
       + (needGeo ? '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Enter lat/lon — or use HA home coordinates — then the satellite layer appears.</div>' : '')
-      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from the imagery provider — no data goes to JARVIS, but your approximate coordinates do reach that provider.</div>';
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from the imagery provider — no data goes to JARVIS, but your approximate coordinates reach the provider. On Auto, a quick check of a few open sources picks the sharpest that works, so the coordinates briefly reach those too.</div>';
   }
   // Imagery-source picker: Auto (keyless open-licensed layer resolved for the
   // home coordinates) or a user-supplied custom tile URL. Shows the resolved

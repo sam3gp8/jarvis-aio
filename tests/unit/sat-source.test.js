@@ -21,6 +21,12 @@ const ctx = {};
 for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc']) {
   ctx[k] = eval('(' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ')');
 }
+// _satPickWorkingLayer is an async method — extract it handling the `async ` prefix.
+{
+  const a = src.indexOf('  async _satPickWorkingLayer(');
+  const b = src.indexOf('\n  }', a);
+  ctx._satPickWorkingLayer = eval('(' + src.slice(a, b + 4).replace(/^  async (\w+)\(/, 'async function $1(') + ')');
+}
 // Controllable state the extracted methods read via `this`.
 ctx._cfg = {};
 ctx._data = function () { return { config: { floor_plan_sat: ctx._cfg } }; };
@@ -111,5 +117,41 @@ const evil = { x: 0, y: 0, w: 1, h: 1, url: 'https://h/{z}"/><script>alert(1)</s
 inner = ctx._satTilesInner([evil], { rot: 0, opacity: 1 });
 check('custom href cannot break out of the attribute', !inner.includes('"/><script>') && inner.includes('&quot;/&gt;&lt;script&gt;'));
 
-console.log(fails ? ('\n' + fails + ' FAIL') : '\nALL PASS');
-process.exit(fails ? 1 : 0);
+// 10) _satPickWorkingLayer selection (async; _probeTile + tile math stubbed so
+//     the choice is tested without a network). Locks in: pick the earliest layer
+//     that loads at the detail zoom; a WMS layer beats a tms that 404s at the
+//     detail zoom (the actual bug); the degenerate path falls to the deepest
+//     lower zoom a tiled layer serves; a total outage yields null.
+(async () => {
+  ctx._satTileXY = () => ({ x: 1, y: 1 });
+  let loadSet = new Set();
+  ctx._satFillTileUrl = function (act, z) { return act.scheme + '|' + act.template + '@' + z; };
+  ctx._probeTile = (url) => Promise.resolve(loadSet.has(url));
+  const pick = (ls, s) => ctx._satPickWorkingLayer.call(ctx, ls, s);
+
+  loadSet = new Set(['wms|B@17', 'xyz|C@17']);
+  let got = await pick([
+    { id: 'A', url: 'A', tile_scheme: 'xyz', max_zoom: 20 },
+    { id: 'B', url: 'B', tile_scheme: 'wms', max_zoom: 18 },
+    { id: 'C', url: 'C', tile_scheme: 'xyz', max_zoom: 20 },
+  ], { lat: 1, lon: 2, zoom: 17 });
+  check('picker: earliest layer that loads at detail zoom wins', got && got.id === 'B');
+
+  loadSet = new Set(['wms|N@17']);
+  got = await pick([
+    { id: 'USGS', url: 'U', tile_scheme: 'xyz', max_zoom: 20 },
+    { id: 'NAIP', url: 'N', tile_scheme: 'wms', max_zoom: 18 },
+  ], { lat: 1, lon: 2, zoom: 17 });
+  check('picker: wms beats a tms that 404s at detail zoom', got && got.id === 'NAIP');
+
+  loadSet = new Set(['xyz|U@16', 'xyz|U@15']);
+  got = await pick([{ id: 'USGS', url: 'U', tile_scheme: 'xyz', max_zoom: 20 }], { lat: 1, lon: 2, zoom: 17 });
+  check('picker: degenerate path picks the deepest served zoom', got && got.id === 'USGS' && got._eff_maxzoom === 16);
+
+  loadSet = new Set();
+  got = await pick([{ id: 'X', url: 'X', tile_scheme: 'xyz', max_zoom: 18 }], { lat: 1, lon: 2, zoom: 17 });
+  check('picker: total outage -> null (degrades to Custom message)', got === null);
+
+  console.log(fails ? ('\n' + fails + ' FAIL') : '\nALL PASS');
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error('picker test error', e); process.exit(1); });
