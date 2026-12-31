@@ -156,7 +156,9 @@ ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms', wms_preset: 'eli:
 wc = ctx._satWmsChoice();
 check('wms choice: eli: pick wins', wc && wc.name === 'NAIP' && wc.scheme === 'wms' && wc.maxzoom === 18);
 ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms', wms_preset: 'eli:missing' };
-check('wms choice: eli pick not resolved -> null', ctx._satWmsChoice() === null);
+check('wms choice: eli pick not resolved -> auto-picks WMS layer', ctx._satWmsChoice() && ctx._satWmsChoice().name === 'NAIP');
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms', wms_preset: 'bw' };
+check('wms choice: stored German preset outside its bbox ignored', ctx._satWmsChoice() && ctx._satWmsChoice().name === 'Niedersachsen (DOP20)');
 ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms' };
 wc = ctx._satWmsChoice();
 check('wms choice: outside Germany auto-picks WMS layer first', wc && wc.name === 'NAIP');

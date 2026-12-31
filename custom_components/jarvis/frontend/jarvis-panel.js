@@ -9897,13 +9897,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _satWmsChoice() {
     const s = this._satSettings();
     const layers = this._satWmsLayers || [];
+    // A stored manual pick only counts while it still fits the current
+    // coordinates: a German preset whose bbox no longer contains the point,
+    // or an 'eli:' layer no longer resolved for the location, falls back to
+    // the auto-pick — so the active map always matches what the picker shows
+    // for the detected area (German presets in Germany, ELI layers elsewhere).
     if (s.wms_preset && s.wms_preset.startsWith('eli:')) {
       const L = layers.find((l) => l && ('eli:' + l.id) === s.wms_preset);
-      return L ? this._satLayerAct(L) : null;
-    }
-    if (s.wms_preset) {
+      if (L) return this._satLayerAct(L);
+    } else if (s.wms_preset) {
       const p = this._satWmsPresets().find((pr) => pr.key === s.wms_preset);
-      if (p) return { template: this._satWmsTemplate(p), scheme: 'wms', maxzoom: 19, name: p.name, attribution: p.attribution };
+      if (p && Number.isFinite(s.lat) && Number.isFinite(s.lon)
+          && s.lon >= p.bbox[0] && s.lon <= p.bbox[2] && s.lat >= p.bbox[1] && s.lat <= p.bbox[3]) {
+        return { template: this._satWmsTemplate(p), scheme: 'wms', maxzoom: 19, name: p.name, attribution: p.attribution };
+      }
     }
     const de = this._satGermanPresetFor(s.lat, s.lon);
     if (de) return { template: this._satWmsTemplate(de), scheme: 'wms', maxzoom: 19, name: de.name, attribution: de.attribution };
@@ -10352,11 +10359,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (s.src === 'esri') {
       h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">ESRI World Imagery \u2014 proprietary, not open data (Esri/Maxar terms). Your browser fetches the tiles directly from Esri, so Esri sees your IP and your approximate location. Opt-in only; attribution: Esri, Maxar, Earthstar Geographics.</div>';
     } else if (s.src === 'wms') {
+      // Contextual picker: only the areas the coordinates detect. German
+      // presets appear only inside a state bbox; ELI layers (already
+      // coordinate-resolved, German-preset duplicates removed) are grouped
+      // by country. Outside Germany the German group is hidden entirely.
+      const inDE = !!this._satGermanPresetFor(s.lat, s.lon);
       const layers = this._satWmsEliLayers();
+      const byCountry = new Map();
+      layers.forEach((l) => { const cc = l.country_code || 'Other'; if (!byCountry.has(cc)) byCountry.set(cc, []); byCountry.get(cc).push(l); });
       h += '<div class="fp-bg-row"><label class="cam-lbl">Preset <select id="fp-sat-wms-preset" class="op-field"' + dis + '>'
         + '<option value=""' + (!s.wms_preset ? ' selected' : '') + '>Auto \u2014 by coordinates</option>'
-        + '<optgroup label="German states (DOP20, Autogarden)">' + this._satWmsPresets().map((pr) => '<option value="' + pr.key + '"' + (s.wms_preset === pr.key ? ' selected' : '') + '>' + this._esc(pr.name) + '</option>').join('') + '</optgroup>'
-        + (layers.length ? '<optgroup label="Open data \u2014 ELI (all countries)">' + layers.map((l) => '<option value="eli:' + this._esc(l.id) + '"' + (s.wms_preset === 'eli:' + l.id ? ' selected' : '') + '>' + this._esc(l.name || l.id) + (l.country_code ? ' (' + this._esc(l.country_code) + ')' : '') + '</option>').join('') + '</optgroup>' : '')
+        + (inDE ? '<optgroup label="German states (DOP20, Autogarden)">' + this._satWmsPresets().map((pr) => '<option value="' + pr.key + '"' + (s.wms_preset === pr.key ? ' selected' : '') + '>' + this._esc(pr.name) + '</option>').join('') + '</optgroup>' : '')
+        + Array.from(byCountry.entries()).map(([cc, ls]) => '<optgroup label="Open data \u2014 ' + this._esc(cc) + '">' + ls.map((l) => '<option value="eli:' + this._esc(l.id) + '"' + (s.wms_preset === 'eli:' + l.id ? ' selected' : '') + '>' + this._esc(l.name || l.id) + '</option>').join('') + '</optgroup>').join('')
         + '</select></label></div>';
       const choice = this._satWmsChoice();
       if (choice) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Using <b>' + this._esc(choice.name) + '</b>' + (choice.attribution ? ' \u00b7 \u00a9 ' + this._esc(String(choice.attribution).replace('{year}', String(new Date().getFullYear()))) : '') + '</div>';
