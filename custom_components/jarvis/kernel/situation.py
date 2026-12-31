@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field, fields, replace
@@ -231,6 +232,27 @@ _MIGRATIONS = [
 ]
 
 
+# Serialize the read-modify-write in ``transition()`` per database path. The
+# store is reached from executor jobs (intrusion stand-down, hazard lifecycle),
+# so two threads transitioning the *same* situation could otherwise each read
+# the pre-transition row, append their own history entry, and have the later
+# write clobber the earlier one — a lost update + lost history on a
+# security-reachable primitive. A path-keyed lock makes get()+_upsert() atomic
+# across every manager instance that shares one db file (they are created
+# per-consumer but all point at the same situations.db). Keyed by path, not
+# instance, for exactly that reason.
+_PATH_LOCKS: Dict[str, "threading.Lock"] = {}
+_PATH_LOCKS_GUARD = threading.Lock()
+
+
+def _path_lock(db_path: str) -> "threading.Lock":
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(db_path)
+        if lock is None:
+            lock = _PATH_LOCKS[db_path] = threading.Lock()
+        return lock
+
+
 class SituationManager:
     """Durable store + lifecycle driver for situations.
 
@@ -279,13 +301,19 @@ class SituationManager:
         reason: str = "",
         event_id: Optional[str] = None,
     ) -> Situation:
-        """Transition an open situation, persist it, and return the new value."""
-        sit = self.get(situation_id)
-        if sit is None:
-            raise KeyError(f"no such situation: {situation_id}")
-        stepped = sit.stepped(to_state, reason=reason, event_id=event_id)
-        self._upsert(stepped)
-        return stepped
+        """Transition an open situation, persist it, and return the new value.
+
+        The read-modify-write is serialized per db path (see ``_path_lock``) so a
+        concurrent transition of the same situation cannot lose an update or a
+        history entry.
+        """
+        with _path_lock(self._db_path):
+            sit = self.get(situation_id)
+            if sit is None:
+                raise KeyError(f"no such situation: {situation_id}")
+            stepped = sit.stepped(to_state, reason=reason, event_id=event_id)
+            self._upsert(stepped)
+            return stepped
 
     def resolve(self, situation_id: str, *, reason: str = "") -> Situation:
         """Convenience: move a situation to RESOLVED."""
