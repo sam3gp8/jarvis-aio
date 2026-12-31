@@ -1,4 +1,4 @@
-## [9.365.0] — 3D Residence Weather Tier 4: Localized Forecast Scrubber & Local Sensor Overrides
+## [9.366.0] — 3D Residence Weather Tier 4: Localized Forecast Scrubber & Local Sensor Overrides
 
 Extends the clean-room, 100% local (MIT, zero external APIs) 3D weather overlay with a localized hourly forecast time-scrubber and optional local-sensor overrides — all configured under **Settings → 3D Weather**:
 
