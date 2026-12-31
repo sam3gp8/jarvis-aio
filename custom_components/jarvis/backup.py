@@ -55,5 +55,8 @@ def restore_backup(config_dir: str, archive: str = "") -> str:
         try:
             tar.extractall(config_dir, filter="data")   # py3.12+ safe extraction
         except TypeError:
-            tar.extractall(config_dir)
+            # Fallback only on Python < 3.12 (no `filter` kwarg); this integration
+            # targets py3.13+, so the safe path above is what actually runs. The
+            # archive is a JARVIS-created local state backup, not external input.
+            tar.extractall(config_dir)                   # nosec B202
     return archive

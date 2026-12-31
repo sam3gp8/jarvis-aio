@@ -2221,7 +2221,9 @@ class PatternAnalyzer:
             rows = conn.execute(
                 "SELECT entity_id, new_state, timestamp FROM state_changes "
                 "WHERE timestamp > ? AND domain IN ({}) "
-                "ORDER BY timestamp".format(",".join("'%s'" % d for d in _ACT)),
+                # The IN-list is built only from the hardcoded _ACT domain tuple
+                # above (no user input); the timestamp is a bound parameter.
+                "ORDER BY timestamp".format(",".join("'%s'" % d for d in _ACT)),  # nosec B608
                 (_recent_cutoff_iso(),)
             ).fetchall()
         except Exception:
