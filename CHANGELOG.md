@@ -1,3 +1,24 @@
+## [9.373.0] — Floor-plan satellite: imagery that actually renders, plus worldwide open-data sources
+
+Follow-up to 9.371.0's open-imagery floor-plan background, which drew **no satellite tiles** for some locations and in a custom URL.
+
+### Fixed — "no satellite image" on both Auto and Custom
+
+- **Auto now renders, and picks the sharpest imagery that actually works at your location.** 9.371.0 trusted each source's *advertised* max zoom, but some tile caches (e.g. USGS Imagery) return "not found" above a coarser zoom in rural areas — so the detail view asked for tiles that don't exist and drew nothing. The panel now probes candidate layers in your browser and keeps the sharpest one whose tiles actually load, remembering the proven zoom so it never requests a level the provider doesn't serve.
+- **WMS / ArcGIS-export imagery now renders at all.** The map could only use `{z}/{x}/{y}` tile templates, so the sharpest open sources in many regions — NAIP (nationwide, ~0.6–1 m) and state orthophotos — couldn't show. Each map tile is now requested as its exact EPSG:3857 extent, so these layers render tile-for-tile in the same grid. A custom source can also be an ArcGIS/WMS export URL with a `{bbox}` token.
+- **Tile URLs are HTML-escaped where they're placed in the map** — a safety fix (a custom URL can't inject markup) and a correctness fix (a raw `&` in a WMS query would otherwise break the map's SVG parsing).
+
+### Added — "WMS — open data (all countries)" source (thanks @illuminaticaxt-glitch)
+
+- A new **strictly-GetMap WMS source**, built on the same per-tile `{bbox}` rendering: the 12 German state **DOP20** orthophoto presets (20 cm, official state open-data services) plus any open-licensed ELI WMS layer for your location, with a **contextual picker** — German states appear only inside their bounds; elsewhere the open layers for your area, grouped by country. It auto-picks a German preset in Germany, else the best open WMS layer. Open data only; no proprietary basemap is bundled.
+- The panel's privacy note now also says that on Auto a quick check of a few open sources picks the sharpest that works, so your approximate coordinates briefly reach those too.
+
+### Also in this release
+
+- Floor-plan view locks now default to closed on a fresh start (#904).
+
+Credit to **@illuminaticaxt-glitch** for starting the satellite view and for the worldwide WMS source work.
+
 ## [9.372.0] — Security hardening, bug & regression fixes, and a visual CI gate
 
 This release fixes the reported display bugs, clears a batch of audit findings, closes a set of privately-reported security gaps **with full disclosure below**, and adds CI regression gates so these classes of bug can't return unnoticed. No change to the safety kernel's guarantees — unlock/disarm/garage still require confirmation and step-up regardless of any setting here.
