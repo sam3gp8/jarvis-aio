@@ -19922,7 +19922,17 @@ ${this._renderExcludedEntities(d)}
     gap: 2px;
     border-bottom: 1px solid var(--line);
     padding: 0 4px;
+    /* The nine tabs are wider than a phone or portrait-tablet viewport. Contain
+       them in a single horizontally-scrollable row at EVERY width (not only the
+       ≤600px rule below) so they never push the whole page sideways — the
+       tablet-width horizontal-scroll regression. On desktop they fit, so no
+       scrollbar shows. */
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
   }
+  .tab-bar::-webkit-scrollbar { display: none; }
   .tab {
     padding: 10px 24px;
     background: transparent;
@@ -19936,6 +19946,8 @@ ${this._renderExcludedEntities(d)}
     text-transform: uppercase;
     cursor: pointer;
     transition: all 0.25s;
+    flex: 0 0 auto;        /* don't let tabs shrink/squish; scroll the row instead */
+    white-space: nowrap;
   }
   .tab:hover {
     color: var(--text);
@@ -20932,7 +20944,11 @@ ${this._renderExcludedEntities(d)}
     .menu-btn { order: 0; flex: 0 0 auto; }
     .brand { order: 1; flex: 1 1 auto; min-width: 0; font-size: 14px; letter-spacing: 0.25em; }
     .greeting { order: 2; flex: 0 1 auto; min-width: 0; font-size: 11px; letter-spacing: 0.15em; }
-    .masthead-right { order: 3; flex: 1 0 100%; justify-content: flex-start; }
+    /* Own full-width row; let it wrap and let the search shrink so a narrow
+       phone can't clip the lockdown toggle off the right edge. */
+    .masthead-right { order: 3; flex: 1 0 100%; justify-content: flex-start; flex-wrap: wrap; }
+    .masthead-right .gsearch { flex: 1 1 auto; min-width: 0; }
+    .masthead-right .gsearch-input { width: 100%; max-width: 100%; min-width: 0; }
     .clock .time { font-size: 18px; }
     .clock .date { display: none; }
     .room-name { font-size: 28px; }
