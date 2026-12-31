@@ -139,9 +139,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Soak-window anchor (MCU M23 certification soak): when this continuous run
     # began, so the soak-evidence export can report elapsed duration honestly.
     # Survives a config-entry reload, resets on a Home Assistant restart.
-    if "_boot_ts" not in hass.data[DOMAIN]:
+    _soak_fresh_boot = "_boot_ts" not in hass.data[DOMAIN]
+    if _soak_fresh_boot:
         import time as _time
         hass.data[DOMAIN]["_boot_ts"] = _time.time()
+    # Restart-tolerant soak ledger (MCU M23 certification): record this boot once
+    # per real Home Assistant start — not on a config-entry reload — and bank the
+    # live session's uptime on a slow heartbeat, so a reboot on an install without
+    # multi-hour backup power does not throw the soak window away. All best-effort.
+    try:
+        from datetime import timedelta as _soak_td
+        from homeassistant.helpers.event import async_track_time_interval as _soak_track
+        from . import soak_export as _soak
+
+        if _soak_fresh_boot:
+            hass.async_create_task(_soak.async_record_boot(hass))
+
+        async def _soak_heartbeat(_now):
+            try:
+                await _soak.async_heartbeat(hass)
+            except Exception:
+                pass
+
+        entry.async_on_unload(_soak_track(
+            hass, _soak_heartbeat, _soak_td(minutes=_soak._SOAK_HEARTBEAT_MINUTES)))
+    except Exception:  # pragma: no cover - ledger must never block setup
+        pass
     from . import paths
     paths.set_config_dir_from_hass(hass)
 
