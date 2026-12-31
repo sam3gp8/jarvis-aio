@@ -11291,7 +11291,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <button class="toggle-btn ${(d.config?.narrate_whereabouts) ? 'on' : 'off'}" data-cfg-key="narrate_whereabouts" data-cfg-val="${(d.config?.narrate_whereabouts) ? 'false' : 'true'}">${(d.config?.narrate_whereabouts) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row" style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">
-            <label>Arrival greeting <span class="cfg-hint">greet a resident by name when they come through a chosen door &mdash; identified by face (if the door has a camera) or by their phone/tracker arriving home; stays silent if it can't tell who. Opt-in.</span></label>
+            <label>Arrival briefing <span class="cfg-hint">when a resident arrives home, speak a short proactive briefing (weather, who&rsquo;s home, anything noteworthy), opening with &ldquo;Welcome home&rdquo; &mdash; not just a name greeting. Non-resident person entities (e.g. a Home Assistant system account) are skipped. Separate from the brief Arrival greeting below; OFF by default on new setups.</span></label>
+            <button class="toggle-btn ${(d.config?.proactive_arrival_briefing_enabled) ? 'on' : 'off'}" data-cfg-key="proactive_arrival_briefing_enabled" data-cfg-val="${(d.config?.proactive_arrival_briefing_enabled) ? 'false' : 'true'}">${(d.config?.proactive_arrival_briefing_enabled) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
+            <label>Arrival greeting <span class="cfg-hint">a brief spoken &ldquo;Welcome home, &lt;name&gt;&rdquo; when a resident comes through a chosen door &mdash; identified by face (if the door has a camera) or by their phone/tracker arriving home; stays silent if it can&rsquo;t tell who. Just the name-only welcome, separate from the fuller Arrival briefing above. Opt-in.</span></label>
             <button class="toggle-btn ${(d.config?.arrival_greeting_enabled) ? 'on' : 'off'}" data-cfg-key="arrival_greeting_enabled" data-cfg-val="${(d.config?.arrival_greeting_enabled) ? 'false' : 'true'}">${(d.config?.arrival_greeting_enabled) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">

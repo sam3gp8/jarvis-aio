@@ -61,6 +61,11 @@ ADMIN_FACT = {
     "value": "is a Home Assistant system account, not a household person",
 }
 
+# The proactive arrival briefing has its own enable key (v9.363.0 key-split).
+# These source-tracker gate tests exercise the away-duration logic, so they must
+# turn the briefing on; an empty config short-circuits on the (default-off) key.
+_GATE_ON = {"proactive_arrival_briefing_enabled": True}
+
 
 def test_facts_extract_admin_name(pb):
     names = pb._non_resident_names_from_facts([ADMIN_FACT])
@@ -119,7 +124,7 @@ def test_gps_wobble_suppressed_via_source_tracker(pb, load, monkeypatch):
     # source tracker was away only 33.6 s, recorded ~now (fresh).
     pb._STATE.tracker_last_away["device_tracker.tb330fu"] = (
         33.6, new.last_changed.timestamp())
-    assert pb._arrival_greeting_allowed(FakeHass(), {}, old, new) is False
+    assert pb._arrival_greeting_allowed(FakeHass(), _GATE_ON, old, new) is False
 
 
 def test_genuine_trip_allowed_when_source_away_exceeds_min(pb, load, monkeypatch):
@@ -128,7 +133,7 @@ def test_genuine_trip_allowed_when_source_away_exceeds_min(pb, load, monkeypatch
     old = _person("not_home", minutes_ago=30)
     pb._STATE.tracker_last_away["device_tracker.tb330fu"] = (
         1800.0, new.last_changed.timestamp())  # 30 min away
-    assert pb._arrival_greeting_allowed(FakeHass(), {}, old, new) is True
+    assert pb._arrival_greeting_allowed(FakeHass(), _GATE_ON, old, new) is True
 
 
 def test_stale_source_record_ignored(pb, load, monkeypatch):
@@ -138,7 +143,7 @@ def test_stale_source_record_ignored(pb, load, monkeypatch):
     # A short wobble recorded 2 hours ago must NOT suppress this arrival.
     pb._STATE.tracker_last_away["device_tracker.tb330fu"] = (
         5.0, new.last_changed.timestamp() - 7200)
-    assert pb._arrival_greeting_allowed(FakeHass(), {}, old, new) is True
+    assert pb._arrival_greeting_allowed(FakeHass(), _GATE_ON, old, new) is True
 
 
 def test_no_source_record_falls_through_to_person_gate(pb, load, monkeypatch):
@@ -146,7 +151,7 @@ def test_no_source_record_falls_through_to_person_gate(pb, load, monkeypatch):
     new = _person("home", minutes_ago=0, source="device_tracker.tb330fu")
     old = _person("not_home", minutes_ago=2)  # person away only 2 min
     # No tracker record → person-level min-away gate governs (2 min < 10).
-    assert pb._arrival_greeting_allowed(FakeHass(), {}, old, new) is False
+    assert pb._arrival_greeting_allowed(FakeHass(), _GATE_ON, old, new) is False
 
 
 # ── 4. _on_state_changed records source-tracker away durations ────────────────

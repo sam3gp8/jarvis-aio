@@ -161,15 +161,12 @@ def _arrival_greeting_allowed(hass, config, old_state, new_state) -> bool:
     when sleep *detection* saw someone in a bedroom, so homes without a bedroom
     sensor got greeted at 05:52). Never blocks on an error."""
     try:
-        # #885: arrival_greeting_enabled is shared by two features with different
-        # historical defaults — this proactive full-briefing path (ON when unset)
-        # and the dedicated short-welcome subsystem in arrival_greeting.py (OFF
-        # when unset). Flipping this default to False would silently stop arrival
-        # briefings in homes that rely on it today, and the key's absence cannot
-        # distinguish a fresh install from an existing one, so today's default is
-        # preserved here (zero regression). The non-resident filter below is what
-        # fixes the reported bug (greeting a non-person admin account).
-        if not config.get("arrival_greeting_enabled", True):
+        # #885: the proactive arrival briefing now has its OWN key, split out of
+        # the overloaded arrival_greeting_enabled (which keeps gating only the
+        # short door greeting). Existing installs had this seeded by the v8→v9
+        # migration from their prior effective state (ON unless explicitly
+        # disabled), so behaviour is preserved; fresh installs default OFF.
+        if not config.get("proactive_arrival_briefing_enabled", False):
             return False
         try:
             min_away = float(config.get("arrival_min_away_minutes", 10) or 0)

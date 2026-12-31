@@ -39,8 +39,10 @@ _LOGGER = logging.getLogger(__name__)
 # v7 = area-registry-driven routing; flat entity lists removed in favor of
 #      HA area registry + bedroom_areas toggle + broadcast_group entity
 # v8 = heal a custom directive that is only whitespace (#542)
+# v9 = split arrival_greeting_enabled into a dedicated proactive-arrival-briefing
+#      key, preserving each existing install's current behaviour (#885)
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 
 
 # ─── Migrations ──────────────────────────────────────────────────────────────
@@ -193,6 +195,40 @@ def migrate_7_to_8(data: dict, options: dict) -> tuple[dict, dict]:
     return data, options
 
 
+def migrate_8_to_9(data: dict, options: dict) -> tuple[dict, dict]:
+    """v8 → v9: split the shared ``arrival_greeting_enabled`` key (#885).
+
+    ``arrival_greeting_enabled`` gated TWO unrelated features with different
+    historical defaults:
+      - the short "Welcome home, <name>" greeting at a watched door
+        (``arrival_greeting.py``) — opt-in, OFF when unset; and
+      - the full proactive LLM arrival briefing (``proactive_briefing.py``),
+        which fired whenever ``arrival_greeting_enabled`` was not explicitly
+        ``False`` (i.e. ON when unset).
+
+    One toggle could not honestly represent both. We give the proactive arrival
+    briefing its own key, ``proactive_arrival_briefing_enabled``, and seed it from
+    each existing install's CURRENT effective state so nobody's behaviour changes:
+    it was on unless the shared key was explicitly disabled. ``arrival_greeting_
+    enabled`` keeps its original meaning (the short door greeting), untouched.
+
+    Fresh installs are created at the current schema version and never run this
+    migration, so their ``proactive_arrival_briefing_enabled`` is absent and reads
+    its new default (OFF) — the intended default-off for new homes.
+    """
+    if "proactive_arrival_briefing_enabled" not in options:
+        # ON unless the shared key was explicitly disabled (mirrors the old
+        # proactive gate: ``not config.get("arrival_greeting_enabled", True)``).
+        prior = options.get("arrival_greeting_enabled", True)
+        options["proactive_arrival_briefing_enabled"] = bool(prior)
+        _LOGGER.info(
+            "JARVIS migration v8→v9: split arrival_greeting_enabled; "
+            "proactive_arrival_briefing_enabled=%s (preserved)",
+            options["proactive_arrival_briefing_enabled"],
+        )
+    return data, options
+
+
 # (source_version, migration_function)
 MIGRATIONS: list[tuple[int, Callable]] = [
     (1, migrate_1_to_2),
@@ -202,6 +238,7 @@ MIGRATIONS: list[tuple[int, Callable]] = [
     (5, migrate_5_to_6),
     (6, migrate_6_to_7),
     (7, migrate_7_to_8),
+    (8, migrate_8_to_9),
 ]
 
 
