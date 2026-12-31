@@ -221,3 +221,57 @@ jobs:
           NODE_PATH=/tmp/jsdomtest/node_modules node scripts/smoke_panel.js
           NODE_PATH=/tmp/jsdomtest/node_modules node scripts/smoke_kiosk.js
           NODE_PATH=/tmp/jsdomtest/node_modules node tests/unit/weather-3d.test.js
+
+  visual:
+    name: Visual regression (rendered panel widths)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+      - name: Install Playwright + Chromium
+        run: |
+          mkdir -p /tmp/pwtest && cd /tmp/pwtest
+          npm init -y >/dev/null 2>&1
+          npm install playwright >/dev/null 2>&1
+          npx --yes playwright install --with-deps chromium
+      - name: Rendered panel at phone / tablet / desktop widths
+        # jsdom computes no layout, so this is the only gate that catches a CSS
+        # clip/overflow at a given screen width (e.g. the cut-off version number).
+        run: NODE_PATH=/tmp/pwtest/node_modules node tests/visual/panel_widths.test.js
+
+  security-scan:
+    name: Security scan (bandit static analysis)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install bandit
+        run: python -m pip install --upgrade pip bandit
+      - name: High-severity scan (blocking)
+        # Blocks on the dangerous class: unsafe extraction, shell injection,
+        # weak crypto used for security, etc. Known-safe sites are annotated
+        # with a justified `# nosec`.
+        run: python -m bandit -r custom_components/jarvis --severity-level high
+      - name: Medium-severity, high-confidence scan (blocking)
+        run: python -m bandit -r custom_components/jarvis --severity-level medium --confidence-level high
+      - name: Full report (informational)
+        if: always()
+        run: python -m bandit -r custom_components/jarvis -q || true
