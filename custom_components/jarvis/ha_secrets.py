@@ -85,7 +85,9 @@ def _load_secrets(path: Path) -> tuple[dict, str]:
     try:
         import yaml  # PyYAML ships with Home Assistant core
         with open(path) as f:
-            data = yaml.load(f, Loader=_secrets_loader())  # noqa: S506 — SafeLoader subclass
+            # _secrets_loader() is a SafeLoader subclass (it only adds HA's
+            # !secret/!include tags), so this is a safe load despite the API name.
+            data = yaml.load(f, Loader=_secrets_loader())  # noqa: S506  # nosec B506
     except Exception as exc:  # yaml.YAMLError, OSError, UnicodeDecodeError, …
         # Log the position and the problem only: str(exc) quotes the offending
         # line, and in this file that line may hold a credential.

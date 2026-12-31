@@ -526,6 +526,23 @@ setTimeout(async () => {
     ["floor editor: place windows/exterior/cellar/interior openings", (() => { const h = el._renderOpenings("1f"); return /id="op-add-window"/.test(h) && /id="op-add-extdoor"/.test(h) && /id="op-add-cellar"/.test(h) && /id="op-add-intdoor"/.test(h); })()],
     ["cased openings: add button + room-scoped no-sensor row", (() => { try { const h = el._renderOpenings("1f"); if (!/id="op-add-cased"/.test(h)) return false; const arr = el._elemsFor("1f"); const n0 = arr.length; arr.push({ id: 'ec', type: 'door', kind: 'cased', wall: 'front', room: '', pos: 0.5, w: 20 }); const h2 = el._renderOpenings("1f"); const entBefore = (h.match(/data-op="entity"/g) || []).length; const entAfter = (h2.match(/data-op="entity"/g) || []).length; arr.length = n0; return /CASED OPENING/.test(h2) && /open passage/.test(h2) && /data-op="room"/.test(h2) && entAfter === entBefore; } catch (e) { return false; } })()],
     ["camera FOV: add button + placement + cone", (() => { try { if (!/id="cam-add"/.test(el._renderCameras("1f"))) return false; const arr = el._camsFor("1f"); const n0 = arr.length; arr.push({ id: 'ct', x: 100, y: 80, angle: 270, fov: 90, range: 55, entity: '', indoor: true }); const h2 = el._renderCameras("1f"); const coneOk = /^M 100 80 L .* A 55 55 .* Z$/.test(el._coneD(arr[arr.length - 1])); const svg = el._renderEditableSVG({ '1f': { rooms: [{ name: 'Dining', x: 50, y: 50, w: 80, h: 60 }] } }, "1f"); arr.length = n0; return /CAM 1/.test(h2) && /INDOOR/.test(h2) && coneOk && /class="fp-cam"/.test(svg) && /fp-cam-cone/.test(svg) && /fp-cam-dot/.test(svg); } catch (e) { return false; } })()],
+    ["camera model picker: fov_aspect gives the right 3D cone vertical FOV per sensor", (() => { try {
+      const models = el._cameraModels();
+      const byKey = k => models.find(m => m.key === k);
+      // Mirror the model-apply handler: cam.fov_aspect = m.aspect || '16:9',
+      // and the 3D cone derives vertical FOV from that aspect + horizontal FOV.
+      const vfovOf = m => { const hw = el._cameraModelHfov(m); const a = (m.aspect || '16:9').split(':').map(Number); return el._camVfov(hw, a[0], a[1]); };
+      const swann = byKey('swann-swannbuddy-4k');      // 1:1 square  → vertical == horizontal
+      const nest = byKey('nest-doorbell-battery');     // 3:4 portrait → vertical > horizontal
+      const ring = byKey('ring-stick-up-cam-pro');     // 16:9 default → vertical < horizontal
+      const swannOk = swann && swann.aspect === '1:1' && Math.abs(vfovOf(swann) - el._cameraModelHfov(swann)) < 0.01;
+      const nestOk = nest && vfovOf(nest) > el._cameraModelHfov(nest) + 1;
+      const ringOk = ring && vfovOf(ring) < el._cameraModelHfov(ring) - 1;
+      // Every diagonal-spec model must carry an explicit aspect — the picker and
+      // the diag→horizontal conversion both rely on it.
+      const diagAllAspect = models.filter(m => m.diag != null).every(m => typeof m.aspect === 'string' && /^\d+:\d+$/.test(m.aspect));
+      return swannOk && nestOk && ringOk && diagAllAspect;
+    } catch (e) { return false; } })()],
     ["camera coverage: LOS through openings, walls block", (() => { try { const sp = el._editingPlan, se = el._editingElements; el._editingPlan = { '1f': { rooms: [ { name: 'Dining', x: 0, y: 0, w: 40, h: 40, type: 'room' }, { name: 'Kitchen', x: 40, y: 0, w: 40, h: 40, type: 'room' } ] } }; el._editingElements = { '1f': [ { id: 'o1', type: 'door', kind: 'cased', room: 'Dining', wall: 'right', pos: 0.5, w: 20 } ] }; const cam = { x: 20, y: 20, angle: 0, fov: 170, range: 120, indoor: true }; const withOpen = el._computeCoverage('1f', cam); el._editingElements = { '1f': [] }; const noOpen = el._computeCoverage('1f', cam); el._editingPlan = sp; el._editingElements = se; return withOpen.Kitchen > 0 && !noOpen.Kitchen && withOpen.Dining > 0; } catch (e) { return false; } })()],
     ["editor zoom/pan: viewBox override + grid follows + live apply", (() => { try { const sp = el._editingPlan, sv = el._editVB; el._editingPlan = { '1f': { rooms: [ { name: 'House', x: 0, y: 0, w: 200, h: 150, type: 'room' } ] } }; el._editVB = { x: 50, y: 50, w: 100, h: 80 }; const svg = el._renderEditableSVG({ '1f': { rooms: el._editingPlan['1f'].rooms } }, '1f'); const mock = { _a: {}, setAttribute: (k, v) => mock._a[k] = v, querySelectorAll: () => [] }; el._applyEditVB(mock); el._editingPlan = sp; el._editVB = sv; return /viewBox="50 50 100 80"/.test(svg) && /class="fp-grid-rect" x="50" y="50"/.test(svg) && mock._a.viewBox === '50 50 100 80'; } catch (e) { return false; } })()],
     ["3D wall snap: nearly-touching rooms align in feet plan (seamless walls)", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'A', type: 'room', x: 0, y: 0, w: 50, h: 40 }, { name: 'B', type: 'room', x: 52.5, y: 0, w: 50, h: 40 } ] } }; const feet = el._planToFeet(el._getEditingPlan()); const a = feet['1f'][0], b = feet['1f'][1]; const closed = Math.abs((a.x + a.w) - b.x) < 0.001; el._editingPlan = { '1f': { rooms: [ { name: 'A', type: 'room', x: 0, y: 0, w: 50, h: 40 }, { name: 'C', type: 'room', x: 110, y: 0, w: 50, h: 40 } ] } }; const f2 = el._planToFeet(el._getEditingPlan()); const apart = Math.abs((f2['1f'][0].x + f2['1f'][0].w) - f2['1f'][1].x) > 5; el._editingPlan = sp; return closed && apart; } catch (e) { return false; } })()],
@@ -2413,6 +2430,34 @@ setTimeout(async () => {
     );
   }
 
+  // ── garage bay-door wall placement (regression: doors drifted to the REAR) ──
+  // A back yard bordering the garage's rear wall used to drag the bay doors to
+  // the back of the house, because any outdoor room counted as "the driveway"
+  // and the rear edge was tested first. A yard must not vote; only a named
+  // driveway pins a wall, and the fallbacks prefer the front.
+  {
+    const J = window.JARVIS3D;
+    const gplan = { '1f': [ { name: 'Garage', x: 0, y: 0, w: 30, d: 24 }, { name: 'Kitchen', x: 30, y: 0, w: 33, d: 24 } ] };
+    const gside = (opts) => {
+      const res = J.build(Object.assign({ plan: gplan, elements: {}, floor: 'all', garage: {} }, opts));
+      const g = res.faces.filter(f => f.cls && /gdoor/.test(f.cls));
+      if (!g.length) return 'NONE';
+      let lo = 1e9, hi = -1e9;
+      g.forEach(f => (f.p || []).forEach(p => { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }));
+      return (lo + hi) / 2 > 12 ? 'REAR' : 'FRONT';
+    };
+    checks.push(
+      ["garage: driveway front + back yard rear -> doors on FRONT",
+        gside({ outdoorRects: [ { x: 0, y: -20, w: 30, d: 20, name: 'Driveway' }, { x: 0, y: 24, w: 63, d: 25, name: 'Backyard' } ] }) === 'FRONT'],
+      ["garage: a back yard alone never pulls the bay doors to the REAR",
+        gside({ outdoorRects: [ { x: 0, y: 24, w: 63, d: 25, name: 'Backyard' } ] }) === 'FRONT'],
+      ["garage: explicit rear bay-door element still renders on the REAR",
+        gside({ elements: { '1f': [ { type: 'door', kind: 'exterior', room: 'Garage', wall: 'back', pos: 0.5, w: 16 } ] }, outdoorRects: [ { x: 0, y: 24, w: 63, d: 25, name: 'Backyard' } ] }) === 'REAR'],
+      ["garage: a rear alley driveway still renders on the REAR",
+        gside({ outdoorRects: [ { x: 0, y: 24, w: 30, d: 20, name: 'Driveway' } ] }) === 'REAR'],
+    );
+  }
+
   // ── Tier 1 & Tier 2: live 3D weather overlay + celestial backdrop + scene grading on Residence tab ──
   {
     const prevTab = el._currentTab;
@@ -2524,6 +2569,48 @@ setTimeout(async () => {
       ["3D weather (Tier 4): the Now button returns the panel scrubber to live", scrubNowBack],
       ["3D weather: leaving Residence tab cleans up stage controller", cleanedOffTab],
     );
+  }
+
+  // ── XSS hardening regression ────────────────────────────────────────────────
+  // Area/room names, person names and status descriptors are user/integration/
+  // entity-supplied and are interpolated into innerHTML templates (dom-name,
+  // dom-sub, status rows, presence rows). A crafted name must be HTML-escaped, or
+  // a compromised integration/device could land stored XSS in the admin panel
+  // (same class as the Logs-tab finding). Poison the live data, re-render the
+  // dashboard, and assert the raw payload never reaches the DOM.
+  {
+    const XSS = '<img src=x onerror="window.__jarvis_pwned=1">';
+    const _sDom = el._liveData.dominant;
+    const _sStatus = el._liveData.status;
+    const _sObs = el._liveData.config.observer_stats;
+    const _sTab = el._currentTab;
+    try {
+      el._liveData.dominant = { ...el._liveData.dominant, name: XSS, subtitle: XSS };
+      el._liveData.status = {
+        ...el._liveData.status,
+        observer: { state: XSS, level: "live" },
+      };
+      el._liveData.config.observer_stats = {
+        cog_presence: 1,
+        presence: [{ name: XSS, zone: XSS, gps: false, distance_km: null }],
+      };
+      el._currentTab = "dashboard";
+      el._render();
+      const xhtml = el.shadowRoot.innerHTML;
+      const rawLeaked = xhtml.includes('<img src=x onerror=');
+      const escaped = xhtml.includes('&lt;img src=x onerror=');
+      checks.push(
+        ["XSS: untrusted names/states never reach the DOM unescaped", !rawLeaked],
+        ["XSS: the crafted value is present but HTML-escaped (test not vacuous)", escaped],
+      );
+    } finally {
+      el._liveData.dominant = _sDom;
+      el._liveData.status = _sStatus;
+      if (_sObs === undefined) delete el._liveData.config.observer_stats;
+      else el._liveData.config.observer_stats = _sObs;
+      el._currentTab = _sTab;
+      el._render();
+    }
   }
 
   let ok = true;

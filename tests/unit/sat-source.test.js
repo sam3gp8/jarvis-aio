@@ -116,6 +116,11 @@ check('wms href keeps query, & escaped', inner.includes('bbox=1,2,3,4&amp;f=imag
 const evil = { x: 0, y: 0, w: 1, h: 1, url: 'https://h/{z}"/><script>alert(1)</script>' };
 inner = ctx._satTilesInner([evil], { rot: 0, opacity: 1 });
 check('custom href cannot break out of the attribute', !inner.includes('"/><script>') && inner.includes('&quot;/&gt;&lt;script&gt;'));
+// 9a) Attribute-breakout via an event handler is also neutralized (kept from
+//     9.372.0's hardening): a .png"onload= URL must escape the quote.
+const breakout = ctx._satFillTileUrl({ template: 'https://evil/{z}/{x}/{y}.png"onload="alert(1)', scheme: 'xyz' }, 3, 2, 1);
+const bInner = ctx._satTilesInner([{ x: 0, y: 0, w: 10, h: 10, url: breakout }], { rot: 0, opacity: 0.8 });
+check('tile href escapes an attribute-breakout payload', bInner.includes('&quot;onload=') && !/\.png"onload=/.test(bInner), breakout);
 
 // 9b) No built-in proprietary provider: 'esri' (and any unknown src)
 //     falls back to auto — open data only. German WMS presets next.

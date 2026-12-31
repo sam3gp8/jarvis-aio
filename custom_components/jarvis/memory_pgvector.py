@@ -68,11 +68,16 @@ def _embed(text: str) -> Optional[list[float]]:
         model = embeddings._model()
         if not base:
             return None
+        # Only ever speak http(s) to the embedding endpoint — refuse file:// and
+        # other schemes so a misconfigured base can't turn a urlopen into a local
+        # file read (B310 hardening).
+        if not str(base).lower().startswith(("http://", "https://")):
+            return None
         payload = json.dumps({"model": model, "input": [text]}).encode("utf-8")
         req = urllib.request.Request(
             f"{base}/api/embed", data=payload,
             headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:  # nosec B310 — scheme checked above
             data = json.loads(resp.read().decode("utf-8"))
         embs = data.get("embeddings")
         if embs and isinstance(embs, list) and embs[0]:

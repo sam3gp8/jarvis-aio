@@ -267,7 +267,10 @@ def _state_phrase(to_state: str, device_class: str = "", entity_id: str = "") ->
 
 
 def _pick(variants: list[str], entity_id: str, hour: int) -> str:
-    h = int(hashlib.md5(f"{entity_id}|{hour}".encode()).hexdigest()[:6], 16)
+    # Not a security hash — a deterministic index so the same entity/hour always
+    # picks the same phrase variant; mark non-security for static scanners.
+    h = int(hashlib.md5(f"{entity_id}|{hour}".encode(),
+                        usedforsecurity=False).hexdigest()[:6], 16)
     return variants[h % len(variants)]
 
 

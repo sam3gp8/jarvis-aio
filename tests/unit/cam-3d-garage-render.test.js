@@ -26,8 +26,10 @@ function toFeet(rooms) {
   }));
 }
 function outdoorRects(rooms) {
+  // Mirror _outdoorRects1f exactly: it emits each rect's `name`, which
+  // _garageDoorWall needs to tell the Einfahrt driveway from a mere garden.
   return rooms.filter(r => r.type === 'outdoor')
-    .map(r => ({ x: r.x * FT, y: r.y * FT, w: r.w * FT, d: r.h * FT }));
+    .map(r => ({ x: r.x * FT, y: r.y * FT, w: r.w * FT, d: r.h * FT, name: r.name || '' }));
 }
 const raw1f = [
   { name: 'Küche', x: 145, y: -16, w: 83, h: 86, type: 'room' },

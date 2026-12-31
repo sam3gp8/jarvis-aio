@@ -389,8 +389,14 @@ def _load_json_sync(cache_path: Path) -> dict[str, Any]:
 
 
 def _download_sync(url: str, timeout: int = 30) -> bytes:
+    # CLI-only fallback (hass is None). Only ever fetch the open ELI index over
+    # http(s); refuse file:/ftp:/custom schemes so a stray url can't read a local
+    # file or reach an unexpected scheme (bandit B310). The HA runtime path uses
+    # aiohttp, not this.
+    if not re.match(r"^https?://", url, re.IGNORECASE):
+        raise ValueError(f"refusing non-http(s) imagery index URL: {url!r}")
     req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - scheme checked above
         return resp.read()
 
 

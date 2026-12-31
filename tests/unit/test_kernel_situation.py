@@ -120,3 +120,48 @@ def test_resolve_from_confirmed_path(sm, mgr):
     final = mgr.resolve(s.id, reason="cleared")
     assert final.state == sm.RESOLVED and final.terminal
     assert mgr.open_situations("intrusion") == []
+
+
+# ── concurrency: the read-modify-write is serialized per db path ──────────────
+def test_path_locks_are_per_path(sm, tmp_path):
+    """Every manager sharing one db file shares one lock (so a concurrent
+    transition of the same situation can't lose an update); unrelated db files
+    get independent locks (so they don't contend)."""
+    l1 = sm._path_lock(str(tmp_path / "a.db"))
+    l2 = sm._path_lock(str(tmp_path / "a.db"))
+    l3 = sm._path_lock(str(tmp_path / "b.db"))
+    assert l1 is l2
+    assert l1 is not l3
+
+
+def test_transition_blocks_on_path_lock(sm, mgr):
+    """transition() must take the per-path lock around get()+_upsert(), so two
+    threads transitioning the same situation serialize instead of racing (a lost
+    update would drop a history entry on a security-reachable primitive —
+    intrusion stand-down and the hazard lifecycle both reach this from executor
+    jobs). Deterministic: hold the manager's own path lock and prove a
+    transition on another thread cannot proceed until it is released."""
+    import threading
+
+    s = mgr.open("intrusion")
+    lock = sm._path_lock(mgr._db_path)
+    done = threading.Event()
+
+    def worker():
+        mgr.transition(s.id, sm.INVESTIGATING, reason="motion")
+        done.set()
+
+    lock.acquire()
+    worker_thread = threading.Thread(target=worker, daemon=True)
+    try:
+        worker_thread.start()
+        # While the path lock is held, the transition cannot run.
+        assert not done.wait(0.3), "transition() ran without taking the path lock"
+    finally:
+        lock.release()
+
+    worker_thread.join(2.0)
+    assert done.is_set()                       # released → it proceeds
+    got = mgr.get(s.id)
+    assert got.state == sm.INVESTIGATING
+    assert [h["to"] for h in got.history] == [sm.POSSIBLE, sm.INVESTIGATING]

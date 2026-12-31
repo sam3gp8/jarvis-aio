@@ -150,7 +150,34 @@ async function main() {
         attributes: {
           friendly_name: "Personal",
           message: "Team standup",
-          start_time: "2026-12-30 09:00:00",
+          // Always in the future so the "Next" tile (which now skips events
+          // whose start has already passed) keeps finding it whenever this
+          // smoke runs — a hardcoded date would silently age into the past.
+          // Built from LOCAL components (the kiosk parses a Z-less string as
+          // local) and pushed a day out so no timezone offset can land it
+          // in the past.
+          start_time: (() => {
+            const d = new Date(Date.now() + 24 * 3600 * 1000);
+            const p = (n) => String(n).padStart(2, "0");
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+          })(),
+        },
+      },
+      // A stale all-day event that began at a past midnight. Its start_time is
+      // earlier than the timed "Team standup" above, so before the past-event
+      // filter it would wrongly win the "Next" tile and show an already-gone
+      // time. The tile must keep showing "Team standup", not this.
+      "calendar.work": {
+        entity_id: "calendar.work",
+        state: "on",
+        attributes: {
+          friendly_name: "Work",
+          message: "Stale all-day",
+          start_time: (() => {
+            const d = new Date(Date.now() - 24 * 3600 * 1000);
+            const p = (n) => String(n).padStart(2, "0");
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} 00:00:00`;
+          })(),
         },
       },
       "lock.front_door": {
@@ -330,6 +357,41 @@ async function main() {
   assert(root.querySelector(".clock-colon") === colonBefore, "clock colon span preserved across hass ticks (animation unbroken)");
   assert(root.getElementById("clock-greeting")?.textContent.includes("Sam"), "greeting includes honorific");
   assert(root.getElementById("clock-next-txt")?.textContent.includes("Team standup"), "next calendar event shown");
+  assert(!root.getElementById("clock-next-txt")?.textContent.includes("Stale all-day"), "past event does not win the Next tile");
+
+  // 3b. All-day event: when nothing timed is upcoming, a current all-day event
+  // becomes the headline and shows "All day", never the stale "00:00" Sam saw on
+  // "Next · New Year's Eve". An upcoming TIMED event still outranks an all-day one.
+  const p2 = (n) => String(n).padStart(2, "0");
+  const todayMidnight = (() => { const d = new Date(); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} 00:00:00`; })();
+  const tomorrowMidnight = (() => { const d = new Date(Date.now() + 24 * 3600 * 1000); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} 00:00:00`; })();
+  const allDayHass = { ...mockHass, states: { ...mockHass.states } };
+  delete allDayHass.states["calendar.personal"];
+  delete allDayHass.states["calendar.work"];
+  allDayHass.states["calendar.holiday"] = {
+    entity_id: "calendar.holiday",
+    state: "on",
+    attributes: { friendly_name: "Holidays", message: "New Year's Eve", all_day: true, start_time: todayMidnight, end_time: tomorrowMidnight },
+  };
+  el.hass = allDayHass;
+  await flush(20);
+  assert(root.getElementById("clock-next-txt")?.textContent.includes("New Year's Eve"), "all-day event becomes the Next tile when nothing timed is upcoming");
+  assert(root.getElementById("clock-next-time")?.textContent === "All day", "all-day event shows 'All day', never a stale 00:00");
+  // A timed event in the future must still beat the all-day one.
+  allDayHass.states["calendar.standup"] = {
+    entity_id: "calendar.standup",
+    state: "off",
+    attributes: {
+      friendly_name: "Work", message: "Timed standup",
+      start_time: (() => { const d = new Date(Date.now() + 3 * 3600 * 1000); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:00`; })(),
+    },
+  };
+  el.hass = { ...allDayHass, states: { ...allDayHass.states } };
+  await flush(20);
+  assert(root.getElementById("clock-next-txt")?.textContent.includes("Timed standup"), "an upcoming timed event outranks a current all-day event");
+  assert(root.getElementById("clock-next-time")?.textContent !== "All day", "a timed winner shows its time, not 'All day'");
+  el.hass = { ...mockHass };
+  await flush(20);
 
   // 4. Weather tile live atmosphere + NaN/non-numeric safety
   const wxTile = root.getElementById("tile-weather");
@@ -390,6 +452,23 @@ async function main() {
   assert(!roofBtn.classList.contains("on"), "Roof tool toggles off");
   root.getElementById("tool-cams").click();
   assert(root.getElementById("tool-cams").classList.contains("on"), "Cams tool toggles on");
+
+  // 5c. Garage-door placement: the kiosk must NOT pass outdoorRects to the shared
+  // engine. It relies on the front-first fallback, which is correct for a
+  // front-driveway house (Sam's). Forwarding the rects would run the name-based
+  // driveway rule and could move a correct front door to the rear for a plan whose
+  // driveway reads as rear-adjacent. Guard the deliberate omission so it isn't
+  // "helpfully" re-added. (The panel's own driveway rule is covered by
+  // tests/unit/cam-3d-garage-door.test.js, including Sam's front-driveway plan.)
+  let capturedOpts = null;
+  const realRenderSVG = window.JARVIS3D.renderSVG;
+  window.JARVIS3D.renderSVG = function (opts) { capturedOpts = opts; return realRenderSVG.call(this, opts); };
+  try {
+    el._renderResidence3d();
+  } finally {
+    window.JARVIS3D.renderSVG = realRenderSVG;
+  }
+  assert(capturedOpts && capturedOpts.outdoorRects === undefined, "kiosk does not pass outdoorRects (front-first fallback keeps a front-driveway house correct)");
 
   // 5b. Tier 1 & Tier 2 live 3D weather overlay + scene grading on Kiosk Residence stage (whole-house view)
   const resStage = root.getElementById("res-stage");

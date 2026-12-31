@@ -119,3 +119,60 @@ def test_status_unconfigured(su, cfg, monkeypatch):
     _set_cfg(monkeypatch, cfg)
     st = su.status(FakeHass())
     assert st["configured"] is False and st["authenticated"] == {}
+
+
+# ── PIN hashing + transparent migration (GHSA-jmcx: no cleartext at rest) ──
+
+def _mutable_cfg(monkeypatch, cfg, store):
+    """Wire jarvis_config.get/set_many to an in-memory dict so migration persists."""
+    monkeypatch.setattr(cfg, "get", lambda k, d=None: store.get(k, d))
+    def _set_many(d):
+        store.update(d)
+    monkeypatch.setattr(cfg, "set_many", _set_many, raising=False)
+
+
+def test_hash_pin_is_salted_and_not_plaintext(su):
+    h1 = su.hash_pin("2468")
+    h2 = su.hash_pin("2468")
+    assert h1.startswith("pbkdf2_")
+    assert "2468" not in h1            # the PIN itself never appears
+    assert h1 != h2                    # fresh salt each time
+    assert su._verify_value(h1, "2468") is True
+    assert su._verify_value(h1, "0000") is False
+
+
+def test_verify_against_stored_hash(su, cfg, monkeypatch):
+    store = {"step_up_pin": su.hash_pin("2468")}
+    _mutable_cfg(monkeypatch, cfg, store)
+    hass = FakeHass()
+    assert su.verify_pin(hass, "Alice", "0000") == (False, "bad_pin")
+    assert su.verify_pin(hass, "Alice", "2468") == (True, "ok")
+
+
+def test_legacy_plaintext_household_pin_migrates_on_verify(su, cfg, monkeypatch):
+    store = {"step_up_pin": "2468"}          # legacy cleartext
+    _mutable_cfg(monkeypatch, cfg, store)
+    hass = FakeHass()
+    assert su.verify_pin(hass, "Alice", "2468") == (True, "ok")
+    # the stored value is now a salted hash, no longer the cleartext PIN
+    assert store["step_up_pin"].startswith("pbkdf2_")
+    assert store["step_up_pin"] != "2468"
+    # and it still verifies afterwards
+    assert su.verify_pin(hass, "Alice", "2468")[0] is True
+
+
+def test_legacy_plaintext_per_person_pin_migrates_on_verify(su, cfg, monkeypatch):
+    store = {"step_up_pins": {"alice": "1111"}}
+    _mutable_cfg(monkeypatch, cfg, store)
+    hass = FakeHass()
+    assert su.verify_pin(hass, "Alice", "1111") == (True, "ok")
+    assert store["step_up_pins"]["alice"].startswith("pbkdf2_")
+    assert "1111" not in store["step_up_pins"]["alice"]
+
+
+def test_bad_pin_does_not_migrate(su, cfg, monkeypatch):
+    store = {"step_up_pin": "2468"}
+    _mutable_cfg(monkeypatch, cfg, store)
+    hass = FakeHass()
+    assert su.verify_pin(hass, "Alice", "0000")[0] is False
+    assert store["step_up_pin"] == "2468"    # untouched on failure

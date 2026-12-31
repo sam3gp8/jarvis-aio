@@ -20,6 +20,13 @@ _ALLOWED_UNDECLARED = {
     "persistent_notification",  # always available, auto-set-up
     "websocket_api",            # core API surface, always present (hassfest
                                 # does not require it in dependencies)
+    "homeassistant",            # the core 'homeassistant' domain itself — always
+                                # loaded (it provides exposed_entities and the
+                                # homeassistant.* services). hassfest never
+                                # requires declaring it, and HA's own integrations
+                                # that use exposed_entities don't; importing
+                                # homeassistant.components.homeassistant.* needs
+                                # no manifest dependency.
 }
 
 

@@ -194,7 +194,10 @@ def chunk_text(text: str, size: int = _CHUNK_CHARS,
 
 
 def _doc_id(source: str, idx: int, chunk: str) -> str:
-    h = hashlib.sha1(f"{source}:{idx}:{chunk[:60]}".encode()).hexdigest()[:12]
+    # Not a security hash — a short, stable id for a document chunk (dedup /
+    # reference), so flag it as non-security to keep static scanners honest.
+    h = hashlib.sha1(f"{source}:{idx}:{chunk[:60]}".encode(),
+                     usedforsecurity=False).hexdigest()[:12]
     return f"{source}__{idx}__{h}"
 
 

@@ -65,7 +65,8 @@ def _hash_file(path: str) -> str:
     try:
         import hashlib
         with open(path, "rb") as f:
-            return hashlib.sha1(f.read()).hexdigest()[:10]
+            # Not a security hash — a cache-busting fingerprint of a static asset.
+            return hashlib.sha1(f.read(), usedforsecurity=False).hexdigest()[:10]
     except Exception:
         try:
             return str(int(os.path.getmtime(path)))

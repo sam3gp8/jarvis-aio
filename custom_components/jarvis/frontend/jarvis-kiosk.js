@@ -2474,21 +2474,48 @@
 
     _findNextCalendarEvent() {
       const st = (this._hass && this._hass.states) || {};
-      let best = null;
+      const now = Date.now();
+      // A timed event that is still upcoming always beats an all-day one — an
+      // appointment at 2pm is more "next"-worthy than a day-long holiday. An
+      // all-day event is the fallback headline, shown only when nothing timed is
+      // ahead (e.g. a quiet New Year's Eve), and then as "All day", never "00:00".
+      let bestTimed = null;
+      let bestAllDay = null;
+      const atMidnight = (t) => {
+        const d = new Date(t);
+        return d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0;
+      };
       Object.keys(st).forEach((eid) => {
         if (!eid.startsWith("calendar.")) return;
         const a = (st[eid] && st[eid].attributes) || {};
         if (!a.message || !a.start_time) return;
         const parsed = Date.parse(String(a.start_time).replace(" ", "T"));
-        if (!best || (Number.isFinite(parsed) && parsed < best.ts)) {
-          best = {
-            msg: String(a.message),
-            start: String(a.start_time),
-            ts: Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER,
-          };
+        if (!Number.isFinite(parsed)) return;
+        const endParsed = a.end_time ? Date.parse(String(a.end_time).replace(" ", "T")) : NaN;
+        // All-day: an explicit `all_day` flag, or a midnight-to-midnight span
+        // covering whole days.
+        const allDay = a.all_day === true
+          || (atMidnight(parsed) && Number.isFinite(endParsed) && atMidnight(endParsed)
+              && endParsed - parsed >= 23 * 3600 * 1000);
+        const hit = {
+          msg: String(a.message),
+          start: String(a.start_time),
+          ts: parsed,
+          allDay: allDay,
+        };
+        if (allDay) {
+          // Ahead until the end of its day, so today's all-day event still
+          // qualifies instead of being dropped for starting at midnight.
+          const end = Number.isFinite(endParsed) ? endParsed : parsed + 24 * 3600 * 1000;
+          if (end <= now) return;
+          if (!bestAllDay || parsed < bestAllDay.ts) bestAllDay = hit;
+        } else {
+          // A timed event in progress is "now", not "next".
+          if (parsed <= now) return;
+          if (!bestTimed || parsed < bestTimed.ts) bestTimed = hit;
         }
       });
-      return best;
+      return bestTimed || bestAllDay;
     }
 
     _updateClock() {
@@ -2522,7 +2549,7 @@
       if (nextTxt && nextTime) {
         const ev = this._findNextCalendarEvent();
         const txtVal = ev ? `Next · ${ev.msg}` : (this._mode && this._mode !== "normal" ? `Mode · ${this._mode}` : "Schedule clear");
-        const timeVal = ev ? ((ev.start.match(/(\d{2}:\d{2})/) || [])[1] || "") : "";
+        const timeVal = ev ? (ev.allDay ? "All day" : ((ev.start.match(/(\d{2}:\d{2})/) || [])[1] || "")) : "";
         if (nextTxt.textContent !== txtVal) nextTxt.textContent = txtVal;
         if (nextTime.textContent !== timeVal) nextTime.textContent = timeVal;
       }
@@ -2719,6 +2746,14 @@
         cameraCones: this._showCams ? h._house3dCameraCones(floor) : null,
         weatherGrade: wxGrade,
         sunShadow: sunShadow,
+        // NB: the kiosk deliberately does NOT pass outdoorRects. Without them the
+        // shared engine places the garage doors on the front-first fallback wall,
+        // which is the correct result for a front-driveway house (the common case,
+        // and Sam's). Forwarding them would run the name-based driveway rule, which
+        // only differs for a plan whose driveway sits on the garage's rear edge —
+        // and we can't confirm that from a plan without inspecting it, so we don't
+        // risk moving a correct front-facing door to the rear. The main panel does
+        // pass them (it needs the rule for rear-driveway plans); see jarvis-panel.js.
       });
       this._applyZoom();
       if (this._wx3dCtl) {

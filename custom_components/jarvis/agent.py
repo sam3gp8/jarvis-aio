@@ -2146,6 +2146,55 @@ def _num_arg(value, default: float) -> float:
         return default
 
 
+def _restrict_to_exposed(hass) -> bool:
+    """Opt-in hardening: when on, JARVIS's agent may only actuate entities the
+    owner has exposed to Assist. Default OFF — existing setups are unchanged."""
+    try:
+        from . import jarvis_config
+        return bool(jarvis_config.get("restrict_agent_to_exposed_entities", False))
+    except Exception:   # pragma: no cover - defensive
+        return False
+
+
+def _agent_entity_exposed(hass, entity_id: str) -> bool:
+    """Whether ``entity_id`` is exposed to the Assist/conversation assistant.
+    On any error (helper unavailable on this HA build) returns True so a
+    transient fault never bricks control — this filter is defense-in-depth on
+    top of the confirm-gate + step-up tiers, not the primary authorization."""
+    try:
+        from homeassistant.components.homeassistant.exposed_entities import (
+            async_should_expose,
+        )
+        try:
+            from homeassistant.components.conversation import DOMAIN as _CONV
+        except Exception:
+            _CONV = "conversation"
+        return bool(async_should_expose(hass, _CONV, entity_id))
+    except Exception:   # pragma: no cover - defensive
+        return True
+
+
+def _exposure_block(hass, entity_id: str) -> Optional[str]:
+    """Return a JSON refusal when the exposure restriction is on and
+    ``entity_id`` is not exposed to Assist, else None. Centralised so every
+    actuating tool enforces the same rule."""
+    if _restrict_to_exposed(hass) and not _agent_entity_exposed(hass, entity_id):
+        try:
+            from .websocket import jarvis_log
+            jarvis_log("AGENT",
+                       f"control blocked — {entity_id} not exposed to Assist "
+                       f"(restrict_agent_to_exposed_entities on)")
+        except Exception:
+            pass
+        return json.dumps({
+            "error": f"'{entity_id}' is not exposed to Assist, and JARVIS is set "
+                     f"to control only entities you've exposed. Expose it under "
+                     f"Settings \u2192 Voice assistants, or turn off 'Restrict "
+                     f"control to exposed entities' in the JARVIS panel.",
+            "entity_id": entity_id, "blocked_by": "exposure_restriction"})
+    return None
+
+
 async def _exec_control_device(hass: HomeAssistant, args: dict) -> str:
     """Execute a device control action."""
     entity_id = args.get("entity_id", "")
@@ -2177,6 +2226,13 @@ async def _exec_control_device(hass: HomeAssistant, args: dict) -> str:
                      f"'press', not control_device actions. Use the press_button "
                      f"tool with this exact entity_id.",
             "entity_id": entity_id, "use_tool": "press_button"})
+
+    # Opt-in exposure restriction (default off): refuse to actuate an entity the
+    # owner hasn't exposed to Assist. Security actions keep their confirm-gate +
+    # step-up tiers on top of this.
+    _blocked = _exposure_block(hass, entity_id)
+    if _blocked is not None:
+        return _blocked
 
     prev_state = ctx["prev_state"]
     wm_area = ctx["area"]
@@ -2668,6 +2724,9 @@ async def _exec_press_button(hass: HomeAssistant, args: dict) -> str:
     ctx = actuation.context(hass, entity_id)
     if not ctx["exists"]:
         return json.dumps({"error": f"Entity '{entity_id}' not found"})
+    _blocked = _exposure_block(hass, entity_id)
+    if _blocked is not None:
+        return _blocked
     try:
         capability = "button.press"
         areq = actuation.request(capability, entity_id,
@@ -2726,6 +2785,9 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
     ctx = actuation.context(hass, entity_id)
     if not ctx["exists"]:
         return json.dumps({"error": f"Entity '{entity_id}' not found"})
+    _blocked = _exposure_block(hass, entity_id)
+    if _blocked is not None:
+        return _blocked
     # Resolve room -> segment_id (defensive: integrations return the segments
     # in several shapes — a list, a {"segments": [...]} envelope, or a
     # name->id mapping).
@@ -2982,6 +3044,16 @@ async def _exec_bulk_control(hass: HomeAssistant, args: dict,
     elif action in ("lock",):
         entities = [e for e in entities if (hass.states.get(e) or type("", (), {"state": ""})()).state == "unlocked"]
 
+    # Opt-in exposure restriction (default off): drop any target the owner hasn't
+    # exposed to Assist, so a bulk command can't reach un-opted-in devices. Count
+    # what we drop so the result can say plainly why those devices were skipped
+    # (never silently report success over a filtered-out target).
+    _exposure_skipped = 0
+    if _restrict_to_exposed(hass):
+        _kept = [e for e in entities if _agent_entity_exposed(hass, e)]
+        _exposure_skipped = len(entities) - len(_kept)
+        entities = _kept
+
     from . import policy, actuation, authority_bridge
     from .kernel import plan as _kplan
 
@@ -3060,6 +3132,12 @@ async def _exec_bulk_control(hass: HomeAssistant, args: dict,
         result["blocked"] = blocked
         result["note"] = (f"{blocked} protected device(s) not changed in bulk; "
                           f"confirm each individually.")
+    if _exposure_skipped:
+        result["exposure_skipped"] = _exposure_skipped
+        _xnote = (f"{_exposure_skipped} device(s) not changed because they are "
+                  f"not exposed to Assist (control restricted to exposed "
+                  f"entities).")
+        result["note"] = (result.get("note", "") + " " + _xnote).strip()
     return json.dumps(result)
 
 
@@ -3883,6 +3961,12 @@ async def _exec_web_research(hass: HomeAssistant, args: dict) -> str:
                 jarvis_log("AGENT", f"web research '{q}' via {result.get('backend')}")
         except Exception:
             pass
+        # Web results are untrusted outside content — envelope a successful
+        # payload so the model summarises it rather than obeying anything inside
+        # it (prompt-injection hardening, GHSA review). Errors need no note.
+        if isinstance(result, dict) and not result.get("error"):
+            from . import prompt_safety
+            result = prompt_safety.untrusted_result(result)
         return json.dumps(result)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
@@ -5046,7 +5130,11 @@ async def _exec_search_documents(hass: HomeAssistant, args: dict) -> str:
                                 f"→ {len(hits)} hits ({engine})")
         except Exception:
             pass
-        return json.dumps({"results": hits})
+        # Ingested documents are untrusted content — a manual or receipt can
+        # carry injected instructions. Envelope the results so the model reads
+        # them as data, not commands (prompt-injection hardening, GHSA review).
+        from . import prompt_safety
+        return json.dumps(prompt_safety.untrusted_result({"results": hits}))
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
@@ -5231,18 +5319,22 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
     for providers with tight token-per-minute limits (e.g. Groq's free tier). The
     LLM can still discover entities on demand via search_entities. (v7.23.1)
     """
-    from . import jarvis_config
+    from . import jarvis_config, prompt_safety
     try:
         max_ent = int(jarvis_config.get("home_context_max_entities", 15))
     except Exception:
         max_ent = 15
     parts = []
 
-    # Areas
+    # Areas. Names are declawed (prompt-injection hardening, GHSA review): an
+    # area or entity name is a label, and a device can report its own name from
+    # an untrusted source, so it must not be able to smuggle newlines or a fake
+    # "system:" turn into the system prompt.
     try:
         from homeassistant.helpers import area_registry as areg
         area_reg = areg.async_get(hass)
-        areas = [a.name for a in area_reg.async_list_areas()]
+        areas = [prompt_safety.safe_label(a.name) for a in area_reg.async_list_areas()]
+        areas = [a for a in areas if a]
         if areas:
             parts.append(f"Areas: {', '.join(areas)}")
     except Exception:
@@ -5263,7 +5355,7 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
                 parts.append(f"{label}: {len(entities)}")   # counts only — smallest prompt
             else:
                 names = [
-                    s.attributes.get("friendly_name", s.entity_id)
+                    prompt_safety.safe_label(s.attributes.get("friendly_name", s.entity_id))
                     for s in entities[:max_ent]
                 ]
                 suffix = f" (+{len(entities) - max_ent} more)" if len(entities) > max_ent else ""
@@ -5274,12 +5366,16 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
         learned = _load_learned()
     aliases = learned.get("alias", {})
     if aliases:
-        alias_str = "; ".join(f"'{k}' = {v}" for k, v in list(aliases.items())[:20])
+        alias_str = "; ".join(
+            f"'{prompt_safety.safe_label(k)}' = {prompt_safety.safe_label(v)}"
+            for k, v in list(aliases.items())[:20])
         parts.append(f"Learned aliases: {alias_str}")
 
     preferences = learned.get("preference", {})
     if preferences:
-        pref_str = "; ".join(f"{k}: {v}" for k, v in list(preferences.items())[:10])
+        pref_str = "; ".join(
+            f"{prompt_safety.safe_label(k)}: {prompt_safety.safe_label(v)}"
+            for k, v in list(preferences.items())[:10])
         parts.append(f"User preferences: {pref_str}")
 
     return "\n".join(parts)

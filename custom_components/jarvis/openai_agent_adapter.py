@@ -91,9 +91,14 @@ class OpenAIAgentAdapter:
             files, run builds, and perform the delegated task on the host.
             """
             try:
+                # This IS the delegated-backend shell tool: running an arbitrary
+                # command in the workspace is its explicit, opt-in purpose (the
+                # feature is default-off and carries a strong user warning), so
+                # shell=True adds no capability the caller doesn't already have.
+                # Workspace-scoped (cwd) and time-bounded.
                 proc = subprocess.run(
                     command,
-                    shell=True,
+                    shell=True,                          # nosec B602
                     cwd=workspace,
                     capture_output=True,
                     text=True,
