@@ -2,12 +2,14 @@
 
 JARVIS has to ask you before calling a number you haven't saved, and can't text one at all. Those rules were on the call and text tools only, and the model had two ways round them.
 
-- **Plans can no longer call or text.** A multi-step plan could name the call or text service directly, and the call went out with no question. Those steps are now refused and pointed to the proper tools. A plan can't create automations directly either, which skipped the checks on them.
-- **Automations that call or text need your yes.** JARVIS could write one that rings any number and then run it. It now ends its reply with a question built from the automation itself: its name, who it calls or texts, what it says and when. Nothing is created until you answer with a plain "yes". This includes saved contacts, because an automation can keep calling without the hourly limit.
-- **Hidden steps count too:** calls nested inside conditions or repeats, a script you use for calling, your own scripts when they are handed a number to pass on, and services whose name is only worked out when the automation runs.
+- **Plans no longer call or text.** A multi-step plan could name the call or text service directly, and the call went out with no question. Those steps are now refused and pointed to the proper tools. A plan can't create automations directly either, which skipped the checks on them.
+- **Automations that call or text need your yes.** JARVIS could write one that rings any number and then run it. It now ends its reply with a question built from the automation itself: its name, who it calls or texts, what it says, when, and whether it repeats. Nothing is created until you answer with a plain "yes". This includes saved contacts, because an automation can keep calling without the hourly limit.
+- **Roundabout steps count too:** calls nested inside conditions or repeats, your own scripts when they are handed values to pass on (directly, through a group or after a rename), texting services given a phone number, and phone-app commands that open a call. If a script or service is only chosen when the automation runs, JARVIS says it can't fully check it and asks.
 - **Emergency and special-service numbers are refused** in automations when the number is written in them, as they already were for direct calls.
-- **Unchanged.** Other automations are still created straight away. Ones you write yourself, or review and install from the Suggestions tab, aren't affected, and neither are ones that already exist. If you asked JARVIS for an automation in the past, it's worth checking for any that call or text.
+- **Unchanged.** Automations that don't look like a call or text are still created straight away. Ones you write yourself, or review and install from the Suggestions tab, aren't affected, and neither are ones that already exist. If you asked JARVIS for an automation in the past, it's worth checking for any that call or text.
+- **Known limits.** A script you expose to Home Assistant's voice assistants can still be run by JARVIS directly, with whatever values it chooses, so think twice before exposing one that calls any number it is given. A number left in a helper or an event for your own automation to use isn't noticed. The optional Claude Agent SDK engine has its own access to the machine and isn't covered.
 - **Tests.** `tests/unit/test_phone_guard.py`, and `tests/integration/test_phone_guard.py` against real Home Assistant.
+
 ## [9.373.0] — Floor-plan satellite: imagery that actually renders, plus worldwide open-data sources
 
 Follow-up to 9.371.0's open-imagery floor-plan background, which drew **no satellite tiles** for some locations and in a custom URL.

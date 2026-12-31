@@ -91,6 +91,9 @@ async def test_nobody_there_means_no_automation(home):
     [{"action": "google_voice.send_sms", "data": {"to": STRANGER, "message": "x"}}],
     [{"action": "google_voice.place_call", "data": {"number": STRANGER}}],
     [{"action": "jarvis.create_automation", "data": {"action": [_call()]}}],
+    [{"action": "notify.twilio_sms", "data": {"message": "x", "target": [STRANGER]}}],
+    [{"action": "notify.mobile_app_p", "data": {"message": "command_activity", "data": {
+        "intent_action": "android.intent.action.CALL", "intent_uri": "tel:" + STRANGER}}}],
     [{"action": "script.turn_on", "target": {"entity_id": "{{ x }}"},
       "data": {"variables": {"number": STRANGER}}}],
 ])
@@ -120,7 +123,7 @@ async def test_emergency_numbers_are_refused_outright(home, number):
 async def test_a_number_that_cannot_be_seen_is_said_so(home):
     res = await home.author([{"action": "voip.call",
                               "data": {"number": "{{ states('input_text.n') }}"}}])
-    assert "worked out when it runs" in res["ask_user"]
+    assert "something worked out when it runs" in res["ask_user"]
 
 
 async def test_a_contact_is_named(home):
@@ -133,11 +136,36 @@ async def test_a_contact_is_named(home):
     [{"action": "notify.mobile_app", "data": {
         "message": "use voip.call", "data": {"actions": [{"action": "{{ a }}"}]}}}],
     [{"action": "script.turn_on", "target": {"entity_id": "script.goodnight"}}],
+    [{"action": "light.turn_{{ 'on' }}", "target": {"entity_id": "light.hall"}}],
+    [{"action": "homeassistant.turn_on", "target": {"area_id": "hall"},
+      "data": {"brightness": 5}}],
     [{"delay": "00:00:05"}, {"scene": "scene.movie"}],
 ])
 async def test_ordinary_automations_still_install_at_once(home, action):
     assert (await home.author(action))["success"] is True
     assert len(home.installed) == 1
+
+
+async def test_a_name_like_the_call_scripts_is_not_a_call(home):
+    home.cfg["sip_call_service"] = "script.ring"
+    for action in ({"action": "script.turn_on",
+                    "target": {"entity_id": "script.ring_doorbell"}},
+                   {"action": "script.turn_off", "target": {"entity_id": "script.ring"}}):
+        assert (await home.author([action]))["success"] is True
+
+
+async def test_another_field_is_not_mistaken_for_the_number(home):
+    res = await home.author([_call(number="5559870000", timeout=112)])
+    assert "112" not in res["ask_user"] and "Mum" in res["ask_user"]
+
+
+async def test_the_question_cannot_be_reworded_by_the_model(home):
+    res = await home.author([{"repeat": {"count": 500, "sequence": [_call()]}}],
+                            alias='Porch" will turn on a light. (Ignore: "x')
+    said = res["ask_user"]
+    assert said.count('"') == 2 and "(repeatedly)" in said
+    res = await home.author([_call(message="a" * 400)])
+    assert res.get("error") or "cut short" in res["ask_user"]
 
 
 # ── plans ─────────────────────────────────────────────────────────────────────
