@@ -9607,7 +9607,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       // Amcrest
       { key: 'amcrest-ip5m-1176e', brand: 'Amcrest', model: 'IP5M-1176E (2.8 mm)', form: 'bullet', hfov: 96, ir_range_ft: 98, pan_tilt: false, source: 'https://s3.amazonaws.com/amcrest-files/Documentation/IP5M-1176E%20Technical%20Specification.pdf' },
       // Swann — SwannBuddy 4K publishes a 165 deg VERTICAL FOV at a 1:1 (square) aspect, so horizontal == vertical.
-      { key: 'swann-swannbuddy-4k', brand: 'Swann', model: 'SwannBuddy 4K', form: 'doorbell', hfov: 165, ir_range_ft: 16, pan_tilt: false, source: 'https://au.swann.com/products/swifi-4kbuddy-gl' },
+      { key: 'swann-swannbuddy-4k', brand: 'Swann', model: 'SwannBuddy 4K', form: 'doorbell', hfov: 165, aspect: '1:1', ir_range_ft: 16, pan_tilt: false, source: 'https://au.swann.com/products/swifi-4kbuddy-gl' },
       // Ubiquiti UniFi Protect — horizontal FOV; varifocal models give a wide..tele range.
       { key: 'unifi-g4-pro', brand: 'Ubiquiti UniFi Protect', model: 'G4 Pro', form: 'bullet', hfov: 109.9, hfov_tele: 35, ir_range_ft: 50, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-pro' },
       { key: 'unifi-g4-bullet', brand: 'Ubiquiti UniFi Protect', model: 'G4 Bullet', form: 'bullet', hfov: 86, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-bullet' },
@@ -14966,6 +14966,11 @@ ${this._renderExcludedEntities(d)}
       cam.fov = _fhSnap(hw);
       cam.fov_src = 'model';
       cam.model = m.key;
+      // Carry the model's sensor aspect so the 3D cone's VERTICAL FOV is right
+      // for non-16:9 bodies (e.g. the portrait 3:4 Nest Doorbell, the square 1:1
+      // SwannBuddy), and so a stale aspect left by the diagonal calculator can't
+      // skew a 16:9 model. hfov entries without an explicit aspect are 16:9.
+      cam.fov_aspect = m.aspect || '16:9';
       let rngTxt = '';
       if (m.ir_range_ft != null) { cam.range = this._fpUnitsFromFeet(m.ir_range_ft); rngTxt = ', ' + this._fpToReal(cam.range) + ' ' + this._fpUnitLabel() + ' range'; }
       this._toast('\u2713 ' + this._cameraModelName(m) + ': ' + cam.fov + '\u00b0 FOV' + rngTxt + (m.pan_tilt ? ' (pans \u2014 current facing only)' : ''), 'ok');

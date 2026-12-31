@@ -150,7 +150,34 @@ async function main() {
         attributes: {
           friendly_name: "Personal",
           message: "Team standup",
-          start_time: "2026-12-30 09:00:00",
+          // Always in the future so the "Next" tile (which now skips events
+          // whose start has already passed) keeps finding it whenever this
+          // smoke runs — a hardcoded date would silently age into the past.
+          // Built from LOCAL components (the kiosk parses a Z-less string as
+          // local) and pushed a day out so no timezone offset can land it
+          // in the past.
+          start_time: (() => {
+            const d = new Date(Date.now() + 24 * 3600 * 1000);
+            const p = (n) => String(n).padStart(2, "0");
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+          })(),
+        },
+      },
+      // A stale all-day event that began at a past midnight. Its start_time is
+      // earlier than the timed "Team standup" above, so before the past-event
+      // filter it would wrongly win the "Next" tile and show an already-gone
+      // time. The tile must keep showing "Team standup", not this.
+      "calendar.work": {
+        entity_id: "calendar.work",
+        state: "on",
+        attributes: {
+          friendly_name: "Work",
+          message: "Stale all-day",
+          start_time: (() => {
+            const d = new Date(Date.now() - 24 * 3600 * 1000);
+            const p = (n) => String(n).padStart(2, "0");
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} 00:00:00`;
+          })(),
         },
       },
       "lock.front_door": {
@@ -330,6 +357,7 @@ async function main() {
   assert(root.querySelector(".clock-colon") === colonBefore, "clock colon span preserved across hass ticks (animation unbroken)");
   assert(root.getElementById("clock-greeting")?.textContent.includes("Sam"), "greeting includes honorific");
   assert(root.getElementById("clock-next-txt")?.textContent.includes("Team standup"), "next calendar event shown");
+  assert(!root.getElementById("clock-next-txt")?.textContent.includes("Stale all-day"), "past event does not win the Next tile");
 
   // 4. Weather tile live atmosphere + NaN/non-numeric safety
   const wxTile = root.getElementById("tile-weather");

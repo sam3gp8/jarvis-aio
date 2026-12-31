@@ -2474,17 +2474,25 @@
 
     _findNextCalendarEvent() {
       const st = (this._hass && this._hass.states) || {};
+      const now = Date.now();
       let best = null;
       Object.keys(st).forEach((eid) => {
         if (!eid.startsWith("calendar.")) return;
         const a = (st[eid] && st[eid].attributes) || {};
         if (!a.message || !a.start_time) return;
         const parsed = Date.parse(String(a.start_time).replace(" ", "T"));
-        if (!best || (Number.isFinite(parsed) && parsed < best.ts)) {
+        if (!Number.isFinite(parsed)) return;
+        // "Next" means the soonest event still ahead of us. An all-day event
+        // starts at midnight today, so without this filter its already-passed
+        // start would out-rank a genuinely upcoming timed event and the tile
+        // would show a stale time. Skip anything whose start is in the past
+        // (events in progress are "now", not "next"), then pick the earliest.
+        if (parsed < now) return;
+        if (!best || parsed < best.ts) {
           best = {
             msg: String(a.message),
             start: String(a.start_time),
-            ts: Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER,
+            ts: parsed,
           };
         }
       });
