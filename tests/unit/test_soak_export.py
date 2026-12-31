@@ -87,6 +87,96 @@ def test_soak_window_future_start_yields_no_duration(soak):
     assert w["duration_s"] is None
 
 
+# ── restart-tolerant soak window (accrues qualifying uptime across restarts) ────
+
+def _sess(boot_h, dur_h, build="9.359.0"):
+    return {"boot_ts": boot_h * 3600.0, "last_seen_ts": (boot_h + dur_h) * 3600.0,
+            "build": build}
+
+
+def _churn(n, build="9.359.0"):
+    return [{"boot_ts": i * 600.0, "last_seen_ts": i * 600.0 + 60.0, "build": build}
+            for i in range(n)]
+
+
+def test_accumulate_sessions_sums_across_restarts(soak):
+    acc = soak.accumulate_sessions([_sess(0, 30), _sess(100, 30), _sess(200, 20)],
+                                   "9.359.0")
+    assert acc["session_count"] == 3 and acc["restart_count"] == 2
+    assert abs(acc["cumulative_s"] - 80 * 3600) < 1
+    assert abs(acc["continuous_s"] - 20 * 3600) < 1   # the latest session
+    assert abs(acc["max_session_s"] - 30 * 3600) < 1
+    assert acc["crash_loop"] is False
+
+
+def test_accumulate_resets_on_build_change(soak):
+    # An older build's hours never count toward the current build's soak.
+    acc = soak.accumulate_sessions(
+        [_sess(0, 50, "9.358.0"), _sess(100, 30), _sess(200, 30)], "9.359.0")
+    assert acc["session_count"] == 2                  # only the 9.359.0 tail
+    assert abs(acc["cumulative_s"] - 60 * 3600) < 1
+
+
+def test_accumulate_flags_crash_loop(soak):
+    # Three sub-5-minute sessions ⇒ instability; must not pass as a soak.
+    assert soak.accumulate_sessions(_churn(3), "9.359.0")["crash_loop"] is True
+    assert soak.accumulate_sessions(_churn(2), "9.359.0")["crash_loop"] is False
+
+
+def test_accumulate_extends_current_session_to_now(soak):
+    # The live (last) session is credited up to now_ts, not just its last heartbeat.
+    acc = soak.accumulate_sessions(
+        [{"boot_ts": 0.0, "last_seen_ts": 3600.0, "build": "9.359.0"}],
+        "9.359.0", now_ts=2 * 3600.0)
+    assert abs(acc["continuous_s"] - 2 * 3600) < 1
+
+
+def test_soak_window_restart_tolerant_meets_floor_across_reboots(soak):
+    # 80h accrued over three same-build sessions clears the 72h floor even though
+    # the current continuous run is only 20h.
+    w = soak.soak_window(now_ts=220 * 3600.0, started_ts=200 * 3600.0,
+                         sessions=[_sess(0, 30), _sess(100, 30), _sess(200, 20)],
+                         current_build="9.359.0")
+    assert w["restart_tolerant"] is True
+    assert w["basis"] == "cumulative_across_restarts"
+    assert w["meets_hard_floor"] is True and w["restart_count"] == 2
+    assert abs(w["duration_hours"] - 20) < 0.1        # current continuous run
+    assert abs(w["cumulative_hours"] - 80) < 0.1      # accrued total drives the floor
+
+
+def test_soak_window_crash_loop_denies_floor(soak):
+    # A long run spoiled by a crash-loop does not certify.
+    w = soak.soak_window(now_ts=None, started_ts=None,
+                         sessions=[_sess(0, 73)] + _churn(3),
+                         current_build="9.359.0")
+    assert w["crash_loop"] is True and w["meets_hard_floor"] is False
+
+
+def test_soak_window_without_sessions_is_continuous(soak):
+    # Unchanged legacy behaviour when no ledger is supplied.
+    w = soak.soak_window(now_ts=100 * 3600.0, started_ts=0.0)
+    assert w["restart_tolerant"] is False and w["basis"] == "continuous_since_boot"
+    assert "cumulative_hours" not in w
+
+
+def test_sign_off_gate_reports_crash_loop(soak):
+    w = soak.soak_window(now_ts=None, started_ts=None, sessions=_churn(3),
+                         current_build="9.359.0")
+    gate = soak.sign_off_gate({}, w)
+    assert gate["meets_hard_floor"] is False
+    assert any("crash-loop" in b for b in gate["blocking"])
+
+
+def test_build_threads_sessions_into_restart_tolerant_window(soak):
+    art = soak.build(
+        generated_at="t", integration_version="9.359.0", ha_version="2026.12.4",
+        now_ts=220 * 3600.0, window_started_ts=200 * 3600.0, observations=1,
+        certification={}, readiness={},
+        sessions=[_sess(0, 30), _sess(100, 30), _sess(200, 20)])
+    assert art["soak_window"]["restart_tolerant"] is True
+    assert art["soak_window"]["meets_hard_floor"] is True
+
+
 # ── enriched classes ─────────────────────────────────────────────────────────
 
 def test_enrich_classes_is_full_canonical_and_annotated(soak):

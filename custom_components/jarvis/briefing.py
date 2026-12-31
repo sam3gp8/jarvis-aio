@@ -73,6 +73,37 @@ def _greeting_instruction(hass, honorific: str) -> str:
     )
 
 
+def _arrival_greeting_instruction(hass, honorific: str, person_name: str) -> str:
+    """Opening clause for a homecoming briefing (#885).
+
+    An arrival briefing is a personal welcome, not the generic time-of-day
+    briefing: greet the resident who arrived by name with 'Welcome home', not
+    'Good evening, sir'. Language-aware, mirroring ``_greeting_instruction``."""
+    from .language import language_name
+    name = (person_name or "").strip()
+    lname = language_name(hass)
+    if not lname:
+        return f"Open with 'Welcome home, {name}.' " if name else "Open with 'Welcome home.' "
+    tail = f", {name}" if name else ""
+    return (
+        f"Open by welcoming them home — say the {lname} equivalent of "
+        f"'Welcome home{tail}', then continue in {lname}. "
+    )
+
+
+# Both briefing composers (``briefing.async_briefing`` and
+# ``proactive_briefing._trigger_briefing``) paraphrase the SAME ``_gather_weather``
+# line at temperature>0, which let one path say "17.1°C" and another "16.3
+# degrees" from identical context (#885). Require verbatim measurement units so
+# the spoken weather reads consistently across every briefing path.
+UNIT_FIDELITY_INSTRUCTION = (
+    "Preserve every measurement exactly as written in the context — keep "
+    "temperatures with their degree unit (e.g. \u00b0C or \u00b0F) and "
+    "precipitation with its unit (e.g. mm); do not drop units, change the unit "
+    "style, or round the numbers. "
+)
+
+
 def _pick_briefing_period(now: datetime | None = None) -> str:
     """Classify the briefing time as morning/afternoon/evening/night, to choose
     which forecast horizon to include (#679)."""
@@ -86,9 +117,15 @@ def _pick_briefing_period(now: datetime | None = None) -> str:
     return "night"
 
 
-def _fmt_forecast_day(entry: dict | None, label: str, unit: str) -> str | None:
+def _fmt_forecast_day(
+        entry: dict | None, label: str, unit: str,
+        precip_unit: str = "mm") -> str | None:
     """Format one daily forecast entry as a compact spoken fact (#679). Returns
-    None when there's nothing worth saying."""
+    None when there's nothing worth saying.
+
+    Precipitation carries its unit (#885): the bare "precipitation 1.6" read oddly
+    and let the LLM drop or misstate it. The unit comes from the weather entity's
+    ``precipitation_unit`` attribute (default mm)."""
     if not entry:
         return None
     cond = entry.get("condition")
@@ -103,7 +140,7 @@ def _fmt_forecast_day(entry: dict | None, label: str, unit: str) -> str | None:
     elif high is not None:
         parts.append(f"high {high}{unit}")
     if precip:
-        parts.append(f"precipitation {precip}")
+        parts.append(f"precipitation {precip}{precip_unit}")
     # Only a bare label means no real content.
     return " ".join(parts) if len(parts) > 1 else None
 
@@ -173,6 +210,7 @@ async def _gather_weather(hass: HomeAssistant) -> str:
         temp = attrs.get("temperature")
         cond = state.state
         unit = attrs.get("temperature_unit", "°")
+        precip_unit = attrs.get("precipitation_unit", "mm")
 
         daily, hourly = await _async_weather_forecasts(hass, state.entity_id)
         if not daily:
@@ -190,7 +228,7 @@ async def _gather_weather(hass: HomeAssistant) -> str:
         tomorrow = daily[1] if len(daily) > 1 else None
 
         if period in ("morning", "afternoon"):
-            today_summary = _fmt_forecast_day(today, "today:", unit)
+            today_summary = _fmt_forecast_day(today, "today:", unit, precip_unit)
             if today_summary:
                 parts.append(today_summary)
         else:
@@ -199,11 +237,11 @@ async def _gather_weather(hass: HomeAssistant) -> str:
                 parts.append(f"overnight low about {overnight_low:g}{unit}")
             elif today and today.get("templow") is not None:
                 parts.append(f"overnight low {today.get('templow')}{unit}")
-            tomorrow_summary = _fmt_forecast_day(tomorrow, "tomorrow:", unit)
+            tomorrow_summary = _fmt_forecast_day(tomorrow, "tomorrow:", unit, precip_unit)
             if tomorrow_summary:
                 parts.append(tomorrow_summary)
             elif today:
-                today_summary = _fmt_forecast_day(today, "today:", unit)
+                today_summary = _fmt_forecast_day(today, "today:", unit, precip_unit)
                 if today_summary:
                     parts.append(today_summary)
         return ", ".join(parts)
@@ -272,15 +310,38 @@ def _gather_open_things(hass: HomeAssistant) -> list[str]:
 
 
 def _gather_calendar(hass: HomeAssistant) -> list[str]:
-    """Today's calendar events, if a calendar.* entity exists with a next event."""
+    """Today's calendar events, if a calendar.* entity exists with a next event.
+
+    All-day events (#884): a calendar entity reports an all-day event with
+    ``start_time`` "YYYY-MM-DD 00:00:00" and ``all_day: true``. Rendering that as
+    "at 00:00" is wrong — and since TTS humanization (#789) speaks 00:00 as
+    "midnight", the briefing actively claims a midnight event (e.g. a bin
+    collection "at midnight"). Describe all-day events as "(all day)" instead,
+    matching comms.py's agenda formatting."""
     events = []
     for state in hass.states.async_all("calendar"):
         if state.state != "on":
             continue
         msg = state.attributes.get("message")
         start = state.attributes.get("start_time")
-        if msg and start:
+        if not msg or not start:
+            continue
+        all_day = bool(state.attributes.get("all_day"))
+        # Some calendar platforms omit the all_day flag but still emit a
+        # midnight-to-midnight span; treat a 00:00 start with a 00:00 (or
+        # time-less) end as all-day too, so the bin-day case is covered either
+        # way. A genuine timed event starting at 00:00 keeps a non-midnight end
+        # and is still rendered "at 00:00".
+        if not all_day and isinstance(start, str) and start[11:16] == "00:00":
+            end = state.attributes.get("end_time")
+            if not isinstance(end, str) or end[11:16] == "00:00":
+                all_day = True
+        if all_day:
+            events.append(f"{msg} (all day)")
+        elif isinstance(start, str) and len(start) >= 16:
             events.append(f"{msg} at {start[11:16]}")
+        else:
+            events.append(str(msg))
     return events
 
 
@@ -400,6 +461,23 @@ async def async_briefing(
         if cal_events:
             context_lines.append(f"Calendar: {', '.join(cal_events)}.")
 
+    # Curated household knowledge (#884): a scheduled briefing is the main place
+    # durable routines the owner taught via the Memory panel (e.g. "bins go out
+    # Monday night for Tuesday morning collection") should be acted on, yet
+    # briefings never received them — so the model had to guess what an all-day
+    # calendar entry meant. Inject the household subject, bounded and fail-safe,
+    # mirroring the conversation turn's injection (the household subject is
+    # shared, so this is privacy-safe; requester=None keeps it household-scoped).
+    if call.data.get("include_knowledge", True):
+        try:
+            from . import knowledge
+            kn_block = await knowledge.prompt_block_async(
+                hass, "", subjects=["household"], limit=8, requester=None)
+            if kn_block:
+                context_lines.append(kn_block)
+        except Exception as exc:
+            _LOGGER.debug("JARVIS briefing: household knowledge inject failed: %s", exc)
+
     if include_energy:
         energy = _gather_energy_anomalies(hass)
         if energy:
@@ -488,6 +566,11 @@ async def async_briefing(
         f"If nothing is noteworthy, say so briefly. "
         f"Square-bracketed annotations in the context are internal directives for "
         f"you, not spoken content — never read or repeat them verbatim. "
+        f"{UNIT_FIDELITY_INSTRUCTION}"
+        f"An all-day calendar entry has no clock time — describe it as happening "
+        f"that day, never 'at midnight'. When the context includes a household "
+        f"routine that explains a calendar entry (e.g. a recurring collection "
+        f"day), use the routine's detail rather than inventing a time. "
         f"State ONLY facts present in the context above. Never claim you performed "
         f"an action unless the context explicitly confirms it happened, and never "
         f"invent people, names, messages, appointments, or entity states. This "

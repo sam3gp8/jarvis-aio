@@ -1322,5 +1322,9 @@
   "Answer my texts": "Responder a mis SMS",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Responde a los SMS de mi número y de los números aprobados de abajo. Solo respuestas: nada en la casa cambia por SMS. Se revisa aproximadamente una vez por minuto.",
   "Other approved numbers": "Otros números aprobados",
-  "Comma-separated. Only these and my number get replies.": "Separados por comas. Solo estos y mi número reciben respuesta."
+  "Comma-separated. Only these and my number get replies.": "Separados por comas. Solo estos y mi número reciben respuesta.",
+  "↑↓ Floors": "↑↓ Plantas",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Mostrar otras plantas como contornos discontinuos (rojo = inferior, amarillo = superior) — clic para alternar",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Otras plantas mostradas como contornos discontinuos (rojo inferior / amarillo superior)",
+  "Other-storey outlines hidden": "Contornos de otras plantas ocultos"
 }
