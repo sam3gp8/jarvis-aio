@@ -3961,6 +3961,12 @@ async def _exec_web_research(hass: HomeAssistant, args: dict) -> str:
                 jarvis_log("AGENT", f"web research '{q}' via {result.get('backend')}")
         except Exception:
             pass
+        # Web results are untrusted outside content — envelope a successful
+        # payload so the model summarises it rather than obeying anything inside
+        # it (prompt-injection hardening, GHSA review). Errors need no note.
+        if isinstance(result, dict) and not result.get("error"):
+            from . import prompt_safety
+            result = prompt_safety.untrusted_result(result)
         return json.dumps(result)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
@@ -5124,7 +5130,11 @@ async def _exec_search_documents(hass: HomeAssistant, args: dict) -> str:
                                 f"→ {len(hits)} hits ({engine})")
         except Exception:
             pass
-        return json.dumps({"results": hits})
+        # Ingested documents are untrusted content — a manual or receipt can
+        # carry injected instructions. Envelope the results so the model reads
+        # them as data, not commands (prompt-injection hardening, GHSA review).
+        from . import prompt_safety
+        return json.dumps(prompt_safety.untrusted_result({"results": hits}))
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
@@ -5309,18 +5319,22 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
     for providers with tight token-per-minute limits (e.g. Groq's free tier). The
     LLM can still discover entities on demand via search_entities. (v7.23.1)
     """
-    from . import jarvis_config
+    from . import jarvis_config, prompt_safety
     try:
         max_ent = int(jarvis_config.get("home_context_max_entities", 15))
     except Exception:
         max_ent = 15
     parts = []
 
-    # Areas
+    # Areas. Names are declawed (prompt-injection hardening, GHSA review): an
+    # area or entity name is a label, and a device can report its own name from
+    # an untrusted source, so it must not be able to smuggle newlines or a fake
+    # "system:" turn into the system prompt.
     try:
         from homeassistant.helpers import area_registry as areg
         area_reg = areg.async_get(hass)
-        areas = [a.name for a in area_reg.async_list_areas()]
+        areas = [prompt_safety.safe_label(a.name) for a in area_reg.async_list_areas()]
+        areas = [a for a in areas if a]
         if areas:
             parts.append(f"Areas: {', '.join(areas)}")
     except Exception:
@@ -5341,7 +5355,7 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
                 parts.append(f"{label}: {len(entities)}")   # counts only — smallest prompt
             else:
                 names = [
-                    s.attributes.get("friendly_name", s.entity_id)
+                    prompt_safety.safe_label(s.attributes.get("friendly_name", s.entity_id))
                     for s in entities[:max_ent]
                 ]
                 suffix = f" (+{len(entities) - max_ent} more)" if len(entities) > max_ent else ""
@@ -5352,12 +5366,16 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
         learned = _load_learned()
     aliases = learned.get("alias", {})
     if aliases:
-        alias_str = "; ".join(f"'{k}' = {v}" for k, v in list(aliases.items())[:20])
+        alias_str = "; ".join(
+            f"'{prompt_safety.safe_label(k)}' = {prompt_safety.safe_label(v)}"
+            for k, v in list(aliases.items())[:20])
         parts.append(f"Learned aliases: {alias_str}")
 
     preferences = learned.get("preference", {})
     if preferences:
-        pref_str = "; ".join(f"{k}: {v}" for k, v in list(preferences.items())[:10])
+        pref_str = "; ".join(
+            f"{prompt_safety.safe_label(k)}: {prompt_safety.safe_label(v)}"
+            for k, v in list(preferences.items())[:10])
         parts.append(f"User preferences: {pref_str}")
 
     return "\n".join(parts)
