@@ -2696,6 +2696,11 @@
       }
       if (!this._wx3dCtl) this._syncResidence3dWeather();
       const wxGrade = this._house3dWeatherGrade();
+      // Tier 3: sun-position ground shadow (display-only, default on).
+      const _wxCfg = (this._liveData && this._liveData.config) || this._config || {};
+      const _wxSt = (this._showWx && this._wx3dCtl && this._wx3dCtl.getState) ? this._wx3dCtl.getState() : null;
+      const sunShadow = (_wxSt && _wxCfg.weather3d_sun_shadows !== false && window.JARVISWeather3D && typeof window.JARVISWeather3D.computeSunShadow === "function")
+        ? window.JARVISWeather3D.computeSunShadow(_wxSt.sample, this._theta) : null;
       mount.innerHTML = window.JARVIS3D.renderSVG({
         theta: this._theta,
         pitch: this._pitch,
@@ -2713,6 +2718,7 @@
         devicePins: null,
         cameraCones: this._showCams ? h._house3dCameraCones(floor) : null,
         weatherGrade: wxGrade,
+        sunShadow: sunShadow,
       });
       this._applyZoom();
       if (this._wx3dCtl) {
