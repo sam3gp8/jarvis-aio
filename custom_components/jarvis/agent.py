@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import contextlib as _contextlib
 import contextvars as _contextvars
+import copy
 import inspect
 import json
 import logging
@@ -3206,6 +3207,22 @@ async def _exec_execute_plan(hass: HomeAssistant, args: dict) -> str:
                             "ok": False, "error": "missing domain/service/entity_id"})
             continue
 
+        # Calls and texts have their own tools, which decide who may be reached. A
+        # plan must not be a way round them, nor round create_automation's checks.
+        try:
+            from . import phone_guard
+            reaches_out = bool(phone_guard.phone_steps(hass, {
+                "action": f"{domain}.{service}",
+                "data": {"entity_id": entity_id, **extra}}))
+        except Exception as exc:
+            _LOGGER.warning("plan step not checked for calls, refused: %s", exc)
+            reaches_out = True
+        if reaches_out:
+            results.append({"step": i + 1, "description": desc, "ok": False,
+                            "error": "a plan can't call, text or create automations; "
+                                     "use place_call, send_text or create_automation"})
+            continue
+
         # Verify entity exists before acting
         if hass.states.get(entity_id) is None:
             results.append({"step": i + 1, "description": desc,
@@ -3658,8 +3675,10 @@ async def _exec_create_automation(hass: HomeAssistant, args: dict) -> str:
     """Author a new HA automation from a plain-language request, validating every
     entity_id and service against the live home before install (validate=True).
     On a bad name the creator returns success:false with the closest real name,
-    which the model can use to correct and retry."""
+    which the model can use to correct and retry. One that calls or texts is only
+    created on the user's own yes (owner_confirm)."""
     try:
+        from . import owner_confirm, phone_guard
         from .automation_creator import create_automation
         alias = (args.get("alias") or "").strip()
         if not alias:
@@ -3669,17 +3688,43 @@ async def _exec_create_automation(hass: HomeAssistant, args: dict) -> str:
                 "success": False,
                 "error": "Both trigger and action are required.",
             })
-        result = await create_automation(
-            hass,
-            alias=alias,
-            description=args.get("description", ""),
-            trigger=args.get("trigger"),
-            condition=args.get("condition"),
-            action=args.get("action"),
-            mode=args.get("mode", "single"),
-            validate=True,
-        )
-        return json.dumps(result)
+        spec = copy.deepcopy({
+            "alias": alias,
+            "description": args.get("description", ""),
+            "trigger": args.get("trigger"),
+            "condition": args.get("condition"),
+            "action": args.get("action"),
+            "mode": args.get("mode", "single"),
+            "validate": True,
+        })
+        # Checked as it would be written, so an odd shape can't hide a step.
+        draft = await create_automation(hass, install=False, **spec)
+        if not draft.get("success"):
+            return json.dumps(draft)
+        config = draft["config"]
+        steps = phone_guard.phone_steps(hass, config["actions"])
+        if not steps:
+            return json.dumps(await create_automation(hass, **spec))
+        if phone_guard.has_blocked_number(steps):
+            return json.dumps({"success": False, "error":
+                               "An automation can't call or text emergency or "
+                               "special-service numbers."})
+
+        async def _create() -> tuple:
+            res = await create_automation(hass, **spec)
+            if res.get("success"):
+                return True, f'Done. The automation "{alias}" is set up.'
+            return False, "I couldn't create that automation: " + str(
+                res.get("error") or "it was refused")
+
+        question = phone_guard.question(hass, alias, config["triggers"], steps)
+        problem = owner_confirm.propose(
+            question, "create an automation that calls or texts", _create)
+        if problem:
+            return json.dumps({"success": False, "error": problem})
+        return json.dumps({
+            "success": False, "needs_confirmation": True, "ask_user": question,
+            "note": "Not created yet. The user is being asked and must say yes."})
     except Exception as exc:
         return json.dumps({"success": False, "error": str(exc)})
 
