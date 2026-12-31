@@ -600,6 +600,7 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `floor_plan_bg`, `floor_plan_bg_opacity` | Imported background image(s) + opacity. |
 | `floor_plan_units`, `floor_plan_sqft`, `floor_plan_elements` | Units, square footage, placed windows/doors (+ sensor map). |
 | `residence_style`, `home_stories`, `has_basement`, `home_roof`, `garage_bays`, `home_bedrooms`, `home_bathrooms`, `chimney_*`, `dormers_*`, `home_attached`, `basement_entrance`, `door_mapping` | The 3D Residence model's shape and stats. |
+| `weather3d_forecast_scrubber`, `weather3d_weather_entity`, `weather3d_cloud_sensor`, `weather3d_precip_sensor`, `weather3d_wind_sensor`, `weather3d_illuminance_sensor` | 3D Residence weather (Tier 4), all under **Settings → 3D Weather**: the hourly forecast time‑scrubber on the `/jarvis-kiosk` overlay (on by default), an explicit weather entity (blank = auto‑pick), and optional local sensor overrides (cloud %, precipitation rate, wind speed, and an outdoor illuminance/lux sensor that grades overall scene brightness) that refine the live picture. Display‑only, 100% local, no external services. |
 
 ### Security, intrusion & hazards
 | Setting | What it does |

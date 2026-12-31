@@ -2160,6 +2160,158 @@ const JARVISWeather3D = (function () {
     };
   }
 
+  // ── Tier 4: local sensor overrides + forecast scrubbing ────────────────────
+  // Reproduces extractWeatherSample's signature formula so an overridden or a
+  // forecast-derived sample re-bakes the scene exactly like a live one.
+  function _sampleSig(s) {
+    return [
+      s.entityId || 'none',
+      s.condition,
+      Math.round(s.cloudPct / 2),
+      s.precipKind,
+      Math.round(s.precipIntensity * 20),
+      Math.round(s.windSpeedKmh / 2),
+      (s.windBearingDeg === null || s.windBearingDeg === undefined) ? '-' : Math.round(s.windBearingDeg / 5),
+      Math.round(s.fogDensity * 20),
+      Math.round(s.lightningIntensity * 20),
+      Math.round(s.sunElevationDeg),
+      (s.sunAzimuthDeg === null || s.sunAzimuthDeg === undefined) ? '-' : Math.round(s.sunAzimuthDeg / 5),
+      s.isNight ? 1 : 0,
+      s.moonPhaseKey || '',
+    ].join('|');
+  }
+
+  // The owner's entity picker saves a list; an override resolves to one sensor,
+  // so take the first non-empty id. Also tolerates a bare string.
+  function _firstId(v) {
+    if (Array.isArray(v)) {
+      for (var i = 0; i < v.length; i++) {
+        var s = String(v[i] == null ? '' : v[i]).trim();
+        if (s) return s;
+      }
+      return '';
+    }
+    return String(v == null ? '' : v).trim();
+  }
+
+  // Read a numeric local sensor's state + unit; null when absent / unavailable /
+  // non-numeric (clean-room, 100% local — only touches hass.states).
+  function _sensorNum(states, idRaw) {
+    var id = _firstId(idRaw);
+    if (!id || !states || typeof states !== 'object') return { n: null, unit: undefined };
+    var ent = states[id];
+    if (!ent || typeof ent.state !== 'string') return { n: null, unit: undefined };
+    if (UNAVAIL[ent.state.trim().toLowerCase()]) return { n: null, unit: undefined };
+    var attrs = ent.attributes || {};
+    return { n: finiteNum(ent.state), unit: attrs.unit_of_measurement };
+  }
+
+  // Map an outdoor illuminance reading (lux) to a gentle multiplicative brightness
+  // scale for the scene grade: deep dusk reads dim, overcast daylight a touch dim,
+  // full sun neutral-to-bright. Log-anchored (lux spans ~0..1e5) and bounded so the
+  // sensor only grades the residence, never blacks it out. null for a bad reading.
+  function _luxToBrightScale(lux) {
+    if (!(typeof lux === 'number' && isFinite(lux) && lux >= 0)) return null;
+    var l = Math.log10(lux < 1 ? 1 : lux); // 0 (<=1 lux) .. ~5 (1e5 lux)
+    var scale;
+    if (l <= 1) scale = 0.74;                       // <=10 lux  (night / deep dusk)
+    else if (l <= 3) scale = 0.74 + (l - 1) * 0.08; // 10..1e3   -> 0.74..0.90 (dusk / overcast)
+    else if (l <= 4) scale = 0.90 + (l - 3) * 0.10; // 1e3..1e4  -> 0.90..1.00 (bright overcast / day)
+    else scale = 1.00 + (l - 4) * 0.06;             // >1e4      -> up to ~1.06 (full sun)
+    return clamp(scale, 0.72, 1.08);
+  }
+
+  // Refine the live sample with user-configured local sensors. Four variables map
+  // cleanly onto the sample: cloud %, precipitation rate and wind speed override
+  // their fields directly, and an outdoor illuminance sensor sets a brightness
+  // scale that gently grades the scene (applied in computeSceneGrade). An absent /
+  // unavailable / non-numeric sensor leaves that variable untouched. Never mutates
+  // its input; returns a new sample with a recomputed signature (suffixed so a
+  // change to any override — including the live lux reading — always re-bakes).
+  function applyLocalOverrides(sample, states, cfg) {
+    if (!sample || !sample.available || !cfg) return sample;
+    var out = null;
+    var tags = [];
+    function ensure() { if (!out) { out = Object.assign({}, sample); } return out; }
+
+    var cloud = _sensorNum(states, cfg.weather3d_cloud_sensor);
+    if (cloud.n !== null) { ensure().cloudPct = clamp(cloud.n, 0, 100); tags.push('c'); }
+
+    var wind = _sensorNum(states, cfg.weather3d_wind_sensor);
+    if (wind.n !== null) { ensure().windSpeedKmh = Math.max(0, windToKmh(wind.n, wind.unit)); tags.push('w'); }
+
+    var precip = _sensorNum(states, cfg.weather3d_precip_sensor);
+    if (precip.n !== null) {
+      var e = ensure();
+      var mm = Math.max(0, precipToMm(precip.n, precip.unit));
+      var kind = (e.precipKind && e.precipKind !== 'none') ? e.precipKind : 'rain';
+      if (mm <= 0.05) {
+        e.precipIntensity = 0;
+      } else {
+        e.precipKind = kind;
+        e.precipIntensity = precipRateToIntensity(mm, kind);
+      }
+      tags.push('p');
+    }
+
+    var illum = _sensorNum(states, cfg.weather3d_illuminance_sensor);
+    if (illum.n !== null) {
+      var illumScale = _luxToBrightScale(illum.n);
+      if (illumScale !== null) { ensure().illumScale = illumScale; tags.push('i'); }
+    }
+
+    if (!out) return sample;
+    out.cloudPct = clamp(out.cloudPct, 0, 100);
+    out.precipIntensity = clamp01(out.precipIntensity);
+    out.overrides = tags.join('');
+    // Include the lux-derived brightness scale in the signature so a change to the
+    // live illuminance reading (with cloud/precip/wind unchanged) still re-bakes.
+    out.sig = _sampleSig(out) + '|ov' + out.overrides
+      + (typeof out.illumScale === 'number' ? ':' + out.illumScale.toFixed(3) : '');
+    return out;
+  }
+
+  // Turn a weather.get_forecasts hourly payload into an ordered list of scrub
+  // frames. Each frame runs through the exact same normalization as the live
+  // sample (via a synthetic weather entity) so cloud/precip/wind/condition grade
+  // identically. The sun and moon are held at their live values — the scrubber
+  // previews the forecast weather, not the sun's future position (v1 limit).
+  function normalizeForecastList(forecast, liveStates, opts) {
+    opts = opts || {};
+    if (!Array.isArray(forecast) || !forecast.length) return [];
+    var units = opts.units || {};
+    var sun = (liveStates && liveStates['sun.sun']) || null;
+    var moon = (liveStates && liveStates['sensor.moon_phase']) || null;
+    var maxFrames = opts.maxFrames > 0 ? opts.maxFrames : 24;
+    var frames = [];
+    for (var i = 0; i < forecast.length && frames.length < maxFrames; i++) {
+      var f = forecast[i];
+      if (!f || typeof f !== 'object') continue;
+      var cond = typeof f.condition === 'string' ? f.condition.trim().toLowerCase() : '';
+      if (!cond) continue;
+      var attrs = {};
+      if (f.cloud_coverage !== undefined && f.cloud_coverage !== null) attrs.cloud_coverage = f.cloud_coverage;
+      if (f.precipitation !== undefined && f.precipitation !== null) attrs.precipitation = f.precipitation;
+      attrs.precipitation_unit = f.precipitation_unit || units.precipitation_unit;
+      if (f.wind_speed !== undefined && f.wind_speed !== null) attrs.wind_speed = f.wind_speed;
+      attrs.wind_speed_unit = f.wind_speed_unit || units.wind_speed_unit;
+      if (f.wind_bearing !== undefined && f.wind_bearing !== null) attrs.wind_bearing = f.wind_bearing;
+      if (f.visibility !== undefined && f.visibility !== null) attrs.visibility = f.visibility;
+      var fakeStates = {};
+      fakeStates['weather.__jwx_forecast__'] = { state: cond, attributes: attrs };
+      if (sun) fakeStates['sun.sun'] = sun;
+      if (moon) fakeStates['sensor.moon_phase'] = moon;
+      var sample = extractWeatherSample(fakeStates, { weatherEntity: 'weather.__jwx_forecast__' });
+      sample.entityId = opts.entityId || null;
+      sample.forecastIndex = frames.length;
+      sample.datetime = typeof f.datetime === 'string' ? f.datetime : null;
+      sample.temperature = finiteNum(f.temperature);
+      sample.sig = _sampleSig(sample) + '|fc' + frames.length;
+      frames.push({ datetime: sample.datetime, temperature: sample.temperature, sample: sample });
+    }
+    return frames;
+  }
+
   function computeAtmosphere(sample, viewOpts) {
     viewOpts = viewOpts || {};
     var thetaDeg = typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg)
@@ -2438,6 +2590,13 @@ const JARVISWeather3D = (function () {
       mix = clamp(mix + snow * 0.06, 0, 0.36);
     }
 
+    // Tier 4: an outdoor illuminance sensor grades overall scene brightness
+    // (overcast daylight dimmer, full sun a touch brighter). applyLocalOverrides
+    // sets sample.illumScale; absent -> no effect.
+    if (typeof sample.illumScale === 'number' && isFinite(sample.illumScale)) {
+      bright = clamp(bright * sample.illumScale, 0.68, 1.12);
+    }
+
     var qSat = Number(qStep(sat, 0.02).toFixed(2));
     var qBright = Number(qStep(bright, 0.02).toFixed(2));
     var qMix = Number(qStep(mix, 0.02).toFixed(2));
@@ -2574,6 +2733,10 @@ const JARVISWeather3D = (function () {
     var cachedEntityId = null;
     var lastSample = null;
     var lastSampleSig = '';
+    var liveSample = null;          // Tier 4: the overridden live sample (scrub index 0)
+    var forecastFrames = [];        // Tier 4: normalized scrub frames
+    var scrubIndex = 0;             // Tier 4: 0 = live/now, 1..N = forecast hour
+    var lastCfg = (opts && opts.cfg) || null;
     var lastAtm = computeAtmosphere(null);
     var lastCel = computeCelestial(null, null);
     var lastCelSig = '';
@@ -3000,6 +3163,13 @@ const JARVISWeather3D = (function () {
       doc.addEventListener('visibilitychange', onVisibilityChange);
     }
 
+    // Tier 4: the sample currently driving the scene — the overridden live
+    // sample when scrubbing is at "now" (index 0), else the chosen forecast hour.
+    function effectiveSample() {
+      if (scrubIndex > 0 && forecastFrames[scrubIndex - 1]) return forecastFrames[scrubIndex - 1].sample;
+      return liveSample;
+    }
+
     return {
       update: function (states, viewOpts) {
         if (destroyed) return lastAtm;
@@ -3017,8 +3187,12 @@ const JARVISWeather3D = (function () {
         if (viewOpts.weatherEntity !== undefined) {
           weatherEntity = viewOpts.weatherEntity || null;
         }
-        var sample = extractWeatherSample(states, { weatherEntity: weatherEntity, _hintEntity: cachedEntityId });
-        if (sample.entityId) cachedEntityId = sample.entityId;
+        if (viewOpts.cfg !== undefined) lastCfg = viewOpts.cfg || null;
+        var live = extractWeatherSample(states, { weatherEntity: weatherEntity, _hintEntity: cachedEntityId });
+        if (live.entityId) cachedEntityId = live.entityId;
+        live = applyLocalOverrides(live, states, lastCfg);
+        liveSample = live;
+        var sample = effectiveSample();
         var changed = sample.sig !== lastSampleSig;
         lastSample = sample;
         lastSampleSig = sample.sig;
@@ -3052,6 +3226,42 @@ const JARVISWeather3D = (function () {
         paused = next;
         reconcileLoop();
       },
+      setForecast: function (frames) {
+        if (destroyed) return;
+        forecastFrames = Array.isArray(frames) ? frames : [];
+        if (scrubIndex > forecastFrames.length) {
+          scrubIndex = 0;
+          var eff0 = effectiveSample();
+          if (eff0) {
+            lastSample = eff0;
+            lastSampleSig = eff0.sig;
+            lastAtm = computeAtmosphere(eff0, { thetaDeg: thetaDeg });
+            applyAtmosphere(false);
+          }
+        }
+      },
+      setScrubIndex: function (i) {
+        if (destroyed) return;
+        var n = forecastFrames.length;
+        var idx = Math.round(typeof i === 'number' ? i : 0);
+        if (!Number.isFinite(idx) || idx < 0) idx = 0;
+        if (idx > n) idx = n;
+        if (idx === scrubIndex) return;
+        scrubIndex = idx;
+        var eff = effectiveSample();
+        if (!eff) return;
+        lastSample = eff;
+        lastSampleSig = eff.sig;
+        lastAtm = computeAtmosphere(eff, { thetaDeg: thetaDeg });
+        applyAtmosphere(false);
+      },
+      getScrubState: function () {
+        return {
+          index: scrubIndex,
+          count: forecastFrames.length,
+          frame: scrubIndex > 0 ? (forecastFrames[scrubIndex - 1] || null) : null,
+        };
+      },
       getGrade: function () { return lastGrade; },
       getCelestial: function () { return lastCel; },
       getState: function () {
@@ -3081,6 +3291,9 @@ const JARVISWeather3D = (function () {
         cachedEntityId = null;
         lastSample = null;
         lastSampleSig = '';
+        liveSample = null;
+        forecastFrames = [];
+        scrubIndex = 0;
         lastAtm = computeAtmosphere(null);
         lastCel = computeCelestial(null, null);
         lastCelSig = '';
@@ -3096,6 +3309,8 @@ const JARVISWeather3D = (function () {
 
   return {
     extractWeatherSample: extractWeatherSample,
+    applyLocalOverrides: applyLocalOverrides,
+    normalizeForecastList: normalizeForecastList,
     computeAtmosphere: computeAtmosphere,
     moonPhaseFromDate: moonPhaseFromDate,
     computeCelestial: computeCelestial,
@@ -4692,6 +4907,46 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           ${this._workshopRows(c)}
           ${this._carRows(c)}
         </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>3D Weather</span><span class="side">SKY</span></div>
+        <div class="toggle-list">
+          ${this._weather3dRows(c)}
+        </div>
+      </div>`;
+  }
+
+  // 3D Residence weather overlay — Tier 4: a localized forecast time-scrubber on
+  // the live weather overlay, plus optional local-sensor overrides that refine
+  // the "now" picture. Clean-room, 100% local, display-only — no actuation, no
+  // external services (the forecast comes from your own weather entity).
+  _weather3dRows(cfg) {
+    const scrubOn = !(cfg && cfg.weather3d_forecast_scrubber === false);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Forecast time-scrubber</span>
+        <span class="toggle-desc">On the 3D Residence weather overlay (the ☁ Weather / Wx view), show a slider that scrubs through the coming hours so you can preview how the sky, clouds and precipitation change — drawn from your weather entity's own hourly forecast, with no external services. On by default.</span>
+        <button class="toggle-btn ${scrubOn ? 'on' : 'off'}" data-cfg-key="weather3d_forecast_scrubber" data-cfg-val="${scrubOn ? 'false' : 'true'}">${scrubOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row">
+        <label>Weather entity <span class="mode-bind-sub">leave empty to auto-pick (weather.home, then forecast_home, then the first available)</span></label>
+        ${this._renderEntityMulti('weather3d_weather_entity', (cfg && cfg.weather3d_weather_entity), { domain: 'weather', placeholder: 'type to find a weather entity…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local cloud-cover sensor <span class="mode-bind-sub">optional — a local % sensor to override the forecast's cloudiness for the live view</span></label>
+        ${this._renderEntityMulti('weather3d_cloud_sensor', (cfg && cfg.weather3d_cloud_sensor), { domain: 'sensor', placeholder: 'type to find a cloud sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local precipitation sensor <span class="mode-bind-sub">optional — a local rain/snow rate sensor (mm/h etc.) to override the live precipitation</span></label>
+        ${this._renderEntityMulti('weather3d_precip_sensor', (cfg && cfg.weather3d_precip_sensor), { domain: 'sensor', placeholder: 'type to find a precipitation sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local wind sensor <span class="mode-bind-sub">optional — a local wind-speed sensor to override the live wind</span></label>
+        ${this._renderEntityMulti('weather3d_wind_sensor', (cfg && cfg.weather3d_wind_sensor), { domain: 'sensor', placeholder: 'type to find a wind sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local illuminance sensor <span class="mode-bind-sub">optional — an outdoor lux sensor to grade the scene's brightness (overcast dimmer, full sun brighter)</span></label>
+        ${this._renderEntityMulti('weather3d_illuminance_sensor', (cfg && cfg.weather3d_illuminance_sensor), { domain: 'sensor', placeholder: 'type to find an illuminance sensor…' })}
       </div>`;
   }
 
@@ -7710,6 +7965,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dWxCtl = null;
       this._house3dWxEl = null;
     }
+    this._house3dFcEntity = null;
+    this._house3dFcAt = 0;
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    if (bar) bar.hidden = true;
   }
 
   _syncHouse3dWeather() {
@@ -7725,10 +7984,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (this._house3dWxCtl && this._house3dWxEl !== scene) {
       this._destroyHouse3dWeather();
     }
+    // Tier 4: local sensor overrides refine the live sample on /jarvis, and the
+    // hourly forecast scrubber (below the stage) previews the coming hours.
+    const wxCfg = (this._data && this._data().config) || {};
+    const wxEntity = Array.isArray(wxCfg.weather3d_weather_entity)
+      ? wxCfg.weather3d_weather_entity[0]
+      : wxCfg.weather3d_weather_entity;
     if (!this._house3dWxCtl) {
       this._house3dWxCtl = JARVISWeather3D.createStageController(scene, {
         enabled: !!this._house3dShowWeather,
         thetaDeg: this._house3dTheta,
+        cfg: wxCfg,
         onGradeChange: () => {
           if (!this._inRenderHouse3d && this._currentTab === 'residence' && !scene.classList.contains('dragging')) {
             this._renderHouse3d();
@@ -7740,7 +8006,105 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     this._house3dWxCtl.update((this._hass && this._hass.states) || {}, {
       thetaDeg: this._house3dTheta,
       enabled: !!this._house3dShowWeather,
+      weatherEntity: wxEntity || undefined,
+      cfg: wxCfg,
     });
+    this._refreshHouse3dForecast(wxCfg);
+    this._renderHouse3dScrub();
+  }
+
+  // Tier 4: fetch the weather entity's hourly forecast (local HA service, no
+  // external call) and feed it to the stage controller as scrub frames; throttled
+  // to every 15 min per entity. Mirrors the /jarvis-kiosk forecast scrubber.
+  _refreshHouse3dForecast(cfg) {
+    cfg = cfg || (this._data && this._data().config) || {};
+    const scrubOn = cfg.weather3d_forecast_scrubber !== false;
+    const ctl = this._house3dWxCtl;
+    if (!this._house3dShowWeather || !scrubOn || !ctl || !this._hass || typeof this._hass.callWS !== 'function') {
+      this._clearHouse3dScrub();
+      return;
+    }
+    const st = ctl.getState && ctl.getState();
+    const entityId = (st && st.sample && st.sample.entityId)
+      || (Array.isArray(cfg.weather3d_weather_entity) ? cfg.weather3d_weather_entity[0] : cfg.weather3d_weather_entity)
+      || null;
+    if (!entityId) { this._clearHouse3dScrub(); return; }
+    const nowMs = Date.now();
+    if (this._house3dFcEntity === entityId && this._house3dFcAt && (nowMs - this._house3dFcAt) < 15 * 60 * 1000) return;
+    this._house3dFcEntity = entityId;
+    this._house3dFcAt = nowMs;
+    const states = (this._hass && this._hass.states) || {};
+    Promise.resolve(this._hass.callWS({
+      type: 'call_service',
+      domain: 'weather',
+      service: 'get_forecasts',
+      service_data: { type: 'hourly' },
+      target: { entity_id: entityId },
+      return_response: true,
+    })).then((res) => {
+      if (!this._house3dWxCtl || typeof JARVISWeather3D.normalizeForecastList !== 'function') return;
+      const resp = (res && res.response) ? res.response : res;
+      const payload = (resp && resp[entityId]) ? resp[entityId] : null;
+      const list = (payload && Array.isArray(payload.forecast)) ? payload.forecast : [];
+      const wEnt = states[entityId];
+      const units = (wEnt && wEnt.attributes)
+        ? { precipitation_unit: wEnt.attributes.precipitation_unit, wind_speed_unit: wEnt.attributes.wind_speed_unit }
+        : {};
+      const frames = JARVISWeather3D.normalizeForecastList(list, states, { entityId: entityId, units: units, maxFrames: 24 });
+      this._house3dWxCtl.setForecast(frames);
+      this._renderHouse3dScrub();
+    }).catch(() => {
+      this._house3dFcAt = 0; // allow a retry on the next sync
+      this._clearHouse3dScrub();
+    });
+  }
+
+  _renderHouse3dScrub() {
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    const range = this.shadowRoot?.getElementById('house3d-scrub-range');
+    if (!bar || !range) return;
+    const ctl = this._house3dWxCtl;
+    const sc = (ctl && ctl.getScrubState) ? ctl.getScrubState() : { index: 0, count: 0 };
+    if (!this._house3dShowWeather || !sc.count) { bar.hidden = true; return; }
+    range.max = String(sc.count);
+    range.value = String(Math.min(sc.index || 0, sc.count));
+    bar.hidden = false;
+    this._updateHouse3dScrubLabel();
+  }
+
+  _clearHouse3dScrub() {
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    if (bar) bar.hidden = true;
+    const ctl = this._house3dWxCtl;
+    if (ctl && ctl.getScrubState && ctl.getScrubState().index !== 0 && ctl.setScrubIndex) {
+      ctl.setScrubIndex(0);
+    }
+    this._house3dFcEntity = null;
+  }
+
+  _updateHouse3dScrubLabel() {
+    const label = this.shadowRoot?.getElementById('house3d-scrub-label');
+    const ctl = this._house3dWxCtl;
+    if (!label || !ctl || !ctl.getScrubState) return;
+    const sc = ctl.getScrubState();
+    if (!sc.index || !sc.frame) { label.textContent = 'Now'; return; }
+    let txt = '+' + sc.index + 'h';
+    const dt = sc.frame.datetime;
+    if (dt) {
+      const d = new Date(dt);
+      if (!isNaN(d.getTime())) {
+        try { txt = d.toLocaleTimeString([], { hour: 'numeric' }); } catch (_) {}
+      }
+    }
+    label.textContent = txt;
+  }
+
+  _applyHouse3dScrub(idx) {
+    const ctl = this._house3dWxCtl;
+    if (!ctl || !ctl.setScrubIndex) return;
+    ctl.setScrubIndex(idx);
+    this._updateHouse3dScrubLabel();
+    this._renderHouse3d();
   }
 
   // #676: device pins for the 3D overlay — floor_plan_entities converted to feet
@@ -8537,6 +8901,22 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         this._renderHouse3d();
       });
     });
+    const scrubRange = this.shadowRoot.getElementById('house3d-scrub-range');
+    if (scrubRange && !scrubRange._wired) {
+      scrubRange._wired = true;
+      scrubRange.addEventListener('input', (e) => {
+        this._applyHouse3dScrub(parseInt(e.currentTarget.value, 10) || 0);
+      });
+    }
+    const scrubNow = this.shadowRoot.getElementById('house3d-scrub-now');
+    if (scrubNow && !scrubNow._wired) {
+      scrubNow._wired = true;
+      scrubNow.addEventListener('click', () => {
+        const r = this.shadowRoot.getElementById('house3d-scrub-range');
+        if (r) r.value = '0';
+        this._applyHouse3dScrub(0);
+      });
+    }
     const sel = this.shadowRoot.getElementById('res-style-sel');
     if (sel && !sel._wired) {
       sel._wired = true;
@@ -10398,6 +10778,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         </div>
       </div>
 
+      <div class="house3d-scrub" id="house3d-scrub" hidden>
+        <button class="house3d-scrub-now" id="house3d-scrub-now" title="Back to now">Now</button>
+        <input class="house3d-scrub-range" id="house3d-scrub-range" type="range" min="0" max="0" value="0" step="1" aria-label="Forecast hour">
+        <span class="house3d-scrub-label" id="house3d-scrub-label">Now</span>
+      </div>
+
       <div class="dom-info">
         <div class="dom-left">
           <div class="dom-name" id="dom-name">${d.dominantRoom.name}</div>
@@ -12115,6 +12501,7 @@ ${this._renderExcludedEntities(d)}
       "Household": "home",
       "Awareness": "cameras",
       "Devices": "home",
+      "3D Weather": "home",
     };
     // Inline stroke icons per sub-section (stroke:currentColor so they inherit
     // the button's active/hover colour). floorplan/governance have no grid cards
@@ -18383,6 +18770,39 @@ ${this._renderExcludedEntities(d)}
   .nav-b.off svg { stroke-dasharray: 2 2; }
   .nav-sep { width: 1px; height: 18px; background: rgba(0,242,254,0.2); margin: 0 4px; }
   .fp-3d-preview + .nav3d .viewcube { width: 72px; height: 72px; bottom: 50px; }
+  .house3d-scrub {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 2px 0;
+  }
+  .house3d-scrub[hidden] { display: none; }
+  .house3d-scrub-now {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    color: var(--text-2);
+    background: rgba(5, 12, 24, 0.8);
+    border: 1px solid rgba(120, 160, 210, 0.25);
+    border-radius: 6px;
+    padding: 3px 9px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .house3d-scrub-now:hover { color: #e8f0fb; }
+  .house3d-scrub-range {
+    flex: 1 1 auto;
+    min-width: 80px;
+    accent-color: #6ab6ff;
+    cursor: pointer;
+  }
+  .house3d-scrub-label {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+    min-width: 46px;
+    text-align: right;
+  }
   .house3d-scene {
     width: 100%;
     height: 450px;

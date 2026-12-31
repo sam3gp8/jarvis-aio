@@ -1,3 +1,13 @@
+## [9.366.0] — 3D Residence Weather Tier 4: Localized Forecast Scrubber & Local Sensor Overrides
+
+Extends the clean-room, 100% local (MIT, zero external APIs) 3D weather overlay with a localized hourly forecast time-scrubber and optional local-sensor overrides — all configured under **Settings → 3D Weather**:
+
+- **Forecast time-scrubber (`/jarvis` + `/jarvis-kiosk`).** A slim scrubber on the 3D Residence weather overlay steps through the coming hours drawn from your own weather entity's hourly forecast (via Home Assistant's local `weather.get_forecasts` service — no external call), re-grading the sky, clouds, precipitation and the baked architectural tint to each hour, with a one-tap **Now** return to live. On by default (`weather3d_forecast_scrubber`); throttled to one fetch per entity every 15 minutes; degrades silently when no forecast is available.
+- **Local sensor overrides (`JARVISWeather3D.applyLocalOverrides`).** Point the overlay at your own ground-truth sensors to refine the live picture — cloud-cover % (`weather3d_cloud_sensor`), precipitation rate (`weather3d_precip_sensor`), wind speed (`weather3d_wind_sensor`) and outdoor illuminance (`weather3d_illuminance_sensor`, a lux sensor that gently grades the scene's overall brightness: overcast daylight dimmer, full sun a touch brighter) — each unit-aware and applied on both `/jarvis` and `/jarvis-kiosk`. An explicit weather entity (`weather3d_weather_entity`) overrides the auto-pick.
+- **New shared engine API + settings.** `JARVISWeather3D.applyLocalOverrides` / `normalizeForecastList` and stage-controller `setForecast` / `setScrubIndex` / `getScrubState`, backed by new unit + controller tests; six panel-writable keys surfaced in `get_panel_data` with their controls on a new **3D Weather** settings card.
+
+Frontend-only display enhancement — no changes to the safety kernel, actuation seam, or backend WebSocket schema beyond the new display-only settings keys. The forecast scrubber slider ships on both `/jarvis` and `/jarvis-kiosk`.
+
 ## [9.365.0] — Don't welcome a non-resident admin account on a false GPS arrival (#885 follow-up)
 
 Follow-up to #885 (reported by @epajfl00): on v9.362.0 the proactive arrival briefing still spoke "Welcome home, My Home Administrator" when a Home Assistant **system/admin** `person.*` account — sharing a `device_tracker` with a real resident — flipped to `home` after a brief GPS-accuracy wobble, even though nobody had actually left or arrived. Two independent gaps in the 9.362.0 fix allowed it; both are now closed, without changing behaviour for homes that haven't configured residents.
@@ -7,7 +17,6 @@ Follow-up to #885 (reported by @epajfl00): on v9.362.0 the proactive arrival bri
 - **A suppressed non-resident never consumes the arrival cooldown.** The 60-minute arrival cooldown is now consumed inside `_trigger_briefing` only after the eligibility re-check succeeds, so a suppressed admin arrival can't block a real resident's near-simultaneous welcome for an hour.
 
 No new actuation surface (kernel bypass count unchanged); fail-open on any error is preserved. Thanks to @epajfl00 for the detailed timeline, root-cause analysis, and proposed patch.
-
 
 ## [9.364.0] — 3D Residence Weather Tier 2: Celestial Sky Backdrop, Atmospheric Grading + 3D Camera Cones & Floor-plan Ghost Outlines
 
