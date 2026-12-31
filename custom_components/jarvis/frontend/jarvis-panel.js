@@ -9324,7 +9324,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     html += '</div></div>';  // close .fp-main
     html += '<aside class="fp-side">'
       + this._fpSideSection('bg', 'BACKGROUND · IMPORTED PLAN', this._renderBgSection(floor))
-      + this._fpSideSection('sat', 'SATELLITE · Esri World Imagery', this._renderSatSection(floor))
+      + this._fpSideSection('sat', 'SATELLITE · OPEN IMAGERY', this._renderSatSection(floor))
       + this._fpSideSection('openings', 'OPENINGS · Windows, Doors & Dormers', this._renderOpenings(floor))
       + this._fpSideSection('cameras', 'CAMERAS · Field of View', this._renderCameras(floor))
       + this._fpSideSection('entities', 'DEVICES ON PLAN', this._renderPlanEntities(floor))
@@ -9774,7 +9774,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_bg_transform = map;
   }
 
-  // ---- Satellite background (Esri World Imagery, XYZ tiles) ----
+  // ---- Satellite background (open-licensed XYZ/TMS imagery) ----
   // Additive and opt-in (default OFF). Tiles are <image> elements in plan
   // units, so pan/zoom moves them for free like the imported background.
   // Display only: room/lot m² still come from the fixed 0.2 ft/unit plan
@@ -9787,6 +9787,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : null; };
     const rot = num(s.rot), mpu = num(s.mpu), op = num(s.opacity);
     const zoom = parseInt(s.zoom, 10);
+    const cmz = parseInt(s.custom_maxzoom, 10);
+    // `src` chooses the imagery provider. 'auto' = keyless open-licensed
+    // orthophotos resolved for the home's coordinates (OSM Editor Layer
+    // Index); 'custom' = a user-supplied XYZ/TMS tile URL template. Legacy
+    // settings saved before this field default to 'auto' (the old built-in
+    // Esri layer was removed — its tiles aren't licensed for this re-use).
     return {
       enabled: s.enabled === true,
       lat: num(s.lat), lon: num(s.lon),
@@ -9795,6 +9801,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       zoom: (zoom >= 12 && zoom <= 19) ? zoom : 17,
       opacity: (op != null && op >= 0.1 && op <= 1) ? op : 0.85,
       ox: num(s.ox), oy: num(s.oy),
+      src: (s.src === 'custom') ? 'custom' : 'auto',
+      custom_url: (typeof s.custom_url === 'string') ? s.custom_url.trim() : '',
+      custom_maxzoom: (cmz >= 12 && cmz <= 23) ? cmz : 19,
     };
   }
   async _saveSatSettings(s) {
@@ -9802,6 +9811,59 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const val = JSON.stringify(s);
     await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_sat', value: val });
     if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_sat = s;
+  }
+  // The active tile template for the current source, or null when none is
+  // usable yet (auto not resolved / invalid custom URL). Pure + synchronous so
+  // the tile builder can call it on every pan. Returns {template, scheme,
+  // maxzoom}; `scheme === 'tms'` means the row (y) is flipped.
+  _satActiveSource() {
+    const s = this._satSettings();
+    if (s.src === 'custom') {
+      const u = (s.custom_url || '').trim();
+      // Only http(s) XYZ/TMS templates — blocks other URL schemes and
+      // templates missing the tile tokens (which would 404 every tile).
+      if (!/^https?:\/\//i.test(u) || !/\{z\}/.test(u) || !/\{x\}/.test(u) || !/\{-?y\}/.test(u)) return null;
+      return { template: u, scheme: /\{-y\}/.test(u) ? 'tms' : 'xyz', maxzoom: s.custom_maxzoom || 19 };
+    }
+    const r = this._satResolved;
+    if (r && r.url) return { template: r.url, scheme: (r.tile_scheme === 'tms') ? 'tms' : 'xyz', maxzoom: (r.max_zoom >= 12 && r.max_zoom <= 23) ? r.max_zoom : 19 };
+    return null;
+  }
+  // Substitute {z}/{x}/{y} (and {-y}) in a tile template. XYZ keeps the row as
+  // computed; TMS flips it (y = 2^z - 1 - y), matching normalize_tile_url.
+  _satFillTileUrl(act, z, tx, ty) {
+    const n = Math.pow(2, z);
+    const flip = n - 1 - ty;
+    const yy = (act.scheme === 'tms') ? flip : ty;
+    return String(act.template)
+      .replace(/\{z\}/g, z)
+      .replace(/\{x\}/g, tx)
+      .replace(/\{-y\}/g, flip)
+      .replace(/\{y\}/g, yy);
+  }
+  // Fire-and-forget resolve of the best open-licensed layer for the home's
+  // coordinates, cached on the element. Guarded so a single in-flight call /
+  // a prior failure doesn't re-fire on every render; `force` re-queries.
+  async _ensureSatResolved(force) {
+    const s = this._satSettings();
+    if (!s.enabled || s.src !== 'auto') return;
+    if (!force && (this._satResolved || this._satResolveInflight || this._satResolveFailed)) return;
+    this._satResolveInflight = true;
+    try {
+      const res = await this._hass.callWS({ type: 'jarvis/floorplan/resolve_imagery', force_refresh: !!force });
+      const layers = (res && res.layers) || [];
+      this._satResolved = layers.length ? layers[0] : null;
+      this._satResolveMeta = { count: layers.length, error: res && res.error, layers };
+      this._satResolveFailed = !this._satResolved;
+    } catch (e) {
+      this._satResolved = null;
+      this._satResolveFailed = true;
+      this._satResolveMeta = { error: (e && (e.message || e.code)) || String(e) };
+    } finally {
+      this._satResolveInflight = false;
+      this._satTileKeyCache = null;
+      try { this._rerenderFloorEditor(); } catch (_) {}
+    }
   }
   // Robust house centre: median of the room centres. A bounding-box centre
   // is dragged off the house by huge lot/outdoor rooms (Garten, Strasse,
@@ -9883,6 +9945,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _satTilesForVB(vb, floor) {
     const s = this._satSettings();
     if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || !vb || !(vb.w > 0) || !(vb.h > 0)) return { tiles: [], key: '' };
+    const act = this._satActiveSource();
+    if (!act) return { tiles: [], key: '' };   // auto not resolved yet, or no/invalid custom URL
     const org = this._satOrigin(floor);
     // All four viewBox corners in lat/lon: with rotation the extremes are
     // NOT at the NW/SE plan corners — using only two left black triangles
@@ -9903,6 +9967,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
       if (isFinite(x0) && isFinite(x1) && vb.w * vb.h < (x1 - x0) * (y1 - y0)) zMax = 19;
     }
+    // Never request above what the provider actually serves (else blank/404).
+    zMax = Math.min(zMax, act.maxzoom || 19);
+    if (zMax < 12) zMax = 12;
     let z = zMax, a, b;
     do {
       const xs = [], ys = [];
@@ -9913,6 +9980,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       z--;
     } while (z > 12);
     // Final normalization (also covers the z-floor exit above).
+    if (!a || !b) return { tiles: [], key: '' };
     a = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) };
     b = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) };
     const tiles = [];
@@ -9932,14 +10000,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           x: p.x + org.x, y: p.y + org.y,
           w: Math.hypot(pE.x - p.x, pE.y - p.y),
           h: Math.hypot(pS.x - p.x, pS.y - p.y),
-          // Esri REST API tile order is level/row/column (z/ty/tx) — NOT the
-          // OGC XYZ z/x/y order. z/x/y loads a tile near lat -10, lon -61
-          // (Amazon rainforest) instead of the house.
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + ty + '/' + tx
+          // Fill {z}/{x}/{y} (TMS flips the row) for the active provider — the
+          // resolved open-licensed layer or the user's custom tile URL. Many
+          // GIS tile caches (incl. ArcGIS-style) use z/y/x order, which the
+          // template itself encodes; _satFillTileUrl substitutes by token.
+          url: this._satFillTileUrl(act, z, tx, ty)
         });
       }
     }
-    return { tiles, key: z + ':' + a.x + ',' + a.y + ':' + b.x + ',' + b.y + ':' + s.rot + ':' + org.x + ',' + org.y + ':' + s.mpu };
+    return { tiles, key: z + ':' + a.x + ',' + a.y + ':' + b.x + ',' + b.y + ':' + s.rot + ':' + org.x + ',' + org.y + ':' + s.mpu + ':' + s.src + '|' + act.template };
   }
   _satTilesInner(tiles, s) {
     let h = '';
@@ -10013,8 +10082,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const org = this._satOrigin(floor);
     const dis = s.enabled ? '' : ' disabled';
     const needGeo = s.enabled && (!Number.isFinite(s.lat) || !Number.isFinite(s.lon));
-    return '<div class="op-hint" style="margin-bottom:8px;">Esri World Imagery satellite background under the plan — align lat/lon/rotation so the house matches the plan. Display only: room sizes stay exactly as drawn.</div>'
+    return '<div class="op-hint" style="margin-bottom:8px;">Open-data satellite imagery under the plan — align lat/lon/rotation so the house matches the plan. Display only: room sizes stay exactly as drawn.</div>'
       + '<div class="fp-bg-row"><label class="cam-lbl"><input type="checkbox" id="fp-sat-on"' + (s.enabled ? ' checked' : '') + '> Show satellite background</label></div>'
+      + this._renderSatImagerySource(s)
       + '<div class="fp-bg-coord-grid">'
       + '<label class="cam-lbl">Lat <input id="fp-sat-lat" class="op-field" type="number" step="0.0001" value="' + (s.lat != null ? s.lat : '') + '"></label>'
       + '<label class="cam-lbl">Lon <input id="fp-sat-lon" class="op-field" type="number" step="0.0001" value="' + (s.lon != null ? s.lon : '') + '"></label>'
@@ -10034,7 +10104,46 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl" id="fp-sat-mpu-reset" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Reset to the plan scale (0.2 ft per unit)">Plan scale 0.06096</button></div>'
       + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">The plan itself is drawn at 0.06096 m/unit (0.2 ft) — only change this if your plan was drawn off-scale. A value ~14× larger zooms the satellite layer way out (forest instead of house).</div>'
       + (needGeo ? '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Enter lat/lon — or use HA home coordinates — then the satellite layer appears.</div>' : '')
-      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from Esri — no data goes to JARVIS. Attribution: Esri, Maxar, Earthstar Geographics.</div>';
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from the imagery provider — no data goes to JARVIS, but your approximate coordinates do reach that provider.</div>';
+  }
+  // Imagery-source picker: Auto (keyless open-licensed layer resolved for the
+  // home coordinates) or a user-supplied custom tile URL. Shows the resolved
+  // layer's name + attribution/licence (required by CC-BY/OGL etc.), all
+  // escaped — the layer metadata comes from the external OSM Editor Layer Index.
+  _renderSatImagerySource(s) {
+    const dis = s.enabled ? '' : ' disabled';
+    const r = this._satResolved, meta = this._satResolveMeta || {};
+    let h = '<div class="fp-bg-row"><label class="cam-lbl">Imagery source <select id="fp-sat-src" class="op-field"' + dis + '>'
+      + '<option value="auto"' + (s.src !== 'custom' ? ' selected' : '') + '>Auto \u2014 open data</option>'
+      + '<option value="custom"' + (s.src === 'custom' ? ' selected' : '') + '>Custom tile URL</option>'
+      + '</select></label>'
+      + (s.src !== 'custom' ? '<button class="ctrl" id="fp-sat-refresh" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Re-check for open imagery at your coordinates">\u21bb Refresh sources</button>' : '')
+      + '</div>';
+    if (s.src === 'custom') {
+      h += '<div class="fp-bg-row"><label class="cam-lbl" style="flex:1 1 100%;min-width:0;">Tile URL template '
+        + '<input id="fp-sat-custom-url" class="op-field" type="text" placeholder="https://.../{z}/{x}/{y}.jpg" value="' + this._esc(s.custom_url || '') + '"' + dis + ' style="width:100%;"></label></div>'
+        + '<div class="fp-bg-row"><label class="cam-lbl">Max zoom <input id="fp-sat-custom-mz" class="op-field" type="number" min="12" max="23" step="1" value="' + s.custom_maxzoom + '"' + dis + '></label></div>'
+        + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Use {z}/{x}/{y} for standard XYZ, or {-y} for TMS row order. Only your browser fetches these tiles \u2014 make sure the source permits your use.</div>';
+    } else if (s.enabled) {
+      if (r && r.url) {
+        const yr = String(r.end_date || r.start_date || '').slice(0, 4);
+        const attr = r.attribution_text || r.name || '';
+        const licOk = r.license_url && /^https?:\/\//i.test(r.license_url);
+        h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Using <b>' + this._esc(r.name || r.id || 'open layer') + '</b>'
+          + (r.max_zoom ? ' \u00b7 z' + r.max_zoom : '') + (yr ? ' \u00b7 ' + this._esc(yr) : '')
+          + (meta.count > 1 ? ' \u00b7 ' + (meta.count - 1) + ' more available' : '') + '</div>';
+        if (attr) {
+          h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">\u00a9 ' + this._esc(attr)
+            + (licOk ? ' \u00b7 <a href="' + this._esc(r.license_url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">licence</a>' : '') + '</div>';
+        }
+      } else if (this._satResolveInflight) {
+        h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Finding open imagery for your coordinates\u2026</div>';
+      } else if (this._satResolveFailed) {
+        h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">No open-licensed imagery found for your location'
+          + (meta.error ? ' (' + this._esc(String(meta.error)) + ')' : '') + '. Switch to <b>Custom tile URL</b> to use your own source.</div>';
+      }
+    }
+    return h;
   }
   // Solved transform for the current calibration picks, or null while
   // incomplete / degenerate. Shared by the review UI and the APPLY handler.
@@ -10545,7 +10654,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-sm)"/>';
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-lg)"/>';
 
-    // Satellite background (Esri World Imagery) — under the imported plan,
+    // Satellite background (open-licensed imagery) — under the imported plan,
     // rooms and cones. Display only; no effect on plan geometry or m² math.
     try { svg += this._satLayerHTML({ x: _gx, y: _gy, w: _gw, h: _gh }, floor); } catch (_) {}
     // Two-point calibration markers (plan points picked so far).
@@ -14392,11 +14501,16 @@ ${this._renderExcludedEntities(d)}
       });
     });
 
-    // Satellite background (Esri World Imagery) — display-only overlay.
+    // Satellite background (open-licensed imagery) — display-only overlay.
     const _satReadForm = () => {
       const q = (id) => this.shadowRoot.querySelector('#' + id);
       const _pf = (el) => { const n = el ? parseFloat(el.value) : NaN; return isFinite(n) ? n : null; };
       const org = this._satOrigin(this._editorFloor || '1f');
+      // Fall back to the stored values for any field not currently in the DOM
+      // (the custom-URL inputs only exist when src === 'custom'), so a save
+      // from the auto view never wipes a saved custom URL, and vice-versa.
+      const cur = this._satSettings();
+      const _src = q('fp-sat-src') ? (q('fp-sat-src').value === 'custom' ? 'custom' : 'auto') : cur.src;
       return {
         enabled: !!(q('fp-sat-on') && q('fp-sat-on').checked),
         lat: _pf(q('fp-sat-lat')), lon: _pf(q('fp-sat-lon')),
@@ -14405,6 +14519,9 @@ ${this._renderExcludedEntities(d)}
         opacity: _pf(q('fp-sat-op')) || 0.85,
         mpu: _pf(q('fp-sat-mpu')) || 0.06096,
         ox: org.x, oy: org.y,
+        src: _src,
+        custom_url: q('fp-sat-custom-url') ? q('fp-sat-custom-url').value.trim() : cur.custom_url,
+        custom_maxzoom: q('fp-sat-custom-mz') ? (parseInt(q('fp-sat-custom-mz').value, 10) || cur.custom_maxzoom) : cur.custom_maxzoom,
       };
     };
     const _satSave = async () => {
@@ -14417,6 +14534,18 @@ ${this._renderExcludedEntities(d)}
       const el = this.shadowRoot.querySelector('#' + id);
       if (el) el.addEventListener('change', _satSave);
     });
+    // Imagery source picker, custom tile URL, and manual re-resolve.
+    const _satSrc = this.shadowRoot.querySelector('#fp-sat-src');
+    if (_satSrc) _satSrc.addEventListener('change', async () => { await _satSave(); this._ensureSatResolved(); });
+    const _satCustomUrl = this.shadowRoot.querySelector('#fp-sat-custom-url');
+    if (_satCustomUrl) _satCustomUrl.addEventListener('change', _satSave);
+    const _satCustomMz = this.shadowRoot.querySelector('#fp-sat-custom-mz');
+    if (_satCustomMz) _satCustomMz.addEventListener('change', _satSave);
+    const _satRefresh = this.shadowRoot.querySelector('#fp-sat-refresh');
+    if (_satRefresh) _satRefresh.addEventListener('click', () => { this._ensureSatResolved(true); });
+    // When the layer is on and set to auto, make sure a layer is resolved.
+    // Guarded: a no-op unless enabled+auto and not already resolved/in-flight.
+    this._ensureSatResolved();
     const _satRot = this.shadowRoot.querySelector('#fp-sat-rot');
     if (_satRot) {
       const _rv = this.shadowRoot.querySelector('#fp-sat-rot-val');
