@@ -123,6 +123,29 @@ def test_accumulate_flags_crash_loop(soak):
     assert soak.accumulate_sessions(_churn(2), "9.359.0")["crash_loop"] is False
 
 
+def test_isolated_short_sessions_are_not_a_crash_loop(soak):
+    # Regression: a crash-loop is several short sessions BACK-TO-BACK, not a
+    # running total across the whole window. On flaky power without a UPS, an
+    # otherwise-stable build racks up isolated short sessions (a quick outage
+    # here and there) between long healthy runs; those must NOT fail the soak.
+    # Four isolated shorts, each bracketed by a long qualifying run:
+    sessions = []
+    short = lambda i: {"boot_ts": i * 1e5, "last_seen_ts": i * 1e5 + 60.0, "build": "9.359.0"}
+    long = lambda i: {"boot_ts": i * 1e5 + 100.0, "last_seen_ts": i * 1e5 + 100.0 + 20 * 3600.0, "build": "9.359.0"}
+    for i in range(4):
+        sessions.append(short(i))
+        sessions.append(long(i))
+    acc = soak.accumulate_sessions(sessions, "9.359.0")
+    assert acc["short_session_count"] == 4           # four short sessions in all
+    assert acc["max_consecutive_short"] == 1         # but never two in a row
+    assert acc["crash_loop"] is False                # so it is not a crash-loop
+
+    # The moment two of those shorts land back-to-back, it IS a crash-loop again
+    # only once a *run* reaches the threshold:
+    back_to_back = [short(0), short(1), long(2), short(3), short(4), short(5)]
+    assert soak.accumulate_sessions(back_to_back, "9.359.0")["crash_loop"] is True
+
+
 def test_accumulate_extends_current_session_to_now(soak):
     # The live (last) session is credited up to now_ts, not just its last heartbeat.
     acc = soak.accumulate_sessions(
