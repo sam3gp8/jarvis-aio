@@ -165,22 +165,24 @@ def test_tracker_away_recorded_on_device_tracker_home(pb):
 # ── 5. off-loop cache refresh, fail-open ──────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_refresh_seeds_cache_off_loop(pb, fake_hass, monkeypatch):
-    fake_knowledge = types.ModuleType("jc.knowledge")
-    fake_knowledge.all_facts = lambda **kw: [ADMIN_FACT]
-    monkeypatch.setitem(sys.modules, "jc.knowledge", fake_knowledge)
+async def test_refresh_seeds_cache_off_loop(pb, load, fake_hass, monkeypatch):
+    # Patch all_facts on the REAL knowledge module so the override survives
+    # `from . import knowledge` regardless of whether an earlier test already
+    # imported jc.knowledge (a sys.modules swap is ignored once the package has
+    # cached the real submodule as an attribute).
+    kn = load("knowledge")
+    monkeypatch.setattr(kn, "all_facts", lambda **kw: [ADMIN_FACT])
     await pb._refresh_non_resident_names(fake_hass)
     assert pb._STATE.non_resident_names == ("my home administrator",)
     assert pb._STATE.non_resident_checked_at > 0
 
 
 @pytest.mark.asyncio
-async def test_refresh_fails_open_without_marking_fresh(pb, fake_hass, monkeypatch):
+async def test_refresh_fails_open_without_marking_fresh(pb, load, fake_hass, monkeypatch):
     def boom(**kw):
         raise RuntimeError("db locked")
-    fake_knowledge = types.ModuleType("jc.knowledge")
-    fake_knowledge.all_facts = boom
-    monkeypatch.setitem(sys.modules, "jc.knowledge", fake_knowledge)
+    kn = load("knowledge")
+    monkeypatch.setattr(kn, "all_facts", boom)
     pb._STATE.non_resident_names = ("prior",)
     await pb._refresh_non_resident_names(fake_hass)
     # On failure the cache is left as-is and NOT marked fresh (next arrival retries).
