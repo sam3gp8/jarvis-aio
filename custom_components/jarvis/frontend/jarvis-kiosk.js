@@ -2475,28 +2475,47 @@
     _findNextCalendarEvent() {
       const st = (this._hass && this._hass.states) || {};
       const now = Date.now();
-      let best = null;
+      // A timed event that is still upcoming always beats an all-day one — an
+      // appointment at 2pm is more "next"-worthy than a day-long holiday. An
+      // all-day event is the fallback headline, shown only when nothing timed is
+      // ahead (e.g. a quiet New Year's Eve), and then as "All day", never "00:00".
+      let bestTimed = null;
+      let bestAllDay = null;
+      const atMidnight = (t) => {
+        const d = new Date(t);
+        return d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0;
+      };
       Object.keys(st).forEach((eid) => {
         if (!eid.startsWith("calendar.")) return;
         const a = (st[eid] && st[eid].attributes) || {};
         if (!a.message || !a.start_time) return;
         const parsed = Date.parse(String(a.start_time).replace(" ", "T"));
         if (!Number.isFinite(parsed)) return;
-        // "Next" means the soonest event still ahead of us. An all-day event
-        // starts at midnight today, so without this filter its already-passed
-        // start would out-rank a genuinely upcoming timed event and the tile
-        // would show a stale time. Skip anything whose start is in the past
-        // (events in progress are "now", not "next"), then pick the earliest.
-        if (parsed < now) return;
-        if (!best || parsed < best.ts) {
-          best = {
-            msg: String(a.message),
-            start: String(a.start_time),
-            ts: parsed,
-          };
+        const endParsed = a.end_time ? Date.parse(String(a.end_time).replace(" ", "T")) : NaN;
+        // All-day: an explicit `all_day` flag, or a midnight-to-midnight span
+        // covering whole days.
+        const allDay = a.all_day === true
+          || (atMidnight(parsed) && Number.isFinite(endParsed) && atMidnight(endParsed)
+              && endParsed - parsed >= 23 * 3600 * 1000);
+        const hit = {
+          msg: String(a.message),
+          start: String(a.start_time),
+          ts: parsed,
+          allDay: allDay,
+        };
+        if (allDay) {
+          // Ahead until the end of its day, so today's all-day event still
+          // qualifies instead of being dropped for starting at midnight.
+          const end = Number.isFinite(endParsed) ? endParsed : parsed + 24 * 3600 * 1000;
+          if (end <= now) return;
+          if (!bestAllDay || parsed < bestAllDay.ts) bestAllDay = hit;
+        } else {
+          // A timed event in progress is "now", not "next".
+          if (parsed <= now) return;
+          if (!bestTimed || parsed < bestTimed.ts) bestTimed = hit;
         }
       });
-      return best;
+      return bestTimed || bestAllDay;
     }
 
     _updateClock() {
@@ -2530,7 +2549,7 @@
       if (nextTxt && nextTime) {
         const ev = this._findNextCalendarEvent();
         const txtVal = ev ? `Next · ${ev.msg}` : (this._mode && this._mode !== "normal" ? `Mode · ${this._mode}` : "Schedule clear");
-        const timeVal = ev ? ((ev.start.match(/(\d{2}:\d{2})/) || [])[1] || "") : "";
+        const timeVal = ev ? (ev.allDay ? "All day" : ((ev.start.match(/(\d{2}:\d{2})/) || [])[1] || "")) : "";
         if (nextTxt.textContent !== txtVal) nextTxt.textContent = txtVal;
         if (nextTime.textContent !== timeVal) nextTime.textContent = timeVal;
       }
@@ -2727,6 +2746,12 @@
         cameraCones: this._showCams ? h._house3dCameraCones(floor) : null,
         weatherGrade: wxGrade,
         sunShadow: sunShadow,
+        // Pass the outdoor rects (driveway/yard adjacency) exactly as the panel
+        // does, so the shared 3D engine places the garage doors on the same wall
+        // in both views. Without this the kiosk fell through to the front-first
+        // fallback, so a named rear driveway (Einfahrt) would face front here
+        // while the panel drew it rear — the two views disagreed for the same plan.
+        outdoorRects: h._outdoorRects1f(h._getFloorPlan()),
       });
       this._applyZoom();
       if (this._wx3dCtl) {

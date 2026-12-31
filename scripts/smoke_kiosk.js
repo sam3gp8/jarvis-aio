@@ -246,6 +246,10 @@ async function main() {
                 rooms: [
                   { name: "Main Kitchen", x: 10, y: 10, w: 60, h: 50, type: "room" },
                   { name: "Living Room", x: 75, y: 10, w: 70, h: 50, type: "room" },
+                  // A rear-adjacent driveway. The main panel feeds this to the 3D
+                  // engine so the garage doors face it; the kiosk must forward the
+                  // same outdoor rects (see section 5c) or the two views disagree.
+                  { name: "Driveway", x: 10, y: 65, w: 60, h: 25, type: "outdoor" },
                 ],
               },
             },
@@ -359,6 +363,40 @@ async function main() {
   assert(root.getElementById("clock-next-txt")?.textContent.includes("Team standup"), "next calendar event shown");
   assert(!root.getElementById("clock-next-txt")?.textContent.includes("Stale all-day"), "past event does not win the Next tile");
 
+  // 3b. All-day event: when nothing timed is upcoming, a current all-day event
+  // becomes the headline and shows "All day", never the stale "00:00" Sam saw on
+  // "Next · New Year's Eve". An upcoming TIMED event still outranks an all-day one.
+  const p2 = (n) => String(n).padStart(2, "0");
+  const todayMidnight = (() => { const d = new Date(); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} 00:00:00`; })();
+  const tomorrowMidnight = (() => { const d = new Date(Date.now() + 24 * 3600 * 1000); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} 00:00:00`; })();
+  const allDayHass = { ...mockHass, states: { ...mockHass.states } };
+  delete allDayHass.states["calendar.personal"];
+  delete allDayHass.states["calendar.work"];
+  allDayHass.states["calendar.holiday"] = {
+    entity_id: "calendar.holiday",
+    state: "on",
+    attributes: { friendly_name: "Holidays", message: "New Year's Eve", all_day: true, start_time: todayMidnight, end_time: tomorrowMidnight },
+  };
+  el.hass = allDayHass;
+  await flush(20);
+  assert(root.getElementById("clock-next-txt")?.textContent.includes("New Year's Eve"), "all-day event becomes the Next tile when nothing timed is upcoming");
+  assert(root.getElementById("clock-next-time")?.textContent === "All day", "all-day event shows 'All day', never a stale 00:00");
+  // A timed event in the future must still beat the all-day one.
+  allDayHass.states["calendar.standup"] = {
+    entity_id: "calendar.standup",
+    state: "off",
+    attributes: {
+      friendly_name: "Work", message: "Timed standup",
+      start_time: (() => { const d = new Date(Date.now() + 3 * 3600 * 1000); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:00`; })(),
+    },
+  };
+  el.hass = { ...allDayHass, states: { ...allDayHass.states } };
+  await flush(20);
+  assert(root.getElementById("clock-next-txt")?.textContent.includes("Timed standup"), "an upcoming timed event outranks a current all-day event");
+  assert(root.getElementById("clock-next-time")?.textContent !== "All day", "a timed winner shows its time, not 'All day'");
+  el.hass = { ...mockHass };
+  await flush(20);
+
   // 4. Weather tile live atmosphere + NaN/non-numeric safety
   const wxTile = root.getElementById("tile-weather");
   assert(wxTile?.getAttribute("data-wx") === "snowy", "weather data-wx=snowy");
@@ -418,6 +456,27 @@ async function main() {
   assert(!roofBtn.classList.contains("on"), "Roof tool toggles off");
   root.getElementById("tool-cams").click();
   assert(root.getElementById("tool-cams").classList.contains("on"), "Cams tool toggles on");
+
+  // 5c. Garage-door parity with the main panel. The garage-door wall is computed
+  // INSIDE the shared JARVIS3D engine from the outdoor rects (driveway/yard
+  // adjacency) passed to renderSVG. The panel passes them; the kiosk used not to,
+  // so it fell through to the always-front fallback — drawing the doors on the
+  // front while the panel honoured a rear driveway and drew them on the rear.
+  // (This is the kiosk-vs-panel divergence Sam reported.) Guard that the kiosk now
+  // forwards the SAME rects, so the engine places the doors identically in both.
+  let capturedOpts = null;
+  const realRenderSVG = window.JARVIS3D.renderSVG;
+  window.JARVIS3D.renderSVG = function (opts) { capturedOpts = opts; return realRenderSVG.call(this, opts); };
+  try {
+    el._renderResidence3d();
+  } finally {
+    window.JARVIS3D.renderSVG = realRenderSVG;
+  }
+  assert(capturedOpts && Array.isArray(capturedOpts.outdoorRects), "kiosk passes outdoorRects to the 3D engine (garage-door parity with the panel)");
+  assert(
+    (capturedOpts.outdoorRects || []).some((r) => r && r.name === "Driveway"),
+    "kiosk forwards the rear driveway rect, so garage doors land on the same wall as the panel"
+  );
 
   // 5b. Tier 1 & Tier 2 live 3D weather overlay + scene grading on Kiosk Residence stage (whole-house view)
   const resStage = root.getElementById("res-stage");
