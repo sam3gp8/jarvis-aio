@@ -506,5 +506,454 @@ if (typeof WX.styles === 'function' && typeof WX.createStageController === 'func
   Object.defineProperty(window, 'devicePixelRatio', { value: origDpr, configurable: true });
 }
 
+// ── Tier 2: Celestial math, Scene Grading, & Sky Backdrop ───────────────────
+check('Tier 2 exports moonPhaseFromDate, computeCelestial, computeSceneGrade, gradeRgba',
+  typeof WX.moonPhaseFromDate === 'function' &&
+  typeof WX.computeCelestial === 'function' &&
+  typeof WX.computeSceneGrade === 'function' &&
+  typeof WX.gradeRgba === 'function');
+
+if (typeof WX.moonPhaseFromDate === 'function' && typeof WX.computeCelestial === 'function') {
+  // Known J2000 astronomical reference epochs
+  const newMoon = WX.moonPhaseFromDate(new Date(Date.UTC(2000, 0, 6, 18, 14, 0)));
+  const fullMoon = WX.moonPhaseFromDate(new Date(Date.UTC(2000, 0, 21, 4, 40, 0)));
+  const firstQ = WX.moonPhaseFromDate(new Date(Date.UTC(2000, 0, 14, 13, 34, 0)));
+  check('moonPhaseFromDate: J2000 new moon epoch -> illumination < 0.02 & name=new_moon',
+    newMoon.illumination < 0.02 && newMoon.name === 'new_moon', newMoon);
+  check('moonPhaseFromDate: J2000 full moon -> illumination > 0.97 & name=full_moon',
+    fullMoon.illumination > 0.97 && fullMoon.name === 'full_moon', fullMoon);
+  check('moonPhaseFromDate: first quarter -> waxing=true, illumination ~0.5',
+    firstQ.waxing === true && near(firstQ.illumination, 0.5, 0.12), firstQ);
+
+  // computeCelestial honors sensor.moon_phase when present
+  const nightStates = {
+    'weather.home': { state: 'clear-night', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -18, azimuth: 330 } },
+    'sensor.moon_phase': { state: 'waxing_crescent', attributes: {} },
+  };
+  const celNight = WX.computeCelestial(WX.extractWeatherSample(nightStates), nightStates, { thetaDeg: 35 });
+  check('computeCelestial: clear night -> skyMood=night, showMoon=true, showSun=false, honors sensor.moon_phase',
+    celNight.skyMood === 'night' && celNight.showMoon === true && celNight.showSun === false &&
+    celNight.moonOpacity > 0.6 && celNight.moon.name === 'waxing_crescent' && celNight.moon.waxing === true, celNight);
+
+  const goldenStates = {
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 10 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 7, azimuth: 255 } },
+  };
+  const celGolden = WX.computeCelestial(WX.extractWeatherSample(goldenStates), goldenStates, { thetaDeg: 35 });
+  check('computeCelestial: elev=7 -> skyMood=golden, showSun=true, warm sunColor',
+    celGolden.skyMood === 'golden' && celGolden.showSun === true && celGolden.sunOpacity > 0.4, celGolden);
+
+  const twilightStates = {
+    'weather.home': { state: 'partlycloudy', attributes: { cloud_coverage: 25 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -3, azimuth: 270 } },
+  };
+  const celTwi = WX.computeCelestial(WX.extractWeatherSample(twilightStates), twilightStates, { thetaDeg: 35 });
+  check('computeCelestial: elev=-3 -> skyMood=twilight', celTwi.skyMood === 'twilight', celTwi);
+
+  const overcastDayStates = {
+    'weather.home': { state: 'cloudy', attributes: { cloud_coverage: 95 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 45, azimuth: 180 } },
+  };
+  const celCloudy = WX.computeCelestial(WX.extractWeatherSample(overcastDayStates), overcastDayStates, { thetaDeg: 35 });
+  check('computeCelestial: heavy cloud dims sunOpacity and arcOpacity',
+    celCloudy.skyMood === 'day' && celCloudy.sunOpacity < celGolden.sunOpacity && celCloudy.arcOpacity < 0.35, celCloudy);
+}
+
+if (typeof WX.computeSceneGrade === 'function' && typeof WX.gradeRgba === 'function') {
+  check('computeSceneGrade returns null when weather unavailable',
+    WX.computeSceneGrade(WX.extractWeatherSample({}), WX.computeAtmosphere(WX.extractWeatherSample({}))) === null);
+
+  const mkGrade = (states) => {
+    const s = WX.extractWeatherSample(states);
+    return WX.computeSceneGrade(s, WX.computeAtmosphere(s));
+  };
+  const gDay = mkGrade({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 45, azimuth: 180 } },
+  });
+  const gGolden = mkGrade({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 6, azimuth: 255 } },
+  });
+  const gNight = mkGrade({
+    'weather.home': { state: 'clear-night', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -15, azimuth: 320 } },
+  });
+  const gStorm = mkGrade({
+    'weather.home': { state: 'lightning-rainy', attributes: { cloud_coverage: 98 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 35, azimuth: 180 } },
+  });
+  const gSnow = mkGrade({
+    'weather.home': { state: 'snowy', attributes: { cloud_coverage: 85 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 25, azimuth: 180 } },
+  });
+
+  check('scene grades distinguish day, golden, night, storm, and snow moods',
+    gDay.mood === 'day' && gGolden.mood === 'golden' && gNight.mood === 'night' &&
+    gStorm.sat < gDay.sat && gStorm.bright < gDay.bright &&
+    gNight.bright < gDay.bright && gSnow.bright > gStorm.bright,
+    { gDay, gGolden, gNight, gStorm, gSnow });
+
+  // gradeRgba preserves alpha and is identity for null grade
+  const baseWall = 'rgba(22,46,66,0.34)';
+  check('gradeRgba(null) is exact identity', WX.gradeRgba(baseWall, null) === baseWall);
+  const gradedGold = WX.gradeRgba(baseWall, gGolden);
+  check('gradeRgba warms architectural rgba while preserving alpha 0.34',
+    gradedGold !== baseWall && gradedGold.endsWith(',0.34)') && gradedGold.startsWith('rgba('), gradedGold);
+
+  // JARVIS3D.build honors opts.weatherGrade on walls/roofs, preserves semantic lit windows/open doors, and resets cleanly when omitted
+  const J = window.JARVIS3D;
+  const bBase = J.build({ floor: 'all', lit: { 'living room': 'dom' }, doors: { front: 'open' } });
+  const bGold = J.build({ floor: 'all', lit: { 'living room': 'dom' }, doors: { front: 'open' }, weatherGrade: gGolden });
+  const bReset = J.build({ floor: 'all', lit: { 'living room': 'dom' }, doors: { front: 'open' } });
+  const wallBase = bBase.faces.find(f => f.f === 'rgba(22,46,66,0.34)');
+  const wallGold = bGold.faces[bBase.faces.indexOf(wallBase)];
+  const wallReset = bReset.faces[bBase.faces.indexOf(wallBase)];
+  const domWinIdx = bBase.faces.findIndex(f => f.f === 'rgba(0,245,160,0.82)');
+  const openDoorIdx = bBase.faces.findIndex(f => f.f === 'rgba(255,170,40,0.32)');
+  check('JARVIS3D grades architectural faces with opts.weatherGrade and resets cleanly when omitted',
+    !!(wallBase && wallGold && wallGold.f !== wallBase.f && wallReset && wallReset.f === wallBase.f),
+    { base: wallBase?.f, gold: wallGold?.f, reset: wallReset?.f });
+  check('JARVIS3D weatherGrade preserves semantic occupancy (dom green) and open-door amber verbatim',
+    domWinIdx >= 0 && bGold.faces[domWinIdx].f === 'rgba(0,245,160,0.82)' &&
+    openDoorIdx >= 0 && bGold.faces[openDoorIdx].f === 'rgba(255,170,40,0.32)',
+    { domWin: bGold.faces[domWinIdx]?.f, openDoor: bGold.faces[openDoorIdx]?.f });
+
+  // Stage controller mounts sky-mood + celestial SVG, exposes getGrade(), and fires onGradeChange on mood shifts
+  const st2 = document.createElement('div');
+  const m2 = document.createElement('div');
+  st2.appendChild(m2);
+  document.body.appendChild(st2);
+  let gradeEvents = 0;
+  const ctl2 = WX.createStageController(st2, {
+    enabled: true,
+    onGradeChange: () => { gradeEvents++; },
+  });
+  check('stage mounts .jwx3d-sky-mood and .jwx3d-celestial inside .jwx3d-back',
+    !!(st2.querySelector('.jwx3d-back .jwx3d-sky-mood') && st2.querySelector('.jwx3d-back .jwx3d-celestial')));
+  ctl2.update({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 45, azimuth: 170 } },
+  }, { thetaDeg: 35 });
+  const daySvg = st2.querySelector('.jwx3d-celestial').innerHTML;
+  const grade1 = ctl2.getGrade();
+  check('daylight updates celestial SVG with sun disc and sets data-jwx-mood=day',
+    st2.getAttribute('data-jwx-mood') === 'day' && /jwx3d-sun-disc/.test(daySvg) &&
+    grade1 && grade1.mood === 'day' && gradeEvents === 1, { mood: st2.getAttribute('data-jwx-mood'), gradeEvents });
+
+  ctl2.update({
+    'weather.home': { state: 'clear-night', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -15, azimuth: 320 } },
+  }, { thetaDeg: 35 });
+  const nightSvg = st2.querySelector('.jwx3d-celestial').innerHTML;
+  const grade2 = ctl2.getGrade();
+  check('night updates celestial SVG with moon crescent, sets data-jwx-mood=night, and fires onGradeChange',
+    st2.getAttribute('data-jwx-mood') === 'night' && /jwx3d-moon-disc/.test(nightSvg) &&
+    grade2 && grade2.mood === 'night' && gradeEvents === 2, { mood: st2.getAttribute('data-jwx-mood'), gradeEvents });
+
+  ctl2.setEnabled(false);
+  check('disabling weather clears getGrade() -> null and removes data-jwx-mood',
+    ctl2.getGrade() === null && !st2.hasAttribute('data-jwx-mood') && gradeEvents === 3, { gradeEvents });
+  ctl2.destroy();
+  st2.remove();
+
+  // ── Tier 2 review regressions ────────────────────────────────────────────
+  // 1. Plan-based stacked whole-house roof + chimney grading (not clobbered by hardcoded rgba)
+  const samplePlan = {
+    '1f': [
+      { name: 'Living Room', x: 0, y: 0, w: 80, d: 60 },
+      { name: 'Kitchen', x: 80, y: 0, w: 60, d: 60 },
+    ],
+  };
+  const pBase = J.build({ floor: 'all', plan: samplePlan });
+  const pGold = J.build({ floor: 'all', plan: samplePlan, weatherGrade: gGolden });
+  const pReset = J.build({ floor: 'all', plan: samplePlan });
+  const baseRoofFaces = pBase.faces.filter(f => f.roof && f.f === 'rgba(10,24,36,0.28)');
+  const goldRoofFaces = pGold.faces.filter(f => f.roof && f.f !== 'rgba(10,24,36,0.28)' && f.f.endsWith(',0.28)'));
+  const resetRoofFaces = pReset.faces.filter(f => f.roof && f.f === 'rgba(10,24,36,0.28)');
+  check('plan-based stacked whole-house grades translucent roof fills and resets cleanly',
+    baseRoofFaces.length > 0 && goldRoofFaces.length === baseRoofFaces.length && resetRoofFaces.length === baseRoofFaces.length,
+    { base: baseRoofFaces.length, gold: goldRoofFaces.length, reset: resetRoofFaces.length });
+
+  const chimBaseDk = bBase.faces.filter(f => f.f === 'rgba(8,19,29,0.97)');
+  const chimGoldUnc = bGold.faces.filter(f => f.f === 'rgba(8,19,29,0.97)');
+  check('chimney dark faces are graded (no hardcoded ungraded rgba(8,19,29,0.97) left)',
+    chimBaseDk.length >= 2 && chimGoldUnc.length === 0,
+    { baseDk: chimBaseDk.length, goldUngraded: chimGoldUnc.length });
+
+  // 2. sensor.moon_phase change updates celestial SVG even when weather/sun/theta are unchanged
+  const st3 = document.createElement('div');
+  st3.appendChild(document.createElement('div'));
+  document.body.appendChild(st3);
+  const ctl3 = WX.createStageController(st3, { enabled: true });
+  check('.jwx3d-celestial uses preserveAspectRatio="xMidYMin meet" (no narrow-stage clipping)',
+    st3.querySelector('.jwx3d-celestial').getAttribute('preserveAspectRatio') === 'xMidYMin meet');
+  const nightBase = {
+    'weather.home': { state: 'clear-night', attributes: { cloud_coverage: 5 } },
+    'sun.sun': { state: 'below_horizon', attributes: { elevation: -18, azimuth: 320 } },
+    'sensor.moon_phase': { state: 'waxing_crescent', attributes: {} },
+  };
+  ctl3.update(nightBase, { thetaDeg: 35 });
+  const svgWax = st3.querySelector('.jwx3d-celestial').innerHTML;
+  ctl3.update(Object.assign({}, nightBase, {
+    'sensor.moon_phase': { state: 'full_moon', attributes: {} },
+  }), { thetaDeg: 35 });
+  const svgFull = st3.querySelector('.jwx3d-celestial').innerHTML;
+  check('sensor.moon_phase change alone updates celestial moon & SVG path',
+    ctl3.getCelestial().moon.name === 'full_moon' && svgFull !== svgWax,
+    { name: ctl3.getCelestial().moon.name });
+
+  // 3. setView updates sun disc transform in-place (preserving DOM node identity, zero innerHTML churn)
+  let orbitGradeEvents = 0;
+  const st4 = document.createElement('div');
+  st4.appendChild(document.createElement('div'));
+  document.body.appendChild(st4);
+  const ctl4 = WX.createStageController(st4, { enabled: true, onGradeChange: () => { orbitGradeEvents++; } });
+  ctl4.update({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 0 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 40, azimuth: 160 } },
+  }, { thetaDeg: 20 });
+  const sunNodeBefore = st4.querySelector('.jwx3d-sun-disc');
+  const xformBefore = sunNodeBefore && sunNodeBefore.getAttribute('transform');
+  ctl4.setView({ thetaDeg: 110 });
+  const sunNodeAfter = st4.querySelector('.jwx3d-sun-disc');
+  const xformAfter = sunNodeAfter && sunNodeAfter.getAttribute('transform');
+  check('setView({thetaDeg}) updates sun transform in-place without re-creating node or firing onGradeChange',
+    sunNodeBefore !== null && sunNodeBefore === sunNodeAfter && xformBefore !== xformAfter && orbitGradeEvents === 1,
+    { sameNode: sunNodeBefore === sunNodeAfter, xformBefore, xformAfter, orbitGradeEvents });
+
+  // 4. destroy() clears getGrade() / getState() and does not leave stale state
+  ctl3.destroy();
+  ctl4.destroy();
+  check('destroy() resets getGrade() -> null and getState() -> off/null',
+    ctl3.getGrade() === null && ctl3.getState().sample === null && ctl3.getCelestial().sig === 'off',
+    ctl3.getState());
+  st3.remove();
+  st4.remove();
+
+  // 5. Horizon continuity at elev = +0.1 / 0 / -0.1 and below_horizon without elevation under rainy
+  const mkCelAt = (elev) => {
+    const s = WX.extractWeatherSample({
+      'weather.home': { state: 'partlycloudy', attributes: { cloud_coverage: 10 } },
+      'sun.sun': { state: elev <= 0 ? 'below_horizon' : 'above_horizon', attributes: { elevation: elev, azimuth: 270 } },
+    });
+    return WX.computeCelestial(s, null, { thetaDeg: 35 });
+  };
+  const cPos = mkCelAt(0.1), cZero = mkCelAt(0), cNeg = mkCelAt(-0.1);
+  check('horizon crossfade across elev=+0.1/0/-0.1 is continuous (delta < 0.05)',
+    Math.abs(cPos.sunOpacity - cZero.sunOpacity) < 0.05 &&
+    Math.abs(cZero.sunOpacity - cNeg.sunOpacity) < 0.05 &&
+    Math.abs(cPos.moonOpacity - cZero.moonOpacity) < 0.05 &&
+    Math.abs(cZero.moonOpacity - cNeg.moonOpacity) < 0.05,
+    { cPos, cZero, cNeg });
+
+  const sNightNoElev = WX.extractWeatherSample({
+    'weather.home': { state: 'rainy', attributes: {} },
+    'sun.sun': { state: 'below_horizon', attributes: {} },
+  });
+  const celNightNoElev = WX.computeCelestial(sNightNoElev, null, { thetaDeg: 35 });
+  check('sun.sun below_horizon without elevation under rainy yields skyMood=night',
+    sNightNoElev.isNight === true && sNightNoElev.sunElevationDeg < -6 && celNightNoElev.skyMood === 'night',
+    { elev: sNightNoElev.sunElevationDeg, mood: celNightNoElev.skyMood });
+
+  // 6. Shared solar projection aligns computeAtmosphere().sunXNorm with computeCelestial().sunX / 400
+  const sAlign = WX.extractWeatherSample({
+    'weather.home': { state: 'sunny', attributes: { cloud_coverage: 0 } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 35, azimuth: 145 } },
+  });
+  const aAlign = WX.computeAtmosphere(sAlign, { thetaDeg: 40 });
+  const cAlign = WX.computeCelestial(sAlign, null, { thetaDeg: 40 });
+  check('sun glow sunXNorm aligns with celestial SVG sunX / 400',
+    near(aAlign.sunXNorm, cAlign.sunX / 400, 0.005),
+    { sunXNorm: aAlign.sunXNorm, celNorm: cAlign.sunX / 400 });
+
+  // 7. moonPhaseFromDate handles null, '', and ISO strings cleanly
+  const mIso = WX.moonPhaseFromDate('2000-01-06T18:14:00Z');
+  const mNull = WX.moonPhaseFromDate(null);
+  const mEmpty = WX.moonPhaseFromDate('');
+  const mNow = WX.moonPhaseFromDate(new Date());
+  check('moonPhaseFromDate parses ISO strings and treats null/empty as now (not 1970)',
+    mIso.name === 'new_moon' && mIso.illumination < 0.02 &&
+    near(mNull.phase, mNow.phase, 0.001) && near(mEmpty.phase, mNow.phase, 0.001),
+    { mIso, mNull, mEmpty, mNow });
+
+  // 8. gradeRgba rejects malformed strings / NaN grade values without emitting NaN
+  check('gradeRgba guards malformed rgba & NaN grade inputs (never emits NaN)',
+    WX.gradeRgba('rgba(1.2.3, 40, 60, 0.5)', gGolden) === 'rgba(1.2.3, 40, 60, 0.5)' &&
+    !/NaN/.test(WX.gradeRgba('rgba(22,46,66,0.34)', { sat: NaN, bright: NaN, tintRgb: [NaN], tintMix: 0.5 })) &&
+    gDay.sig.split('|').length >= 6);
+}
+
+// ── Tier 4: local sensor overrides ──────────────────────────────────────────
+check('exposes applyLocalOverrides', typeof WX.applyLocalOverrides === 'function');
+check('exposes normalizeForecastList', typeof WX.normalizeForecastList === 'function');
+
+{
+  const baseStates = {
+    'weather.home': {
+      state: 'partlycloudy',
+      attributes: { cloud_coverage: 40, wind_speed: 10, wind_speed_unit: 'km/h' },
+    },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 30, azimuth: 180 } },
+  };
+  const live = WX.extractWeatherSample(baseStates);
+
+  // No cfg / empty cfg -> untouched (same reference)
+  check('applyLocalOverrides no cfg -> unchanged', WX.applyLocalOverrides(live, baseStates, null) === live);
+  check('applyLocalOverrides empty cfg -> unchanged (no configured sensors)',
+    WX.applyLocalOverrides(live, baseStates, {}) === live);
+
+  // Cloud override from a local % sensor
+  const states1 = Object.assign({}, baseStates, {
+    'sensor.local_cloud': { state: '92', attributes: { unit_of_measurement: '%' } },
+  });
+  const ov1 = WX.applyLocalOverrides(live, states1, { weather3d_cloud_sensor: 'sensor.local_cloud' });
+  check('cloud override applies and does not mutate the input',
+    ov1 !== live && ov1.cloudPct === 92 && live.cloudPct === 40, { ov: ov1.cloudPct, live: live.cloudPct });
+  check('cloud override changes the signature (re-bake) with ov marker',
+    ov1.sig !== live.sig && /\|ovc$/.test(ov1.sig), ov1.sig);
+
+  // Wind override honoring the sensor's unit (mph -> km/h)
+  const states2 = Object.assign({}, baseStates, {
+    'sensor.local_wind': { state: '20', attributes: { unit_of_measurement: 'mph' } },
+  });
+  const ov2 = WX.applyLocalOverrides(live, states2, { weather3d_wind_sensor: 'sensor.local_wind' });
+  check('wind override converts mph -> km/h', near(ov2.windSpeedKmh, 20 * 1.60934, 0.01), ov2.windSpeedKmh);
+
+  // Precipitation-rate override promotes a dry condition to rain
+  const states3 = Object.assign({}, baseStates, {
+    'sensor.local_rain': { state: '4', attributes: { unit_of_measurement: 'mm/h' } },
+  });
+  const ov3 = WX.applyLocalOverrides(live, states3, { weather3d_precip_sensor: 'sensor.local_rain' });
+  check('precip override promotes dry -> rain with a positive intensity',
+    ov3.precipKind === 'rain' && ov3.precipIntensity > 0 && ov3.precipIntensity <= 1, ov3);
+
+  // A trace precip reading zeroes intensity (but keeps the sample available)
+  const states3b = Object.assign({}, baseStates, {
+    'sensor.local_rain': { state: '0.0', attributes: { unit_of_measurement: 'mm/h' } },
+  });
+  const ov3b = WX.applyLocalOverrides(live, states3b, { weather3d_precip_sensor: 'sensor.local_rain' });
+  check('trace precip override -> intensity 0', ov3b.precipIntensity === 0, ov3b.precipIntensity);
+
+  // Unavailable / non-numeric sensors are ignored (no override)
+  const states4 = Object.assign({}, baseStates, {
+    'sensor.local_cloud': { state: 'unavailable', attributes: { unit_of_measurement: '%' } },
+  });
+  check('unavailable override sensor is ignored (unchanged)',
+    WX.applyLocalOverrides(live, states4, { weather3d_cloud_sensor: 'sensor.local_cloud' }) === live);
+
+  // The owner's entity picker saves a list — the first id is used
+  const ovList = WX.applyLocalOverrides(live, states1, { weather3d_cloud_sensor: ['sensor.local_cloud'] });
+  check('override accepts a list-valued sensor id (panel picker form)', ovList.cloudPct === 92, ovList.cloudPct);
+
+  // An unavailable live sample is never overridden
+  const none = WX.extractWeatherSample({});
+  check('override is a no-op on an unavailable sample',
+    WX.applyLocalOverrides(none, states1, { weather3d_cloud_sensor: 'sensor.local_cloud' }) === none);
+
+  // ── Tier 4: outdoor illuminance (lux) grades scene brightness ──────────────
+  const statesLuxDim = Object.assign({}, baseStates, {
+    'sensor.local_lux': { state: '800', attributes: { unit_of_measurement: 'lx' } },
+  });
+  const ovLux = WX.applyLocalOverrides(live, statesLuxDim, { weather3d_illuminance_sensor: 'sensor.local_lux' });
+  check('illuminance override sets a brightness scale + does not mutate input',
+    ovLux !== live && typeof ovLux.illumScale === 'number' && live.illumScale === undefined, ovLux.illumScale);
+  check('illuminance override tags the signature with i + lux value (re-bake on a lux change)',
+    ovLux.sig !== live.sig && /\|ovi:/.test(ovLux.sig), ovLux.sig);
+  check('overcast-daylight lux (~800) grades a touch dim (0.85..0.95)',
+    ovLux.illumScale > 0.85 && ovLux.illumScale < 0.95, ovLux.illumScale);
+
+  const luxAt = (v) => WX.applyLocalOverrides(live, Object.assign({}, baseStates, {
+    'sensor.local_lux': { state: String(v), attributes: { unit_of_measurement: 'lx' } },
+  }), { weather3d_illuminance_sensor: 'sensor.local_lux' }).illumScale;
+  check('night lux (5) grades dim (<=0.75)', luxAt(5) <= 0.75, luxAt(5));
+  check('full-sun lux (60000) grades neutral-to-bright (>=1.0)', luxAt(60000) >= 1.0, luxAt(60000));
+  check('illuminance scale is monotonic in lux', luxAt(5) < luxAt(800) && luxAt(800) < luxAt(60000),
+    { dusk: luxAt(5), overcast: luxAt(800), sun: luxAt(60000) });
+
+  if (typeof WX.computeSceneGrade === 'function') {
+    const gBase = WX.computeSceneGrade(live, WX.computeAtmosphere(live));
+    const gDim = WX.computeSceneGrade(ovLux, WX.computeAtmosphere(ovLux));
+    check('dim illuminance lowers the grade brightness vs no override',
+      !!gDim && !!gBase && gDim.bright < gBase.bright, { base: gBase && gBase.bright, dim: gDim && gDim.bright });
+  }
+
+  check('illuminance accepts a list-valued id (panel picker form)',
+    typeof WX.applyLocalOverrides(live, statesLuxDim, { weather3d_illuminance_sensor: ['sensor.local_lux'] }).illumScale === 'number');
+  const statesLuxBad = Object.assign({}, baseStates, {
+    'sensor.local_lux': { state: 'unknown', attributes: { unit_of_measurement: 'lx' } },
+  });
+  check('non-numeric illuminance sensor is ignored (unchanged)',
+    WX.applyLocalOverrides(live, statesLuxBad, { weather3d_illuminance_sensor: 'sensor.local_lux' }) === live);
+}
+
+// ── Tier 4: forecast scrubbing frames ───────────────────────────────────────
+{
+  const liveStates = {
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 25, azimuth: 150 } },
+  };
+  const forecast = [
+    { datetime: '2026-12-30T19:00:00+00:00', condition: 'partlycloudy', temperature: 4, cloud_coverage: 40, wind_speed: 12, wind_speed_unit: 'km/h' },
+    { datetime: '2026-12-30T20:00:00+00:00', condition: 'rainy', temperature: 3, precipitation: 1.2, precipitation_unit: 'mm', wind_speed: 20, wind_speed_unit: 'km/h' },
+    { datetime: '2026-12-30T21:00:00+00:00', condition: 'snowy', temperature: 0, precipitation: 0.8, precipitation_unit: 'mm' },
+    { condition: '' }, // skipped: no condition
+    null,              // skipped: malformed
+  ];
+  const frames = WX.normalizeForecastList(forecast, liveStates, { entityId: 'weather.home', maxFrames: 10 });
+  check('normalizeForecastList drops malformed/condition-less entries', frames.length === 3, frames.length);
+  check('forecast frames carry datetime + a graded sample', !!(frames[0].datetime && frames[0].sample && frames[0].sample.available), frames[0]);
+  check('rainy forecast frame grades as rain with intensity', frames[1].sample.precipKind === 'rain' && frames[1].sample.precipIntensity > 0, frames[1].sample);
+  check('snowy forecast frame grades as snow', frames[2].sample.precipKind === 'snow', frames[2].sample);
+  check('forecast frames hold the resolved display entityId', frames[0].sample.entityId === 'weather.home', frames[0].sample.entityId);
+  check('each forecast frame has a distinct scrub signature',
+    frames[0].sample.sig !== frames[1].sample.sig && /\|fc0$/.test(frames[0].sample.sig) && /\|fc1$/.test(frames[1].sample.sig),
+    [frames[0].sample.sig, frames[1].sample.sig]);
+  check('maxFrames caps the series', WX.normalizeForecastList(forecast, liveStates, { maxFrames: 2 }).length === 2);
+  check('empty/invalid forecast -> empty list', WX.normalizeForecastList([], liveStates).length === 0 && WX.normalizeForecastList(null, liveStates).length === 0);
+}
+
+// ── Tier 4: stage-controller scrub + override wiring ────────────────────────
+{
+  const stage = document.createElement('div');
+  document.body.appendChild(stage);
+  const ctl = WX.createStageController(stage, { enabled: true });
+  check('controller exposes Tier 4 methods',
+    typeof ctl.setForecast === 'function' && typeof ctl.setScrubIndex === 'function' && typeof ctl.getScrubState === 'function');
+
+  const states = {
+    'weather.home': { state: 'partlycloudy', attributes: { cloud_coverage: 30, wind_speed: 8, wind_speed_unit: 'km/h' } },
+    'sun.sun': { state: 'above_horizon', attributes: { elevation: 28, azimuth: 160 } },
+    'sensor.local_cloud': { state: '95', attributes: { unit_of_measurement: '%' } },
+  };
+  ctl.update(states, { enabled: true, cfg: { weather3d_cloud_sensor: 'sensor.local_cloud' } });
+  check('controller.update applies the live cloud override', ctl.getState().sample.cloudPct === 95, ctl.getState().sample.cloudPct);
+
+  const frames = WX.normalizeForecastList([
+    { datetime: '2026-12-30T20:00:00Z', condition: 'pouring', precipitation: 3, precipitation_unit: 'mm' },
+    { datetime: '2026-12-30T21:00:00Z', condition: 'snowy', precipitation: 1, precipitation_unit: 'mm' },
+  ], states, { entityId: 'weather.home' });
+  ctl.setForecast(frames);
+  check('setForecast records the frame count', ctl.getScrubState().count === 2, ctl.getScrubState());
+
+  ctl.setScrubIndex(1);
+  check('scrub to hour 1 grades the forecast frame (pouring rain)',
+    ctl.getState().sample.condition === 'pouring' && ctl.getScrubState().index === 1, ctl.getState().sample.condition);
+
+  ctl.setScrubIndex(2);
+  check('scrub to hour 2 grades snow', ctl.getState().sample.precipKind === 'snow', ctl.getState().sample.precipKind);
+
+  ctl.setScrubIndex(0);
+  check('scrub back to now restores the overridden live sample',
+    ctl.getState().sample.cloudPct === 95 && ctl.getScrubState().index === 0 && ctl.getScrubState().frame === null,
+    { cloud: ctl.getState().sample.cloudPct, scrub: ctl.getScrubState() });
+
+  ctl.setScrubIndex(99);
+  check('scrub index clamps to the frame count', ctl.getScrubState().index === 2, ctl.getScrubState().index);
+
+  ctl.destroy();
+  check('controller.destroy after scrub does not throw', true);
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

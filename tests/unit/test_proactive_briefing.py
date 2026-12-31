@@ -118,6 +118,11 @@ async def test_arrival_triggers_named_welcome_once_after_cooldown(pb, fake_hass,
 
     async def trigger(*args, **kwargs):
         calls.append((args, kwargs))
+        # #885: the real _trigger_briefing consumes the arrival cooldown only
+        # after its eligibility re-check succeeds (the handler no longer sets it);
+        # mirror that here so the handler's cooldown check dedupes the second
+        # identical arrival exactly as it does in production.
+        pb._STATE.last_arrival_briefing = pb.time.time()
 
     monkeypatch.setattr(pb, "_trigger_briefing", trigger)
     # This test is about arrival→trigger wiring + the cooldown, not the

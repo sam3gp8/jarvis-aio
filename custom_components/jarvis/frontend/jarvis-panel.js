@@ -73,13 +73,15 @@ const JARVIS3D = (function () {
   }
 
   // ---------- palette (JARVIS dark-cyan HUD) ----------
-  var C = {
+  var BASE_C = {
     wallF: 'rgba(22,46,66,0.34)', wallS: 'rgba(0,242,254,0.5)',
     wallDk:'rgba(14,32,48,0.40)', wallSdk:'rgba(0,242,254,0.34)',
     roofF: 'rgba(10,24,36,0.94)', roofS: 'rgba(0,206,247,0.5)',
     roofDk:'rgba(6,17,27,0.96)',  roofSdk:'rgba(0,206,247,0.3)',
+    roofGlass:'rgba(10,24,36,0.28)',
     gableF:'rgba(18,38,56,0.6)',  gableS:'rgba(0,242,254,0.46)',
-    chimF: 'rgba(13,28,42,0.97)', chimS:'rgba(0,242,254,0.42)',
+    chimF: 'rgba(13,28,42,0.97)', chimDk:'rgba(8,19,29,0.97)', chimS:'rgba(0,242,254,0.42)',
+    dormerW:'rgba(14,30,44,0.96)',
     doorOff:'rgba(0,242,254,0.10)', doorOn:'rgba(0,242,254,0.30)', doorS:'rgba(0,242,254,0.6)',
     doorOpen:'rgba(255,170,40,0.32)', doorOpenS:'rgba(255,190,72,0.95)', doorOpenGlow:'rgba(255,170,40,0.42)',
     winOff:'rgba(0,242,254,0.07)', winOn:'rgba(0,242,254,0.72)', winDom:'rgba(0,245,160,0.82)',
@@ -87,6 +89,30 @@ const JARVIS3D = (function () {
     edge:'rgba(0,242,254,0.5)', dim:'rgba(0,242,254,0.26)', faint:'rgba(0,242,254,0.13)',
     glowOn:'rgba(0,242,254,0.5)', glowDom:'rgba(0,245,160,0.55)'
   };
+  var C = Object.assign({}, BASE_C);
+  var BASE_C_KEYS = Object.keys(BASE_C);
+  var STRUCT_FILL_KEYS = ['wallF', 'wallDk', 'roofF', 'roofDk', 'roofGlass', 'gableF', 'chimF', 'chimDk', 'dormerW'];
+  var STRUCT_EDGE_KEYS = ['wallS', 'wallSdk', 'roofS', 'roofSdk', 'gableS', 'chimS'];
+  function applyPaletteGrade(grade, gradeFn) {
+    var k, i;
+    for (i = 0; i < BASE_C_KEYS.length; i++) {
+      k = BASE_C_KEYS[i];
+      C[k] = BASE_C[k];
+    }
+    var fn = typeof gradeFn === 'function'
+      ? gradeFn
+      : (typeof JARVISWeather3D !== 'undefined' && typeof JARVISWeather3D.gradeRgba === 'function'
+        ? JARVISWeather3D.gradeRgba : null);
+    if (!grade || !fn) return;
+    for (i = 0; i < STRUCT_FILL_KEYS.length; i++) {
+      k = STRUCT_FILL_KEYS[i];
+      C[k] = fn(BASE_C[k], grade);
+    }
+    for (i = 0; i < STRUCT_EDGE_KEYS.length; i++) {
+      k = STRUCT_EDGE_KEYS[i];
+      C[k] = fn(BASE_C[k], grade, grade.edgeTintMix);
+    }
+  }
 
   // ---------- projection (turntable axonometric, orthographic) ----------
   function rot(p, t) {
@@ -99,6 +125,11 @@ const JARVIS3D = (function () {
     return [-r[0] * SCALE, -(r[1] * Math.sin(PITCH) + r[2] * Math.cos(PITCH)) * SCALE];
   }
   function faceDepth(face, thetaDeg) {
+    // Centroid depth for HOUSE faces (painter's order for the building
+    // itself). Cone fills use a separate nearest-vertex key (_nearDepth in
+    // renderSVG) so long radial quads don't paint over walls they overlap;
+    // switching this function globally to nearest-vertex broke house
+    // sorting (roof slopes, doors and dormers flipped order).
     var t = thetaDeg * Math.PI / 180, cy = 0, cz = 0, n = face.p.length, i, r;
     for (i = 0; i < n; i++) { r = rot(face.p[i], t); cy += r[1]; cz += r[2]; }
     cy /= n; cz /= n;
@@ -186,7 +217,7 @@ const JARVIS3D = (function () {
 
   function dormerFront(L, GL, cx, state) {
     var w = 6, yF = 1.6, zSill = WALL + 2.2, zHead = WALL + 6.2, zPk = WALL + 8.2, yBack = 6.2;
-    var wf = 'rgba(14,30,44,0.96)', rf = 'rgba(8,19,29,0.97)', es = C.roofSdk;
+    var wf = C.dormerW, rf = C.chimDk, es = C.roofSdk;
     // side walls (triang│ following slope back into roof)
     F(L, [[cx-w/2,yF,zSill],[cx-w/2,yF,zHead],[cx-w/2,yBack,WALL+RISE*(1-(yBack)/RY)]], wf, es, 0.55);
     F(L, [[cx+w/2,yF,zSill],[cx+w/2,yF,zHead],[cx+w/2,yBack,WALL+RISE*(1-(yBack)/RY)]], wf, es, 0.55);
@@ -202,7 +233,7 @@ const JARVIS3D = (function () {
   // ---------- the rear dormer with a ROUND window (the upstairs bath) ----------
   function dormerRearRound(L, GL, cx, state) {
     var w = 7, yB = D - 1.6, zSill = WALL + 2.0, zHead = WALL + 6.6, zPk = WALL + 8.4, yFwd = D - 6.2;
-    var wf = 'rgba(14,30,44,0.96)', rf = 'rgba(8,19,29,0.97)', es = C.roofSdk;
+    var wf = C.dormerW, rf = C.chimDk, es = C.roofSdk;
     var zSlope = function (yy) { return WALL + RISE * (1 - (D - yy) / RY); };
     F(L, [[cx-w/2,yB,zSill],[cx-w/2,yB,zHead],[cx-w/2,yFwd,zSlope(yFwd)]], wf, es, 0.55);
     F(L, [[cx+w/2,yB,zSill],[cx+w/2,yB,zHead],[cx+w/2,yFwd,zSlope(yFwd)]], wf, es, 0.55);
@@ -273,8 +304,8 @@ const JARVIS3D = (function () {
     if (side === 'left') { x0 = XG0; x1 = XG0 - 2.2; zt = GRIDGE + 4; }   // west gable (garage end)
     else { x0 = XHE; x1 = XHE + 2.2; zt = RIDGE + 4; }                    // default: east gable
     F(L, [[x1,ya,0],[x1,yb,0],[x1,yb,zt],[x1,ya,zt]], C.chimF, C.chimS, 0.7);      // outer
-    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zt],[x0,ya,zt]], 'rgba(8,19,29,0.97)', C.chimS, 0.6); // front side
-    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zt],[x0,yb,zt]], 'rgba(8,19,29,0.97)', C.dim, 0.5);    // back side
+    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zt],[x0,ya,zt]], C.chimDk, C.chimS, 0.6); // front side
+    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zt],[x0,yb,zt]], C.chimDk, C.dim, 0.5);    // back side
     F(L, [[x0,ya,zt],[x1,ya,zt],[x1,yb,zt],[x0,yb,zt]], 'rgba(0,242,254,0.08)', C.chimS, 0.5); // cap
   }
 
@@ -623,7 +654,10 @@ const JARVIS3D = (function () {
     }
     return rects;
   }
-  function extWallsPoly(L, rooms, z0, z1) {
+  // topOf(room) -> wall-top override for a room's segments (null = use z1).
+  // A detached single-storey building must stop at its own room top, not
+  // at the global eave (which is the top storey's ceiling).
+  function extWallsPoly(L, rooms, z0, z1, topOf) {
     var encl = (rooms || []).filter(function (r) { return r.type !== 'outdoor' && r.type !== 'stairs' && r.type !== 'door'; });
     var corners = [];
     encl.forEach(function (r) { _roomCorners(r).forEach(function (c) { corners.push(c); }); });
@@ -651,7 +685,7 @@ const JARVIS3D = (function () {
           var t0 = ts[k], t1 = ts[k + 1]; if (t1 - t0 < 0.001) continue;
           var tm = (t0 + t1) / 2, smx = a[0] + dx * tm, smy = a[1] + dy * tm;
           if (inAny(smx + nx * 1.5, smy + ny * 1.5, r)) continue;
-          segs.push({ a: [a[0] + dx * t0, a[1] + dy * t0], b: [a[0] + dx * t1, a[1] + dy * t1], front: front });
+          segs.push({ a: [a[0] + dx * t0, a[1] + dy * t0], b: [a[0] + dx * t1, a[1] + dy * t1], front: front, z1: (topOf && topOf(r)) || z1 });
         }
       }
     });
@@ -663,11 +697,11 @@ const JARVIS3D = (function () {
     for (var s = 0; s < segs.length; s++) {
       if (used[s]) continue;
       used[s] = true;
-      var A = segs[s].a, B = segs[s].b, fr = segs[s].front, grew = true;
+      var A = segs[s].a, B = segs[s].b, fr = segs[s].front, z1s = segs[s].z1, grew = true;
       while (grew) {
         grew = false;
         for (var j = 0; j < segs.length; j++) {
-          if (used[j] || segs[j].front !== fr) continue;
+          if (used[j] || segs[j].front !== fr || segs[j].z1 !== z1s) continue;   // only merge equal-height runs
           var ta = segs[j].a, tb = segs[j].b;
           if (!coll(A, B, ta) || !coll(A, B, tb)) continue;
           if (nr(tb, A)) { A = ta; used[j] = true; grew = true; }
@@ -676,7 +710,7 @@ const JARVIS3D = (function () {
           else if (nr(tb, B)) { B = ta; used[j] = true; grew = true; }
         }
       }
-      F(L, [[A[0], A[1], z0], [B[0], B[1], z0], [B[0], B[1], z1], [A[0], A[1], z1]], fr ? C.wallF : C.wallDk, fr ? C.wallS : C.wallSdk, 0.7);
+      F(L, [[A[0], A[1], z0], [B[0], B[1], z0], [B[0], B[1], z1s], [A[0], A[1], z1s]], fr ? C.wallF : C.wallDk, fr ? C.wallS : C.wallSdk, 0.7);
     }
   }
   // ----- generalized roofs over the derived footprint (v7.94.0) -----
@@ -793,9 +827,48 @@ const JARVIS3D = (function () {
     }
   }
 
-  function garageDoorsOn(L, GL, x0, x1, yF, state, baysState) {
+  // Which y-edge carries the garage bay doors? A placed BAY door element on
+  // the garage room wins (editor placement, elements in FEET — a bay door is
+  // >5 ft, pedestrian doors ~4 ft). Otherwise the edge bordering an outdoor
+  // room (the driveway): the opening faces the drive, not the global plan
+  // extents — outdoor rooms (Strasse/Garten/Einfahrt) make miny/maxy a
+  // useless heuristic, and the old g.y fallback put every bay on the north
+  // edge. Last resort: the global-extremes heuristic.
+  function _garageDoorWall(plan, elements, miny, maxy, outdoorRects) {
+    var g = null;
+    (plan['1f'] || []).forEach(function (r) { if (!g && String(r.name).toLowerCase().indexOf('garage') >= 0) g = r; });
+    if (!g) return null;
+    var cands = ((elements && elements['1f']) || []).filter(function (e) {
+      return e.type === 'door' && String(e.room || '').toLowerCase() === String(g.name).toLowerCase() && e.kind !== 'interior' && e.kind !== 'cased';
+    }).sort(function (a, b) { return (b.w || 0) - (a.w || 0); });
+    var el = cands.length && (cands[0].w || 0) > 5 ? cands[0] : null;
+    if (el && el.wall === 'front') return { gy: g.y, side: 'front' };
+    if (el && el.wall === 'back') return { gy: g.y + g.d, side: 'back' };
+    // _planToFeet drops outdoor rooms, so adjacency must come from the
+    // caller-supplied feet rects (Einfahrt etc.) — not from plan['1f'].
+    var outs = Array.isArray(outdoorRects) ? outdoorRects : [];
+    var sharesOutdoorEdge = function (yEdge) {
+      for (var i = 0; i < outs.length; i++) {
+        var r = outs[i];
+        var sharesY = Math.abs(r.y - yEdge) < 1.5 || Math.abs((r.y + (r.d || r.h || 0)) - yEdge) < 1.5;
+        if (sharesY && r.x <= g.x + g.w + 1.5 && r.x + r.w >= g.x - 1.5) return true;
+      }
+      return false;
+    };
+    if (sharesOutdoorEdge(g.y + g.d)) return { gy: g.y + g.d, side: 'back' }; // driveway (south)
+    if (sharesOutdoorEdge(g.y)) return { gy: g.y, side: 'front' };
+    if (Math.abs(g.y - miny) < 1.5) return { gy: miny, side: 'front' };
+    if (Math.abs(g.y + g.d - maxy) < 1.5) return { gy: maxy, side: 'back' };
+    return { gy: g.y, side: 'front' };
+  }
+
+  function garageDoorsOn(L, GL, x0, x1, yF, state, baysState, side) {
     var bays = SPEC.garageBays > 0 ? SPEC.garageBays : 3, gap = 1.8;
-    var W = x1 - x0, dw = (W - gap * (bays + 1)) / bays, z0 = 0.4, z1 = 7.2, n = -0.06, i, gx, k;
+    var W = x1 - x0, dw = (W - gap * (bays + 1)) / bays, z0 = 0.4, z1 = 7.2, i, gx, k;
+    // Offset is OUTWARD from the wall face: -0.06 on the front (min-y)
+    // wall, +0.06 on the back (max-y) wall — a fixed -0.06 buried the
+    // doors inside the wall on 'back'.
+    var n = side === 'back' ? 0.06 : -0.06;
     if (dw <= 1) { gap = 0.6; dw = (W - gap * (bays + 1)) / bays; }
     if (dw <= 0) return;
     var litD = state === 'on' || state === 'dom';
@@ -805,7 +878,8 @@ const JARVIS3D = (function () {
       var bayOpen = baysState && baysState[i] && baysState[i].open;
       if (bayOpen) {
         // door rolled up: amber opening + a raised panel at the top
-        F(L, [[gx,yF+n-0.35,z0],[gx+dw,yF+n-0.35,z0],[gx+dw,yF+n-0.35,z1-1.4],[gx,yF+n-0.35,z1-1.4]], 'rgba(255,170,40,0.12)', C.doorOpenS, 0.6, { cls: 'door-open' });
+        var _openOff = side === 'back' ? 0.35 : -0.35; // open-bay panel sits outward on 'back' too
+        F(L, [[gx,yF+n+_openOff,z0],[gx+dw,yF+n+_openOff,z0],[gx+dw,yF+n+_openOff,z1-1.4],[gx,yF+n+_openOff,z1-1.4]], 'rgba(255,170,40,0.12)', C.doorOpenS, 0.6, { cls: 'door-open' });
         F(L, [[gx,yF+n,z1-1.4],[gx+dw,yF+n,z1-1.4],[gx+dw,yF+n,z1],[gx,yF+n,z1]], C.doorOpen, C.doorOpenS, 1.0, { cls: 'gdoor door-open' });
         if (GL) GL.push({ p: [[gx-1.2,yF+n,z0],[gx+dw+1.2,yF+n,z0],[gx+dw+1.2,yF+n,z1+1.2],[gx-1.2,yF+n,z1+1.2]], f: C.doorOpenGlow });
       } else {
@@ -819,8 +893,8 @@ const JARVIS3D = (function () {
   function chimneyAt(L, xEdge, yc, zTop, outward) {
     var ya = yc - 1.8, yb = yc + 1.8, x0 = xEdge, x1 = xEdge + outward * 2.2;
     F(L, [[x1,ya,0],[x1,yb,0],[x1,yb,zTop],[x1,ya,zTop]], C.chimF, C.chimS, 0.7);
-    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zTop],[x0,ya,zTop]], 'rgba(8,19,29,0.97)', C.chimS, 0.6);
-    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zTop],[x0,yb,zTop]], 'rgba(8,19,29,0.97)', C.dim, 0.5);
+    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zTop],[x0,ya,zTop]], C.chimDk, C.chimS, 0.6);
+    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zTop],[x0,yb,zTop]], C.chimDk, C.dim, 0.5);
     F(L, [[x0,ya,zTop],[x1,ya,zTop],[x1,yb,zTop],[x0,yb,zTop]], 'rgba(0,242,254,0.08)', C.chimS, 0.5);
   }
   // #324: a free-standing chimney stack that rises through the roof at an
@@ -828,9 +902,9 @@ const JARVIS3D = (function () {
   function chimneyStack(L, cx, cy, zBase, zTop) {
     var r = 1.3, xa = cx - r, xb = cx + r, ya = cy - r, yb = cy + r;
     F(L, [[xb,ya,zBase],[xb,yb,zBase],[xb,yb,zTop],[xb,ya,zTop]], C.chimF, C.chimS, 0.7);               // east
-    F(L, [[xa,ya,zBase],[xa,yb,zBase],[xa,yb,zTop],[xa,ya,zTop]], 'rgba(8,19,29,0.97)', C.dim, 0.5);    // west
-    F(L, [[xa,ya,zBase],[xb,ya,zBase],[xb,ya,zTop],[xa,ya,zTop]], 'rgba(8,19,29,0.97)', C.chimS, 0.6);  // front
-    F(L, [[xa,yb,zBase],[xb,yb,zBase],[xb,yb,zTop],[xa,yb,zTop]], 'rgba(8,19,29,0.97)', C.dim, 0.5);    // back
+    F(L, [[xa,ya,zBase],[xa,yb,zBase],[xa,yb,zTop],[xa,ya,zTop]], C.chimDk, C.dim, 0.5);    // west
+    F(L, [[xa,ya,zBase],[xb,ya,zBase],[xb,ya,zTop],[xa,ya,zTop]], C.chimDk, C.chimS, 0.6);  // front
+    F(L, [[xa,yb,zBase],[xb,yb,zBase],[xb,yb,zTop],[xa,yb,zTop]], C.chimDk, C.dim, 0.5);    // back
     F(L, [[xa,ya,zTop],[xb,ya,zTop],[xb,yb,zTop],[xa,yb,zTop]], 'rgba(0,242,254,0.08)', C.chimS, 0.5);  // cap
   }
 
@@ -944,15 +1018,43 @@ const JARVIS3D = (function () {
     // runs across its short side). Each 1f room belongs to the roof over its centre.
     var _xr = (plan.roof || []).slice().sort(function (a, b) { return b.w * b.d - a.w * a.d; });
     var _xrOf = function (r) { var cx = r.x + r.w / 2, cy = r.y + r.d / 2; for (var i = 0; i < _xr.length; i++) { var q = _xr[i]; if (cx >= q.x && cx <= q.x + q.w && cy >= q.y && cy <= q.y + q.d) return q; } return null; };
+    // A 1f room has a storey above it when a 2f/attic room overlaps its
+    // footprint — then its exterior wall runs to the global eave. A detached
+    // single-storey building (greenhouse, sheds) stops at its OWN room top.
+    var _hasAbove = function (r) {
+      var above = (plan['2f'] || []).concat(plan.attic || []);
+      return above.some(function (a) { return r.x < a.x + a.w - 0.5 && r.x + r.w > a.x + 0.5 && r.y < a.y + a.d - 0.5 && r.y + r.d > a.y + 0.5; });
+    };
+    var _wallTop = function (r) { return _hasAbove(r) ? null : _roomTop(r, _planZ('1f')); };
+    // Per-mass eave for roofs: same rule over the mass's rooms — a mass
+    // with nothing above it gets the max room top, never the global ztop.
+    var _massEave = function (m) {
+      var tops = [], anyAbove = false;
+      (plan['1f'] || []).forEach(function (r) {
+        // Membership by room CENTRE, not any corner: a single-storey wing
+        // touching a 2-storey main mass at a shared edge must not inherit
+        // anyAbove from the main mass's rooms (that left a floating roof
+        // gap over the wing).
+        var cx = r.x + r.w / 2, cy = r.y + r.d / 2;
+        if (!(cx > m.x0 + 0.01 && cx < m.x1 - 0.01 && cy > m.y0 + 0.01 && cy < m.y1 - 0.01)) return;
+        if (_hasAbove(r)) anyAbove = true; else tops.push(_roomTop(r, _planZ('1f')));
+      });
+      // eave: wall top for pitched roofs. flatTop: flat-slab height — the
+      // storey ceiling (ztop) only when a storey sits above this mass,
+      // else the mass's own room tops (a detached shed's flat roof must
+      // sit on its own 6.6 ft walls, not float at ztop).
+      var ownTop = tops.length ? Math.max.apply(null, tops) : eave;
+      return { eave: (anyAbove || !tops.length) ? eave : ownTop, flatTop: anyAbove ? ztop : ownTop };
+    };
     if (_xr.length && (plan['1f'] || []).length) {
       _xr.forEach(function (q) {
         var grp = (plan['1f'] || []).filter(function (r) { return _xrOf(r) === q; });
         if (grp.length) extWallsPoly(L, grp, 0, q.eave_ft != null ? q.eave_ft : eave);
       });
       var _orph = (plan['1f'] || []).filter(function (r) { return !_xrOf(r); });
-      if (_orph.length) extWallsPoly(L, _orph, 0, eave);
+      if (_orph.length) extWallsPoly(L, _orph, 0, eave, _wallTop);
     }
-    else if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave);
+    else if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave, _wallTop);
     else extWalls(L, minx, miny, maxx, maxy, 0, eave);
 
     var TOL = 1.5, EDGE = 3, z0 = 3, z1 = 7, garageRoom = null;
@@ -1029,11 +1131,11 @@ const JARVIS3D = (function () {
     });
     if (garageRoom) {
       var g = garageRoom;
-      var gy = Math.abs(g.y - miny) < TOL ? miny : (Math.abs(g.y + g.d - maxy) < TOL ? maxy : g.y);
+      var _gw = _garageDoorWall(plan, opts.elements, miny, maxy, opts.outdoorRects);
       // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
       // garageDoorsOn keeps a 1.8 ft jamb gap each side: widen by it so the door itself spans door_span
       var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? [g.door_span[0] - 1.8, g.door_span[1] + 1.8] : [g.x + 0.5, g.x + g.w - 0.5];
-      garageDoorsOn(L, GL, gds[0], gds[1], gy, wOf(g.name), opts.garage);
+      garageDoorsOn(L, GL, gds[0], gds[1], _gw.gy, wOf(g.name), opts.garage, _gw.side);
     }
 
     var roof, gLow = ((rt === 'gable' || rt === 'gambrel') && garageRoom && garageRoom.w > 8);
@@ -1170,8 +1272,8 @@ const JARVIS3D = (function () {
       if (!_fm.length) _fm = [{ x0: minx, y0: miny, x1: maxx, y1: maxy }];
       _fm.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
       _fm.forEach(function (m, mi) {
-        var _rs = _roofExt(m, mi === 0);
-        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, eave, minRise, ztop);
+        var _rs = _roofExt(m, mi === 0), _me = _massEave(m);
+        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me.eave, minRise, _me.flatTop);
         if (mi === 0) roof = _r;
       });
     }
@@ -1186,27 +1288,29 @@ const JARVIS3D = (function () {
       if (!houseRect) {
         var hmasses = _footprintMasses(houseRooms);
         hmasses.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
-        hmasses.forEach(function (m, mi) { var _rs = _roofExt(m, mi === 0); var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, eave, minRise, ztop); if (mi === 0) roof = _r; });
+        hmasses.forEach(function (m, mi) { var _rs = _roofExt(m, mi === 0), _me = _massEave(m); var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me.eave, minRise, _me.flatTop); if (mi === 0) roof = _r; });
       } else {
-        var _rsh = _roofExt({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }, true);
-        roof = roofOver(L, GL, _roomRoof({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }), _rsh.x0, _rsh.y0, _rsh.x1, _rsh.y1, eave, minRise, ztop);
+        var _rsh = _roofExt({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }, true), _meh = _massEave({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 });
+        roof = roofOver(L, GL, _roomRoof({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }), _rsh.x0, _rsh.y0, _rsh.x1, _rsh.y1, _meh.eave, minRise, _meh.flatTop);
       }
       // attached garage: low, shallow-pitch roof over its ACTUAL bbox (spans its real depth)
-      // — honor a per-room roof override when the user set one.
-      if (garageRoom.roof) roofOver(L, GL, garageRoom.roof, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _oneFloorTop(), 0, ztop);
-      else gableRoofOver(L, GL, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _oneFloorTop(), 0, 0.20);
+      // — honor a per-room roof override when the user set one; eave = the
+      // garage's OWN room top, not the storey default.
+      var _ge = _roomTop(garageRoom, _planZ('1f'));
+      if (garageRoom.roof) roofOver(L, GL, garageRoom.roof, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _ge, 0, _ge);
+      else gableRoofOver(L, GL, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _ge, 0, 0.20);
     } else {
       var _masses = _footprintMasses(plan['1f'] || []);
       if (_masses.length > 1) {   // irregular footprint (L/T) -> a gable per rectangular mass
         _masses.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
         _masses.forEach(function (m, mi) {
-          var _rs = _roofExt(m, mi === 0);
-          var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, eave, minRise, ztop);
+          var _rs = _roofExt(m, mi === 0), _me = _massEave(m);
+          var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me.eave, minRise, _me.flatTop);
           if (mi === 0) roof = _r;   // largest mass is the dormer reference
         });
       } else {
-        var _rs2 = _roofExt({ x0: minx, y0: miny, x1: maxx, y1: maxy }, _mCnt <= 1);
-        roof = roofOver(L, GL, _roomRoof({ x0: minx, y0: miny, x1: maxx, y1: maxy }), _rs2.x0, _rs2.y0, _rs2.x1, _rs2.y1, eave, minRise, ztop);
+        var _rs2 = _roofExt({ x0: minx, y0: miny, x1: maxx, y1: maxy }, _mCnt <= 1), _me2 = _massEave({ x0: minx, y0: miny, x1: maxx, y1: maxy });
+        roof = roofOver(L, GL, _roomRoof({ x0: minx, y0: miny, x1: maxx, y1: maxy }), _rs2.x0, _rs2.y0, _rs2.x1, _rs2.y1, _me2.eave, minRise, _me2.flatTop);
       }
     }
 
@@ -1468,7 +1572,7 @@ const JARVIS3D = (function () {
     if (SPEC.stackAll === false) return ext;
     // ... and every storey stacked inside it, under a see-through roof, so the
     // levels read one above the other (#attic-floor).
-    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk || (f.roof && f.f === C.gableF)) f.f = 'rgba(10,24,36,0.28)'; });
+    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk || (f.roof && f.f === C.gableF)) f.f = C.roofGlass; });
     var _noLbl = [];
     // floor slabs: fill the gap between a storey's ceiling and the floor above
     var _BELOW = { '2f': '1f', attic: '2f', '1f': 'b' };
@@ -1500,6 +1604,7 @@ const JARVIS3D = (function () {
   function build(opts) {
     opts = opts || {};
     applySpec(opts.spec);                           // home type/specs (empty = default)
+    applyPaletteGrade(opts.weatherGrade || null, opts.gradeColor); // Tier 2: baked atmospheric palette grading
     if (opts.plan) return buildFromPlan(opts);      // data-driven: geometry from the editor's rooms
     CENTER = DEFAULT_CENTER;                         // hardcoded path uses the fixed model center
     var lit = opts.lit || {};                       // { 'master bedroom':'on'|'mmwave'|'dom', ... }
@@ -1562,8 +1667,8 @@ const JARVIS3D = (function () {
     _LAMPS = [];
     var built = build(opts);
     var faces = built.faces, glow = built.glow, labels = built.labels || [];
-    // depth sort: farthest first
-    faces.sort(function (a, b) { return faceDepth(b, theta) - faceDepth(a, theta); });
+    // (No faces.sort here: faces are merged into the single depth-sorted
+    // drawables stream below, which is sorted once.)
 
     // bounds
     var mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9, all = faces.concat(glow), i, j, q;
@@ -1575,6 +1680,8 @@ const JARVIS3D = (function () {
     var pad = 40, X0, Y0, W, H;
     if (opts.box) { X0 = opts.box[0]; Y0 = opts.box[1]; W = opts.box[2]; H = opts.box[3]; }
     else { X0 = mnx - pad; Y0 = mny - pad; W = (mxx - mnx) + 2 * pad; H = (mxy - mny) + 2 * pad; }
+    // Pan: shift the window so the model moves with the drag (grab behaviour).
+    if (opts.pan) { X0 -= opts.pan[0]; Y0 -= opts.pan[1]; }
     var vb = X0.toFixed(1) + ' ' + Y0.toFixed(1) + ' ' + W.toFixed(1) + ' ' + H.toFixed(1);
     var pp = function (pts) { return pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' '); };
 
@@ -1588,12 +1695,82 @@ const JARVIS3D = (function () {
     body += '<ellipse cx="' + gc[0].toFixed(1) + '" cy="' + (mxy + pad * 0.2).toFixed(1) + '" rx="' + ((mxx - mnx) * 0.42).toFixed(1) + '" ry="20" fill="url(#sh3)"/>';
     // glow
     for (i = 0; i < glow.length; i++) body += '<polygon points="' + pp(glow[i].p) + '" fill="' + glow[i].f + '" filter="url(#g3)"/>';
-    // faces
+    // faces — house faces and camera-cone FILLS are merged into ONE
+    // depth-sorted stream (farthest first) so cone fills are occluded by
+    // walls/floors in front of them instead of always drawing on top of the
+    // model. (Cone outlines stay on top, below, as before.)
+    var drawables = [];
     for (i = 0; i < faces.length; i++) {
       var fc = faces[i], closed = fc.f !== 'none';
-      body += '<poly' + (closed ? 'gon' : 'line') + ' points="' + pp(fc.p) + '"' + (fc.cls ? ' class="' + fc.cls + '"' : '')
-            + ' fill="' + (closed ? fc.f : 'none') + '" stroke="' + fc.s + '" stroke-width="' + fc.w + '" stroke-linejoin="round" stroke-linecap="round"/>';
+      drawables.push({ d: faceDepth(fc, theta),
+        html: '<poly' + (closed ? 'gon' : 'line') + ' points="' + pp(fc.p) + '"' + (fc.cls ? ' class="' + fc.cls + '"' : '')
+            + ' fill="' + (closed ? fc.f : 'none') + '" stroke="' + fc.s + '" stroke-width="' + fc.w + '" stroke-linejoin="round" stroke-linecap="round"/>' });
     }
+    if (opts.cameraCones && opts.cameraCones.length) {
+      var _hexA2 = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
+      // Cone fills use their OWN nearest-vertex depth key (_nearDepth),
+      // distinct from the house faces' centroid key (faceDepth): a quad is
+      // drawn by its closest point, so a sheet whose near end is in front of
+      // a wall paints over it, and one whose near end is behind a wall is
+      // painted under it — instead of every long radial quad painting over
+      // everything it overlaps.
+      var _nearDepth = function (pts) {
+        var t = theta * Math.PI / 180, best = Infinity;
+        for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); best = Math.min(best, r[1] * Math.cos(PITCH) - r[2] * Math.sin(PITCH)); }
+        return best;
+      };
+      // Centroid depth for ground polygons: a large z=0 footprint sorted by
+      // nearest vertex paints ON TOP of walls/roofs it overlaps. Centroid
+      // keeps ground context behind the buildings it lies in front of.
+      var _centroidDepth = function (pts) {
+        var t = theta * Math.PI / 180, cy = 0, cz = 0;
+        for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); cy += r[1]; cz += r[2]; }
+        return (cy / pts.length) * Math.cos(PITCH) - (cz / pts.length) * Math.sin(PITCH);
+      };
+      for (var ci = 0; ci < opts.cameraCones.length; ci++) {
+        var cv = opts.cameraCones[ci];
+        if (!cv.surf || !cv.surf.length) continue;
+        var cc2 = cv.color || '#00f2fe';
+        for (var qi = 0; qi < cv.surf.length; qi++) {
+          var qd = cv.surf[qi];
+          drawables.push({ d: _nearDepth(qd),
+            html: '<polygon class="iso-cam-cone" points="' + pp(qd) + '" fill="' + _hexA2(cc2, 0.30) + '" stroke="none" pointer-events="none"/>' });
+        }
+        // Ground footprint (visible ground) + shadow (ground behind
+        // buildings the camera cannot see), both on z=0, depth-sorted with
+        // the rest: footprint = camera-coloured outline + light fill;
+        // shadow = dark fill + dashed outline. Pushed footprint-first so
+        // the stable sort draws the shadow over it.
+        if (cv.fp && cv.fp.length >= 3) {
+          drawables.push({ d: _centroidDepth(cv.fp),
+            html: '<polygon class="iso-cam-fp" points="' + pp(cv.fp) + '" fill="' + _hexA2(cc2, 0.12) + '" stroke="' + _hexA2(cc2, 0.85) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>' });
+        }
+        // Shadow: OUTLINE ONLY (dashed). A filled fan from the apex's
+        // ground point shaded the VISIBLE ground in front of the blocking
+        // building (inverted); an outline arc marks "view blocked here"
+        // without painting over visible ground.
+        if (cv.fpShadow && cv.fpShadow.length >= 2) {
+          drawables.push({ d: _centroidDepth(cv.fpShadow),
+            html: '<polyline class="iso-cam-shadow" points="' + pp(cv.fpShadow.slice(1)) + '" fill="none" stroke="' + _hexA2(cc2, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>' });
+        }
+        // Occluder ground rims: ONLY the polygon edges a first-hit interior
+        // ray actually stopped at, drawn as a CONTINUOUS (solid) camera-
+        // coloured line on z=0 — the facing side of the blocking building.
+        if (cv.occl && cv.occl.length) {
+          for (var oi = 0; oi < cv.occl.length; oi++) {
+            var oc = cv.occl[oi];
+            for (var ei2 = 0; ei2 < oc.edges.length; ei2++) {
+              var a = oc.pts[oc.edges[ei2]], b = oc.pts[(oc.edges[ei2] + 1) % oc.pts.length];
+              var seg = [[a[0], a[1], 0], [b[0], b[1], 0]];
+              drawables.push({ d: _nearDepth(seg),
+                html: '<polyline class="iso-cam-occl" points="' + pp(seg) + '" fill="none" stroke="' + _hexA2(cc2, 0.95) + '" stroke-width="1.3" stroke-linecap="round" pointer-events="none"/>' });
+            }
+          }
+        }
+      }
+    }
+    drawables.sort(function (a, b) { return b.d - a.d; });
+    for (i = 0; i < drawables.length; i++) body += drawables[i].html;
     // room labels + occupancy pulses (upright, drawn on top)
     for (i = 0; i < labels.length; i++) {
       var lb = labels[i], sp = project([lb.x, lb.y, lb.z], theta);
@@ -1616,18 +1793,69 @@ const JARVIS3D = (function () {
       body += '<circle class="lamp-hit" data-room="' + esc(lp.room) + '" cx="' + lq[0].toFixed(1) + '" cy="' + lq[1].toFixed(1) + '" r="9" fill="transparent" pointer-events="all" style="cursor:help">'
             + '<title>' + esc((lp.names.length ? lp.names.length + (lp.names.length > 1 ? ' lights on' : ' light on') + ':\n• ' + lp.names.join('\n• ') : 'Lights on') + '\n(click for controls)') + '</title></circle>';
     }
-    // #676: Residence overlay — floor-plan camera coverage cones and device pins
-    // projected onto each item's storey floor plane, so they rotate WITH the model
-    // (fixed leader lines were retired because they can't anchor on a rotatable
-    // model). Coords arrive in feet; z comes from the storey's FLOOR_Z via _planZ.
-    var ov, k2, oz, opoly;
+    // #676 + step 2: Residence overlay — camera coverage frustums (rectangular
+    // pyramid: left/right/bottom planes filled, open far end, computed in
+    // _house3dCameraCones from height/tilt/FOV)
+    // and device pins, all rotating WITH the model (fixed leader lines were
+    // retired because they can't anchor on a rotatable model). Coords in feet.
+    var ov, k2, oz;
     if (opts.cameraCones && opts.cameraCones.length) {
       for (k2 = 0; k2 < opts.cameraCones.length; k2++) {
         ov = opts.cameraCones[k2];
-        if (!ov.pts || ov.pts.length < 2) continue;
-        oz = _planZ(ov.floor)[0] + 0.4;
-        opoly = ov.pts.map(function (p) { return [p[0], p[1], oz]; });
-        body += '<polygon class="iso-cam-cone" points="' + pp(opoly) + '" fill="rgba(0,242,254,0.10)" stroke="rgba(0,242,254,0.55)" stroke-width="0.7" stroke-linejoin="round" pointer-events="none"/>';
+        if (!ov.base || ov.base.length < 3) continue;
+        // Per-camera colour (hex) → alpha fills; overlapping cones stay
+        // distinguishable by colour + the dashed far face + apex number.
+        var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
+        var _cc = ov.color || '#00f2fe';
+        // Open-ended rectangular frustum: only the left/right FOV-border
+        // planes and the bottom plane are coloured (filled). Top plane,
+        // near and far faces are outlines only.
+        // Lines are dashed, except segments that hit an object (hit flag
+        // from _house3dCameraCones) which are drawn solid.
+        var _segRuns = function (segs) {
+          // Group consecutive segments by hit flag -> runs of point lists.
+          var runs = [], cur = null;
+          segs.forEach(function (sg) {
+            if (!cur || cur.hit !== sg.hit) { cur = { hit: sg.hit, pts: [sg.a] }; runs.push(cur); }
+            cur.pts.push(sg.b);
+          });
+          return runs;
+        };
+        var _drawSegs = function (segs, closed) {
+          if (!segs || !segs.length) return '';
+          var out = '';
+          // Runs chain continuously: a closed loop already ends back at its
+          // first point via the closing segment (segList(..., true)), so no
+          // run is re-closed here — appending pts[0] to a PARTIAL hit run
+          // drew a spurious chord across the frustum interior.
+          _segRuns(segs).forEach(function (run) {
+            var pts = run.pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ');
+            out += '<polyline class="iso-cam-cone" points="' + pts + '" fill="none" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-linejoin="round"' + (run.hit ? '' : ' stroke-dasharray="4 3"') + ' pointer-events="none"/>';
+          });
+          return out;
+        };
+        // (Side-surface fills are drawn depth-sorted with the house faces
+        // above, so they are occluded by walls in front of them.)
+        if (ov.near && ov.near.length >= 3) {
+          // Near face (lens plane): light fill + dashed outline, so the cap
+          // at the beginning of the frustum is visible at house scale.
+          body += '<polygon class="iso-cam-cone" points="' + pp(ov.near) + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
+        }
+        // Far face: open end — outline only, dashed unless a segment hits.
+        // (baseSegs alone covers the perimeter; drawing edgeSegs too stroked
+        // it twice.) The 4 radial corner rays apex→far-corner replace it.
+        body += _drawSegs(ov.baseSegs, true);
+        if (ov.apex && ov.corners) {
+          ov.corners.forEach(function (c) {
+            var ap = project(ov.apex, theta), cp = project(c, theta);
+            body += '<line class="iso-cam-cone" x1="' + ap[0].toFixed(1) + '" y1="' + ap[1].toFixed(1) + '" x2="' + cp[0].toFixed(1) + '" y2="' + cp[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-dasharray="4 3" pointer-events="none"/>';
+          });
+        }
+        if (ov.apex) {
+          var _as = project(ov.apex, theta);
+          body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="3.4" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
+          body += '<text x="' + _as[0].toFixed(1) + '" y="' + (_as[1] - 5.5).toFixed(1) + '" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="6" font-weight="600" fill="' + _cc + '" pointer-events="none">' + (ov.idx != null ? ov.idx + 1 : '') + '</text>';
+        }
       }
     }
     if (opts.devicePins && opts.devicePins.length) {
@@ -1666,7 +1894,7 @@ const JARVIS3D = (function () {
     return [mnx - pad, mny - pad, (mxx - mnx) + 2 * pad, (mxy - mny) + 2 * pad];
   }
 
-  return { build: build, renderSVG: renderSVG, fixedBox: fixedBox, project: project, dims: { GW: GW, HW: HW, D: D, WALL: WALL, RIDGE: RIDGE } };
+  return { build: build, renderSVG: renderSVG, fixedBox: fixedBox, project: project, planZ: _planZ, dims: { GW: GW, HW: HW, D: D, WALL: WALL, RIDGE: RIDGE } };
 })();
 
 // Publish the geometry module as the header documents — window.JARVIS3D in the
@@ -1775,6 +2003,47 @@ const JARVISWeather3D = (function () {
     return clamp01(0.15 + 0.85 * Math.min(1, Math.log1p(mmPerHr) / Math.log1p(25)));
   }
 
+  var ARC_W = 400;
+  var ARC_X0 = 24;
+  var ARC_SPAN_X = 352;
+  var ARC_Y_END = 152;
+  var ARC_Y_CTRL = 8;
+  var ARC_PATH_D = 'M ' + ARC_X0 + ' ' + ARC_Y_END + ' Q ' + (ARC_W / 2) + ' ' + ARC_Y_CTRL + ' ' + (ARC_X0 + ARC_SPAN_X) + ' ' + ARC_Y_END;
+
+  var SYNODIC_DAYS = 29.530588853;
+  var REF_NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
+  var HA_MOON_PHASES = Object.assign(Object.create(null), {
+    'new_moon':        { phase: 0.00,  illumination: 0.00, waxing: true,  name: 'new_moon' },
+    'waxing_crescent': { phase: 0.125, illumination: 0.15, waxing: true,  name: 'waxing_crescent' },
+    'first_quarter':   { phase: 0.25,  illumination: 0.50, waxing: true,  name: 'first_quarter' },
+    'waxing_gibbous':  { phase: 0.375, illumination: 0.85, waxing: true,  name: 'waxing_gibbous' },
+    'full_moon':       { phase: 0.50,  illumination: 1.00, waxing: false, name: 'full_moon' },
+    'waning_gibbous':  { phase: 0.625, illumination: 0.85, waxing: false, name: 'waning_gibbous' },
+    'last_quarter':    { phase: 0.75,  illumination: 0.50, waxing: false, name: 'last_quarter' },
+    'waning_crescent': { phase: 0.875, illumination: 0.15, waxing: false, name: 'waning_crescent' },
+  });
+
+  function readMoonPhaseKey(st) {
+    var moonEnt = st && st['sensor.moon_phase'];
+    var raw = moonEnt && typeof moonEnt.state === 'string' ? moonEnt.state.trim().toLowerCase() : '';
+    return HA_MOON_PHASES[raw] ? raw : '';
+  }
+
+  function projectSunU(sunAzimuthDeg, thetaDeg) {
+    if (sunAzimuthDeg === null || sunAzimuthDeg === undefined) return 0.36;
+    var relRad = ((sunAzimuthDeg - thetaDeg) * Math.PI) / 180;
+    return clamp(0.5 + 0.36 * Math.sin(relRad), 0.12, 0.88);
+  }
+
+  function skyArcPoint(u) {
+    var t = clamp01(u);
+    var mt = 1 - t;
+    return {
+      x: ARC_X0 + ARC_SPAN_X * t,
+      y: mt * mt * ARC_Y_END + 2 * mt * t * ARC_Y_CTRL + t * t * ARC_Y_END,
+    };
+  }
+
   function extractWeatherSample(states, opts) {
     opts = opts || {};
     var st = (states && typeof states === 'object') ? states : {};
@@ -1784,10 +2053,11 @@ const JARVISWeather3D = (function () {
     var sunElev = finiteNum(sunAttrs.elevation);
     var sunAz = finiteNum(sunAttrs.azimuth);
     var sunState = sunEnt && typeof sunEnt.state === 'string' ? sunEnt.state.trim().toLowerCase() : '';
+    var moonPhaseKey = readMoonPhaseKey(st);
 
     if (!picked) {
       var nightOnly = sunState === 'below_horizon' || (sunElev !== null && sunElev <= 0);
-      var elevOnly = sunElev !== null ? sunElev : 32;
+      var elevOnly = sunElev !== null ? sunElev : (nightOnly ? -15 : 32);
       return {
         available: false,
         entityId: null,
@@ -1802,7 +2072,8 @@ const JARVISWeather3D = (function () {
         sunElevationDeg: elevOnly,
         sunAzimuthDeg: sunAz,
         isNight: nightOnly,
-        sig: 'none|' + (nightOnly ? 1 : 0) + '|' + Math.round(elevOnly),
+        moonPhaseKey: moonPhaseKey,
+        sig: 'none|' + (nightOnly ? 1 : 0) + '|' + Math.round(elevOnly) + '|' + moonPhaseKey,
       };
     }
 
@@ -1851,7 +2122,7 @@ const JARVISWeather3D = (function () {
 
     var isNight = sunState === 'below_horizon'
       || (sunElev !== null ? sunElev <= 0 : cond === 'clear-night');
-    var sunElevationDeg = sunElev !== null ? sunElev : (cond === 'clear-night' ? -15 : 32);
+    var sunElevationDeg = sunElev !== null ? sunElev : (isNight ? -15 : 32);
     var lightningIntensity = def.lightning;
 
     var sig = [
@@ -1867,6 +2138,7 @@ const JARVISWeather3D = (function () {
       Math.round(sunElevationDeg),
       sunAz === null ? '-' : Math.round(sunAz / 5),
       isNight ? 1 : 0,
+      moonPhaseKey,
     ].join('|');
 
     return {
@@ -1883,8 +2155,161 @@ const JARVISWeather3D = (function () {
       sunElevationDeg: sunElevationDeg,
       sunAzimuthDeg: sunAz,
       isNight: isNight,
+      moonPhaseKey: moonPhaseKey,
       sig: sig,
     };
+  }
+
+  // ── Tier 4: local sensor overrides + forecast scrubbing ────────────────────
+  // Reproduces extractWeatherSample's signature formula so an overridden or a
+  // forecast-derived sample re-bakes the scene exactly like a live one.
+  function _sampleSig(s) {
+    return [
+      s.entityId || 'none',
+      s.condition,
+      Math.round(s.cloudPct / 2),
+      s.precipKind,
+      Math.round(s.precipIntensity * 20),
+      Math.round(s.windSpeedKmh / 2),
+      (s.windBearingDeg === null || s.windBearingDeg === undefined) ? '-' : Math.round(s.windBearingDeg / 5),
+      Math.round(s.fogDensity * 20),
+      Math.round(s.lightningIntensity * 20),
+      Math.round(s.sunElevationDeg),
+      (s.sunAzimuthDeg === null || s.sunAzimuthDeg === undefined) ? '-' : Math.round(s.sunAzimuthDeg / 5),
+      s.isNight ? 1 : 0,
+      s.moonPhaseKey || '',
+    ].join('|');
+  }
+
+  // The owner's entity picker saves a list; an override resolves to one sensor,
+  // so take the first non-empty id. Also tolerates a bare string.
+  function _firstId(v) {
+    if (Array.isArray(v)) {
+      for (var i = 0; i < v.length; i++) {
+        var s = String(v[i] == null ? '' : v[i]).trim();
+        if (s) return s;
+      }
+      return '';
+    }
+    return String(v == null ? '' : v).trim();
+  }
+
+  // Read a numeric local sensor's state + unit; null when absent / unavailable /
+  // non-numeric (clean-room, 100% local — only touches hass.states).
+  function _sensorNum(states, idRaw) {
+    var id = _firstId(idRaw);
+    if (!id || !states || typeof states !== 'object') return { n: null, unit: undefined };
+    var ent = states[id];
+    if (!ent || typeof ent.state !== 'string') return { n: null, unit: undefined };
+    if (UNAVAIL[ent.state.trim().toLowerCase()]) return { n: null, unit: undefined };
+    var attrs = ent.attributes || {};
+    return { n: finiteNum(ent.state), unit: attrs.unit_of_measurement };
+  }
+
+  // Map an outdoor illuminance reading (lux) to a gentle multiplicative brightness
+  // scale for the scene grade: deep dusk reads dim, overcast daylight a touch dim,
+  // full sun neutral-to-bright. Log-anchored (lux spans ~0..1e5) and bounded so the
+  // sensor only grades the residence, never blacks it out. null for a bad reading.
+  function _luxToBrightScale(lux) {
+    if (!(typeof lux === 'number' && isFinite(lux) && lux >= 0)) return null;
+    var l = Math.log10(lux < 1 ? 1 : lux); // 0 (<=1 lux) .. ~5 (1e5 lux)
+    var scale;
+    if (l <= 1) scale = 0.74;                       // <=10 lux  (night / deep dusk)
+    else if (l <= 3) scale = 0.74 + (l - 1) * 0.08; // 10..1e3   -> 0.74..0.90 (dusk / overcast)
+    else if (l <= 4) scale = 0.90 + (l - 3) * 0.10; // 1e3..1e4  -> 0.90..1.00 (bright overcast / day)
+    else scale = 1.00 + (l - 4) * 0.06;             // >1e4      -> up to ~1.06 (full sun)
+    return clamp(scale, 0.72, 1.08);
+  }
+
+  // Refine the live sample with user-configured local sensors. Four variables map
+  // cleanly onto the sample: cloud %, precipitation rate and wind speed override
+  // their fields directly, and an outdoor illuminance sensor sets a brightness
+  // scale that gently grades the scene (applied in computeSceneGrade). An absent /
+  // unavailable / non-numeric sensor leaves that variable untouched. Never mutates
+  // its input; returns a new sample with a recomputed signature (suffixed so a
+  // change to any override — including the live lux reading — always re-bakes).
+  function applyLocalOverrides(sample, states, cfg) {
+    if (!sample || !sample.available || !cfg) return sample;
+    var out = null;
+    var tags = [];
+    function ensure() { if (!out) { out = Object.assign({}, sample); } return out; }
+
+    var cloud = _sensorNum(states, cfg.weather3d_cloud_sensor);
+    if (cloud.n !== null) { ensure().cloudPct = clamp(cloud.n, 0, 100); tags.push('c'); }
+
+    var wind = _sensorNum(states, cfg.weather3d_wind_sensor);
+    if (wind.n !== null) { ensure().windSpeedKmh = Math.max(0, windToKmh(wind.n, wind.unit)); tags.push('w'); }
+
+    var precip = _sensorNum(states, cfg.weather3d_precip_sensor);
+    if (precip.n !== null) {
+      var e = ensure();
+      var mm = Math.max(0, precipToMm(precip.n, precip.unit));
+      var kind = (e.precipKind && e.precipKind !== 'none') ? e.precipKind : 'rain';
+      if (mm <= 0.05) {
+        e.precipIntensity = 0;
+      } else {
+        e.precipKind = kind;
+        e.precipIntensity = precipRateToIntensity(mm, kind);
+      }
+      tags.push('p');
+    }
+
+    var illum = _sensorNum(states, cfg.weather3d_illuminance_sensor);
+    if (illum.n !== null) {
+      var illumScale = _luxToBrightScale(illum.n);
+      if (illumScale !== null) { ensure().illumScale = illumScale; tags.push('i'); }
+    }
+
+    if (!out) return sample;
+    out.cloudPct = clamp(out.cloudPct, 0, 100);
+    out.precipIntensity = clamp01(out.precipIntensity);
+    out.overrides = tags.join('');
+    // Include the lux-derived brightness scale in the signature so a change to the
+    // live illuminance reading (with cloud/precip/wind unchanged) still re-bakes.
+    out.sig = _sampleSig(out) + '|ov' + out.overrides
+      + (typeof out.illumScale === 'number' ? ':' + out.illumScale.toFixed(3) : '');
+    return out;
+  }
+
+  // Turn a weather.get_forecasts hourly payload into an ordered list of scrub
+  // frames. Each frame runs through the exact same normalization as the live
+  // sample (via a synthetic weather entity) so cloud/precip/wind/condition grade
+  // identically. The sun and moon are held at their live values — the scrubber
+  // previews the forecast weather, not the sun's future position (v1 limit).
+  function normalizeForecastList(forecast, liveStates, opts) {
+    opts = opts || {};
+    if (!Array.isArray(forecast) || !forecast.length) return [];
+    var units = opts.units || {};
+    var sun = (liveStates && liveStates['sun.sun']) || null;
+    var moon = (liveStates && liveStates['sensor.moon_phase']) || null;
+    var maxFrames = opts.maxFrames > 0 ? opts.maxFrames : 24;
+    var frames = [];
+    for (var i = 0; i < forecast.length && frames.length < maxFrames; i++) {
+      var f = forecast[i];
+      if (!f || typeof f !== 'object') continue;
+      var cond = typeof f.condition === 'string' ? f.condition.trim().toLowerCase() : '';
+      if (!cond) continue;
+      var attrs = {};
+      if (f.cloud_coverage !== undefined && f.cloud_coverage !== null) attrs.cloud_coverage = f.cloud_coverage;
+      if (f.precipitation !== undefined && f.precipitation !== null) attrs.precipitation = f.precipitation;
+      attrs.precipitation_unit = f.precipitation_unit || units.precipitation_unit;
+      if (f.wind_speed !== undefined && f.wind_speed !== null) attrs.wind_speed = f.wind_speed;
+      attrs.wind_speed_unit = f.wind_speed_unit || units.wind_speed_unit;
+      if (f.wind_bearing !== undefined && f.wind_bearing !== null) attrs.wind_bearing = f.wind_bearing;
+      if (f.visibility !== undefined && f.visibility !== null) attrs.visibility = f.visibility;
+      var fakeStates = {};
+      fakeStates['weather.__jwx_forecast__'] = { state: cond, attributes: attrs };
+      if (sun) fakeStates['sun.sun'] = sun;
+      if (moon) fakeStates['sensor.moon_phase'] = moon;
+      var sample = extractWeatherSample(fakeStates, { weatherEntity: 'weather.__jwx_forecast__' });
+      sample.entityId = opts.entityId || null;
+      sample.forecastIndex = frames.length;
+      sample.datetime = typeof f.datetime === 'string' ? f.datetime : null;
+      sample.temperature = finiteNum(f.temperature);
+      sample.sig = _sampleSig(sample) + '|fc' + frames.length;
+      frames.push({ datetime: sample.datetime, temperature: sample.temperature, sample: sample });
+    }
+    return frames;
   }
 
   function computeAtmosphere(sample, viewOpts) {
@@ -1893,7 +2318,7 @@ const JARVISWeather3D = (function () {
       ? viewOpts.thetaDeg : 35;
     if (!sample || !sample.available) {
       return {
-        sunGlow: 0, sunShafts: 0, sunXNorm: 0.36, sunYNorm: 0.16,
+        sunGlow: 0, sunShafts: 0, sunXNorm: skyArcPoint(0.36).x / ARC_W, sunYNorm: 0.16,
         starField: 0, cloudCover: 0, cloudDrift: 0, stormVeil: 0,
         fogVeil: 0, wetSheen: 0, rain: 0, snow: 0, hail: 0,
         lightning: 0, windPxPerSec: 0, hasActiveAnimation: false,
@@ -1908,11 +2333,8 @@ const JARVISWeather3D = (function () {
     var sunGlow = clamp01(dayFactor * clearFactor);
     var sunShafts = clamp01(sunGlow * 0.85);
 
-    var sunXNorm = 0.36;
-    if (sample.sunAzimuthDeg !== null && sample.sunAzimuthDeg !== undefined) {
-      var relSunRad = ((sample.sunAzimuthDeg - thetaDeg) * Math.PI) / 180;
-      sunXNorm = clamp(0.5 + 0.36 * Math.sin(relSunRad), 0.12, 0.88);
-    }
+    var sunU = projectSunU(sample.sunAzimuthDeg, thetaDeg);
+    var sunXNorm = skyArcPoint(sunU).x / ARC_W;
     var sunYNorm = clamp(0.36 - 0.24 * clamp01((sample.sunElevationDeg || 0) / 65), 0.08, 0.38);
 
     var starField = sample.isNight
@@ -1968,13 +2390,273 @@ const JARVISWeather3D = (function () {
     };
   }
 
+  // ── Tier 2: Celestial sky arc (sun/moon) & baked architectural scene grading ──
+  function moonPhaseFromDate(date) {
+    var ms;
+    if (date == null || date === '') {
+      ms = Date.now();
+    } else if (date instanceof Date) {
+      ms = date.getTime();
+    } else if (typeof date === 'string') {
+      var parsed = Date.parse(date);
+      ms = Number.isFinite(parsed) ? parsed : Number(date);
+    } else {
+      ms = Number(date);
+    }
+    if (!Number.isFinite(ms)) ms = Date.now();
+    var days = (ms - REF_NEW_MOON_MS) / 86400000;
+    var phase = (((days % SYNODIC_DAYS) + SYNODIC_DAYS) % SYNODIC_DAYS) / SYNODIC_DAYS;
+    var illumination = (1 - Math.cos(phase * Math.PI * 2)) * 0.5;
+    var waxing = phase < 0.5;
+    var name = 'waning_crescent';
+    if (phase < 0.03 || phase >= 0.97) name = 'new_moon';
+    else if (phase < 0.22) name = 'waxing_crescent';
+    else if (phase < 0.28) name = 'first_quarter';
+    else if (phase < 0.47) name = 'waxing_gibbous';
+    else if (phase < 0.53) name = 'full_moon';
+    else if (phase < 0.72) name = 'waning_gibbous';
+    else if (phase < 0.78) name = 'last_quarter';
+    return { phase: phase, illumination: illumination, waxing: waxing, name: name };
+  }
+
+  function skyMoodOf(sample) {
+    if (!sample || !sample.available) return 'night';
+    var elev = sample.sunElevationDeg;
+    if (elev < -6) return 'night';
+    if (elev < 3) return 'twilight';
+    if (elev < 15) return 'golden';
+    return 'day';
+  }
+
+  function buildMoonCrescentPath(cx, cy, r, illum, waxing) {
+    var il = clamp01(illum);
+    if (il <= 0.03) return '';
+    var y0 = (cy - r).toFixed(2);
+    var y1 = (cy + r).toFixed(2);
+    var x0 = cx.toFixed(2);
+    var rr = r.toFixed(2);
+    if (il >= 0.97) {
+      return 'M ' + x0 + ' ' + y0 + ' A ' + rr + ' ' + rr + ' 0 1 1 ' + x0 + ' ' + y1
+        + ' A ' + rr + ' ' + rr + ' 0 1 1 ' + x0 + ' ' + y0 + ' Z';
+    }
+    var outerSweep = waxing ? 1 : 0;
+    var rx = Math.max(0.25, Math.abs(1 - 2 * il) * r).toFixed(2);
+    var innerSweep = il > 0.5 ? outerSweep : (1 - outerSweep);
+    return 'M ' + x0 + ' ' + y0
+      + ' A ' + rr + ' ' + rr + ' 0 0 ' + outerSweep + ' ' + x0 + ' ' + y1
+      + ' A ' + rx + ' ' + rr + ' 0 0 ' + innerSweep + ' ' + x0 + ' ' + y0 + ' Z';
+  }
+
+  function computeCelestial(sample, states, viewOpts) {
+    viewOpts = viewOpts || {};
+    var thetaDeg = typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg)
+      ? viewOpts.thetaDeg : 35;
+
+    var moonKey = (states && typeof states === 'object' ? readMoonPhaseKey(states) : '')
+      || (sample && typeof sample.moonPhaseKey === 'string' && HA_MOON_PHASES[sample.moonPhaseKey] ? sample.moonPhaseKey : '');
+    var moon = moonKey
+      ? Object.assign({}, HA_MOON_PHASES[moonKey])
+      : moonPhaseFromDate(viewOpts.now || new Date());
+
+    if (!sample || !sample.available) {
+      return {
+        skyMood: 'night', showSun: false, sunOpacity: 0, sunX: 200, sunY: 80, sunColor: '#ffe49e',
+        showMoon: false, moonOpacity: 0, moonX: 200, moonY: 80, moon: moon,
+        arcOpacity: 0, structSig: 'off', sig: 'off',
+      };
+    }
+
+    var skyMood = skyMoodOf(sample);
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var fog = clamp01(sample.fogDensity || 0);
+    var elev = sample.sunElevationDeg;
+
+    var sunU = projectSunU(sample.sunAzimuthDeg, thetaDeg);
+    var sunPt = skyArcPoint(sunU);
+    var moonU = clamp(1 - sunU, 0.14, 0.86);
+    var moonPt = skyArcPoint(moonU);
+
+    // Continuous horizon crossfade across elev in [-3 deg, +4 deg] (zero step jump at 0 deg)
+    var showSun = elev > -3;
+    var sunOpacity = showSun
+      ? clamp01(clamp01((elev + 3) / 14) * (1 - cloud01 * 0.78) * (1 - fog * 0.75))
+      : 0;
+    var sunColor = elev < 6 ? '#ff8b42' : (elev < 14 ? '#ffb85c' : '#ffe49e');
+
+    var showMoon = elev < 4;
+    var nightVis = clamp01((4 - elev) / 7);
+    var moonOpacity = showMoon
+      ? clamp01(nightVis * (1 - cloud01 * 0.82) * (1 - fog * 0.8))
+      : 0;
+
+    var arcOpacity = clamp01(0.42 * (1 - cloud01 * 0.75) * (1 - fog * 0.8));
+
+    var structSig = [
+      skyMood,
+      showSun ? 1 : 0, Math.round(sunOpacity * 20), sunColor,
+      showMoon ? 1 : 0, Math.round(moonOpacity * 20),
+      moon.name, Math.round(moon.illumination * 20),
+      Math.round(arcOpacity * 20),
+    ].join('|');
+    var sig = structSig + '|' + Math.round(sunPt.x / 2) + ',' + Math.round(sunPt.y / 2)
+      + '|' + Math.round(moonPt.x / 2) + ',' + Math.round(moonPt.y / 2);
+
+    return {
+      skyMood: skyMood,
+      showSun: showSun,
+      sunOpacity: sunOpacity,
+      sunX: sunPt.x,
+      sunY: sunPt.y,
+      sunColor: sunColor,
+      showMoon: showMoon,
+      moonOpacity: moonOpacity,
+      moonX: moonPt.x,
+      moonY: moonPt.y,
+      moon: moon,
+      arcOpacity: arcOpacity,
+      structSig: structSig,
+      sig: sig,
+    };
+  }
+
+  function renderCelestialInner(cel) {
+    if (!cel || cel.sig === 'off') return '';
+    var parts = [];
+    if (cel.arcOpacity > 0.02) {
+      var arcCol = cel.skyMood === 'night'
+        ? 'rgba(150, 210, 255, ' + (cel.arcOpacity * 0.52).toFixed(3) + ')'
+        : cel.skyMood === 'golden' || cel.skyMood === 'twilight'
+          ? 'rgba(255, 192, 128, ' + (cel.arcOpacity * 0.55).toFixed(3) + ')'
+          : 'rgba(130, 224, 255, ' + (cel.arcOpacity * 0.45).toFixed(3) + ')';
+      parts.push('<path class="jwx3d-arc-track" d="' + ARC_PATH_D + '" fill="none" stroke="' + arcCol + '" stroke-width="1" stroke-dasharray="3 5"/>');
+    }
+    if (cel.showSun && cel.sunOpacity > 0.02) {
+      var sx = cel.sunX.toFixed(1), sy = cel.sunY.toFixed(1);
+      var sop = cel.sunOpacity.toFixed(3);
+      parts.push('<g class="jwx3d-sun-disc" transform="translate(' + sx + ',' + sy + ')" opacity="' + sop + '">');
+      parts.push('<circle cx="0" cy="0" r="18" fill="' + cel.sunColor + '" opacity="0.16"/>');
+      parts.push('<circle cx="0" cy="0" r="11" fill="' + cel.sunColor + '" opacity="0.30"/>');
+      parts.push('<circle cx="0" cy="0" r="6.2" fill="' + cel.sunColor + '"/>');
+      parts.push('</g>');
+    }
+    if (cel.showMoon && cel.moonOpacity > 0.02) {
+      var mx = cel.moonX.toFixed(1), my = cel.moonY.toFixed(1);
+      var mop = cel.moonOpacity.toFixed(3);
+      var cPath = buildMoonCrescentPath(0, 0, 6.8, cel.moon.illumination, cel.moon.waxing);
+      parts.push('<g class="jwx3d-moon-disc" transform="translate(' + mx + ',' + my + ')" opacity="' + mop + '">');
+      parts.push('<circle cx="0" cy="0" r="14" fill="rgba(180,224,255,0.12)"/>');
+      parts.push('<circle cx="0" cy="0" r="6.8" fill="rgba(18,32,54,0.72)" stroke="rgba(185,222,255,0.34)" stroke-width="0.6"/>');
+      if (cPath) parts.push('<path d="' + cPath + '" fill="rgba(232,244,255,0.95)"/>');
+      parts.push('</g>');
+    }
+    return parts.join('');
+  }
+
+  function lerpNum(a, b, t) { return a + (b - a) * t; }
+  function qStep(v, step) { return Math.round(v / step) * step; }
+
+  var MOOD_GRADES = Object.assign(Object.create(null), {
+    'day':      { sat: 1.06, bright: 1.06, tint: [26, 82, 122],  mix: 0.14, edgeMix: 0.08 },
+    'golden':   { sat: 1.08, bright: 1.03, tint: [162, 82, 34],  mix: 0.25, edgeMix: 0.16 },
+    'twilight': { sat: 0.96, bright: 0.90, tint: [56, 38, 92],   mix: 0.26, edgeMix: 0.14 },
+    'night':    { sat: 0.92, bright: 0.83, tint: [10, 20, 42],   mix: 0.30, edgeMix: 0.12 },
+  });
+
+  function computeSceneGrade(sample, atm) {
+    if (!sample || !sample.available) return null;
+    atm = atm || computeAtmosphere(sample);
+    var mood = skyMoodOf(sample);
+    var base = MOOD_GRADES[mood] || MOOD_GRADES.day;
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var storm = clamp01(atm.stormVeil || 0);
+    var snow = clamp01(atm.snow || 0);
+
+    var sat = clamp(base.sat - cloud01 * 0.24 - storm * 0.20, 0.56, 1.12);
+    var bright = clamp(base.bright - cloud01 * 0.10 - storm * 0.14, 0.68, 1.12);
+
+    var slateBlend = clamp01(cloud01 * 0.45 + storm * 0.45);
+    var tr = lerpNum(base.tint[0], 42, slateBlend);
+    var tg = lerpNum(base.tint[1], 58, slateBlend);
+    var tb = lerpNum(base.tint[2], 76, slateBlend);
+    var mix = base.mix;
+    var edgeMix = base.edgeMix;
+
+    if (snow > 0) {
+      var frostBlend = snow * 0.55;
+      tr = lerpNum(tr, 108, frostBlend);
+      tg = lerpNum(tg, 162, frostBlend);
+      tb = lerpNum(tb, 202, frostBlend);
+      bright = clamp(bright + snow * 0.12, 0.72, 1.12);
+      mix = clamp(mix + snow * 0.06, 0, 0.36);
+    }
+
+    // Tier 4: an outdoor illuminance sensor grades overall scene brightness
+    // (overcast daylight dimmer, full sun a touch brighter). applyLocalOverrides
+    // sets sample.illumScale; absent -> no effect.
+    if (typeof sample.illumScale === 'number' && isFinite(sample.illumScale)) {
+      bright = clamp(bright * sample.illumScale, 0.68, 1.12);
+    }
+
+    var qSat = Number(qStep(sat, 0.02).toFixed(2));
+    var qBright = Number(qStep(bright, 0.02).toFixed(2));
+    var qMix = Number(qStep(mix, 0.02).toFixed(2));
+    var qEdgeMix = Number(qStep(edgeMix, 0.02).toFixed(2));
+    var tintRgb = [Math.round(tr / 4) * 4, Math.round(tg / 4) * 4, Math.round(tb / 4) * 4];
+    var sig = mood + '|' + qSat + '|' + qBright + '|' + tintRgb.join(',') + '|' + qMix + '|' + qEdgeMix;
+
+    return {
+      mood: mood,
+      sat: qSat,
+      bright: qBright,
+      tintRgb: tintRgb,
+      tintMix: qMix,
+      edgeTintMix: qEdgeMix,
+      sig: sig,
+    };
+  }
+
+  function gradeRgba(rgbaStr, grade, mixOverride) {
+    if (!grade || typeof rgbaStr !== 'string') return rgbaStr;
+    var m = rgbaStr.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+    if (!m) return rgbaStr;
+    var r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+    var alphaStr = m[4];
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return rgbaStr;
+    if (alphaStr !== undefined && !Number.isFinite(Number(alphaStr))) return rgbaStr;
+    var sat = typeof grade.sat === 'number' && Number.isFinite(grade.sat) ? grade.sat : 1;
+    var bright = typeof grade.bright === 'number' && Number.isFinite(grade.bright) ? grade.bright : 1;
+    // ITU-R BT.709 luminance saturation + brightness (gamut-clamped before tint blend)
+    var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    r = clamp((lum + (r - lum) * sat) * bright, 0, 255);
+    g = clamp((lum + (g - lum) * sat) * bright, 0, 255);
+    b = clamp((lum + (b - lum) * sat) * bright, 0, 255);
+    var mixRaw = mixOverride != null ? mixOverride : grade.tintMix;
+    var mix = typeof mixRaw === 'number' && Number.isFinite(mixRaw) ? clamp01(mixRaw) : 0;
+    if (mix > 0 && Array.isArray(grade.tintRgb) && grade.tintRgb.length >= 3
+      && Number.isFinite(grade.tintRgb[0]) && Number.isFinite(grade.tintRgb[1]) && Number.isFinite(grade.tintRgb[2])) {
+      r = lerpNum(r, grade.tintRgb[0], mix);
+      g = lerpNum(g, grade.tintRgb[1], mix);
+      b = lerpNum(b, grade.tintRgb[2], mix);
+    }
+    var ri = Math.round(clamp(r, 0, 255));
+    var gi = Math.round(clamp(g, 0, 255));
+    var bi = Math.round(clamp(b, 0, 255));
+    return alphaStr !== undefined
+      ? 'rgba(' + ri + ',' + gi + ',' + bi + ',' + alphaStr + ')'
+      : 'rgb(' + ri + ',' + gi + ',' + bi + ')';
+  }
+
   function styles() {
     return [
       '.jwx3d-back, .jwx3d-front { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: inherit; display: none; }',
       '[data-jwx-on] > .jwx3d-back { display: block; z-index: 0; }',
       '[data-jwx-on] > .jwx3d-front { display: block; z-index: 2; }',
-      '.jwx3d-back > div, .jwx3d-front > div, .jwx3d-canvas { position: absolute; inset: 0; pointer-events: none; }',
-      '.jwx3d-canvas { width: 100%; height: 100%; display: block; }',
+      '.jwx3d-back > div, .jwx3d-front > div, .jwx3d-canvas, .jwx3d-celestial { position: absolute; inset: 0; pointer-events: none; }',
+      '.jwx3d-canvas, .jwx3d-celestial { width: 100%; height: 100%; display: block; }',
+      '[data-jwx-mood="day"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(28, 108, 168, 0.24) 0%, rgba(12, 46, 82, 0.10) 52%, transparent 100%); }',
+      '[data-jwx-mood="golden"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(46, 62, 104, 0.20) 0%, rgba(188, 98, 44, 0.22) 48%, rgba(232, 134, 62, 0.12) 74%, transparent 100%); }',
+      '[data-jwx-mood="twilight"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(22, 18, 54, 0.36) 0%, rgba(74, 44, 108, 0.24) 50%, rgba(154, 78, 66, 0.10) 76%, transparent 100%); }',
+      '[data-jwx-mood="night"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(4, 10, 26, 0.44) 0%, rgba(8, 18, 40, 0.22) 55%, transparent 100%); }',
       '.jwx3d-stars { opacity: calc(var(--jwx-stars, 0) * 0.85); transition: opacity 0.6s ease; background-image:',
       '  radial-gradient(1.3px 1.3px at 11% 18%, rgba(225,244,255,0.95), transparent),',
       '  radial-gradient(1px 1px at 24% 11%, rgba(190,232,255,0.85), transparent),',
@@ -2047,14 +2729,27 @@ const JARVISWeather3D = (function () {
     var destroyed = false;
     var thetaDeg = typeof opts.thetaDeg === 'number' && Number.isFinite(opts.thetaDeg) ? opts.thetaDeg : 35;
     var weatherEntity = opts.weatherEntity || null;
+    var onGradeChange = typeof opts.onGradeChange === 'function' ? opts.onGradeChange : null;
     var cachedEntityId = null;
     var lastSample = null;
     var lastSampleSig = '';
+    var liveSample = null;          // Tier 4: the overridden live sample (scrub index 0)
+    var forecastFrames = [];        // Tier 4: normalized scrub frames
+    var scrubIndex = 0;             // Tier 4: 0 = live/now, 1..N = forecast hour
+    var lastCfg = (opts && opts.cfg) || null;
     var lastAtm = computeAtmosphere(null);
+    var lastCel = computeCelestial(null, null);
+    var lastCelSig = '';
+    var lastCelStructSig = '';
+    var sunG = null;
+    var moonG = null;
+    var lastGrade = null;
+    var lastGradeSig = '';
     var lastVars = Object.create(null);
     var lastFlashStr = '0';
     var attrOn = false;
     var attrCond = '';
+    var attrMood = '';
     var attrDrift = false;
     var attrPaused = false;
     var cachedReducedMotion = queryReducedMotion();
@@ -2063,7 +2758,9 @@ const JARVISWeather3D = (function () {
     var backEl = doc.createElement('div');
     backEl.className = 'jwx3d-back';
     backEl.setAttribute('aria-hidden', 'true');
-    backEl.innerHTML = '<div class="jwx3d-stars"></div><div class="jwx3d-sun-warm"></div><div class="jwx3d-sun-shafts"></div><div class="jwx3d-sky-veil"></div>';
+    backEl.innerHTML = '<div class="jwx3d-sky-mood"></div><div class="jwx3d-stars"></div>'
+      + '<svg class="jwx3d-celestial" viewBox="0 0 400 220" preserveAspectRatio="xMidYMin meet" aria-hidden="true"></svg>'
+      + '<div class="jwx3d-sun-warm"></div><div class="jwx3d-sun-shafts"></div><div class="jwx3d-sky-veil"></div>';
 
     var frontEl = doc.createElement('div');
     frontEl.className = 'jwx3d-front';
@@ -2076,6 +2773,7 @@ const JARVISWeather3D = (function () {
     else stageEl.appendChild(backEl);
     stageEl.appendChild(frontEl);
 
+    var celestialSvg = backEl.querySelector('.jwx3d-celestial');
     var canvas = frontEl.querySelector('.jwx3d-canvas');
     var rafId = 0;
     var lastTs = 0;
@@ -2390,7 +3088,7 @@ const JARVISWeather3D = (function () {
       }
     }
 
-    function applyAtmosphere() {
+    function applyAtmosphere(viewOnly) {
       if (destroyed) return;
       var active = enabled && !!(lastSample && lastSample.available);
       if (active !== attrOn) {
@@ -2404,6 +3102,37 @@ const JARVISWeather3D = (function () {
         if (nextCond) stageEl.setAttribute('data-jwx-cond', nextCond);
         else stageEl.removeAttribute('data-jwx-cond');
       }
+      var nextCel = active ? computeCelestial(lastSample, null, { thetaDeg: thetaDeg }) : computeCelestial(null, null);
+      lastCel = nextCel;
+      var nextMood = active ? nextCel.skyMood : '';
+      if (nextMood !== attrMood) {
+        attrMood = nextMood;
+        if (nextMood) stageEl.setAttribute('data-jwx-mood', nextMood);
+        else stageEl.removeAttribute('data-jwx-mood');
+      }
+      if (celestialSvg && nextCel.sig !== lastCelSig) {
+        lastCelSig = nextCel.sig;
+        var nextStructSig = active ? nextCel.structSig : 'off';
+        if (nextStructSig !== lastCelStructSig) {
+          lastCelStructSig = nextStructSig;
+          celestialSvg.innerHTML = active ? renderCelestialInner(nextCel) : '';
+          sunG = active ? celestialSvg.querySelector('.jwx3d-sun-disc') : null;
+          moonG = active ? celestialSvg.querySelector('.jwx3d-moon-disc') : null;
+        } else if (active) {
+          if (sunG) sunG.setAttribute('transform', 'translate(' + nextCel.sunX.toFixed(1) + ',' + nextCel.sunY.toFixed(1) + ')');
+          if (moonG) moonG.setAttribute('transform', 'translate(' + nextCel.moonX.toFixed(1) + ',' + nextCel.moonY.toFixed(1) + ')');
+        }
+      }
+
+      var gradeChanged = false;
+      if (!viewOnly) {
+        var nextGrade = active ? computeSceneGrade(lastSample, lastAtm) : null;
+        var nextGradeSig = nextGrade ? nextGrade.sig : '';
+        gradeChanged = nextGradeSig !== lastGradeSig;
+        lastGrade = nextGrade;
+        lastGradeSig = nextGradeSig;
+      }
+
       var nextDrift = active && lastAtm.cloudDrift > 0.005;
       if (nextDrift !== attrDrift) {
         attrDrift = nextDrift;
@@ -2420,7 +3149,10 @@ const JARVISWeather3D = (function () {
       setVar('--jwx-storm', active ? lastAtm.stormVeil.toFixed(3) : '0');
       setVar('--jwx-fog', active ? lastAtm.fogVeil.toFixed(3) : '0');
       setVar('--jwx-wet', active ? lastAtm.wetSheen.toFixed(3) : '0');
-      reconcileLoop();
+      if (!viewOnly) reconcileLoop();
+      if (gradeChanged && onGradeChange) {
+        try { onGradeChange(lastGrade); } catch (_) {}
+      }
     }
 
     function onVisibilityChange() {
@@ -2429,6 +3161,13 @@ const JARVISWeather3D = (function () {
     }
     if (doc && typeof doc.addEventListener === 'function') {
       doc.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    // Tier 4: the sample currently driving the scene — the overridden live
+    // sample when scrubbing is at "now" (index 0), else the chosen forecast hour.
+    function effectiveSample() {
+      if (scrubIndex > 0 && forecastFrames[scrubIndex - 1]) return forecastFrames[scrubIndex - 1].sample;
+      return liveSample;
     }
 
     return {
@@ -2448,14 +3187,18 @@ const JARVISWeather3D = (function () {
         if (viewOpts.weatherEntity !== undefined) {
           weatherEntity = viewOpts.weatherEntity || null;
         }
-        var sample = extractWeatherSample(states, { weatherEntity: weatherEntity, _hintEntity: cachedEntityId });
-        if (sample.entityId) cachedEntityId = sample.entityId;
+        if (viewOpts.cfg !== undefined) lastCfg = viewOpts.cfg || null;
+        var live = extractWeatherSample(states, { weatherEntity: weatherEntity, _hintEntity: cachedEntityId });
+        if (live.entityId) cachedEntityId = live.entityId;
+        live = applyLocalOverrides(live, states, lastCfg);
+        liveSample = live;
+        var sample = effectiveSample();
         var changed = sample.sig !== lastSampleSig;
         lastSample = sample;
         lastSampleSig = sample.sig;
         if (changed || thetaChanged || enabledChanged || !Object.keys(lastVars).length) {
           lastAtm = computeAtmosphere(sample, { thetaDeg: thetaDeg });
-          applyAtmosphere();
+          applyAtmosphere(false);
         } else {
           reconcileLoop();
         }
@@ -2466,7 +3209,7 @@ const JARVISWeather3D = (function () {
         if (typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg) && viewOpts.thetaDeg !== thetaDeg) {
           thetaDeg = viewOpts.thetaDeg;
           lastAtm = computeAtmosphere(lastSample, { thetaDeg: thetaDeg });
-          applyAtmosphere();
+          applyAtmosphere(true);
         }
       },
       setEnabled: function (on) {
@@ -2474,7 +3217,7 @@ const JARVISWeather3D = (function () {
         var next = !!on;
         if (next === enabled) return;
         enabled = next;
-        applyAtmosphere();
+        applyAtmosphere(false);
       },
       setPaused: function (p) {
         if (destroyed) return;
@@ -2483,8 +3226,46 @@ const JARVISWeather3D = (function () {
         paused = next;
         reconcileLoop();
       },
+      setForecast: function (frames) {
+        if (destroyed) return;
+        forecastFrames = Array.isArray(frames) ? frames : [];
+        if (scrubIndex > forecastFrames.length) {
+          scrubIndex = 0;
+          var eff0 = effectiveSample();
+          if (eff0) {
+            lastSample = eff0;
+            lastSampleSig = eff0.sig;
+            lastAtm = computeAtmosphere(eff0, { thetaDeg: thetaDeg });
+            applyAtmosphere(false);
+          }
+        }
+      },
+      setScrubIndex: function (i) {
+        if (destroyed) return;
+        var n = forecastFrames.length;
+        var idx = Math.round(typeof i === 'number' ? i : 0);
+        if (!Number.isFinite(idx) || idx < 0) idx = 0;
+        if (idx > n) idx = n;
+        if (idx === scrubIndex) return;
+        scrubIndex = idx;
+        var eff = effectiveSample();
+        if (!eff) return;
+        lastSample = eff;
+        lastSampleSig = eff.sig;
+        lastAtm = computeAtmosphere(eff, { thetaDeg: thetaDeg });
+        applyAtmosphere(false);
+      },
+      getScrubState: function () {
+        return {
+          index: scrubIndex,
+          count: forecastFrames.length,
+          frame: scrubIndex > 0 ? (forecastFrames[scrubIndex - 1] || null) : null,
+        };
+      },
+      getGrade: function () { return lastGrade; },
+      getCelestial: function () { return lastCel; },
       getState: function () {
-        return { enabled: enabled, paused: paused, sample: lastSample, atmosphere: lastAtm };
+        return { enabled: enabled, paused: paused, sample: lastSample, atmosphere: lastAtm, celestial: lastCel, grade: lastGrade };
       },
       destroy: function () {
         if (destroyed) return;
@@ -2495,6 +3276,7 @@ const JARVISWeather3D = (function () {
         }
         stageEl.removeAttribute('data-jwx-on');
         stageEl.removeAttribute('data-jwx-cond');
+        stageEl.removeAttribute('data-jwx-mood');
         stageEl.removeAttribute('data-jwx-drift');
         stageEl.removeAttribute('data-jwx-paused');
         var varKeys = Object.keys(lastVars);
@@ -2502,15 +3284,38 @@ const JARVISWeather3D = (function () {
           stageEl.style.removeProperty(varKeys[k]);
         }
         stageEl.style.removeProperty('--jwx-flash');
+        if (celestialSvg) celestialSvg.innerHTML = '';
         if (backEl.parentNode) backEl.parentNode.removeChild(backEl);
         if (frontEl.parentNode) frontEl.parentNode.removeChild(frontEl);
+        onGradeChange = null;
+        cachedEntityId = null;
+        lastSample = null;
+        lastSampleSig = '';
+        liveSample = null;
+        forecastFrames = [];
+        scrubIndex = 0;
+        lastAtm = computeAtmosphere(null);
+        lastCel = computeCelestial(null, null);
+        lastCelSig = '';
+        lastCelStructSig = '';
+        sunG = null;
+        moonG = null;
+        lastGrade = null;
+        lastGradeSig = '';
+        lastVars = Object.create(null);
       },
     };
   }
 
   return {
     extractWeatherSample: extractWeatherSample,
+    applyLocalOverrides: applyLocalOverrides,
+    normalizeForecastList: normalizeForecastList,
     computeAtmosphere: computeAtmosphere,
+    moonPhaseFromDate: moonPhaseFromDate,
+    computeCelestial: computeCelestial,
+    computeSceneGrade: computeSceneGrade,
+    gradeRgba: gradeRgba,
     styles: styles,
     createStageController: createStageController,
   };
@@ -2577,9 +3382,11 @@ class JarvisPanel extends HTMLElement {
       this._viewLock.editor = !!(_vl && _vl.editor);
       this._viewLock.editor3d = !!(_vl && _vl.editor3d);
     } catch (_) {}
+    this._fpGhostFloors = true;   // dashed ghost outlines of other storeys in the 2D editor (red below / yellow above) — opt-in toggle
     try {
       const _em = window.localStorage.getItem('jarvis_fp_edit_mode');
       this._fpEditMode = _em === null ? window.localStorage.getItem('jarvis_fp_pan_mode') === '0' : _em === '1';  // default Pan; migrate legacy pan='0' -> edit active
+      this._fpGhostFloors = window.localStorage.getItem('jarvis_fp_ghost_floors') !== '0';  // default ON (below ghost was always drawn); toggle hides both
     } catch (_) {}
     this._pendingRender = false;   // owed full render deferred during editing
     this._lastLogSig = null;       // signature of currently-rendered log
@@ -4100,6 +4907,46 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           ${this._workshopRows(c)}
           ${this._carRows(c)}
         </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>3D Weather</span><span class="side">SKY</span></div>
+        <div class="toggle-list">
+          ${this._weather3dRows(c)}
+        </div>
+      </div>`;
+  }
+
+  // 3D Residence weather overlay — Tier 4: a localized forecast time-scrubber on
+  // the live weather overlay, plus optional local-sensor overrides that refine
+  // the "now" picture. Clean-room, 100% local, display-only — no actuation, no
+  // external services (the forecast comes from your own weather entity).
+  _weather3dRows(cfg) {
+    const scrubOn = !(cfg && cfg.weather3d_forecast_scrubber === false);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Forecast time-scrubber</span>
+        <span class="toggle-desc">On the 3D Residence weather overlay (the ☁ Weather / Wx view), show a slider that scrubs through the coming hours so you can preview how the sky, clouds and precipitation change — drawn from your weather entity's own hourly forecast, with no external services. On by default.</span>
+        <button class="toggle-btn ${scrubOn ? 'on' : 'off'}" data-cfg-key="weather3d_forecast_scrubber" data-cfg-val="${scrubOn ? 'false' : 'true'}">${scrubOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row">
+        <label>Weather entity <span class="mode-bind-sub">leave empty to auto-pick (weather.home, then forecast_home, then the first available)</span></label>
+        ${this._renderEntityMulti('weather3d_weather_entity', (cfg && cfg.weather3d_weather_entity), { domain: 'weather', placeholder: 'type to find a weather entity…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local cloud-cover sensor <span class="mode-bind-sub">optional — a local % sensor to override the forecast's cloudiness for the live view</span></label>
+        ${this._renderEntityMulti('weather3d_cloud_sensor', (cfg && cfg.weather3d_cloud_sensor), { domain: 'sensor', placeholder: 'type to find a cloud sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local precipitation sensor <span class="mode-bind-sub">optional — a local rain/snow rate sensor (mm/h etc.) to override the live precipitation</span></label>
+        ${this._renderEntityMulti('weather3d_precip_sensor', (cfg && cfg.weather3d_precip_sensor), { domain: 'sensor', placeholder: 'type to find a precipitation sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local wind sensor <span class="mode-bind-sub">optional — a local wind-speed sensor to override the live wind</span></label>
+        ${this._renderEntityMulti('weather3d_wind_sensor', (cfg && cfg.weather3d_wind_sensor), { domain: 'sensor', placeholder: 'type to find a wind sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local illuminance sensor <span class="mode-bind-sub">optional — an outdoor lux sensor to grade the scene's brightness (overcast dimmer, full sun brighter)</span></label>
+        ${this._renderEntityMulti('weather3d_illuminance_sensor', (cfg && cfg.weather3d_illuminance_sensor), { domain: 'sensor', placeholder: 'type to find an illuminance sensor…' })}
       </div>`;
   }
 
@@ -6150,6 +6997,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _setProperty(pts) { this._editingProperty = pts; }
   _propPathD(pts) { return pts.map((p, k) => (k ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ') + ' Z'; }
   _floorBelow(floor) { return ({ 'attic': '2f', '2f': '1f', '1f': 'bsmt' })[floor] || null; }
+  _floorsAbove(floor) { const ORDER = ['bsmt', '1f', '2f', 'attic']; const i = ORDER.indexOf(floor); return i < 0 ? [] : ORDER.slice(i + 1); }
 
   // ---------- opening anchors: a window/door sits on a wall EDGE ----------
   // An opening anchors to an edge of a room's polygon — or, with no room
@@ -6570,6 +7418,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return out;
   }
   _house3dPlan() { return this._planToFeet(this._getFloorPlan()); }
+  // 1f outdoor rooms (driveway, garden) as FEET rects — _planToFeet drops
+  // them from the model plan, but garage-door placement needs the driveway
+  // edge they border.
+  _outdoorRects1f(rawPlan) {
+    const FT = 0.2;
+    return (((rawPlan || {})['1f'] || {}).rooms || [])
+      .filter(r => r.type === 'outdoor')
+      .map(r => ({ x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT }));
+  }
 
   // Placed openings -> feet, with open/closed resolved from each mapped sensor
   // (v7.94.0). When the opening anchors to a room-edge or the footprint, the
@@ -6677,7 +7534,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // ---------- 3D navigation: view cube + toolbar (Fusion-style) (#attic-floor) ----------
   _navOverlay(scope, lockScope) {
     const ic = (d) => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
-    const b = (act, title, d) => '<button class="nav-b" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
+    const b = (act, title, d) => '<button class="nav-b' + ((act === 'pan' && this._panOn && this._panOn[scope]) ? ' on' : '') + '" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
     lockScope = lockScope || scope;  // r7: the 3D preview gets its own lock key (editor3d), decoupled from the 2D editor lock
     const locked = !!(this._viewLock && this._viewLock[lockScope]);
     return '<div class="nav3d" data-scope="' + scope + '">' +
@@ -6694,6 +7551,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         b('zout', 'Zoom out', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/>') +
         b('zin', 'Zoom in', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4-4"/>') +
         b('fit', 'Fit', '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>') +
+        b('pan', 'Pan — drag moves the view (instead of orbiting); Shift-drag or right-drag always pans', '<path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/>') +
         '<span class="nav-sep"></span>' +
         b('roof', 'Show / hide roof', '<path d="M3 12l9-7 9 7"/><path d="M6 10.5V19h12v-8.5"/><path d="M15 6V4h2v3.5"/>') +
         '<span class="nav-sep"></span>' +
@@ -6796,14 +7654,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const a = b.getAttribute('data-nav');
         const _lk = nav.querySelector('.nav-lock');
         if (this._viewLock && this._viewLock[_lk ? _lk.getAttribute('data-zscope') : scope] && a !== 'roof') return;   // #717/r7: nav governed by its own lock key
+        if (a === 'pan') { this._panOn = this._panOn || {}; this._panOn[scope] = !this._panOn[scope]; b.classList.toggle('on', this._panOn[scope]); return; }
         if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
         else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
-        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35, 30); }
+        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; if (scope === 'editor') this._editorPan = [0, 0]; else this._house3dPan = [0, 0]; this._animateTheta(scope, 35, 30); }
         else if (a === 'tup') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) + 15);
         else if (a === 'tdn') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) - 15);
         else if (a === 'zin') this._zoomBy(scope, 1.25);
         else if (a === 'zout') this._zoomBy(scope, 0.8);
-        else if (a === 'fit') this._zoomBy(scope, 0);
+        else if (a === 'fit') { if (scope === 'editor') this._editorPan = [0, 0]; else this._house3dPan = [0, 0]; this._zoomBy(scope, 0); }
         else if (a === 'roof') {
           this._hideRoof = !this._hideRoof;
           this.shadowRoot.querySelectorAll('.nav-b[data-nav="roof"]').forEach(x => x.classList.toggle('off', this._hideRoof));
@@ -6839,11 +7698,29 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (!el || el._dragWired) return;
     el._dragWired = true;
     el.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.editor3d) return; e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
-    let dragging = false, lastX = 0, raf = null;
+    let dragging = false, lastX = 0, lastY = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
-    const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
-    const up = () => { dragging = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
-    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    // preserveAspectRatio="meet" (default): the viewBox maps with the
+    // SMALLER of the width/height scales, so 1:1 pan needs max(w, h)
+    // ratios — using only vb[2]/width drifts whenever the box is letterboxed.
+    const panScale = () => { const svg = el.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && r.height && vb[2] && vb[3]) ? Math.max(vb[2] / r.width, vb[3] / r.height) : 1; };
+    let rightDrag = false;   // captured in mousedown: e.button is always 0 in mousemove
+    const move = (e) => {
+      if (!dragging) return;
+      const p = (e.touches && e.touches[0]) ? e.touches[0] : e;
+      if ((this._panOn && this._panOn.editor) || e.shiftKey || rightDrag) {   // pan mode: translate, don't orbit
+        if (e.cancelable) e.preventDefault();
+        const k = panScale();
+        this._editorPan = this._editorPan || [0, 0];
+        this._editorPan[0] += (p.clientX - lastX) * k;
+        this._editorPan[1] += (p.clientY - lastY) * k;
+        lastX = p.clientX; lastY = p.clientY; schedule(); return;
+      }
+      if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; lastY = p.clientY; schedule();
+    };
+    const up = () => { dragging = false; rightDrag = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
+    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; rightDrag = e.button === 2; const p0 = ((e.touches && e.touches[0]) ? e.touches[0] : e); lastX = p0.clientX; lastY = p0.clientY; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    el.addEventListener('contextmenu', (e) => e.preventDefault());   // right-drag pans
     el.addEventListener('mousedown', down); el.addEventListener('touchstart', down, { passive: true });
   }
 
@@ -6854,7 +7731,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const spec = this._houseSpec();
       const garage = this._house3dGarage();
       const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage, tilt: true });
-      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights() });
+      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(), pan: this._editorPan || [0, 0], outdoorRects: this._outdoorRects1f(this._getEditingPlan()) });
     } catch (e) { return '<div class="fp-3d-empty">3D preview</div>'; }
   }
   _refreshEditorPreview() {
@@ -7042,6 +7919,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _renderHouse3d() {
     const mount = this.shadowRoot?.querySelector('#res-iso');
     if (!mount || typeof JARVIS3D === 'undefined') return;
+    const scene = this.shadowRoot?.getElementById('house3d-scene');
+    this._inRenderHouse3d = true;
+    try {
+      if (this._house3dWxCtl && this._house3dWxEl === scene) {
+        this._house3dWxCtl.setView({ thetaDeg: this._house3dTheta });
+      } else {
+        this._syncHouse3dWeather();
+      }
+    } finally {
+      this._inRenderHouse3d = false;
+    }
     const floor = this._house3dFloor();
     const spec = this._houseSpec();
     const plan = this._house3dPlan();
@@ -7052,11 +7940,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dBox = JARVIS3D.fixedBox({ floor, spec, plan, elements, garage, tilt: true });
       this._house3dBoxKey = key;
     }
+    const wxGrade = (this._house3dShowWeather && this._house3dWxCtl) ? this._house3dWxCtl.getGrade() : null;
     mount.innerHTML = JARVIS3D.renderSVG({
       theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
       openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(),
+      pan: this._house3dPan || [0, 0],
+      outdoorRects: this._outdoorRects1f(this._getFloorPlan()),
       devicePins: this._house3dShowDevices ? this._house3dDevicePins(floor) : null,
-      cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null
+      cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null,
+      weatherGrade: wxGrade
     });
     this._applyZoom(mount, (this._zoom || {}).residence || 1);
     this._drawViewCube('residence');
@@ -7065,12 +7957,6 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const tot = (d.areasGrid || []).length || 14;
     const occEl = this.shadowRoot.getElementById('res-occ');
     if (occEl) occEl.textContent = occ + ' / ' + tot;
-    const scene = this.shadowRoot?.getElementById('house3d-scene');
-    if (this._house3dWxCtl && this._house3dWxEl === scene) {
-      this._house3dWxCtl.setView({ thetaDeg: this._house3dTheta });
-    } else {
-      this._syncHouse3dWeather();
-    }
   }
 
   _destroyHouse3dWeather() {
@@ -7079,6 +7965,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dWxCtl = null;
       this._house3dWxEl = null;
     }
+    this._house3dFcEntity = null;
+    this._house3dFcAt = 0;
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    if (bar) bar.hidden = true;
   }
 
   _syncHouse3dWeather() {
@@ -7094,17 +7984,127 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (this._house3dWxCtl && this._house3dWxEl !== scene) {
       this._destroyHouse3dWeather();
     }
+    // Tier 4: local sensor overrides refine the live sample on /jarvis, and the
+    // hourly forecast scrubber (below the stage) previews the coming hours.
+    const wxCfg = (this._data && this._data().config) || {};
+    const wxEntity = Array.isArray(wxCfg.weather3d_weather_entity)
+      ? wxCfg.weather3d_weather_entity[0]
+      : wxCfg.weather3d_weather_entity;
     if (!this._house3dWxCtl) {
       this._house3dWxCtl = JARVISWeather3D.createStageController(scene, {
         enabled: !!this._house3dShowWeather,
         thetaDeg: this._house3dTheta,
+        cfg: wxCfg,
+        onGradeChange: () => {
+          if (!this._inRenderHouse3d && this._currentTab === 'residence' && !scene.classList.contains('dragging')) {
+            this._renderHouse3d();
+          }
+        },
       });
       this._house3dWxEl = scene;
     }
     this._house3dWxCtl.update((this._hass && this._hass.states) || {}, {
       thetaDeg: this._house3dTheta,
       enabled: !!this._house3dShowWeather,
+      weatherEntity: wxEntity || undefined,
+      cfg: wxCfg,
     });
+    this._refreshHouse3dForecast(wxCfg);
+    this._renderHouse3dScrub();
+  }
+
+  // Tier 4: fetch the weather entity's hourly forecast (local HA service, no
+  // external call) and feed it to the stage controller as scrub frames; throttled
+  // to every 15 min per entity. Mirrors the /jarvis-kiosk forecast scrubber.
+  _refreshHouse3dForecast(cfg) {
+    cfg = cfg || (this._data && this._data().config) || {};
+    const scrubOn = cfg.weather3d_forecast_scrubber !== false;
+    const ctl = this._house3dWxCtl;
+    if (!this._house3dShowWeather || !scrubOn || !ctl || !this._hass || typeof this._hass.callWS !== 'function') {
+      this._clearHouse3dScrub();
+      return;
+    }
+    const st = ctl.getState && ctl.getState();
+    const entityId = (st && st.sample && st.sample.entityId)
+      || (Array.isArray(cfg.weather3d_weather_entity) ? cfg.weather3d_weather_entity[0] : cfg.weather3d_weather_entity)
+      || null;
+    if (!entityId) { this._clearHouse3dScrub(); return; }
+    const nowMs = Date.now();
+    if (this._house3dFcEntity === entityId && this._house3dFcAt && (nowMs - this._house3dFcAt) < 15 * 60 * 1000) return;
+    this._house3dFcEntity = entityId;
+    this._house3dFcAt = nowMs;
+    const states = (this._hass && this._hass.states) || {};
+    Promise.resolve(this._hass.callWS({
+      type: 'call_service',
+      domain: 'weather',
+      service: 'get_forecasts',
+      service_data: { type: 'hourly' },
+      target: { entity_id: entityId },
+      return_response: true,
+    })).then((res) => {
+      if (!this._house3dWxCtl || typeof JARVISWeather3D.normalizeForecastList !== 'function') return;
+      const resp = (res && res.response) ? res.response : res;
+      const payload = (resp && resp[entityId]) ? resp[entityId] : null;
+      const list = (payload && Array.isArray(payload.forecast)) ? payload.forecast : [];
+      const wEnt = states[entityId];
+      const units = (wEnt && wEnt.attributes)
+        ? { precipitation_unit: wEnt.attributes.precipitation_unit, wind_speed_unit: wEnt.attributes.wind_speed_unit }
+        : {};
+      const frames = JARVISWeather3D.normalizeForecastList(list, states, { entityId: entityId, units: units, maxFrames: 24 });
+      this._house3dWxCtl.setForecast(frames);
+      this._renderHouse3dScrub();
+    }).catch(() => {
+      this._house3dFcAt = 0; // allow a retry on the next sync
+      this._clearHouse3dScrub();
+    });
+  }
+
+  _renderHouse3dScrub() {
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    const range = this.shadowRoot?.getElementById('house3d-scrub-range');
+    if (!bar || !range) return;
+    const ctl = this._house3dWxCtl;
+    const sc = (ctl && ctl.getScrubState) ? ctl.getScrubState() : { index: 0, count: 0 };
+    if (!this._house3dShowWeather || !sc.count) { bar.hidden = true; return; }
+    range.max = String(sc.count);
+    range.value = String(Math.min(sc.index || 0, sc.count));
+    bar.hidden = false;
+    this._updateHouse3dScrubLabel();
+  }
+
+  _clearHouse3dScrub() {
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    if (bar) bar.hidden = true;
+    const ctl = this._house3dWxCtl;
+    if (ctl && ctl.getScrubState && ctl.getScrubState().index !== 0 && ctl.setScrubIndex) {
+      ctl.setScrubIndex(0);
+    }
+    this._house3dFcEntity = null;
+  }
+
+  _updateHouse3dScrubLabel() {
+    const label = this.shadowRoot?.getElementById('house3d-scrub-label');
+    const ctl = this._house3dWxCtl;
+    if (!label || !ctl || !ctl.getScrubState) return;
+    const sc = ctl.getScrubState();
+    if (!sc.index || !sc.frame) { label.textContent = 'Now'; return; }
+    let txt = '+' + sc.index + 'h';
+    const dt = sc.frame.datetime;
+    if (dt) {
+      const d = new Date(dt);
+      if (!isNaN(d.getTime())) {
+        try { txt = d.toLocaleTimeString([], { hour: 'numeric' }); } catch (_) {}
+      }
+    }
+    label.textContent = txt;
+  }
+
+  _applyHouse3dScrub(idx) {
+    const ctl = this._house3dWxCtl;
+    if (!ctl || !ctl.setScrubIndex) return;
+    ctl.setScrubIndex(idx);
+    this._updateHouse3dScrubLabel();
+    this._renderHouse3d();
   }
 
   // #676: device pins for the 3D overlay — floor_plan_entities converted to feet
@@ -7125,38 +8125,629 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return out.length ? out : null;
   }
 
-  // #676: camera coverage cones for the 3D overlay — each floor_plan_cameras entry
-  // ray-cast against the SAVED floor geometry (so the cone is clipped by walls the
-  // same way the 2D editor clips it), then converted to feet and placed on the
-  // storey floor plane by renderSVG.
-  _house3dCameraCones(floor) {
-    const FT = 0.2, cams = this._getFloorCameras(), out = [];
+  // Vertical FOV from the horizontal FOV + sensor aspect (16:9 default — every
+  // listed sensor format is 16:9; 4:3 only when a manual quotes a diagonal).
+  _camVfov(hfov, aspectW, aspectH) {
+    const aw = isFinite(aspectW) && aspectW > 0 ? aspectW : 16, ah = isFinite(aspectH) && aspectH > 0 ? aspectH : 9;
+    return 2 * Math.atan(Math.tan((hfov * Math.PI / 180) / 2) * ah / aw) * 180 / Math.PI;
+  }
+
+  // 3D wall list (feet) for the given storeys, from the SAVED geometry: walls
+  // are vertical segments from the storey floor to its ceiling (_planZ), and
+  // door/window openings pass rays whose z is inside the opening (door:
+  // floor..+7ft, window: floor+3..+7ft) — the 3D analogue of the 2D gaps.
+  // Cached by plan fingerprint: _renderHouse3d runs on every drag frame, so
+  // rebuilding this per camera per frame froze the view.
+  // Storey z-band [z0, z1] from the CURRENT house spec's floorZ (European
+  // houses override the module-global FLOOR_Z defaults), falling back to
+  // JARVIS3D.planZ. Reading the spec directly avoids stale global state
+  // when cones/walls are built outside a build() call.
+  _storeyZ(fk, spec) {
+    const m = fk === 'bsmt' ? 'b' : fk;
+    const fz = (spec && spec.floorZ && spec.floorZ[m]) || (spec && spec.floorZ && spec.floorZ[fk]);
+    return Array.isArray(fz) && fz.length === 2 ? [Number(fz[0]), Number(fz[1])] : JARVIS3D.planZ(fk);
+  }
+
+  _house3dWalls3d(storeys) {
+    const spec = this._houseSpec();
+    const planKey = JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {});
+    const cacheKey = planKey + '|' + (storeys || []).join(',') + '|' + JSON.stringify((spec && spec.floorZ) || {});
+    if (!this._walls3dCache) this._walls3dCache = {};
+    if (this._walls3dCache[cacheKey]) return this._walls3dCache[cacheKey];
+    // Cap the cache: plan edits churn keys, and stale entries would linger.
+    const _ck = Object.keys(this._walls3dCache);
+    if (_ck.length > 8) { for (let _i = 0; _i < _ck.length - 8; _i++) delete this._walls3dCache[_ck[_i]]; }
+    const FT = 0.2, walls = [], gaps = [];
+    (storeys || []).forEach(fk => {
+      const zr = this._storeyZ(fk, spec);
+      const geo = this._planGeometrySaved(fk === 'b' ? 'bsmt' : fk);
+      (geo.walls || []).forEach(w => walls.push({ x0: w.x0 * FT, y0: w.y0 * FT, x1: w.x1 * FT, y1: w.y1 * FT, z0: zr[0], z1: w.z1 != null ? w.z1 : zr[1] }));
+      (geo.gaps || []).forEach(g => gaps.push({ x0: g.x0 * FT, y0: g.y0 * FT, x1: g.x1 * FT, y1: g.y1 * FT, z0: zr[0] + (g.kind === 'window' ? 3 : 0), z1: zr[0] + 7 }));
+    });
+    const res = { walls, gaps };
+    this._walls3dCache[cacheKey] = res;
+    return res;
+  }
+
+  // 3D ray from apex in direction (theta horizontal, phi vertical, radians) to
+  // the first obstruction: a wall (within its z-range, skipping openings), the
+  // footprint plane (planeZ), or the range cap (horizontal distance rangeFt).
+  // Returns the 3D hit point in feet — the 3D form of _rayCast.
+  // wallZCheck=false: treat walls as 2D obstacles (ignore their z-range).
+  // noPlanes=true: ignore ground/ceiling planes (target point already slab-clipped).
+  _rayCast3d(apex, theta, phi, walls, gaps, planeZ, rangeFt, ceilZ, wallZCheck, noPlanes, planes, roofs, tPlane) {
+    const cf = Math.cos(phi), sf = Math.sin(phi);
+    const d = [cf * Math.cos(theta), cf * Math.sin(theta), sf];
+    const tMax = rangeFt / Math.max(cf, 0.05);
+    // Frustum-plane cap: terminate where the ray crosses the plane
+    // perpendicular to the camera axis at axial distance dist3d (tPlane).
+    // tPlane >= dist3d >= tMax always, so Math.min(tMax, tPlane) would
+    // always pick the sphere cap — use the plane as the cap itself.
+    const tCap = tPlane != null ? tPlane : tMax;
+    let best = tCap;
+    // Sloped gable/hip roofs of topmost rooms: a ray entering the roof
+    // volume must stop at the slope surface (or the gable-end triangle),
+    // not fly through it — the horizontal ceiling plane alone only stops
+    // rays crossing z=top, so rays from an apex ABOVE the eave sailed
+    // through low buildings' roofs. Roof = {x0,y0,x1,y1,top,ridge,axis}
+    // with the ridge along the longer dimension; slope height across the
+    // short span rises linearly from top (eave) to ridge.
+    if (roofs && roofs.length) {
+      for (let ri2 = 0; ri2 < roofs.length; ri2++) {
+        const rf = roofs[ri2];
+        const alongX = rf.axis === 'x';
+        const s0 = alongX ? rf.y0 : rf.x0, s1 = alongX ? rf.y1 : rf.x1;
+        const l0 = alongX ? rf.x0 : rf.y0, l1 = alongX ? rf.x1 : rf.y1;
+        const span = s1 - s0, rise = rf.ridge - rf.top;
+        if (span <= 0.01 || rise <= 0.01) continue;
+        const ds = alongX ? d[1] : d[0], dl = alongX ? d[0] : d[1];
+        const as = alongX ? apex[1] : apex[0], al = alongX ? apex[0] : apex[1];
+        const surfZ = function (s) { const v = (s - s0) / span; return rf.top + rise * (1 - Math.abs(2 * v - 1)); };
+        // Slope surfaces: solve z(t) = top + rise*(2v or 2(1-v)) on each half.
+        for (let half = 0; half < 2; half++) {
+          const slopeK = (half === 0 ? 2 : -2) * rise / span; // dzSurf/ds
+          const denom = sf - slopeK * ds;
+          if (Math.abs(denom) < 1e-9) continue;
+          const t = (rf.top + (half === 0 ? rise * 2 * (as - s0) / span : rise * 2 * (s1 - as) / span) - apex[2]) / denom;
+          if (t <= 0.05 || t >= best) continue;
+          const s = as + t * ds, l = al + t * dl;
+          if (s < s0 - 1e-6 || s > s1 + 1e-6 || l < l0 - 1e-6 || l > l1 + 1e-6) continue;
+          const v = (s - s0) / span;
+          if (half === 0 && v > 0.5 + 1e-6) continue;
+          if (half === 1 && v < 0.5 - 1e-6) continue;
+          best = t;
+        }
+        // Gable-end triangles: vertical planes at l=l0 / l=l1.
+        if (Math.abs(dl) > 1e-9) {
+          for (let ei = 0; ei < 2; ei++) {
+            const t = ((ei === 0 ? l0 : l1) - al) / dl;
+            if (t <= 0.05 || t >= best) continue;
+            const s = as + t * ds, z = apex[2] + t * sf;
+            if (s < s0 - 1e-6 || s > s1 + 1e-6) continue;
+            if (z > rf.top + 0.01 && z < surfZ(s) - 0.01) best = t;
+          }
+        }
+      }
+    }
+    // Horizontal storey slabs (floor/ceiling planes of every storey in
+    // scope): a ray stops at the first slab it crosses. Without this,
+    // noPlanes face samples flew straight through floors and roofs, turning
+    // the frustum top into one horizontal lid over the house.
+    if (planes && Math.abs(sf) > 0.001) {
+      for (let pi = 0; pi < planes.length; pi++) {
+        const pl = planes[pi];
+        const t = (pl.z - apex[2]) / sf;
+        if (t <= 0.05 || t >= best) continue;
+        // Slab only blocks where a room of that storey actually sits.
+        const hx = apex[0] + t * d[0], hy = apex[1] + t * d[1];
+        for (let ri = 0; ri < pl.rects.length; ri++) {
+          const r = pl.rects[ri];
+          if (hx >= r[0] && hx <= r[0] + r[2] && hy >= r[1] && hy <= r[1] + r[3]) { best = t; break; }
+        }
+      }
+    }
+    if (!noPlanes && sf < -0.001) { // footprint plane (only when the ray goes down)
+      const t = (planeZ - apex[2]) / sf;
+      if (t > 0.05 && t < best) best = t;
+    }
+    if (!noPlanes && sf > 0.001 && ceilZ != null) { // ceiling plane (only when the ray goes up)
+      const t = (ceilZ - apex[2]) / sf;
+      if (t > 0.05 && t < best) best = t;
+    }
+    const ex = apex[0] + tCap * cf * Math.cos(theta), ey = apex[1] + tCap * cf * Math.sin(theta);
+    // Near-vertical rays (cf ~ 0) cannot hit vertical walls except at the
+    // apex; skip the wall search instead of dividing by ~0.
+    if (cf < 1e-6) return [apex[0] + best * d[0], apex[1] + best * d[1], apex[2] + best * d[2]];
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i];
+      const ip = this._segIntersect(apex[0], apex[1], ex, ey, w.x0, w.y0, w.x1, w.y1);
+      if (!ip) continue;
+      const t = Math.hypot(ip.x - apex[0], ip.y - apex[1]) / cf;
+      if (t <= 0.05 || t >= best) continue;
+      const z = apex[2] + t * sf;
+      if (wallZCheck !== false && (z < w.z0 - 1e-6 || z > w.z1 + 1e-6)) continue;
+      let inOpening = false; // door/window: pass through inside the opening's z-range
+      for (let gi = 0; gi < gaps.length; gi++) {
+        const g = gaps[gi];
+        if (ip.x >= Math.min(g.x0, g.x1) - 0.5 && ip.x <= Math.max(g.x0, g.x1) + 0.5 &&
+            ip.y >= Math.min(g.y0, g.y1) - 0.5 && ip.y <= Math.max(g.y0, g.y1) + 0.5 &&
+            z >= g.z0 && z <= g.z1) { inOpening = true; break; }
+      }
+      if (inOpening) continue;
+      best = t;
+    }
+    return [apex[0] + best * d[0], apex[1] + best * d[1], apex[2] + best * d[2]];
+  }
+
+  // Split segment p->q at the first wall crossing (plan-view intersection with
+  // z inside the wall band, not through an opening). Returns [p, ...crossings,
+  // q] so rendered surfaces stop exactly at walls instead of cutting through
+  // wall corners between two raycasted samples. Radial edges (apex->sample)
+  // are already raycasted; this fixes the chords between samples.
+  _splitChord(p, q, walls, gaps) {
+    const out = [p];
+    let a = p;
+    for (let guard = 0; guard < 8; guard++) {
+      let bestT = 1, hit = null;
+      const dH = Math.hypot(q[0] - a[0], q[1] - a[1]);
+      if (dH < 1e-9) break;
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        const ip = this._segIntersect(a[0], a[1], q[0], q[1], w.x0, w.y0, w.x1, w.y1);
+        if (!ip) continue;
+        const t = Math.hypot(ip.x - a[0], ip.y - a[1]) / dH;
+        // At an endpoint (already raycasted / on the wall), or within
+        // 0.05 ft of one: grazing contact, not a cut through the wall.
+        if (t <= 1e-6 || t >= 1 || t * dH < 0.05 || (1 - t) * dH < 0.05) continue;
+        const z = a[2] + (q[2] - a[2]) * t;
+        if (z < w.z0 - 1e-6 || z > w.z1 + 1e-6) continue;
+        let inGap = false;
+        for (let gi = 0; gi < gaps.length; gi++) {
+          const g = gaps[gi];
+          if (ip.x >= Math.min(g.x0, g.x1) - 0.5 && ip.x <= Math.max(g.x0, g.x1) + 0.5 &&
+              ip.y >= Math.min(g.y0, g.y1) - 0.5 && ip.y <= Math.max(g.y0, g.y1) + 0.5 &&
+              z >= g.z0 && z <= g.z1) { inGap = true; break; }
+        }
+        if (inGap) continue;
+        if (t < bestT) { bestT = t; hit = [ip.x, ip.y, z]; }
+      }
+      if (!hit) break;
+      out.push(hit);
+      a = hit;
+    }
+    out.push(q);
+    return out;
+  }
+
+  // #676 + step 2: camera coverage cones for the 3D overlay. A real camera
+  // FOV is a rectangular pyramid (HFOV × VFOV), not a cone: apex at floorZ +
+  // height (clamped under the ceiling), axis from aim + tilt, and a
+  // rectangular far face at the camera's SET range h along the axis
+  // (half-width rH = h·tan(hfov/2), half-height rV = h·tan(vfov/2)) — like
+  // the JVSG/mint.gg lens calculators. Every far-perimeter point is slab-
+  // clipped to [planeZ, ceilClip] and raycast from the apex against the
+  // saved walls (z-checked, openings pass), so the cone ends at walls /
+  // floor / ceiling exactly where the view is blocked. Side surfaces are
+  // triangle fans apex -> perimeter edge, with every chord between samples
+  // split at wall crossings (_splitChord) so no surface cuts through a
+  // wall corner. Only the left, right and bottom planes are filled; the
+  // top plane and both end faces are outlines only (open-ended frustum).
+  // Returns { surf (side-surface quads), base (clipped far perimeter), near, corners } in feet.
+  _camNearDistFt(cam) {
+    const f = cam && cam.fov_lens;
+    return (isFinite(f) && f > 0) ? Math.min(10, Math.max(1, 3.28 * f / 2.8)) : 3.28;
+  }
+
+  _house3dCameraCones(floor, camsSrc) {
+    const FT = 0.2, cams = camsSrc || this._getFloorCameras();
+    // Per-camera identity for the 3D overlay: distinct palette colour + index
+    // (numbered at the apex) so overlapping cones can be told apart.
+    const PALETTE = ['#ff5a5a', '#ffaa3c', '#00f2fe', '#7dffcd', '#b06aff', '#ff9d2e', '#5affbe', '#78b9d7', '#ff7a7a', '#4fd4e0'];
+    let coneIdx = 0;
+    // Result depends only on cameras + saved plan + floor selection (not on
+    // theta/pitch), so cache it — _renderHouse3d runs on every drag frame.
+    const _specC = this._houseSpec();
+    const cacheKey = JSON.stringify(cams || {}) + '|' + JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {}) + '|' + floor + '|' + JSON.stringify((_specC && _specC.floorZ) || {}) + '|' + ((_specC && _specC.roof) || '') + '|' + ((_specC && _specC.pitch) || '');
+    if (this._cones3dCache && this._cones3dCache.key === cacheKey) return this._cones3dCache.res;
+    const out = [];
+    const ORDER = ['b', '1f', '2f', 'attic'];
     Object.keys(cams || {}).forEach(fk => {
       const mk = fk === 'bsmt' ? 'b' : fk;
       if (floor && floor !== 'all' && mk !== floor) return;
-      const geo = this._planGeometrySaved(fk);
+      const zr = this._storeyZ(fk, _specC), floorZ = zr[0], ceilZ = zr[1];
       (cams[fk] || []).forEach(cam => {
         if (!cam || cam.x == null || cam.y == null) return;
-        const pts = this._conePointsEditor(cam, geo).map(p => [p[0] * FT, p[1] * FT]);
-        if (pts.length >= 2) out.push({ pts, floor: fk });
+        const ang = cam.angle != null ? cam.angle : 270;
+        const hfov = cam.fov != null ? cam.fov : 90;
+        const rng = Math.max(cam.range != null ? cam.range : 55, 5);
+        const tilt = Math.max(-60, Math.min(30, cam.tilt != null ? cam.tilt : 0));
+        const hFt = (cam.height != null ? cam.height : 43) * FT;
+        // Apex height: clamp to the CONTAINING room's own top (z1_ft /
+        // height_ft), not just the storey ceiling — a camera taller than its
+        // room would otherwise sit above its ceiling slab and every downward
+        // near ray would be clipped instantly by that slab.
+        let apexTop = ceilZ;
+        {
+          const rooms = ((this._getFloorPlan() || {})[fk === 'b' ? 'bsmt' : fk] || {}).rooms || [];
+          for (const r of rooms) {
+            if (r && r.type !== 'outdoor' && r.type !== 'stairs' && cam.x >= r.x && cam.x <= r.x + r.w && cam.y >= r.y && cam.y <= r.y + (r.h || r.d || 0)) {
+              apexTop = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? floorZ + r.height_ft : ceilZ);
+              break;
+            }
+          }
+        }
+        const apex = [cam.x * FT, cam.y * FT, Math.max(floorZ + 0.2, Math.min(floorZ + hFt, apexTop - 0.2))];
+        const indoor = cam.indoor !== false;
+        // Real ground for EVERY camera: downward rays must reach z=0 (a 2nd-
+        // floor camera's FOV casts down through the storeys below to the ground,
+        // stopped only by walls/slabs it actually meets). The old indoor
+        // planeZ=floorZ froze the frustum bottom at the camera's own floor.
+        // Ground for downward rays: z=0 for above-grade cameras, but a
+        // basement camera's floor (floorZ < 0) — clipping its downward
+        // rays at z=0 would stop them above the cellar floor.
+        const planeZ = floorZ < 0 ? floorZ : 0;
+        // ALL storeys for every camera: rays going up or down must be
+        // blocked by the floors above and below too, not just the camera's
+        // own storey (previously indoor cameras ignored lower-storey walls,
+        // so rays passed straight through the house).
+        const storeys = ORDER.slice();
+        const { walls, gaps } = this._house3dWalls3d(storeys);
+        const _asp = (cam.fov_aspect || '16:9').split(':').map(Number);
+        const vfov = this._camVfov(hfov, _asp[0], _asp[1]);
+        // Indoor: bound by the room ceiling. Outdoor: bound by the topmost
+        // storey's ceiling (roof plane) — otherwise the upper boundary ray
+        // flies off to the range cap and the cone looks like a wild sheet.
+        const ceilClip = indoor ? ceilZ : Math.max.apply(null, ORDER.map(fk => this._storeyZ(fk, _specC)[1]));
+        const angRad = ang * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
+        const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
+        const hLen = rng * FT; // far face at the SET range (sight distance)
+        const dNear = Math.min(this._camNearDistFt(cam), hLen * 0.5); // near face at the lens plane
+        const u = [-Math.sin(angRad), Math.cos(angRad), 0]; // horizontal, ⊥ axis
+        const v = [axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2], axis[0] * u[1] - axis[1] * u[0]]; // axis × u
+        const NH = Math.max(12, Math.round(hfov / 1.5)), NV = Math.max(8, Math.round(vfov / 1.5));
+        // Perimeter edges in order: top (TL->TR), right (TR->BR), bottom (BR->BL), left (BL->TL).
+        const edgeDefs = [
+          { a: [-1, 1], b: [1, 1], n: NH },
+          { a: [1, 1], b: [1, -1], n: NV },
+          { a: [1, -1], b: [-1, -1], n: NH },
+          { a: [-1, -1], b: [-1, 1], n: NV }
+        ];
+        // Storey slabs for EVERY storey: each room contributes a floor
+        // plane at its storey's floor and a ceiling plane at its OWN top
+        // (z1_ft / height_ft, else the storey default). A ray crossing any
+        // floor or ceiling over that room stops there — so no ray passes
+        // through the 'between-storeys' plane, and low rooms block only up
+        // to their real height. (Previously only the camera's own storey
+        // had slabs, so rays sailed through every other floor.)
+        const planes = [];
+        const planAll = this._getFloorPlan() || {};
+        ORDER.forEach((sfk) => {
+          const sz = this._storeyZ(sfk, _specC);
+          ((planAll[sfk === 'b' ? 'bsmt' : sfk] || {}).rooms || []).forEach(function (r) {
+            if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
+            const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? sz[0] + r.height_ft : sz[1]);
+            const rect = [[r.x * FT, r.y * FT, r.w * FT, (r.h || r.d || 0) * FT]];
+            planes.push({ z: sz[0], rects: rect });
+            planes.push({ z: top, rects: rect });
+          });
+        });
+        // Ground plane blocks downward rays everywhere.
+        planes.push({ z: planeZ, rects: [[-1e9, -1e9, 2e9, 2e9]] });
+        // Sloped roofs of TOPMOST rooms only (a room with a storey above
+        // it has no roof — its ceiling plane is the floor of the storey
+        // above). Flat roofs need no entry: the lid sits at z=top and the
+        // ceiling plane already stops crossings there. Gable/hip roofs
+        // get slope surfaces (rise = span/2 * 0.9 * pitch, as in
+        // gableRoofOver/_roofRise) so rays stop AT the slope.
+        const roofs = [];
+        let _pitch = 1, _specRoof = 'gable';
+        try { const _sp = this._houseSpec(); if (_sp && _sp.pitch > 0) _pitch = _sp.pitch; if (_sp && _sp.roof) _specRoof = _sp.roof; } catch (e) {}
+        const _higher = fk => fk === '1f' ? '2f' : (fk === '2f' ? 'attic' : null);
+        ['1f', '2f', 'attic'].forEach((rfk) => {
+          const rsz = this._storeyZ(rfk, _specC);
+          ((planAll[rfk] || {}).rooms || []).forEach(function (r) {
+            if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
+            const hAbove = _higher(rfk);
+            if (hAbove) {
+              for (const hr of (planAll[hAbove] || {}).rooms || []) {
+                if (!hr) continue;
+                const ox = Math.max(0, Math.min(r.x + r.w, hr.x + hr.w) - Math.max(r.x, hr.x));
+                const oy = Math.max(0, Math.min(r.y + (r.h || r.d || 0), hr.y + (hr.h || hr.d || 0)) - Math.max(r.y, hr.y));
+                if (ox * oy > 0.5 * r.w * (r.h || r.d || 0)) return; // storey above -> no roof
+              }
+            }
+            const rt = r.roof || _specRoof;
+            if (rt === 'flat') return;
+            const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? rsz[0] + r.height_ft : rsz[1]);
+            const wFt = r.w * FT, dFt = (r.h || r.d || 0) * FT;
+            roofs.push({ x0: r.x * FT, y0: r.y * FT, x1: (r.x + r.w) * FT, y1: (r.y + (r.h || r.d || 0)) * FT,
+              top: top, ridge: top + (Math.min(wFt, dFt) / 2) * 0.9 * Math.max(_pitch, 0.08), axis: wFt >= dFt ? 'x' : 'y' });
+          });
+        });
+        // Occluder footprints (OUTDOOR cameras only): every room whose wall
+        // or roof a far sample actually hits becomes a camera-coloured ground
+        // outline, so it is obvious WHICH building blocks the view — and
+        // what lies behind it is not seen. Indoor cameras clip at their own
+        // walls constantly, so they get none (would be pure noise).
+        // Point-in-polygon test for own-room / plan-view checks: the bbox
+        // alone marks an L-shaped courtyard's notch as "inside", which
+        // wrongly suppressed (or allowed) occluder edges. Defined here (not
+        // inside the occRooms builder) so both the builder and the hit-edge
+        // pass below can use it.
+        const pip = function (px, py, pts) {
+          let inside = false;
+          for (let a2 = 0, b2 = pts.length - 1; a2 < pts.length; b2 = a2++) {
+            const xi = pts[a2][0], yi = pts[a2][1], xj = pts[b2][0], yj = pts[b2][1];
+            if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+          }
+          return inside;
+        };
+        const occRooms = [];
+        if (!indoor) {
+          const self = this;
+          const zonePts = function (r) {
+            if (typeof this._zonePoints === 'function') return this._zonePoints(r);
+            const h = r.h || r.d || 0;
+            return [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + h], [r.x, r.y + h]];
+          };
+          ORDER.forEach(function (rfk) {
+            if (rfk === 'b') return; // cellar walls are underground — never ground-level occluders
+            const rsz = self._storeyZ(rfk, _specC);
+            ((planAll[rfk === 'b' ? 'bsmt' : rfk] || {}).rooms || []).forEach(function (r) {
+              if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
+              const pts = zonePts.call(self, r).map(function (p) { return [p[0] * FT, p[1] * FT]; });
+              let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+              pts.forEach(function (p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); });
+              const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? rsz[0] + r.height_ft : rsz[1]);
+              occRooms.push({ pts: pts, x0: x0, y0: y0, x1: x1, y1: y1, z0: rsz[0], top: top,
+                ridge: top + (Math.min(x1 - x0, y1 - y0) / 2) * 0.9 * Math.max(_pitch, 0.08) });
+            });
+          }, this);
+        }
+        // Ray-based perimeter sampling: every sample is one ray from the apex
+        // through a rectangle-perimeter point (su, sv). Near and far points
+        // are cast on the SAME ray, so mantel quads are radial by
+        // construction and stop at the first wall / storey slab on that ray.
+        const tanH = Math.tan(hfov / 2 * Math.PI / 180), tanV = Math.tan(vfov / 2 * Math.PI / 180);
+        const dirFor = function (su, sv) {
+          const px = axis[0] + su * tanH * u[0] + sv * tanV * v[0];
+          const py = axis[1] + su * tanH * u[1] + sv * tanV * v[1];
+          const pz = axis[2] + su * tanH * u[2] + sv * tanV * v[2];
+          const len = Math.hypot(px, py, pz);
+          return [px / len, py / len, pz / len];
+        };
+        const castDir = function (dir, dist3d) {
+          const phi = Math.asin(Math.max(-1, Math.min(1, dir[2])));
+          // noPlanes=false: the ceiling (ceilClip) and ground (planeZ) planes
+          // MUST clip rays — with noPlanes=true the upper boundary rays of
+          // outdoor cameras flew past the roof to the range cap (top edge at
+          // z 38-64 ft for an apex at 8.4 ft), making the frustum look upside
+          // down with dashed arcs in the sky. The `planes` storey slabs still
+          // apply on top of this.
+          const axDot = dir[0] * axis[0] + dir[1] * axis[1] + dir[2] * axis[2];
+          const tPlane = axDot > 1e-6 ? dist3d / axDot : null;
+          return this._rayCast3d(apex, Math.atan2(dir[1], dir[0]), phi, walls, gaps, planeZ, dist3d * Math.cos(phi), ceilClip, undefined, false, planes, roofs, tPlane);
+        };
+        const sampleEdge = function (e) {
+          const nearL = [], farL = [];
+          for (let k = 0; k <= e.n; k++) {
+            const t = k / e.n;
+            const su = e.a[0] + (e.b[0] - e.a[0]) * t, sv = e.a[1] + (e.b[1] - e.a[1]) * t;
+            const dir = dirFor(su, sv);
+            nearL.push({ p: castDir.call(this, dir, dNear), t: t, dir: dir });
+            farL.push({ p: castDir.call(this, dir, hLen), t: t, dir: dir });
+          }
+          return [nearL, farL];
+        };
+        const nearEdges = [], farEdges = [];
+        edgeDefs.forEach(function (e) { const pair = sampleEdge.call(this, e); nearEdges.push(pair[0]); farEdges.push(pair[1]); }, this);
+        // Refine: when any quad edge or diagonal would cut a wall between
+        // two samples, insert the midpoint ray into BOTH lists at the same
+        // parameter. Radial pairing is preserved; angular bisection shrinks
+        // the quad until no chord crosses a wall.
+        for (let ei = 0; ei < 4; ei++) {
+          for (let guard = 0; guard < 1200; guard++) {
+            let splitAt = -1;
+            for (let k = 0; k + 1 < nearEdges[ei].length; k++) {
+              // Stop bisecting an interval once it is below ~0.1° of arc:
+              // at wall discontinuities the chord can stay "crossing"
+              // forever (endpoint on a wall corner), which burned the
+              // whole 1200 guard inserting duplicate vertices.
+              if (nearEdges[ei][k + 1].t - nearEdges[ei][k].t < 0.0015) continue;
+              const segs = [[nearEdges[ei][k].p, nearEdges[ei][k + 1].p], [farEdges[ei][k].p, farEdges[ei][k + 1].p],
+                           [nearEdges[ei][k].p, farEdges[ei][k + 1].p], [farEdges[ei][k].p, nearEdges[ei][k + 1].p]];
+              if (segs.some(function (sg) { return this._splitChord(sg[0], sg[1], walls, gaps).length > 2; }, this)) { splitAt = k; break; }
+            }
+            if (splitAt < 0) break;
+            const da = nearEdges[ei][splitAt].dir, db = nearEdges[ei][splitAt + 1].dir;
+            let mx = da[0] + db[0], my = da[1] + db[1], mz = da[2] + db[2];
+            const ml = Math.hypot(mx, my, mz) || 1; mx /= ml; my /= ml; mz /= ml;
+            const dirM = [mx, my, mz], tM = (nearEdges[ei][splitAt].t + nearEdges[ei][splitAt + 1].t) / 2;
+            nearEdges[ei].splice(splitAt + 1, 0, { p: castDir.call(this, dirM, dNear), t: tM, dir: dirM });
+            farEdges[ei].splice(splitAt + 1, 0, { p: castDir.call(this, dirM, hLen), t: tM, dir: dirM });
+          }
+        }
+        // Face loops: concatenate the split per-edge samples and split every
+        // consecutive pair INCLUDING the closing pair, so no face edge cuts
+        // a wall (previously the implicit close of the far face cut diagonally
+        // across the plan when an edge fell outside the slab).
+        const splitLoop = function (edges) {
+          const loop = [];
+          edges.forEach(function (pts) { pts.forEach(function (q) { loop.push(q.p); }); });
+          const out = [];
+          for (let i = 0; i < loop.length; i++) {
+            const a = loop[i], b = loop[(i + 1) % loop.length];
+            if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) < 1e-9) { out.push(a); continue; }
+            const run = this._splitChord(a, b, walls, gaps);
+            for (let j = 0; j + 1 < run.length; j++) out.push(run[j]);
+          }
+          return out;
+        };
+        const base = splitLoop.call(this, farEdges);
+        const near = splitLoop.call(this, nearEdges);
+        // Ground footprint + shadow (OUTDOOR cameras only — an indoor
+        // camera's bottom boundary stops at its own room floor, not the
+        // ground): sample the bottom-boundary rays (sv=-1) across the full
+        // FOV. A ray that reaches the ground plane (z=0) marks a VISIBLE
+        // footprint vertex; one stopped by a wall or slab before the ground
+        // marks the SHADOW — ground behind a building that the camera
+        // cannot see (projected to z=0). This is what makes low buildings
+        // like the greenhouse visibly occlude the ground.
+        const fpPts = [], fpShadow = [];
+        if (!indoor) {
+          const NF = Math.max(12, Math.round(hfov / 1.5));
+          for (let k = 0; k <= NF; k++) {
+            const su = -1 + 2 * (k / NF);
+            const p = castDir.call(this, dirFor(su, -1), hLen);
+            if (Math.abs(p[2] - planeZ) < 0.05) fpPts.push(p);
+            // Shadow only for rays that actually DESCEND to a wall below
+            // eye level; an upward-tilted camera's bottom rays would
+            // otherwise paint a dark shadow over empty space.
+            else if (p[2] < apex[2]) fpShadow.push([p[0], p[1], 0]);
+          }
+        }
+        // Fan-close the footprint through the apex's ground projection
+        // instead of a first-to-last chord: a bare <polygon> cut straight
+        // across buildings and collapsed to a line on flat walls. (The
+        // shadow stays an open arc — it is drawn as a dashed outline.)
+        if (fpPts.length >= 2) fpPts.unshift([apex[0], apex[1], 0]);
+        // Filled surfaces: ONLY the left (su=-1), right (su=+1) and bottom
+        // (sv=-1) planes — the FOV borders and the frustum floor. The top
+        // plane (ei 0, sv=+1) gets no fill, only its outline; the far end
+        // stays open. Quad strips between corresponding near/far samples
+        // (same index = same ray from the apex). Both endpoints of every
+        // connecting edge are raycast-clipped on that ray, so the mantle
+        // stops exactly at walls instead of fanning from the apex point
+        // through wall corners.
+        const surf = [];
+        for (let ei = 1; ei < 4; ei++) { // ei 0 = top plane: outline only
+          const ne = nearEdges[ei], fe = farEdges[ei];
+          for (let k = 0; k + 1 < ne.length && k + 1 < fe.length; k++) {
+            surf.push([ne[k].p, ne[k + 1].p, fe[k + 1].p, fe[k].p]);
+          }
+        }
+        // No separate ground footprint: the frustum floor is the bottom
+        // plane (sv=-1, filled above), clipped by rays to the ground.
+        // Hit flags for the dashed/solid line style: a segment touching an
+        // object (endpoint on a wall, or a split point inserted at a wall
+        // crossing) is drawn solid, all other segments dashed.
+        const onWall = function (p) {
+          for (let wi = 0; wi < walls.length; wi++) {
+            const w = walls[wi];
+            if (p[2] < w.z0 - 1e-6 || p[2] > w.z1 + 1e-6) continue;
+            const dx = w.x1 - w.x0, dy = w.y1 - w.y0, len2 = dx * dx + dy * dy;
+            if (len2 < 1e-12) continue;
+            let tt = ((p[0] - w.x0) * dx + (p[1] - w.y0) * dy) / len2;
+            tt = Math.max(0, Math.min(1, tt));
+            if (Math.hypot(p[0] - (w.x0 + tt * dx), p[1] - (w.y0 + tt * dy)) > 0.05) continue;
+            let inGap = false;
+            for (let gi = 0; gi < gaps.length; gi++) {
+              const g = gaps[gi];
+              if (p[0] >= Math.min(g.x0, g.x1) - 0.5 && p[0] <= Math.max(g.x0, g.x1) + 0.5 &&
+                  p[1] >= Math.min(g.y0, g.y1) - 0.5 && p[1] <= Math.max(g.y0, g.y1) + 0.5 &&
+                  p[2] >= g.z0 && p[2] <= g.z1) { inGap = true; break; }
+            }
+            if (!inGap) return true;
+          }
+          return false;
+        };
+        const segList = function (pts, closed) {
+          const out = [];
+          const nSeg = closed ? pts.length : pts.length - 1;
+          for (let i = 0; i < nSeg; i++) {
+            const a = pts[i], b = pts[(i + 1) % pts.length];
+            out.push({ a: a, b: b, hit: onWall(a) || onWall(b) });
+          }
+          return out;
+        };
+        // Occluder edges: cast a GRID of INTERIOR rays (not just the frustum
+        // perimeter — a wall hit only by interior rays, e.g. the greenhouse
+        // east wall, would otherwise never be seen). Each first-hit point
+        // marks the specific polygon EDGE it lies on (wall band) or, for
+        // roof hits, the nearest edge. Only those edges are drawn — the
+        // facing side of a building, not the whole footprint.
+        const occl = [];
+        if (!indoor && occRooms.length) {
+          const segDist = function (px, py, a, b) {
+            const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+            if (L2 < 1e-12) return Math.hypot(px - a[0], py - a[1]);
+            const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / L2));
+            return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+          };
+          const hitEdges = new Map(); // room -> Set(edgeIdx)
+          for (let gi = 0; gi < 9; gi++) {
+            for (let gj = 0; gj < 7; gj++) {
+              const su = -0.9 + 1.8 * (gi / 8), sv = -0.9 + 1.8 * (gj / 6);
+              const p = castDir.call(this, dirFor(su, sv), hLen);
+              for (const rr of occRooms) {
+                if (apex[2] < rr.top && pip(apex[0], apex[1], rr.pts)) continue; // own room (point-in-polygon, not bbox)
+                let bestEi = -1, bestD = 0.15;
+                for (let ei = 0; ei < rr.pts.length; ei++) {
+                  const d = segDist(p[0], p[1], rr.pts[ei], rr.pts[(ei + 1) % rr.pts.length]);
+                  if (d < bestD) { bestD = d; bestEi = ei; }
+                }
+                // Wall hit: ON an edge, z inside the wall band, at or below
+                // camera height (upward rays that climb over the eave into
+                // upper storeys do not block the view). Roof hit: strictly
+                // ABOVE the lid (z > top+0.05) and inside the footprint — a
+                // flat ceiling-plane hit (z == top) does NOT count.
+                const atCamHeight = p[2] <= apex[2] + 0.5;
+                const inBand = atCamHeight && p[2] >= rr.z0 - 0.05 && p[2] <= rr.top + 0.05;
+                const onSlope = atCamHeight && p[0] >= rr.x0 && p[0] <= rr.x1 && p[1] >= rr.y0 && p[1] <= rr.y1 && p[2] > rr.top + 0.05 && p[2] <= rr.ridge + 0.05;
+                // Plan-view occlusion: the ground rim belongs to the FIRST
+                // building the ray reaches in plan view. If the ray's xy path
+                // enters another room's footprint before the hit point (e.g.
+                // it flies over a lower intervening roof onto a detached
+                // outbuilding's east wall), suppress — at ground level that
+                // wall is hidden behind the intervening building.
+                let planBlocked = false;
+                if ((bestEi >= 0 && inBand) || onSlope) {
+                  const ddx = p[0] - apex[0], ddy = p[1] - apex[1];
+                  const LL = Math.hypot(ddx, ddy);
+                  if (LL > 1e-9) {
+                    const nSteps = Math.max(4, Math.ceil(LL / 0.5));
+                    outer: for (let s2 = 1; s2 < nSteps; s2++) { // strictly before the hit point
+                      const t = s2 / nSteps;
+                      const qx = apex[0] + ddx * t, qy = apex[1] + ddy * t;
+                      for (const o of occRooms) {
+                        if (o === rr) continue;
+                        if (apex[2] < o.top && pip(apex[0], apex[1], o.pts)) continue; // camera's own room
+                        if (qx < o.x0 || qx > o.x1 || qy < o.y0 || qy > o.y1) continue;
+                        let inside = false;
+                        for (let a2 = 0, b2 = o.pts.length - 1; a2 < o.pts.length; b2 = a2++) {
+                          const xi = o.pts[a2][0], yi = o.pts[a2][1], xj = o.pts[b2][0], yj = o.pts[b2][1];
+                          if ((yi > qy) !== (yj > qy) && qx < (xj - xi) * (qy - yi) / (yj - yi) + xi) inside = !inside;
+                        }
+                        if (inside) { planBlocked = true; break outer; }
+                      }
+                    }
+                  }
+                }
+                if (planBlocked) continue;
+                if ((bestEi >= 0 && inBand) || onSlope) {
+                  if (bestEi < 0) { // slope hit: nearest edge
+                    let bd = Infinity;
+                    for (let ei = 0; ei < rr.pts.length; ei++) { const d = segDist(p[0], p[1], rr.pts[ei], rr.pts[(ei + 1) % rr.pts.length]); if (d < bd) { bd = d; bestEi = ei; } }
+                  }
+                  if (!hitEdges.has(rr)) hitEdges.set(rr, new Set());
+                  hitEdges.get(rr).add(bestEi);
+                }
+              }
+            }
+          }
+          hitEdges.forEach(function (edges, rr) { occl.push({ pts: rr.pts, edges: [...edges] }); });
+        }
+        if (base.length >= 3 && surf.length) out.push({ surf: surf, base: base, near: near, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex,
+          corners: farEdges.map(function (e) { return e[0].p; }),
+          fp: fpPts.length >= 3 ? fpPts : null, fpShadow: fpShadow.length >= 3 ? fpShadow : null,
+          occl: occl,
+          baseSegs: segList(base, true) });
+        coneIdx++;
       });
     });
-    return out.length ? out : null;
-  }
-
-  // Cone as an explicit point fan (apex + arc), clipped by walls via _rayCast —
-  // the point form of _clippedCone, so the 3D overlay can project each vertex.
-  _conePointsEditor(cam, geo) {
-    const cx = cam.x, cy = cam.y, ang = cam.angle != null ? cam.angle : 270,
-          fov = cam.fov != null ? cam.fov : 90, rng = Math.max(cam.range != null ? cam.range : 55, 5);
-    const N = Math.max(24, Math.round(fov / 3)), a0 = (ang - fov / 2) * Math.PI / 180, step = (fov * Math.PI / 180) / N;
-    const hasWalls = geo && geo.walls && geo.walls.length;
-    const pts = [[cx, cy]];
-    for (let i = 0; i <= N; i++) {
-      const a = a0 + i * step, dist = hasWalls ? this._rayCast(cx, cy, a, rng, geo) : rng;
-      pts.push([cx + dist * Math.cos(a), cy + dist * Math.sin(a)]);
-    }
-    return pts;
+    const res = out.length ? out : null;
+    this._cones3dCache = { key: cacheKey, res };
+    return res;
   }
 
   // Line-of-sight geometry (walls + opening gaps) from the SAVED plan, mirroring
@@ -7166,17 +8757,27 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const plan = (this._getFloorPlan() || {})[floor];
     const rooms = (plan && plan.rooms) || [];
     const walls = [], gaps = [];
+    // Per-room top (feet): explicit z1_ft wins, then height_ft above the
+    // storey floor, then the storey default ceiling — same rule as the 3D
+    // renderer (_roomTop). Walls carry their room's top so low buildings
+    // (greenhouse, sheds) block rays only up to their real height instead of
+    // the full storey ceiling.
+    const zr = this._storeyZ(floor, this._houseSpec());
     rooms.forEach(r => {
       if (r.type === 'stairs' || r.type === 'door' || r.type === 'outdoor') return;
+      const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? zr[0] + r.height_ft : zr[1]);
       const rp = this._zonePoints(r);
-      for (let i = 0; i < rp.length; i++) { const a = rp[i], b = rp[(i + 1) % rp.length]; walls.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1] }); }
+      for (let i = 0; i < rp.length; i++) { const a = rp[i], b = rp[(i + 1) % rp.length]; walls.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1], z1: top }); }
     });
     ((this._getFloorElements() || {})[floor] || []).forEach(e => {
       if (e.type !== 'door' && e.type !== 'window') return;
       const a = this._openingAnchorRooms(rooms, e);
       if (!a) return;
       const ow = e.w || 20;
-      gaps.push({ x0: a.x - a.ux * ow / 2, y0: a.y - a.uy * ow / 2, x1: a.x + a.ux * ow / 2, y1: a.y + a.uy * ow / 2 });
+      // kind is load-bearing: _house3dWalls3d lifts windows to a 3–7 ft
+      // sill band (doors stay 0–7 ft); without it every window acted as a
+      // full-height door gap.
+      gaps.push({ x0: a.x - a.ux * ow / 2, y0: a.y - a.uy * ow / 2, x1: a.x + a.ux * ow / 2, y1: a.y + a.uy * ow / 2, kind: e.type });
     });
     return { walls, gaps };
   }
@@ -7300,6 +8901,22 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         this._renderHouse3d();
       });
     });
+    const scrubRange = this.shadowRoot.getElementById('house3d-scrub-range');
+    if (scrubRange && !scrubRange._wired) {
+      scrubRange._wired = true;
+      scrubRange.addEventListener('input', (e) => {
+        this._applyHouse3dScrub(parseInt(e.currentTarget.value, 10) || 0);
+      });
+    }
+    const scrubNow = this.shadowRoot.getElementById('house3d-scrub-now');
+    if (scrubNow && !scrubNow._wired) {
+      scrubNow._wired = true;
+      scrubNow.addEventListener('click', () => {
+        const r = this.shadowRoot.getElementById('house3d-scrub-range');
+        if (r) r.value = '0';
+        this._applyHouse3dScrub(0);
+      });
+    }
     const sel = this.shadowRoot.getElementById('res-style-sel');
     if (sel && !sel._wired) {
       sel._wired = true;
@@ -7498,9 +9115,26 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     let dragging = false, lastX = 0, startX = 0, startY = 0, axis = null, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._renderHouse3d(); }); };
     const pt = (e) => (e.touches && e.touches[0] ? e.touches[0] : e);
+    // Cursor px -> viewBox units, so a pan drag tracks the pointer 1:1
+    // regardless of zoom / element size.
+    // preserveAspectRatio="meet" (default): see editor drag — 1:1 pan needs
+    // max(w, h) ratios, not just vb[2]/width.
+    const panScale = () => { const svg = scene.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && r.height && vb[2] && vb[3]) ? Math.max(vb[2] / r.width, vb[3] / r.height) : 1; };
+    let rightDrag = false;   // captured in mousedown: e.button is always 0 in mousemove
     const move = (e) => {
       if (!dragging) return;
       const p = pt(e);
+      // Pan mode (toolbar toggle), Shift-drag, or right-drag: translate the
+      // view instead of orbiting.
+      if ((this._panOn && this._panOn.residence) || e.shiftKey || rightDrag) {
+        if (e.cancelable) e.preventDefault();
+        const k = panScale();
+        this._house3dPan = this._house3dPan || [0, 0];
+        this._house3dPan[0] += (p.clientX - lastX) * k;
+        this._house3dPan[1] += (p.clientY - (this._lastDragY == null ? p.clientY : this._lastDragY)) * k;
+        lastX = p.clientX; this._lastDragY = p.clientY;
+        schedule(); return;
+      }
       // On touch, decide the gesture's axis once: horizontal rotates the model,
       // vertical is a page scroll — so dragging up/down the phone never fights
       // the model, and a sideways drag never scrolls the page mid-rotation.
@@ -7521,19 +9155,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       schedule();
     };
     const up = () => {
-      dragging = false; axis = null; scene.classList.remove('dragging');
+      dragging = false; axis = null; rightDrag = false; scene.classList.remove('dragging');
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
       window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up);
     };
     const down = (e) => {
       if (this._viewLock && this._viewLock.residence) return;   // #717: locked view ignores drag-rotation
       const p = pt(e);
-      dragging = true; axis = null; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
+      dragging = true; axis = null; rightDrag = e.button === 2; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
       scene.classList.add('dragging');
       window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
       window.addEventListener('touchmove', move, { passive: false });   // non-passive: rotation can block scroll
       window.addEventListener('touchend', up);
     };
+    scene.addEventListener('contextmenu', (e) => e.preventDefault());   // right-drag pans
     scene.addEventListener('mousedown', (e) => { down(e); e.preventDefault(); });
     scene.addEventListener('touchstart', (e) => down(e), { passive: true });
   }
@@ -7620,6 +9255,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
       + '<button class="ctrl' + (this._fpEditMode ? ' warn' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
+      + '<button class="ctrl' + (this._fpGhostFloors !== false ? ' primary' : '') + '" id="fp-ghost-floors" style="padding:4px 10px;font-size:9px;" title="' + this._t("Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle") + '">' + this._t("\u2191\u2193 Floors") + '</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Edit (orange) = move objects</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas">';
     html += this._renderEditableSVG(plan, floor);
@@ -7835,7 +9471,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const lens = (c.fov_lens != null && isFinite(c.fov_lens)) ? c.fov_lens : 2.8;
     const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '7.7';
     const hLens = this._camFovFromLens(lens, parseFloat(sensor));
-    const hDiag = this._camFovDiagToHorizontal(110, 16, 9);
+    const _asp = c.fov_aspect || '16:9';
+    const hDiag = this._camFovDiagToHorizontal(110, ..._asp.split(':').map(Number));
     return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
       + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens fp-num" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
@@ -7846,7 +9483,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl cam-fh-preset" data-mm="3.6" data-ci="' + i + '">Standard 3.6mm</button>'
       + '<button class="ctrl cam-fh-preset" data-mm="6" data-ci="' + i + '">Tele 6mm</button></div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal <input class="cam-fh-diag fp-num" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">\u00b0</label>'
-      + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9">16:9</option><option value="4:3">4:3</option></select></label>'
+      + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9"' + (_asp === '16:9' ? ' selected' : '') + '>16:9</option><option value="4:3"' + (_asp === '4:3' ? ' selected' : '') + '>4:3</option></select></label>'
       + '<span class="cam-fh-diag-out">\u2192 <b>' + (hDiag != null ? Math.round(hDiag * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
       + '<button class="ctrl cam-fh-apply-diag" data-ci="' + i + '">Apply</button></div>'
       + '<div class="fp-bg-row"><button class="ctrl cam-fh-default" data-ci="' + i + '">No idea? Use default 100\u00b0 (estimated)</button></div>'
@@ -8713,18 +10350,35 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       }
     }
 
-    // Ghost of the floor directly below — a red footprint reference so this floor's
-    // rooms can be kept within it (v7.94.0). Enclosed rooms only (not outdoor zones).
-    var _below = this._floorBelow(floor), _belowRooms = [];
-    if (_below) { try { _belowRooms = ((this._getEditingPlan()[_below] || {}).rooms || []).filter(function (r) { return r.type !== 'outdoor'; }); } catch (_) { _belowRooms = []; } }
-    if (_belowRooms.length) {
-      var _gbx = 1e9, _gby = 1e9;
-      _belowRooms.forEach(function (r) {
-        var gp = (r.points && r.points.length >= 3) ? r.points : [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
-        gp.forEach(function (p) { if (p[0] < _gbx) _gbx = p[0]; if (p[1] < _gby) _gby = p[1]; });
-        svg += '<path d="' + gp.map(function (p, k) { return (k ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + ' Z" fill="none" stroke="rgba(255,90,90,0.45)" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"/>';
-      });
-      svg += '<text x="' + _gbx.toFixed(1) + '" y="' + (_gby - 3).toFixed(1) + '" fill="rgba(255,120,120,0.85)" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">\u2193 ' + _below.toUpperCase() + ' BELOW (stay within)</text>';
+    // Ghosts of the OTHER storeys — dashed footprint references so this floor's
+    // rooms can be kept within / aligned to the floors around them. Red = the
+    // floor directly below; yellow = every floor above. Opt-in via the
+    // "Floors \u2191\u2193" toggle (default ON, matching the old always-on below ghost).
+    // Enclosed rooms only (not outdoor zones).
+    if (this._fpGhostFloors !== false) {
+      const _placedLabels = []; // {x1, x2, y} — ghost labels must not stack when storeys share a top-left corner
+      const _ghostDraw = (fk, stroke, label, labelFill) => {
+        var rooms = [];
+        try { rooms = ((this._getEditingPlan()[fk] || {}).rooms || []).filter(function (r) { return r.type !== 'outdoor'; }); } catch (_) { rooms = []; }
+        if (!rooms.length) return;
+        var _gbx = 1e9, _gby = 1e9;
+        rooms.forEach(function (r) {
+          const x = r.x || 0, y = r.y || 0, w = r.w || 0, h = r.h || r.d || 0;
+          var gp = (r.points && r.points.length >= 3) ? r.points : [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+          gp.forEach(function (p) { if (p[0] < _gbx) _gbx = p[0]; if (p[1] < _gby) _gby = p[1]; });
+          svg += '<path d="' + gp.map(function (p, k) { return (k ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + ' Z" fill="none" stroke="' + stroke + '" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"/>';
+        });
+        // Label above the footprint's top-left corner; step up while it
+        // collides with a previously placed ghost label (aligned storeys).
+        const estW = label.length * 2.6;
+        var lx = _gbx, ly = _gby - 3;
+        while (_placedLabels.some(p => Math.abs(p.y - ly) < 6 && lx < p.x2 && lx + estW > p.x1)) ly -= 7;
+        _placedLabels.push({ x1: lx, x2: lx + estW, y: ly });
+        svg += '<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" fill="' + labelFill + '" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">' + label + '</text>';
+      };
+      var _belowGhost = this._floorBelow(floor);
+      if (_belowGhost) _ghostDraw(_belowGhost, 'rgba(255,90,90,0.45)', '\u2193 ' + _belowGhost.toUpperCase() + ' BELOW (stay within)', 'rgba(255,120,120,0.85)');
+      this._floorsAbove(floor).forEach(function (afk) { _ghostDraw(afk, 'rgba(255,207,90,0.55)', '\u2191 ' + afk.toUpperCase() + ' ABOVE', 'rgba(255,220,120,0.9)'); });
     }
 
     // Rooms
@@ -9122,6 +10776,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <div class="res-stat-i"><label>OCCUPIED</label><b id="res-occ">—</b></div>
           </div>
         </div>
+      </div>
+
+      <div class="house3d-scrub" id="house3d-scrub" hidden>
+        <button class="house3d-scrub-now" id="house3d-scrub-now" title="Back to now">Now</button>
+        <input class="house3d-scrub-range" id="house3d-scrub-range" type="range" min="0" max="0" value="0" step="1" aria-label="Forecast hour">
+        <span class="house3d-scrub-label" id="house3d-scrub-label">Now</span>
       </div>
 
       <div class="dom-info">
@@ -10845,6 +12505,7 @@ ${this._renderExcludedEntities(d)}
       "Household": "home",
       "Awareness": "cameras",
       "Devices": "home",
+      "3D Weather": "home",
     };
     // Inline stroke icons per sub-section (stroke:currentColor so they inherit
     // the button's active/hover colour). floorplan/governance have no grid cards
@@ -12423,6 +14084,13 @@ ${this._renderExcludedEntities(d)}
       this._rerenderFloorEditor();
       this._toast(this._fpEditMode ? 'Edit mode: drag moves objects' : 'Pan mode: drag pans the map, click selects', 'ok');
     });
+    const fpGhost = this.shadowRoot.querySelector("#fp-ghost-floors");
+    if (fpGhost) fpGhost.addEventListener("click", () => {
+      this._fpGhostFloors = !(this._fpGhostFloors !== false);
+      try { window.localStorage.setItem('jarvis_fp_ghost_floors', this._fpGhostFloors ? '1' : '0'); } catch (_) {}
+      this._rerenderFloorEditor();
+      this._toast(this._fpGhostFloors ? this._t('Other storeys shown as dashed outlines (red below / yellow above)') : this._t('Other-storey outlines hidden'), 'ok');
+    });
     // Collapsible side sections persist their open state.
     this.shadowRoot.querySelectorAll('.fp-side-sec').forEach(d => {
       d.addEventListener('toggle', () => {
@@ -12975,7 +14643,9 @@ ${this._renderExcludedEntities(d)}
       const parts = aEl.value.split(':').map(Number);
       const h = this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]);
       out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
-      _fhLive(ci, h, 'diagonal');
+      // Persist the aspect so non-16:9 sensors take effect in the 3D
+      // cone's vertical-FOV derivation (_house3dCameraCones).
+      _fhLive(ci, h, 'diagonal', { fov_aspect: aEl.value });
     };
     this.shadowRoot.querySelectorAll('.cam-fh-lens, .cam-fh-sensor').forEach(el => el.addEventListener('input', () => _fhLensOut(el.getAttribute('data-ci'))));
     this.shadowRoot.querySelectorAll('.cam-fh-diag, .cam-fh-aspect').forEach(el => el.addEventListener('input', () => _fhDiagOut(el.getAttribute('data-ci'))));
@@ -13001,7 +14671,7 @@ ${this._renderExcludedEntities(d)}
       const dEl = panel.querySelector('.cam-fh-diag'), aEl = panel.querySelector('.cam-fh-aspect');
       if (!dEl || !aEl) return;
       const parts = aEl.value.split(':').map(Number);
-      _fhApply(_fhCam(ci), this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]), 'diagonal');
+      _fhApply(_fhCam(ci), this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]), 'diagonal', { fov_aspect: aEl.value });
     }));
     this.shadowRoot.querySelectorAll('.cam-fh-default').forEach(b => b.addEventListener('click', () => {
       _fhApply(_fhCam(b.getAttribute('data-ci')), 100, 'default');
@@ -17098,11 +18768,45 @@ ${this._renderExcludedEntities(d)}
     box-shadow: 0 6px 18px rgba(0,0,0,0.4); pointer-events: auto; }
   .nav-b { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: rgba(160,235,250,0.85); cursor: pointer; transition: background .15s, color .15s; }
   .nav-b:hover { background: rgba(0,242,254,0.14); color: var(--cyan, #00f2fe); }
+  .nav-b.on { background: rgba(255,170,60,0.18); color: #ffaa3c; }   /* pan mode active */
   .nav-b:active { transform: scale(0.94); }
   .nav-b.off { color: rgba(160,235,250,0.3); }
   .nav-b.off svg { stroke-dasharray: 2 2; }
   .nav-sep { width: 1px; height: 18px; background: rgba(0,242,254,0.2); margin: 0 4px; }
   .fp-3d-preview + .nav3d .viewcube { width: 72px; height: 72px; bottom: 50px; }
+  .house3d-scrub {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 2px 0;
+  }
+  .house3d-scrub[hidden] { display: none; }
+  .house3d-scrub-now {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    color: var(--text-2);
+    background: rgba(5, 12, 24, 0.8);
+    border: 1px solid rgba(120, 160, 210, 0.25);
+    border-radius: 6px;
+    padding: 3px 9px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .house3d-scrub-now:hover { color: #e8f0fb; }
+  .house3d-scrub-range {
+    flex: 1 1 auto;
+    min-width: 80px;
+    accent-color: #6ab6ff;
+    cursor: pointer;
+  }
+  .house3d-scrub-label {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+    min-width: 46px;
+    text-align: right;
+  }
   .house3d-scene {
     width: 100%;
     height: 450px;

@@ -531,6 +531,57 @@ setTimeout(async () => {
     ["3D wall snap: nearly-touching rooms align in feet plan (seamless walls)", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'A', type: 'room', x: 0, y: 0, w: 50, h: 40 }, { name: 'B', type: 'room', x: 52.5, y: 0, w: 50, h: 40 } ] } }; const feet = el._planToFeet(el._getEditingPlan()); const a = feet['1f'][0], b = feet['1f'][1]; const closed = Math.abs((a.x + a.w) - b.x) < 0.001; el._editingPlan = { '1f': { rooms: [ { name: 'A', type: 'room', x: 0, y: 0, w: 50, h: 40 }, { name: 'C', type: 'room', x: 110, y: 0, w: 50, h: 40 } ] } }; const f2 = el._planToFeet(el._getEditingPlan()); const apart = Math.abs((f2['1f'][0].x + f2['1f'][0].w) - f2['1f'][1].x) > 5; el._editingPlan = sp; return closed && apart; } catch (e) { return false; } })()],
     ["i18n swap: translates standalone labels, leaves mixed/dynamic strings", (() => { try { const save = el._uiStrings; el._uiStrings = { "General": "Général", "Settings": "Paramètres", "Satellite → Speaker": "Satellite → Enceinte" }; const div = document.createElement("div"); div.innerHTML = '<span>General</span><button>Settings</button><span>Satellite → Speaker</span><span>Occupied 5/14</span>'; el._localizeDOM(div); const sp = div.querySelectorAll("span"); const ok = sp[0].textContent === "Général" && div.querySelector("button").textContent === "Paramètres" && sp[1].textContent === "Satellite → Enceinte" && sp[2].textContent === "Occupied 5/14"; el._uiStrings = save; return ok; } catch (e) { return false; } })()],
     ["floor-below ghost: 2f editor shows 1f footprint outline (red), zones excluded", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'Living', type: 'room', x: 0, y: 0, w: 120, h: 80 }, { name: 'Garage', type: 'room', x: 120, y: 0, w: 60, h: 80 }, { name: 'Yard', type: 'outdoor', x: 0, y: 100, w: 180, h: 100 } ] }, '2f': { rooms: [ { name: 'Master', type: 'room', x: 10, y: 10, w: 80, h: 60 } ] } }; const svg = el._renderEditableSVG({ '2f': el._editingPlan['2f'] }, '2f'); const ghosts = (svg.match(/stroke="rgba\(255,90,90,0\.45\)"/g) || []).length; const fb = el._floorBelow('2f') === '1f' && el._floorBelow('bsmt') === null; el._editingPlan = sp; return ghosts === 2 && /1F BELOW/.test(svg) && fb; } catch (e) { return false; } })()],
+    ["ghost above-floors: _floorsAbove ordering + yellow 2f/attic ghosts, outdoor excluded", (() => { try {
+      const sp = el._editingPlan, prev = el._fpGhostFloors;
+      el._editingPlan = {
+        '1f': { rooms: [{ name: 'Living', type: 'room', x: 10, y: 10, w: 80, h: 60 }] },
+        '2f': { rooms: [{ name: 'Master', type: 'room', x: 0, y: 0, w: 120, h: 80 }, { name: 'Yard', type: 'outdoor', x: 0, y: 100, w: 180, h: 100 }] },
+        'attic': { rooms: [{ name: 'Loft', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+      };
+      el._fpGhostFloors = true;
+      const svg = el._renderEditableSVG({ '1f': el._editingPlan['1f'] }, '1f');
+      const yellow = (svg.match(/stroke="rgba\(255,207,90,0\.55\)"/g) || []).length;
+      el._fpGhostFloors = prev; el._editingPlan = sp;
+      return JSON.stringify(el._floorsAbove('1f')) === '["2f","attic"]' && el._floorsAbove('attic').length === 0
+        && yellow === 2 && /↑ 2F ABOVE/.test(svg) && /↑ ATTIC ABOVE/.test(svg);
+    } catch (e) { return false; } })()],
+    ["ghost labels: aligned storeys get non-overlapping label y coords", (() => { try {
+      const sp = el._editingPlan, prev = el._fpGhostFloors;
+      el._editingPlan = {
+        'bsmt': { rooms: [{ name: 'Cellar', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+        '1f': { rooms: [{ name: 'Living', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+        '2f': { rooms: [{ name: 'Master', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+        'attic': { rooms: [{ name: 'Loft', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+      };
+      el._fpGhostFloors = true;
+      const svg = el._renderEditableSVG({ '1f': el._editingPlan['1f'] }, '1f');
+      const ys = [...svg.matchAll(/<text[^>]*y="(-?[\d.]+)"[^>]*>(?:↑|↓)/g)].map(m => parseFloat(m[1]));
+      el._fpGhostFloors = prev; el._editingPlan = sp;
+      return ys.length === 3 && ys.every((y, i) => ys.slice(i + 1).every(o => Math.abs(o - y) >= 6));
+    } catch (e) { return false; } })()],
+    ["ghost toggle: clicking #fp-ghost-floors hides red + yellow ghosts, persists to localStorage", (() => { try {
+      // Mount the editor in a scratch container (append, don't clobber the
+      // live shadowRoot — that would drop drag wiring on existing nodes).
+      const prevState = el._fpGhostFloors;
+      try { window.localStorage.removeItem('jarvis_fp_ghost_floors'); } catch (_) {}
+      el._fpGhostFloors = true;
+      const host = document.createElement('div');
+      host.innerHTML = '<div class="fp-editor" id="fp-editor-wrap">' + el._renderFloorPlanEditor(el._data()) + '</div>';
+      el.shadowRoot.appendChild(host);
+      el._wireFloorPlanControls();
+      const btn = host.querySelector('#fp-ghost-floors');
+      if (!btn) throw new Error('no ghost toggle button');
+      btn.click();
+      const flipped = el._fpGhostFloors === false;
+      const wrap = host.querySelector('#fp-editor-wrap');
+      const hidden = !/rgba\(255,90,90,0\.45\)/.test(wrap.innerHTML)
+        && !/rgba\(255,207,90,0\.55\)/.test(wrap.innerHTML);
+      const stored = window.localStorage.getItem('jarvis_fp_ghost_floors');
+      host.remove();
+      el._fpGhostFloors = prevState;
+      try { window.localStorage.removeItem('jarvis_fp_ghost_floors'); } catch (_) {}
+      return flipped && stored === '0' && hidden;
+    } catch (e) { return false; } })()],
     ["3b-1 polygon room in 3D: points carried to feet + preview renders", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'LRoom', type: 'room', x: 0, y: 0, w: 60, h: 60, points: [[0, 0], [60, 0], [60, 30], [30, 30], [30, 60], [0, 60]] } ] } }; const feet = el._planToFeet(el._getEditingPlan()); const r = feet['1f'][0]; const carried = Array.isArray(r.points) && r.points.length === 6 && r.points[1][0] === 12; const svg = el._renderEditorPreview(); el._editingPlan = sp; return carried && svg.length > 100; } catch (e) { return false; } })()],
     ["polygon rooms (3a): reshape materializes points + renders polygon + bbox syncs", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'Den', type: 'room', x: 10, y: 20, w: 40, h: 30 } ] } }; const rm = el._editingPlan['1f'].rooms[0]; el._ensureZonePoints(rm); const mat = rm.points.length === 4; rm.points[2] = [80, 80]; el._syncRoomBBox(rm); const bbox = rm.x === 10 && rm.y === 20 && rm.w === 70 && rm.h === 60; const svg = el._renderEditableSVG({ '1f': { rooms: el._editingPlan['1f'].rooms } }, '1f'); const poly = /class="fp-zone-path"/.test(svg) && (svg.match(/fp-zone-vtx/g) || []).length === 4; el._editingPlan = sp; return mat && bbox && poly; } catch (e) { return false; } })()],
     ["polygonal outdoor zones: render, point-in-poly, coverage", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'House', x: 0, y: 0, w: 100, h: 80, type: 'room' }, { name: 'Yard', type: 'outdoor', points: [[0, 100], [200, 100], [200, 200], [100, 200], [100, 300], [0, 300]] } ] } }; const svg = el._renderEditableSVG({ '1f': { rooms: el._editingPlan['1f'].rooms } }, '1f'); const polyOk = /class="fp-zone-path"/.test(svg) && (svg.match(/fp-zone-vtx/g) || []).length === 6; const pipOk = el._pointInPoly(50, 150, el._editingPlan['1f'].rooms[1].points) && !el._pointInPoly(150, 250, el._editingPlan['1f'].rooms[1].points); const cov = el._computeCoverage('1f', { x: 50, y: 150, angle: 90, fov: 170, range: 300, indoor: false }); const ez = el._ensureZonePoints({ x: 10, y: 10, w: 20, h: 20, type: 'outdoor' }); el._editingPlan = sp; return polyOk && pipOk && (cov.Yard || 0) > 0 && ez.length === 4; } catch (e) { return false; } })()],
@@ -567,7 +618,7 @@ setTimeout(async () => {
     ["3D residence is rotatable (drag wired)", r.querySelector("#house3d-scene")?._house3dWired === true],
     ["#676 Residence overlay toggles present (Devices / Cameras)", /res-overlay-tog/.test(rhtml) && /data-overlay="devices"/.test(rhtml) && /data-overlay="cameras"/.test(rhtml)],
     ["#676 device pins convert editor units → feet with live state", (() => { try { const sc = el._liveData.config.floor_plan_entities; el._liveData.config.floor_plan_entities = JSON.stringify({ "1f": [{ e: "light._ov", x: 50, y: 40 }] }); el._hass.states["light._ov"] = { state: "on", attributes: { friendly_name: "Ov Lamp" } }; const pins = el._house3dDevicePins("all"); el._liveData.config.floor_plan_entities = sc; delete el._hass.states["light._ov"]; return Array.isArray(pins) && pins.length === 1 && Math.abs(pins[0].x - 10) < 0.001 && Math.abs(pins[0].y - 8) < 0.001 && pins[0].val === "ON" && pins[0].floor === "1f"; } catch (e) { return false; } })()],
-    ["#676 camera cones ray-cast to feet point fans", (() => { try { const sc = el._liveData.config.floor_plan_cameras; el._liveData.config.floor_plan_cameras = JSON.stringify({ "1f": [{ x: 60, y: 40, angle: 270, fov: 90, range: 40 }] }); const cones = el._house3dCameraCones("all"); el._liveData.config.floor_plan_cameras = sc; return Array.isArray(cones) && cones.length === 1 && cones[0].pts.length >= 3 && cones[0].floor === "1f" && Math.abs(cones[0].pts[0][0] - 12) < 0.001; } catch (e) { return false; } })()],
+    ["#676 camera cones ray-cast to feet frustums", (() => { try { const sc = el._liveData.config.floor_plan_cameras; el._liveData.config.floor_plan_cameras = JSON.stringify({ "1f": [{ x: 60, y: 40, angle: 270, fov: 90, range: 40 }] }); const cones = el._house3dCameraCones("all"); el._liveData.config.floor_plan_cameras = sc; return Array.isArray(cones) && cones.length === 1 && cones[0].base.length >= 3 && cones[0].surf.length > 0 && Math.abs(cones[0].apex[0] - 12) < 0.001; } catch (e) { return false; } })()],
     ["#676 overlay draws iso-dev-pin + iso-cam-cone on the model ONLY when toggled on", (() => { try { const scE = el._liveData.config.floor_plan_entities, scC = el._liveData.config.floor_plan_cameras, sf = el._currentFloor, sd = el._house3dShowDevices, scm = el._house3dShowCameras; el._liveData.config.floor_plan_entities = JSON.stringify({ "1f": [{ e: "light._ov", x: 50, y: 40 }] }); el._liveData.config.floor_plan_cameras = JSON.stringify({ "1f": [{ x: 60, y: 40, angle: 270, fov: 90, range: 40 }] }); el._hass.states["light._ov"] = { state: "on", attributes: { friendly_name: "Ov Lamp" } }; el._currentFloor = "all"; el._house3dShowDevices = false; el._house3dShowCameras = false; el._renderHouse3d(); const off = el.shadowRoot.querySelector("#res-iso svg").innerHTML; el._house3dShowDevices = true; el._house3dShowCameras = true; el._renderHouse3d(); const on = el.shadowRoot.querySelector("#res-iso svg").innerHTML; el._liveData.config.floor_plan_entities = scE; el._liveData.config.floor_plan_cameras = scC; el._currentFloor = sf; el._house3dShowDevices = sd; el._house3dShowCameras = scm; delete el._hass.states["light._ov"]; el._renderHouse3d(); return !/iso-dev-pin/.test(off) && !/iso-cam-cone/.test(off) && /iso-dev-pin/.test(on) && /iso-cam-cone/.test(on); } catch (e) { return false; } })()]
   );
 
@@ -2362,13 +2413,15 @@ setTimeout(async () => {
     );
   }
 
-  // ── Tier 1: live 3D weather overlay on Residence tab ──
+  // ── Tier 1 & Tier 2: live 3D weather overlay + celestial backdrop + scene grading on Residence tab ──
   {
     const prevTab = el._currentTab;
+    const prevFloor = el._currentFloor;
     const prevWx = el._hass.states["weather.home"];
     const prevSun = el._hass.states["sun.sun"];
     try { window.localStorage.removeItem("jarvis_house3d_wx"); } catch (_) {}
     el._house3dShowWeather = true;
+    el._currentFloor = "all";
     el._hass.states["weather.home"] = { state: "rainy", attributes: { cloud_coverage: 85, wind_speed: 20 } };
     el._hass.states["sun.sun"] = { state: "above_horizon", attributes: { elevation: 30, azimuth: 160 } };
     el._currentTab = "residence";
@@ -2393,14 +2446,58 @@ setTimeout(async () => {
     const orbitUpdatesSun = !!(sunX0 && sunX90 && sunX0 !== sunX90);
     el._house3dTheta = prevTheta;
 
-    let toggleOffOk = false, toggleOnOk = false;
+    // Tier 2: celestial backdrop + baked architectural palette grading (golden hour vs off)
+    el._hass.states["weather.home"] = { state: "sunny", attributes: { cloud_coverage: 5 } };
+    el._hass.states["sun.sun"] = { state: "above_horizon", attributes: { elevation: 7, azimuth: 255 } };
+    el.hass = el._hass;
+    const celGoldenOk = !!(scene && scene.getAttribute("data-jwx-mood") === "golden" &&
+      scene.querySelector(".jwx3d-celestial .jwx3d-sun-disc"));
+    const svgGraded = el.shadowRoot.querySelector("#res-iso svg")?.innerHTML || "";
+
+    let toggleOffOk = false, toggleOnOk = false, ungradedDiffers = false;
     if (wxBtn && scene) {
       wxBtn.click();
+      const svgPlain = el.shadowRoot.querySelector("#res-iso svg")?.innerHTML || "";
+      ungradedDiffers = !!(svgGraded && svgPlain && svgGraded !== svgPlain);
       toggleOffOk = !wxBtn.classList.contains("active") && !scene.hasAttribute("data-jwx-on") &&
         window.localStorage.getItem("jarvis_house3d_wx") === "0";
       wxBtn.click();
       toggleOnOk = wxBtn.classList.contains("active") && scene.hasAttribute("data-jwx-on") &&
         window.localStorage.getItem("jarvis_house3d_wx") === "1";
+    }
+
+    // Tier 4: /jarvis forecast scrubber — fetched hourly forecast → scrub frames
+    let scrubShows = false, scrubSpans = false, scrubToHour = false, scrubNowBack = false;
+    {
+      const prevCW = el._hass.callWS;
+      el._hass.callWS = async (m) => {
+        if (m && m.type === "call_service" && m.domain === "weather" && m.service === "get_forecasts") {
+          return { response: { "weather.home": { forecast: [
+            { datetime: "2026-12-31T19:00:00+00:00", condition: "partlycloudy", temperature: 4, cloud_coverage: 40, wind_speed: 12, wind_speed_unit: "km/h" },
+            { datetime: "2026-12-31T20:00:00+00:00", condition: "rainy", temperature: 3, precipitation: 1.4, precipitation_unit: "mm", wind_speed: 20, wind_speed_unit: "km/h" },
+            { datetime: "2026-12-31T21:00:00+00:00", condition: "snowy", temperature: 0, precipitation: 0.8, precipitation_unit: "mm", wind_speed: 8, wind_speed_unit: "km/h" },
+          ] } } };
+        }
+        return prevCW ? prevCW(m) : null;
+      };
+      el._liveData.config.weather3d_weather_entity = "weather.home";
+      el._house3dFcEntity = null; el._house3dFcAt = 0;   // bypass the 15-min throttle for the test
+      el._syncHouse3dWeather();
+      await new Promise(r => setTimeout(r, 40));          // let the forecast fetch resolve
+      const bar = el.shadowRoot.getElementById("house3d-scrub");
+      const range = el.shadowRoot.getElementById("house3d-scrub-range");
+      scrubShows = !!(bar && !bar.hidden);
+      scrubSpans = !!(range && Number(range.max) === 3);
+      if (range) {
+        range.value = "2";
+        range.dispatchEvent(new window.Event("input", { bubbles: true }));
+        scrubToHour = el._house3dWxCtl.getScrubState().index === 2 && el._house3dWxCtl.getState().sample.condition === "rainy";
+        const nowBtn = el.shadowRoot.getElementById("house3d-scrub-now");
+        if (nowBtn) nowBtn.click();
+        scrubNowBack = el._house3dWxCtl.getScrubState().index === 0;
+      }
+      delete el._liveData.config.weather3d_weather_entity;
+      el._hass.callWS = prevCW;
     }
 
     el._currentTab = "dashboard";
@@ -2409,6 +2506,7 @@ setTimeout(async () => {
 
     if (prevWx === undefined) delete el._hass.states["weather.home"]; else el._hass.states["weather.home"] = prevWx;
     if (prevSun === undefined) delete el._hass.states["sun.sun"]; else el._hass.states["sun.sun"] = prevSun;
+    el._currentFloor = prevFloor;
     el._currentTab = prevTab;
 
     checks.push(
@@ -2417,7 +2515,13 @@ setTimeout(async () => {
       ["3D weather: #house3d-scene mounts back/front layers and tracks rainy HA state", mountedRain],
       ["3D weather: hass state update switches condition to snowy without full re-render", updatedSnow],
       ["3D weather: orbiting Residence updates --jwx-sun-x immediately", orbitUpdatesSun],
+      ["3D weather (Tier 2): golden-hour celestial arc + sun disc renders in backdrop", celGoldenOk],
+      ["3D weather (Tier 2): baked scene grading tints 3D house and resets when toggled off", ungradedDiffers],
       ["3D weather: Weather toggle disables/re-enables overlay and persists localStorage", toggleOffOk && toggleOnOk],
+      ["3D weather (Tier 4): /jarvis forecast scrubber shows once the hourly forecast loads", scrubShows],
+      ["3D weather (Tier 4): panel scrubber range spans the fetched forecast hours", scrubSpans],
+      ["3D weather (Tier 4): scrubbing to hour 2 grades the forecast condition (rainy)", scrubToHour],
+      ["3D weather (Tier 4): the Now button returns the panel scrubber to live", scrubNowBack],
       ["3D weather: leaving Residence tab cleans up stage controller", cleanedOffTab],
     );
   }

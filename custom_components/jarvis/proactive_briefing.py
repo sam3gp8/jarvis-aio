@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -113,6 +114,9 @@ class _ProactiveState:
     unsub_presence: Optional[object] = None
     unsub_timer: Optional[object] = None
     security_events: list = field(default_factory=list)  # timestamps
+    tracker_last_away: dict = field(default_factory=dict)  # entity -> (seconds, epoch)
+    non_resident_names: tuple = ()
+    non_resident_checked_at: float = 0.0
     last_briefing_time: float = 0.0
     last_arrival_briefing: float = 0.0
     running: bool = False
@@ -123,6 +127,12 @@ _STATE = _ProactiveState()
 BRIEFING_COOLDOWN = 30
 ARRIVAL_COOLDOWN = 60  # Don't re-brief on every presence toggle
 SECURITY_THRESHOLD = 3  # events in 30 min to trigger security briefing
+# #885: a source device_tracker's away duration is only meaningful for the person
+# arrival that immediately follows it; the knowledge-derived non-resident cache
+# expires so Memory-panel edits take effect without a restart.
+_SOURCE_AWAY_FRESH_SECONDS = 10.0
+_SOURCE_AWAY_RETENTION_SECONDS = 3600.0
+_NON_RESIDENT_CACHE_SECONDS = 300.0
 
 
 # ── Arrival detection ───────────────────────────────────────────────────────
@@ -169,6 +179,30 @@ def _arrival_greeting_allowed(hass, config, old_state, new_state) -> bool:
                     return False
             except Exception:
                 pass
+        # #885: a person.* entity can stay not_home long after its source
+        # device_tracker merely lost GPS lock and re-acquired it seconds later
+        # (e.g. a 100 m-accuracy wobble while sitting at home). The person-level
+        # away check above is defeated by that stale not_home span, so also honour
+        # the source tracker's OWN continuous away duration — but only from the
+        # home transition that immediately preceded this one (never a stale
+        # reading from hours ago).
+        if min_away > 0:
+            attrs = getattr(new_state, "attributes", None) or {}
+            source = attrs.get("source")
+            rec = _STATE.tracker_last_away.get(source) if isinstance(source, str) else None
+            if rec is not None:
+                try:
+                    src_away_s, changed_ts = rec
+                    age_s = abs(new_state.last_changed.timestamp() - changed_ts)
+                    if (age_s <= _SOURCE_AWAY_FRESH_SECONDS
+                            and 0 <= src_away_s < min_away * 60):
+                        _LOGGER.debug(
+                            "Proactive: %s arrived but source %s was away only %.1fs "
+                            "— skipping welcome briefing",
+                            getattr(new_state, "entity_id", "?"), source, src_away_s)
+                        return False
+                except Exception:
+                    pass
         from . import sleep_detection
         if sleep_detection._in_quiet_hours(
                 config.get("observer_quiet_start", "22:00"),
@@ -179,15 +213,58 @@ def _arrival_greeting_allowed(hass, config, old_state, new_state) -> bool:
     return True
 
 
+def _non_resident_names_from_facts(facts) -> tuple:
+    """Names a household has declared system/non-household accounts in curated
+    knowledge (#885). Matches whole words in the fact so a short resident name
+    cannot be excluded by an incidental substring in some unrelated fact."""
+    out: set = set()
+    for f in facts or ():
+        if not isinstance(f, dict):
+            continue
+        key = str(f.get("key") or "")
+        val = str(f.get("value") or "")
+        blob = f"{key} {val}".lower()
+        if not ("not a household person" in blob or "system account" in blob
+                or "service account" in blob or "not a person" in blob):
+            continue
+        # "My Home Administrator account" -> "My Home Administrator"
+        cand = re.split(r"\b(?:account|user|profile)\b", key, flags=re.I)[0].strip()
+        if cand and re.search(r"\b" + re.escape(cand.lower()) + r"\b", blob):
+            out.add(cand.casefold())
+    return tuple(sorted(out))
+
+
+async def _refresh_non_resident_names(hass) -> None:
+    """Refresh the household non-resident name cache off the event loop
+    (``knowledge.all_facts`` is synchronous SQLite). Fail-open on any error, and
+    only mark the cache fresh on success so the next arrival retries rather than
+    staying fail-open for the whole cache window."""
+    try:
+        from . import knowledge
+        facts = await hass.async_add_executor_job(
+            lambda: knowledge.all_facts(subjects=["household"]))
+        _STATE.non_resident_names = _non_resident_names_from_facts(facts)
+        _STATE.non_resident_checked_at = time.time()
+    except Exception as exc:
+        _LOGGER.debug("Proactive: non-resident knowledge refresh failed: %s", exc)
+
+
 def _arrival_person_is_eligible(name: str) -> bool:
     """Whether an arriving ``person.*`` should get a welcome briefing (#885).
 
-    Excludes non-resident person entities (e.g. a system/administrator account
-    sharing a device_tracker with a real person) — but ONLY once the household
-    has flagged at least one resident in the face roster. A home that never set
-    up residents keeps the prior behaviour (any person arrival briefs), so this
-    is zero-regression for them. Never raises."""
+    Excludes a non-resident person entity (e.g. a Home Assistant system/
+    administrator account sharing a device_tracker with a real resident) by two
+    independent signals: (1) curated household knowledge that declares the
+    account a system/non-household account, and (2) the face roster once the home
+    has flagged at least one resident. A home that set up neither keeps the prior
+    behaviour (any person arrival briefs), so this stays zero-regression for
+    unconfigured installs. Never raises."""
     try:
+        cand = (name or "").casefold()
+        # Knowledge-declared system/service accounts are never welcomed, even on
+        # installs that never set up a face roster (the reported case).
+        if cand and cand in _STATE.non_resident_names:
+            return False
         from . import face_roster
         if not face_roster.residents():
             return True
@@ -207,6 +284,24 @@ def _on_state_changed(event: Event) -> None:
     old_state = event.data.get("old_state")
     if not new_state:
         return
+
+    # #885: remember each device_tracker's last continuous not_home duration
+    # (with its transition timestamp) so the arrival gate can tell a real trip
+    # from a brief GPS wobble without relying on hours-old person-entity state.
+    if (entity_id.startswith("device_tracker.") and old_state is not None
+            and old_state.state != "home" and new_state.state == "home"):
+        try:
+            now_ts = time.time()
+            _STATE.tracker_last_away = {
+                k: v for k, v in _STATE.tracker_last_away.items()
+                if now_ts - v[1] <= _SOURCE_AWAY_RETENTION_SECONDS
+            }
+            _STATE.tracker_last_away[entity_id] = (
+                (new_state.last_changed - old_state.last_changed).total_seconds(),
+                new_state.last_changed.timestamp(),
+            )
+        except Exception:
+            pass
 
     # ── Person arrived home ─────────────────────────────────────────
     if entity_id.startswith("person."):
@@ -230,9 +325,12 @@ def _on_state_changed(event: Event) -> None:
                     "Proactive: %s arrived but is not a flagged resident — "
                     "skipping welcome briefing", person_name)
                 return
-            now = time.time()
-            if (now - _STATE.last_arrival_briefing) > ARRIVAL_COOLDOWN * 60:
-                _STATE.last_arrival_briefing = now
+            # #885: the arrival cooldown is CHECKED here to avoid spawning a task
+            # on every presence toggle, but CONSUMED in _trigger_briefing only
+            # after the async eligibility re-check succeeds — so a suppressed
+            # non-resident arrival cannot block a real resident's welcome for an
+            # hour.
+            if (time.time() - _STATE.last_arrival_briefing) > ARRIVAL_COOLDOWN * 60:
                 _LOGGER.info("Proactive: %s arrived home — triggering welcome briefing", person_name)
                 _STATE.hass.async_create_task(
                     _trigger_briefing("arrival", person_name=person_name)
@@ -280,11 +378,33 @@ async def _trigger_briefing(
     """Fire a proactive briefing through the existing briefing system."""
     hass = _STATE.hass
     config = _STATE.config
+
+    # #885: refresh (off-loop) and re-check eligibility before any briefing or
+    # cooldown state is touched, so a stale cache or a Memory-panel edit cannot
+    # let a system/non-household account steal a welcome.
+    if reason == "arrival" and person_name:
+        if (time.time() - _STATE.non_resident_checked_at) > _NON_RESIDENT_CACHE_SECONDS:
+            await _refresh_non_resident_names(hass)
+        if not _arrival_person_is_eligible(person_name):
+            _LOGGER.debug(
+                "Proactive: %s arrived but is not an eligible resident — "
+                "skipping welcome briefing", person_name)
+            return
+
     now = time.time()
 
     if (now - _STATE.last_briefing_time) < BRIEFING_COOLDOWN * 60:
         _LOGGER.debug("Proactive: briefing cooldown active, skipping")
         return
+
+    # #885: consume the 60-minute arrival cooldown only now — after the
+    # eligibility re-check — so a suppressed non-resident arrival never blocks a
+    # genuine resident's welcome.
+    if reason == "arrival" and person_name:
+        if (now - _STATE.last_arrival_briefing) <= ARRIVAL_COOLDOWN * 60:
+            _LOGGER.debug("Proactive: arrival cooldown active, skipping")
+            return
+        _STATE.last_arrival_briefing = now
 
     _STATE.last_briefing_time = now
     # #597: per-person, presence-aware form of address (global fallback unchanged).
@@ -608,6 +728,7 @@ async def start(hass: HomeAssistant, config: dict) -> None:
 
     _STATE.hass = hass
     _STATE.config = config
+    await _refresh_non_resident_names(hass)  # #885: seed non-resident cache off-loop
     _STATE.running = True
     _STATE.unsub_presence = hass.bus.async_listen("state_changed", _on_state_changed)
     _LOGGER.info("JARVIS Proactive Briefing system started")

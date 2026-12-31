@@ -1322,5 +1322,9 @@
   "Answer my texts": "Răspunde la SMS-urile mele",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Răspunde la SMS-urile de la numărul meu și de la numerele aprobate de mai jos. Doar răspunsuri: prin SMS nu se schimbă nimic în casă. Verificat cam o dată pe minut.",
   "Other approved numbers": "Alte numere aprobate",
-  "Comma-separated. Only these and my number get replies.": "Separate prin virgulă. Doar acestea și numărul meu primesc răspuns."
+  "Comma-separated. Only these and my number get replies.": "Separate prin virgulă. Doar acestea și numărul meu primesc răspuns.",
+  "↑↓ Floors": "↑↓ Etaje",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Afișați celelalte etaje ca contururi întrerupte (roșu = dedesubt, galben = deasupra) — faceți clic pentru a comuta",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Celelalte etaje afișate ca contururi întrerupte (roșu dedesubt / galben deasupra)",
+  "Other-storey outlines hidden": "Contururi ale celorlalte etaje ascunse"
 }

@@ -1,4 +1,4 @@
-## [9.363.0] — Split the arrival greeting and arrival briefing into separate settings
+## [9.367.0] — Split the arrival greeting and arrival briefing into separate settings
 
 Follow-up to #885: `arrival_greeting_enabled` had been overloaded to gate **two** unrelated features with different historical defaults — the short spoken "Welcome home, &lt;name&gt;" at a watched door (`arrival_greeting.py`, opt-in/off when unset) and the full proactive LLM **arrival briefing** (`proactive_briefing.py`, which fired whenever the key was not explicitly disabled, i.e. on when unset). One toggle could not honestly represent both, and the panel showed a single control whose state didn't match what actually ran.
 
@@ -8,6 +8,37 @@ Follow-up to #885: `arrival_greeting_enabled` had been overloaded to gate **two*
 
 Backend safety kernel, actuation seam and WebSocket schema are otherwise unchanged. Covered by new `test_migrations.py` cases (seed/preserve/idempotent/fresh-skip) and a panel smoke assertion.
 
+## [9.366.0] — 3D Residence Weather Tier 4: Localized Forecast Scrubber & Local Sensor Overrides
+
+Extends the clean-room, 100% local (MIT, zero external APIs) 3D weather overlay with a localized hourly forecast time-scrubber and optional local-sensor overrides — all configured under **Settings → 3D Weather**:
+
+- **Forecast time-scrubber (`/jarvis` + `/jarvis-kiosk`).** A slim scrubber on the 3D Residence weather overlay steps through the coming hours drawn from your own weather entity's hourly forecast (via Home Assistant's local `weather.get_forecasts` service — no external call), re-grading the sky, clouds, precipitation and the baked architectural tint to each hour, with a one-tap **Now** return to live. On by default (`weather3d_forecast_scrubber`); throttled to one fetch per entity every 15 minutes; degrades silently when no forecast is available.
+- **Local sensor overrides (`JARVISWeather3D.applyLocalOverrides`).** Point the overlay at your own ground-truth sensors to refine the live picture — cloud-cover % (`weather3d_cloud_sensor`), precipitation rate (`weather3d_precip_sensor`), wind speed (`weather3d_wind_sensor`) and outdoor illuminance (`weather3d_illuminance_sensor`, a lux sensor that gently grades the scene's overall brightness: overcast daylight dimmer, full sun a touch brighter) — each unit-aware and applied on both `/jarvis` and `/jarvis-kiosk`. An explicit weather entity (`weather3d_weather_entity`) overrides the auto-pick.
+- **New shared engine API + settings.** `JARVISWeather3D.applyLocalOverrides` / `normalizeForecastList` and stage-controller `setForecast` / `setScrubIndex` / `getScrubState`, backed by new unit + controller tests; six panel-writable keys surfaced in `get_panel_data` with their controls on a new **3D Weather** settings card.
+
+Frontend-only display enhancement — no changes to the safety kernel, actuation seam, or backend WebSocket schema beyond the new display-only settings keys. The forecast scrubber slider ships on both `/jarvis` and `/jarvis-kiosk`.
+
+## [9.365.0] — Don't welcome a non-resident admin account on a false GPS arrival (#885 follow-up)
+
+Follow-up to #885 (reported by @epajfl00): on v9.362.0 the proactive arrival briefing still spoke "Welcome home, My Home Administrator" when a Home Assistant **system/admin** `person.*` account — sharing a `device_tracker` with a real resident — flipped to `home` after a brief GPS-accuracy wobble, even though nobody had actually left or arrived. Two independent gaps in the 9.362.0 fix allowed it; both are now closed, without changing behaviour for homes that haven't configured residents.
+
+- **Non-resident exclusion no longer needs a face roster.** `_arrival_person_is_eligible` now also honours curated household knowledge that declares an account a system/non-household account (e.g. a fact *"My Home Administrator account is … not a household person"*), matching the whole declared name so a short resident name can't be excluded by an incidental substring. The face-roster rule still applies once residents are flagged, and a home that configured **neither** a roster nor such a fact keeps the prior behaviour (any real person arrival briefs) — zero regression. The knowledge lookup runs off the event loop (synchronous SQLite via the executor) behind a 5-minute cache seeded at startup and re-checked before each arrival briefing; a failed lookup fails open and is retried rather than cached.
+- **Minimum-away gate measures the source tracker, not the stale person state.** A `person.*` entity can stay `not_home` long after its source `device_tracker` merely lost and re-acquired GPS lock. `_arrival_greeting_allowed` now also checks the source tracker's own continuous away duration — but only from the home transition that immediately preceded this one (a 10-second freshness window; stale readings are ignored) — so a 33-second GPS wobble no longer passes the 10-minute `arrival_min_away_minutes` gate while a genuine trip still does.
+- **A suppressed non-resident never consumes the arrival cooldown.** The 60-minute arrival cooldown is now consumed inside `_trigger_briefing` only after the eligibility re-check succeeds, so a suppressed admin arrival can't block a real resident's near-simultaneous welcome for an hour.
+
+No new actuation surface (kernel bypass count unchanged); fail-open on any error is preserved. Thanks to @epajfl00 for the detailed timeline, root-cause analysis, and proposed patch.
+
+## [9.364.0] — 3D Residence Weather Tier 2: Celestial Sky Backdrop, Atmospheric Grading + 3D Camera Cones & Floor-plan Ghost Outlines
+
+Builds on v9.355.0's live weather overlay with clean-room, 100% local (MIT, zero external APIs) Tier 2 atmospheric parity across `/jarvis` and `/jarvis-kiosk`, and folds in two contributor 3D/floor-plan improvements (@illuminaticaxt-glitch, #877 / #880):
+
+- **Celestial sky arc & lunar phase backdrop (`JARVISWeather3D`).** Renders a time-of-day sky mood gradient (`day` / `golden` / `twilight` / `night` driven by `sun.sun` elevation) and a dashed horizon sky arc inside `.jwx3d-back` (`z-index: 0`) with a live glowing sun disc and astronomically accurate illuminated moon crescent (honoring `sensor.moon_phase` when present, or pure J2000 synodic lunar phase math from the local clock), with smooth horizon crossfade across `-3°..+4°`, `preserveAspectRatio="xMidYMin meet"` for narrow/square wall-tablet stages, and zero-churn in-place SVG transform updates while orbiting.
+- **Baked architectural palette grading (`JARVIS3D.build`, `JARVISWeather3D.computeSceneGrade`, `gradeRgba`).** Modulates only exterior architectural faces (walls, roofs, stacked plan-mode translucent roofs, gables, dormers, chimneys, and subtle structural edges) via ITU-R BT.709 desaturation, brightness, and mood/weather tinting (warm amber at golden hour, indigo at twilight, deep slate during storms, cool frost lift during snow) while preserving all semantic HUD colors verbatim — occupancy glow, lit interior rooms/lamps, and open-door amber — with zero CSS `filter:` on the 3D mount and instant reset when Weather/Wx is toggled off.
+- **Quantized re-bake & lifecycle parity (`jarvis-panel.js`, `jarvis-kiosk.js`).** Both surfaces pass the quantized scene grade (`0.02` steps) into `JARVIS3D.renderSVG({ weatherGrade })`, re-baking only on real mood/weather bucket transitions or Weather/Wx toggle (never mid-drag or per orbit tick), backed by 94 unit/lifecycle tests in `tests/unit/weather-3d.test.js` and updated Panel/Kiosk smoke assertions.
+- **Ray-sampled 3D camera frustums & per-room storey heights (#877).** The Residence 3D model draws ray-sampled camera cones with per-room storey heights, panning and occluder rims, for a truer read of what each camera actually sees.
+- **Ghost outlines of other storeys in the 2D floor-plan editor (#880).** The floor-plan editor now shows faint ghost outlines of the other storeys beneath the one being edited, so rooms line up across floors.
+
+Frontend-only display enhancement — no changes to the safety kernel, actuation seam, or backend WebSocket schema.
 
 ## [9.362.0] — Briefing all-day events, household knowledge, personal arrivals + floor-plan basement/metric fixes
 
@@ -52,7 +83,6 @@ Adds an **optional** Google Antigravity delegated reasoning backend, contributed
 - **Delegated backend (`antigravity_adapter.py`).** When enabled, a task can be delegated to the Google Antigravity SDK, which runs on a private event loop in a worker thread (never blocking the HA event loop), with a bounded timeout and a response-size cap. Credentials are stored write-only in `secrets.yaml` via `ha_secrets` (`jarvis_antigravity_*`), never echoed back to the panel, logs, or diagnostics. Default off (`antigravity_enabled` defaults to `False`).
 - **Settings UI with a strong user warning (`jarvis-panel.js`).** The Conversation panel gains an Antigravity section (enable toggle, model dropdown, workspace directory, write-only API key, and a connectivity test button). The enable toggle now carries a prominent, explicit warning: enabling it grants a remote Google Antigravity agent **all built-in tools and an allow-all policy** — arbitrary command execution, file read/write, and network access on the Home Assistant host with this process's privileges — and the workspace directory is **not** a security boundary. Users must opt in knowing it is privileged remote code execution on their server.
 - **CI contract.** Keeps the full `py 3.13` + `py 3.14` audit/test matrix and adds the `Antigravity SDK contract (py 3.14)` job (`scripts/check_antigravity_sdk.py`, pinned `google-antigravity==0.1.24`) so SDK API drift is caught.
-
 
 ## [9.356.0] — Fix `/jarvis-kiosk` black screen (container-sized frame collapsed to 0 height)
 

@@ -732,6 +732,45 @@
     gap: 5px;
     z-index: 4;
   }
+  .res-scrub {
+    position: absolute;
+    left: 8px;
+    bottom: 6px;
+    right: 150px;
+    max-width: 320px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    z-index: 4;
+  }
+  .res-scrub[hidden] { display: none; }
+  .res-scrub-now {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    color: var(--text-2);
+    background: rgba(5, 12, 24, 0.8);
+    border: 1px solid rgba(120, 160, 210, 0.25);
+    border-radius: 6px;
+    padding: 2px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .res-scrub-now:hover { color: #e8f0fb; }
+  .res-scrub-range {
+    flex: 1 1 auto;
+    min-width: 56px;
+    accent-color: #6ab6ff;
+    cursor: pointer;
+  }
+  .res-scrub-label {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+    min-width: 42px;
+    text-align: right;
+    white-space: nowrap;
+  }
   .mini-tool {
     font-family: var(--font-mono);
     font-size: 10.5px;
@@ -1425,6 +1464,8 @@
         if (wxPref !== null) this._showWx = wxPref !== "0";
       } catch (_) {}
       this._wx3dCtl = null;
+      this._wx3dFcEntity = null;   // Tier 4: entity whose forecast we last fetched
+      this._wx3dFcAt = 0;          // Tier 4: when we last fetched the forecast (ms)
       this._autoOrbit = false;
       this._boxKey = null;
       this._box = null;
@@ -1764,6 +1805,11 @@
       this._syncDockButtons();
     }
 
+    _house3dWeatherGrade() {
+      return (this._showWx && this._wx3dCtl && typeof this._wx3dCtl.getGrade === "function")
+        ? this._wx3dCtl.getGrade() : null;
+    }
+
     _compute3dStateSig() {
       const st = (this._hass && this._hass.states) || {};
       const lit = [];
@@ -1775,7 +1821,9 @@
       }
       const doors = (this._liveData && this._liveData.doors) ? JSON.stringify(this._liveData.doors) : "";
       const mm = this._mmwave && this._mmwave.summary ? this._mmwave.summary.rooms_detecting : 0;
-      return `${this._floor}|${this._showRoof}|${this._showCams}|${lit.join(",")}|${doors}|${mm}`;
+      const wg = this._house3dWeatherGrade();
+      const wgs = wg ? wg.sig : "";
+      return `${this._floor}|${this._showRoof}|${this._showCams}|${this._showWx}|${wgs}|${lit.join(",")}|${doors}|${mm}`;
     }
 
     _syncFromStates() {
@@ -1897,6 +1945,12 @@
                   <button class="mini-tool ${this._showWx ? "on" : ""}" id="tool-wx" title="Toggle live weather on 3D residence">Wx</button>
                   <button class="mini-tool" id="tool-orbit">Orbit</button>
                   <button class="mini-tool" id="tool-reset">Reset</button>
+                </div>
+
+                <div class="res-scrub" id="res-scrub" hidden>
+                  <button class="res-scrub-now" id="res-scrub-now" title="Back to now">Now</button>
+                  <input class="res-scrub-range" id="res-scrub-range" type="range" min="0" max="0" value="0" step="1" aria-label="Forecast hour">
+                  <span class="res-scrub-label" id="res-scrub-label">Now</span>
                 </div>
               </div>
 
@@ -2181,7 +2235,23 @@
         e.currentTarget.classList.toggle("on", this._showWx);
         try { window.localStorage.setItem("jarvis_house3d_wx", this._showWx ? "1" : "0"); } catch (_) {}
         this._syncResidence3dWeather();
+        this._renderResidence3d();
+        this._last3dSig = this._compute3dStateSig();
       });
+      const scrubRange = this._el("res-scrub-range");
+      if (scrubRange) {
+        scrubRange.addEventListener("input", (e) => {
+          this._applyWeather3dScrub(parseInt(e.currentTarget.value, 10) || 0);
+        });
+      }
+      const scrubNow = this._el("res-scrub-now");
+      if (scrubNow) {
+        scrubNow.addEventListener("click", () => {
+          const r = this._el("res-scrub-range");
+          if (r) r.value = "0";
+          this._applyWeather3dScrub(0);
+        });
+      }
       this._el("tool-orbit").addEventListener("click", (e) => {
         if (this._animFrame) { cancelAnimationFrame(this._animFrame); this._animFrame = null; }
         this._autoOrbit = !this._autoOrbit;
@@ -2624,6 +2694,8 @@
         this._box = window.JARVIS3D.fixedBox({ floor, spec, plan, elements, garage, tilt: true });
         this._boxKey = key;
       }
+      if (!this._wx3dCtl) this._syncResidence3dWeather();
+      const wxGrade = this._house3dWeatherGrade();
       mount.innerHTML = window.JARVIS3D.renderSVG({
         theta: this._theta,
         pitch: this._pitch,
@@ -2640,12 +2712,11 @@
         lights: h._house3dLights(),
         devicePins: null,
         cameraCones: this._showCams ? h._house3dCameraCones(floor) : null,
+        weatherGrade: wxGrade,
       });
       this._applyZoom();
       if (this._wx3dCtl) {
         this._wx3dCtl.setView({ thetaDeg: this._theta });
-      } else {
-        this._syncResidence3dWeather();
       }
     }
 
@@ -2663,17 +2734,114 @@
       const stage = this._el("res-stage");
       if (!stage) return;
       this._ensureWeather3dStyles();
+      const cfg = (this._liveData && this._liveData.config) || this._config || {};
+      const we = Array.isArray(cfg.weather3d_weather_entity) ? cfg.weather3d_weather_entity[0] : cfg.weather3d_weather_entity;
       if (!this._wx3dCtl) {
         this._wx3dCtl = window.JARVISWeather3D.createStageController(stage, {
           enabled: !!this._showWx,
           thetaDeg: this._theta,
+          cfg: cfg,
         });
       }
       this._wx3dCtl.update((this._hass && this._hass.states) || {}, {
         thetaDeg: this._theta,
         enabled: !!this._showWx,
+        weatherEntity: we || undefined,
+        cfg: cfg,
       });
       this._syncWeather3dPause();
+      this._refreshWeather3dForecast(cfg);
+    }
+
+    // Tier 4: fetch the configured weather entity's hourly forecast (local HA
+    // service, no external call) and feed it to the stage controller as scrub
+    // frames, then show the scrubber. Throttled to every 15 min per entity.
+    _refreshWeather3dForecast(cfg) {
+      cfg = cfg || (this._liveData && this._liveData.config) || this._config || {};
+      const scrubOn = cfg.weather3d_forecast_scrubber !== false;
+      if (!this._showWx || !scrubOn || !this._wx3dCtl || !this._hass || typeof this._hass.callWS !== "function") {
+        this._clearWeather3dScrub();
+        return;
+      }
+      const st = this._wx3dCtl.getState && this._wx3dCtl.getState();
+      const entityId = (st && st.sample && st.sample.entityId)
+        || (Array.isArray(cfg.weather3d_weather_entity) ? cfg.weather3d_weather_entity[0] : cfg.weather3d_weather_entity)
+        || null;
+      if (!entityId) { this._clearWeather3dScrub(); return; }
+      const nowMs = Date.now();
+      if (this._wx3dFcEntity === entityId && this._wx3dFcAt && (nowMs - this._wx3dFcAt) < 15 * 60 * 1000) return;
+      this._wx3dFcEntity = entityId;
+      this._wx3dFcAt = nowMs;
+      const states = (this._hass && this._hass.states) || {};
+      Promise.resolve(this._hass.callWS({
+        type: "call_service",
+        domain: "weather",
+        service: "get_forecasts",
+        service_data: { type: "hourly" },
+        target: { entity_id: entityId },
+        return_response: true,
+      })).then((res) => {
+        if (!this._wx3dCtl || typeof window.JARVISWeather3D.normalizeForecastList !== "function") return;
+        const resp = (res && res.response) ? res.response : res;
+        const payload = (resp && resp[entityId]) ? resp[entityId] : null;
+        const list = (payload && Array.isArray(payload.forecast)) ? payload.forecast : [];
+        const wEnt = states[entityId];
+        const units = (wEnt && wEnt.attributes)
+          ? { precipitation_unit: wEnt.attributes.precipitation_unit, wind_speed_unit: wEnt.attributes.wind_speed_unit }
+          : {};
+        const frames = window.JARVISWeather3D.normalizeForecastList(list, states, { entityId: entityId, units: units, maxFrames: 24 });
+        this._wx3dCtl.setForecast(frames);
+        this._renderWeather3dScrub(frames);
+      }).catch(() => {
+        this._wx3dFcAt = 0; // allow a retry on the next sync
+        this._clearWeather3dScrub();
+      });
+    }
+
+    _renderWeather3dScrub(frames) {
+      const bar = this._el("res-scrub");
+      const range = this._el("res-scrub-range");
+      if (!bar || !range) return;
+      const n = frames ? frames.length : 0;
+      if (!this._showWx || n === 0) { bar.hidden = true; return; }
+      range.max = String(n);
+      const sc = (this._wx3dCtl && this._wx3dCtl.getScrubState) ? this._wx3dCtl.getScrubState() : { index: 0 };
+      range.value = String(Math.min(sc.index || 0, n));
+      bar.hidden = false;
+      this._updateWeather3dScrubLabel();
+    }
+
+    _clearWeather3dScrub() {
+      const bar = this._el("res-scrub");
+      if (bar) bar.hidden = true;
+      if (this._wx3dCtl && this._wx3dCtl.getScrubState && this._wx3dCtl.getScrubState().index !== 0) {
+        this._wx3dCtl.setScrubIndex(0);
+      }
+      this._wx3dFcEntity = null;
+    }
+
+    _updateWeather3dScrubLabel() {
+      const label = this._el("res-scrub-label");
+      if (!label || !this._wx3dCtl || !this._wx3dCtl.getScrubState) return;
+      const sc = this._wx3dCtl.getScrubState();
+      if (!sc.index || !sc.frame) { label.textContent = "Now"; return; }
+      let txt = "+" + sc.index + "h";
+      const dt = sc.frame.datetime;
+      if (dt) {
+        const d = new Date(dt);
+        if (!isNaN(d.getTime())) {
+          try { txt = d.toLocaleTimeString([], { hour: "numeric" }); } catch (_) {}
+        }
+      }
+      label.textContent = txt;
+    }
+
+    _applyWeather3dScrub(idx) {
+      if (!this._wx3dCtl || !this._wx3dCtl.setScrubIndex) return;
+      this._wx3dCtl.setScrubIndex(idx);
+      this._updateWeather3dScrubLabel();
+      this._renderResidence3d();
+      this._last3dSig = this._compute3dStateSig();
     }
 
     _syncWeather3dPause() {

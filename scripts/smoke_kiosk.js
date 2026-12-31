@@ -278,6 +278,20 @@ async function main() {
           response: { speech: { plain: { speech: "Perimeter has 1 open door, Sam." } } },
         };
       }
+      if (msg.type === "call_service" && msg.domain === "weather" && msg.service === "get_forecasts") {
+        const eid = (msg.target && msg.target.entity_id) || "weather.home";
+        return {
+          response: {
+            [eid]: {
+              forecast: [
+                { datetime: "2026-12-30T20:00:00+00:00", condition: "rainy", temperature: 3, precipitation: 1.4, precipitation_unit: "mm", wind_speed: 18, wind_speed_unit: "km/h" },
+                { datetime: "2026-12-30T21:00:00+00:00", condition: "snowy", temperature: 0, precipitation: 0.6, precipitation_unit: "mm" },
+                { datetime: "2026-12-30T22:00:00+00:00", condition: "partlycloudy", temperature: -1 },
+              ],
+            },
+          },
+        };
+      }
       return {};
     },
     async callService(domain, service, data) {
@@ -342,6 +356,22 @@ async function main() {
   // 5. 3D Residence hero + unconditional .lamp-hit popover assertion + presence
   const svg = root.querySelector("#house3d-mount svg");
   assert(svg, "3D residence renders real JARVIS3D SVG");
+
+  // 3D weather forecast scrubber (Tier 4): fetched hourly forecast → scrub frames
+  await flush(30);
+  const scrub = root.getElementById("res-scrub");
+  assert(scrub, "forecast scrubber markup present");
+  assert(!scrub.hidden, "forecast scrubber shows once the hourly forecast loads");
+  const scrubRange = root.getElementById("res-scrub-range");
+  assert(scrubRange && Number(scrubRange.max) === 3, "scrubber range spans the fetched forecast hours");
+  scrubRange.value = "1";
+  scrubRange.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await flush(20);
+  assert(el._wx3dCtl.getScrubState().index === 1, "scrubbing to hour 1 updates the controller scrub index");
+  assert(el._wx3dCtl.getState().sample.condition === "rainy", "scrubbed frame grades the forecast condition (rainy)");
+  root.getElementById("res-scrub-now").click();
+  await flush(20);
+  assert(el._wx3dCtl.getScrubState().index === 0, "the Now button returns the scrubber to live");
   const lampHit = root.querySelector("#house3d-mount .lamp-hit");
   assert(lampHit, ".lamp-hit rendered for lit Main Kitchen (no vacuous skip)");
   lampHit.dispatchEvent(new window.Event("pointerdown", { bubbles: true, cancelable: true }));
@@ -360,24 +390,29 @@ async function main() {
   assert(!roofBtn.classList.contains("on"), "Roof tool toggles off");
   root.getElementById("tool-cams").click();
   assert(root.getElementById("tool-cams").classList.contains("on"), "Cams tool toggles on");
+
+  // 5b. Tier 1 & Tier 2 live 3D weather overlay + scene grading on Kiosk Residence stage (whole-house view)
+  const resStage = root.getElementById("res-stage");
+  assert(root.getElementById("jwx3d-styles"), "Kiosk injects shared JARVISWeather3D styles");
+  assert(resStage?.querySelector(".jwx3d-back") && resStage?.querySelector(".jwx3d-front"), "3D stage mounts weather back/front layers");
+  assert(resStage?.querySelector(".jwx3d-back .jwx3d-celestial"), "3D stage mounts Tier 2 celestial backdrop SVG");
+  assert(resStage?.hasAttribute("data-jwx-on") && resStage?.getAttribute("data-jwx-cond") === "lightning-rainy" && resStage?.hasAttribute("data-jwx-mood"),
+    "3D stage mirrors live lightning-rainy condition & sky mood");
+  const svgGradedKiosk = root.querySelector("#house3d-mount svg")?.innerHTML || "";
+  const wx3dBtn = root.getElementById("tool-wx");
+  assert(wx3dBtn?.classList.contains("on"), "Wx 3D tool starts on");
+  wx3dBtn.click();
+  const svgPlainKiosk = root.querySelector("#house3d-mount svg")?.innerHTML || "";
+  assert(!wx3dBtn.classList.contains("on") && !resStage.hasAttribute("data-jwx-on"), "Wx tool toggles 3D weather off");
+  assert(svgGradedKiosk && svgPlainKiosk && svgGradedKiosk !== svgPlainKiosk, "Toggling Wx off removes Tier 2 baked palette grading");
+  assert(window.localStorage.getItem("jarvis_house3d_wx") === "0", "Wx tool persists off state");
+  wx3dBtn.click();
+  assert(wx3dBtn.classList.contains("on") && resStage.hasAttribute("data-jwx-on"), "Wx tool toggles 3D weather back on");
+
   const flBtn = root.querySelector('.seg-btn[data-floor="1f"]');
   assert(flBtn, "1F storey button exists");
   flBtn.click();
   assert(flBtn.classList.contains("on"), "1F storey button activates");
-
-  // 5b. Tier 1 live 3D weather overlay on Kiosk Residence stage
-  const resStage = root.getElementById("res-stage");
-  assert(root.getElementById("jwx3d-styles"), "Kiosk injects shared JARVISWeather3D styles");
-  assert(resStage?.querySelector(".jwx3d-back") && resStage?.querySelector(".jwx3d-front"), "3D stage mounts weather back/front layers");
-  assert(resStage?.hasAttribute("data-jwx-on") && resStage?.getAttribute("data-jwx-cond") === "lightning-rainy",
-    "3D stage mirrors live lightning-rainy condition");
-  const wx3dBtn = root.getElementById("tool-wx");
-  assert(wx3dBtn?.classList.contains("on"), "Wx 3D tool starts on");
-  wx3dBtn.click();
-  assert(!wx3dBtn.classList.contains("on") && !resStage.hasAttribute("data-jwx-on"), "Wx tool toggles 3D weather off");
-  assert(window.localStorage.getItem("jarvis_house3d_wx") === "0", "Wx tool persists off state");
-  wx3dBtn.click();
-  assert(wx3dBtn.classList.contains("on") && resStage.hasAttribute("data-jwx-on"), "Wx tool toggles 3D weather back on");
 
   const chips = Array.from(root.querySelectorAll(".p-chip")).map((c) => c.textContent);
   assert(chips.some((t) => t.includes("Sam")), "home person rendered");

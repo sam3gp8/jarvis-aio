@@ -1322,5 +1322,9 @@
   "Answer my texts": "SMS'lerimi yanıtla",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Numaramdan ve aşağıdaki onaylı numaralardan gelen SMS'leri yanıtlar. Yalnızca yanıt: SMS ile evde hiçbir şey değişmez. Yaklaşık dakikada bir kontrol edilir.",
   "Other approved numbers": "Diğer onaylı numaralar",
-  "Comma-separated. Only these and my number get replies.": "Virgülle ayrılmış. Yalnızca bunlar ve benim numaram yanıt alır."
+  "Comma-separated. Only these and my number get replies.": "Virgülle ayrılmış. Yalnızca bunlar ve benim numaram yanıt alır.",
+  "↑↓ Floors": "↑↓ Katlar",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Diğer katları kesikli çizgilerle göster (kırmızı = alt, sarı = üst) — değiştirmek için tıklayın",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Diğer katlar kesikli çizgilerle gösteriliyor (kırmızı alt / sarı üst)",
+  "Other-storey outlines hidden": "Diğer katların çizgileri gizlendi"
 }

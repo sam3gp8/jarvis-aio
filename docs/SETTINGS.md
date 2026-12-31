@@ -361,12 +361,14 @@ back to the full Command Center).
   (**Wx** in kiosk / **☁ Weather** on `/jarvis` Residence, persisted locally in
   the browser) as the main panel — drag to orbit, pinch/wheel to zoom, and tap
   lit lamp dots to toggle room lights.
-- **Live weather & cameras.** Picks up your Home Assistant `weather.*` and
-  `sun.sun` entities for live atmospheric animations across both the Weather
-  tile and the 3D Residence stage (100% local, zero external APIs, honouring
-  `prefers-reduced-motion` and pausing when hidden), and uses your configured
-  `camera_streams` / `camera_overrides` with automatic MJPEG → still → snapshot
-  fallback.
+- **Live weather & cameras.** Picks up your Home Assistant `weather.*`,
+  `sun.sun`, and optional `sensor.moon_phase` entities for live atmospheric
+  animations across both the Weather tile and the 3D Residence stage — including
+  time-of-day sky gradients, sun/moon horizon arc with accurate lunar phase, and
+  baked architectural scene grading that preserves semantic room/door/light
+  indicators (100% local, zero external APIs, honouring `prefers-reduced-motion`
+  and pausing when hidden) — and uses your configured `camera_streams` /
+  `camera_overrides` with automatic MJPEG → still → snapshot fallback.
 - **Tap to Talk.** Uses the browser microphone via Web Speech when served over
   **HTTPS**, and automatically switches to tap‑a‑chip / text input on plain HTTP
   LAN connections — both routed through JARVIS's HA `conversation/process` agent.
@@ -598,6 +600,7 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `floor_plan_bg`, `floor_plan_bg_opacity` | Imported background image(s) + opacity. |
 | `floor_plan_units`, `floor_plan_sqft`, `floor_plan_elements` | Units, square footage, placed windows/doors (+ sensor map). |
 | `residence_style`, `home_stories`, `has_basement`, `home_roof`, `garage_bays`, `home_bedrooms`, `home_bathrooms`, `chimney_*`, `dormers_*`, `home_attached`, `basement_entrance`, `door_mapping` | The 3D Residence model's shape and stats. |
+| `weather3d_forecast_scrubber`, `weather3d_weather_entity`, `weather3d_cloud_sensor`, `weather3d_precip_sensor`, `weather3d_wind_sensor`, `weather3d_illuminance_sensor` | 3D Residence weather (Tier 4), all under **Settings → 3D Weather**: the hourly forecast time‑scrubber on the `/jarvis-kiosk` overlay (on by default), an explicit weather entity (blank = auto‑pick), and optional local sensor overrides (cloud %, precipitation rate, wind speed, and an outdoor illuminance/lux sensor that grades overall scene brightness) that refine the live picture. Display‑only, 100% local, no external services. |
 
 ### Security, intrusion & hazards
 | Setting | What it does |
