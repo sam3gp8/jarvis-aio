@@ -18,7 +18,7 @@ function grab(name) {
   return src.slice(i, j + 4);
 }
 const ctx = {};
-for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc']) {
+for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc', '_satWmsPresets', '_satWmsPresetFor', '_satWmsTemplate', '_satGermanPresetFor', '_satLayerAct', '_satWmsChoice', '_satWmsEliLayers']) {
   ctx[k] = eval('(' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ')');
 }
 // _satPickWorkingLayer is an async method — extract it handling the `async ` prefix.
@@ -116,6 +116,61 @@ check('wms href keeps query, & escaped', inner.includes('bbox=1,2,3,4&amp;f=imag
 const evil = { x: 0, y: 0, w: 1, h: 1, url: 'https://h/{z}"/><script>alert(1)</script>' };
 inner = ctx._satTilesInner([evil], { rot: 0, opacity: 1 });
 check('custom href cannot break out of the attribute', !inner.includes('"/><script>') && inner.includes('&quot;/&gt;&lt;script&gt;'));
+
+// 9b) No built-in proprietary provider: 'esri' (and any unknown src)
+//     falls back to auto — open data only. German WMS presets next.
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'esri' };
+check('esri src falls back to auto (removed)', ctx._satSettings().src === 'auto');
+ctx._cfg = { enabled: true, lat: 1, lon: 2, src: 'nonsense' };
+check('unknown src falls back to auto', ctx._satSettings().src === 'auto');
+
+// 9c) WMS presets: auto-pick by coordinates (smallest containing bbox),
+//     a stored manual pick wins, outside Germany -> null.
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' };
+check('wms auto-pick -> Niedersachsen', ctx._satWmsPresetFor(52.34539, 10.39986) && ctx._satWmsPresetFor(52.34539, 10.39986).key === 'ni');
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms', wms_preset: 'bw' };
+check('stored wms_preset wins over coordinates', ctx._satWmsPresetFor(52.34539, 10.39986).key === 'bw');
+ctx._cfg = { enabled: true, lat: 40.1, lon: -75.2, src: 'wms' };
+check('wms outside Germany -> null', ctx._satWmsPresetFor(40.1, -75.2) === null);
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' };
+let wmsAct = ctx._satActiveSource();
+check('wms -> ni GetMap template, scheme wms', !!wmsAct && wmsAct.scheme === 'wms' && wmsAct.template.includes('opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms') && wmsAct.template.includes('LAYERS=ni_dop20') && wmsAct.template.includes('{bbox}'));
+let wmsFill = ctx._satFillTileUrl(wmsAct, 18, 136000, 88000);
+check('wms preset fill leaves no tokens', !/\{(bbox|proj|width|height)\}/.test(wmsFill) && wmsFill.includes('CRS=EPSG:3857') && wmsFill.includes('WIDTH=256') && wmsFill.includes('BBOX='), wmsFill.slice(0, 120));
+check('preset table has 12 states', ctx._satWmsPresets().length === 12);
+
+// 9d) Worldwide WMS choice: German auto-pick, ELI manual pick ('eli:<id>'),
+//     ELI auto-pick outside Germany (WMS layer preferred), unresolved -> null.
+ctx._satWmsLayers = [
+  { id: 'usgs', name: 'USGS Imagery', url: 'https://usgs/{z}/{x}/{y}', tile_scheme: 'xyz', max_zoom: 20, country_code: 'US', attribution_text: 'USGS' },
+  { id: 'naip', name: 'NAIP', url: 'https://naip/?BBOX={bbox}', tile_scheme: 'wms', max_zoom: 18, country_code: 'US', attribution_text: 'USDA' },
+];
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' };
+let wc = ctx._satWmsChoice();
+check('wms choice: German coords auto-pick Niedersachsen', wc && wc.name === 'Niedersachsen (DOP20)' && wc.scheme === 'wms');
+ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms', wms_preset: 'eli:naip' };
+wc = ctx._satWmsChoice();
+check('wms choice: eli: pick wins', wc && wc.name === 'NAIP' && wc.scheme === 'wms' && wc.maxzoom === 18);
+ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms', wms_preset: 'eli:missing' };
+check('wms choice: eli pick not resolved -> auto-picks WMS layer', ctx._satWmsChoice() && ctx._satWmsChoice().name === 'NAIP');
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms', wms_preset: 'bw' };
+check('wms choice: stored German preset outside its bbox ignored', ctx._satWmsChoice() && ctx._satWmsChoice().name === 'Niedersachsen (DOP20)');
+ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms' };
+wc = ctx._satWmsChoice();
+check('wms choice: outside Germany auto-picks WMS layer first', wc && wc.name === 'NAIP');
+ctx._satWmsLayers = [{ id: 'bd', name: 'BD Ortho', url: 'https://ign/{z}/{x}/{y}', tile_scheme: 'xyz', max_zoom: 19, country_code: 'FR' }];
+check('wms choice: only XYZ layers -> null (strict WMS, Auto territory)', ctx._satWmsChoice() === null);
+ctx._satWmsLayers = [];
+check('wms choice: no layers, outside Germany -> null', ctx._satWmsChoice() === null);
+check('wms choice via _satActiveSource (German)', (ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' }, ctx._satActiveSource()).name === 'Niedersachsen (DOP20)');
+
+// 9e) ELI picker list drops duplicates of the German presets (same service
+//     hostname, e.g. the ELI Niedersachsen DOP20 vs the Autogarden preset).
+ctx._satWmsLayers = [
+  { id: 'ni-eli', name: 'Niedersachsen DOP20', url: 'https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms?FORMAT=image/png&BBOX={bbox}', tile_scheme: 'wms', max_zoom: 18, country_code: 'DE' },
+  { id: 'naip', name: 'NAIP', url: 'https://naip.example/?BBOX={bbox}', tile_scheme: 'wms', max_zoom: 18, country_code: 'US' },
+];
+check('ELI list drops German-preset duplicate', ctx._satWmsEliLayers().length === 1 && ctx._satWmsEliLayers()[0].id === 'naip');
 
 // 10) _satPickWorkingLayer selection (async; _probeTile + tile math stubbed so
 //     the choice is tested without a network). Locks in: pick the earliest layer
