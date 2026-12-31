@@ -115,3 +115,10 @@ these fields default to `auto` and keep every alignment value.
 WMS preset auto-pick, manual-pick validity, strict-GetMap choice,
 WMS probe/picker regression. `tests/unit/sat-calib.test.js` —
 alignment regression.
+
+## Acknowledgements
+
+The floor-plan satellite background was started by
+[@illuminaticaxt-glitch](https://github.com/illuminaticaxt-glitch), who
+also contributed the worldwide **WMS — open data** source: the 12 German
+state DOP20 presets and the contextual picker (#903).
