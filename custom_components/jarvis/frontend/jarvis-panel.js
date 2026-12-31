@@ -3436,13 +3436,17 @@ class JarvisPanel extends HTMLElement {
     this._rot3dX = -18;            // 3D house rotation X (gentle, so the gable reads as a mass)
     this._zoom3d = 1;              // 3D house zoom level
     this._zoomAuto = true;         // auto-fit house to column until user zooms
-    this._viewLock = { residence: false, editor: false, editor3d: false };  // #717 + r7: 3D preview lock is independent of the 2D editor lock
+    // View locks default CLOSED (locked=true): on a fresh start (no stored
+    // preference — e.g. a browser that wipes localStorage/cookies on close)
+    // wheel/drag zoom is frozen until the user clicks the lock open. A stored
+    // preference overrides per key, so regular users keep their setting.
+    this._viewLock = { residence: true, editor: true, editor3d: true };  // #717 + r7: 3D preview lock is independent of the 2D editor lock
     this._fpEditMode = false;      // Grundriss r7: default = Pan (drag pans the map, click selects); orange button = edit (drag moves objects)
     try {
       const _vl = JSON.parse(window.localStorage.getItem('jarvis_view_lock') || '{}');
-      this._viewLock.residence = !!(_vl && _vl.residence);
-      this._viewLock.editor = !!(_vl && _vl.editor);
-      this._viewLock.editor3d = !!(_vl && _vl.editor3d);
+      if (_vl && typeof _vl === 'object') {
+        ['residence', 'editor', 'editor3d'].forEach((k) => { if (k in _vl) this._viewLock[k] = !!_vl[k]; });
+      }
     } catch (_) {}
     this._fpGhostFloors = true;   // dashed ghost outlines of other storeys in the 2D editor (red below / yellow above) — opt-in toggle
     try {
