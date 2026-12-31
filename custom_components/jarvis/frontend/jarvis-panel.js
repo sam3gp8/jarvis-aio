@@ -9861,6 +9861,67 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + 'SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=' + encodeURIComponent(p.layers)
       + '&STYLES=&CRS={proj}&WIDTH={width}&HEIGHT={height}&BBOX={bbox}&FORMAT=image/png';
   }
+  // German preset by coordinates only (smallest containing bbox) — the
+  // worldwide auto-pick's German half. Pure.
+  _satGermanPresetFor(lat, lon) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const area = (p) => (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]);
+    return this._satWmsPresets().slice().sort((a, b) => area(a) - area(b))
+      .find((p) => lon >= p.bbox[0] && lon <= p.bbox[2] && lat >= p.bbox[1] && lat <= p.bbox[3]) || null;
+  }
+  // One ELI layer as an active source, with display name/attribution.
+  _satLayerAct(L) {
+    return {
+      template: L.url,
+      scheme: (L.tile_scheme === 'tms') ? 'tms' : ((L.tile_scheme === 'wms' || L.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz'),
+      maxzoom: (L.max_zoom >= 12 && L.max_zoom <= 23) ? L.max_zoom : 19,
+      name: L.name || L.id || 'open layer',
+      attribution: L.attribution_text || '',
+    };
+  }
+  // The active WMS/open-data choice, worldwide: a stored manual pick wins
+  // (German preset key, or 'eli:<id>' for a resolved ELI layer); otherwise
+  // auto-pick — German preset when the coordinates are in a state bbox,
+  // else the best ELI layer for the coordinates (WMS first, else the
+  // resolver's top-ranked layer). Returns null when nothing is resolved yet
+  // (the caller shows the finding hint instead of rendering blank).
+  _satWmsChoice() {
+    const s = this._satSettings();
+    const layers = this._satWmsLayers || [];
+    if (s.wms_preset && s.wms_preset.startsWith('eli:')) {
+      const L = layers.find((l) => l && ('eli:' + l.id) === s.wms_preset);
+      return L ? this._satLayerAct(L) : null;
+    }
+    if (s.wms_preset) {
+      const p = this._satWmsPresets().find((pr) => pr.key === s.wms_preset);
+      if (p) return { template: this._satWmsTemplate(p), scheme: 'wms', maxzoom: 19, name: p.name, attribution: p.attribution };
+    }
+    const de = this._satGermanPresetFor(s.lat, s.lon);
+    if (de) return { template: this._satWmsTemplate(de), scheme: 'wms', maxzoom: 19, name: de.name, attribution: de.attribution };
+    const L = layers.find((l) => l && (l.tile_scheme === 'wms' || l.tile_scheme === 'wms_endpoint')) || layers[0];
+    return L ? this._satLayerAct(L) : null;
+  }
+  // Resolve the open-licensed ELI layers covering the coordinates for the
+  // WMS source (worldwide). Same WS call as Auto, but keeps the raw layer
+  // list (no working-layer probe) so the user can pick any of them.
+  async _ensureSatWmsResolved(force) {
+    const s = this._satSettings();
+    if (!s.enabled || s.src !== 'wms') return;
+    if (!force && (this._satWmsLayers || this._satWmsResolveInflight || this._satWmsResolveFailed)) return;
+    this._satWmsResolveInflight = true;
+    try {
+      const res = await this._hass.callWS({ type: 'jarvis/floorplan/resolve_imagery', force_refresh: !!force, limit: 25 });
+      this._satWmsLayers = (res && res.layers) || [];
+      this._satWmsResolveFailed = !this._satWmsLayers.length;
+    } catch (_) {
+      this._satWmsLayers = [];
+      this._satWmsResolveFailed = true;
+    } finally {
+      this._satWmsResolveInflight = false;
+      this._satTileKeyCache = null;
+      try { this._rerenderFloorEditor(); } catch (_) {}
+    }
+  }
   _satActiveSource() {
     const s = this._satSettings();
     if (s.src === 'esri') {
@@ -9869,11 +9930,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       // {y}->row, {x}->col correctly. Opt-in only (see _satSettings).
       return { template: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', scheme: 'xyz', maxzoom: 19 };
     }
-    if (s.src === 'wms') {
-      const p = this._satWmsPresetFor(s.lat, s.lon);
-      if (!p) return null;
-      return { template: this._satWmsTemplate(p), scheme: 'wms', maxzoom: 19 };
-    }
+    if (s.src === 'wms') return this._satWmsChoice();
     if (s.src === 'custom') {
       const u = (s.custom_url || '').trim();
       if (!/^https?:\/\//i.test(u)) return null;
@@ -10277,22 +10334,25 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     let h = '<div class="fp-bg-row"><label class="cam-lbl">Imagery source <select id="fp-sat-src" class="op-field"' + dis + '>'
       + '<option value="auto"' + (s.src === 'auto' ? ' selected' : '') + '>Auto \u2014 open data</option>'
       + '<option value="esri"' + (s.src === 'esri' ? ' selected' : '') + '>ESRI World Imagery (opt-in)</option>'
-      + '<option value="wms"' + (s.src === 'wms' ? ' selected' : '') + '>WMS \u2014 German states (DOP20)</option>'
+      + '<option value="wms"' + (s.src === 'wms' ? ' selected' : '') + '>WMS \u2014 open data (all countries)</option>'
       + '<option value="custom"' + (s.src === 'custom' ? ' selected' : '') + '>Custom tile URL</option>'
       + '</select></label>'
       + '<span title="' + privacy + '" style="cursor:help;color:var(--text-dim);font-size:11px;">\u24d8</span>'
-      + (s.src === 'auto' ? '<button class="ctrl" id="fp-sat-refresh" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Re-check for open imagery at your coordinates">\u21bb Refresh sources</button>' : '')
+      + ((s.src === 'auto' || s.src === 'wms') ? '<button class="ctrl" id="fp-sat-refresh" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Re-check for open imagery at your coordinates">\u21bb Refresh sources</button>' : '')
       + '</div>';
     if (s.src === 'esri') {
       h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">ESRI World Imagery \u2014 proprietary, not open data (Esri/Maxar terms). Your browser fetches the tiles directly from Esri, so Esri sees your IP and your approximate location. Opt-in only; attribution: Esri, Maxar, Earthstar Geographics.</div>';
     } else if (s.src === 'wms') {
-      const p = this._satWmsPresetFor(s.lat, s.lon);
-      h += '<div class="fp-bg-row"><label class="cam-lbl">State preset <select id="fp-sat-wms-preset" class="op-field"' + dis + '>'
+      const layers = this._satWmsLayers || [];
+      h += '<div class="fp-bg-row"><label class="cam-lbl">Preset <select id="fp-sat-wms-preset" class="op-field"' + dis + '>'
         + '<option value=""' + (!s.wms_preset ? ' selected' : '') + '>Auto \u2014 by coordinates</option>'
-        + this._satWmsPresets().map((pr) => '<option value="' + pr.key + '"' + (s.wms_preset === pr.key ? ' selected' : '') + '>' + this._esc(pr.name) + '</option>').join('')
+        + '<optgroup label="German states (DOP20, Autogarden)">' + this._satWmsPresets().map((pr) => '<option value="' + pr.key + '"' + (s.wms_preset === pr.key ? ' selected' : '') + '>' + this._esc(pr.name) + '</option>').join('') + '</optgroup>'
+        + (layers.length ? '<optgroup label="Open data \u2014 ELI (all countries)">' + layers.map((l) => '<option value="eli:' + this._esc(l.id) + '"' + (s.wms_preset === 'eli:' + l.id ? ' selected' : '') + '>' + this._esc(l.name || l.id) + (l.country_code ? ' (' + this._esc(l.country_code) + ')' : '') + '</option>').join('') + '</optgroup>' : '')
         + '</select></label></div>';
-      if (p) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Using <b>' + this._esc(p.name) + '</b> \u00b7 \u00a9 ' + this._esc(String(p.attribution || '').replace('{year}', String(new Date().getFullYear()))) + '</div>';
-      else h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">No German state preset covers these coordinates \u2014 pick a state manually or use Custom.</div>';
+      const choice = this._satWmsChoice();
+      if (choice) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Using <b>' + this._esc(choice.name) + '</b>' + (choice.attribution ? ' \u00b7 \u00a9 ' + this._esc(String(choice.attribution).replace('{year}', String(new Date().getFullYear()))) : '') + '</div>';
+      else if (this._satWmsResolveInflight) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Finding open imagery for your coordinates\u2026</div>';
+      else if (this._satWmsResolveFailed) h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">No open imagery found for your location \u2014 pick a German state preset manually or use Custom.</div>';
     }
     if (s.src === 'custom') {
       h += '<div class="fp-bg-row"><label class="cam-lbl" style="flex:1 1 100%;min-width:0;">Tile URL template '
@@ -14713,7 +14773,7 @@ ${this._renderExcludedEntities(d)}
     });
     // Imagery source picker, custom tile URL, and manual re-resolve.
     const _satSrc = this.shadowRoot.querySelector('#fp-sat-src');
-    if (_satSrc) _satSrc.addEventListener('change', async () => { await _satSave(); this._ensureSatResolved(); });
+    if (_satSrc) _satSrc.addEventListener('change', async () => { await _satSave(); this._ensureSatResolved(); this._ensureSatWmsResolved(); });
     const _satCustomUrl = this.shadowRoot.querySelector('#fp-sat-custom-url');
     if (_satCustomUrl) _satCustomUrl.addEventListener('change', _satSave);
     const _satCustomMz = this.shadowRoot.querySelector('#fp-sat-custom-mz');
@@ -14721,10 +14781,11 @@ ${this._renderExcludedEntities(d)}
     const _satWmsPreset = this.shadowRoot.querySelector('#fp-sat-wms-preset');
     if (_satWmsPreset) _satWmsPreset.addEventListener('change', _satSave);
     const _satRefresh = this.shadowRoot.querySelector('#fp-sat-refresh');
-    if (_satRefresh) _satRefresh.addEventListener('click', () => { this._ensureSatResolved(true); });
+    if (_satRefresh) _satRefresh.addEventListener('click', () => { this._ensureSatResolved(true); this._ensureSatWmsResolved(true); });
     // When the layer is on and set to auto, make sure a layer is resolved.
     // Guarded: a no-op unless enabled+auto and not already resolved/in-flight.
     this._ensureSatResolved();
+    this._ensureSatWmsResolved();
     const _satRot = this.shadowRoot.querySelector('#fp-sat-rot');
     if (_satRot) {
       const _rv = this.shadowRoot.querySelector('#fp-sat-rot-val');

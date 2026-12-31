@@ -18,7 +18,7 @@ function grab(name) {
   return src.slice(i, j + 4);
 }
 const ctx = {};
-for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc', '_satWmsPresets', '_satWmsPresetFor', '_satWmsTemplate']) {
+for (const k of ['_satSettings', '_satActiveSource', '_satFillTileUrl', '_satTilesInner', '_esc', '_satWmsPresets', '_satWmsPresetFor', '_satWmsTemplate', '_satGermanPresetFor', '_satLayerAct', '_satWmsChoice']) {
   ctx[k] = eval('(' + grab(k).replace(/^  (\w+)\(/, 'function $1(') + ')');
 }
 // _satPickWorkingLayer is an async method — extract it handling the `async ` prefix.
@@ -142,6 +142,27 @@ check('wms -> ni GetMap template, scheme wms', !!wmsAct && wmsAct.scheme === 'wm
 let wmsFill = ctx._satFillTileUrl(wmsAct, 18, 136000, 88000);
 check('wms preset fill leaves no tokens', !/\{(bbox|proj|width|height)\}/.test(wmsFill) && wmsFill.includes('CRS=EPSG:3857') && wmsFill.includes('WIDTH=256') && wmsFill.includes('BBOX='), wmsFill.slice(0, 120));
 check('preset table has 12 states', ctx._satWmsPresets().length === 12);
+
+// 9d) Worldwide WMS choice: German auto-pick, ELI manual pick ('eli:<id>'),
+//     ELI auto-pick outside Germany (WMS layer preferred), unresolved -> null.
+ctx._satWmsLayers = [
+  { id: 'usgs', name: 'USGS Imagery', url: 'https://usgs/{z}/{x}/{y}', tile_scheme: 'xyz', max_zoom: 20, country_code: 'US', attribution_text: 'USGS' },
+  { id: 'naip', name: 'NAIP', url: 'https://naip/?BBOX={bbox}', tile_scheme: 'wms', max_zoom: 18, country_code: 'US', attribution_text: 'USDA' },
+];
+ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' };
+let wc = ctx._satWmsChoice();
+check('wms choice: German coords auto-pick Niedersachsen', wc && wc.name === 'Niedersachsen (DOP20)' && wc.scheme === 'wms');
+ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms', wms_preset: 'eli:naip' };
+wc = ctx._satWmsChoice();
+check('wms choice: eli: pick wins', wc && wc.name === 'NAIP' && wc.scheme === 'wms' && wc.maxzoom === 18);
+ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms', wms_preset: 'eli:missing' };
+check('wms choice: eli pick not resolved -> null', ctx._satWmsChoice() === null);
+ctx._cfg = { enabled: true, lat: 38.9, lon: -77.0, src: 'wms' };
+wc = ctx._satWmsChoice();
+check('wms choice: outside Germany auto-picks WMS layer first', wc && wc.name === 'NAIP');
+ctx._satWmsLayers = [];
+check('wms choice: no layers, outside Germany -> null', ctx._satWmsChoice() === null);
+check('wms choice via _satActiveSource (German)', (ctx._cfg = { enabled: true, lat: 52.34539, lon: 10.39986, src: 'wms' }, ctx._satActiveSource()).name === 'Niedersachsen (DOP20)');
 
 // 10) _satPickWorkingLayer selection (async; _probeTile + tile math stubbed so
 //     the choice is tested without a network). Locks in: pick the earliest layer
