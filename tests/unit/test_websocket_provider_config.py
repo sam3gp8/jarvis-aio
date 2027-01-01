@@ -1428,6 +1428,33 @@ async def test_suggestion_goal_memory_and_appliance_commands(fake_hass, monkeypa
     assert start_args == [{"runtime": {"watts": 5}}]
 
 
+async def test_goal_action_create_forwards_steps_and_deadline(fake_hass, monkeypatch):
+    # #909: the panel can now send structured fields; ws_goal_action must pass
+    # steps and deadline_minutes through to goals.create (previously dropped, so
+    # panel goals silently lost steps/deadline and truncated a long outcome).
+    websocket = _load_websocket_module()
+    connection = _Conn()
+    monkeypatch.setattr(websocket, "jarvis_log", lambda *args: None)
+    monkeypatch.setattr(websocket, "_get_goals", lambda: [{"id": 7}])
+    calls = []
+    goals = _install_jc_module(monkeypatch, "goals", types.SimpleNamespace(
+        create=lambda title, outcome, **kwargs: calls.append((title, outcome, kwargs)) or {"id": 7},
+    ))
+    del goals
+    await websocket.ws_goal_action(fake_hass, connection, {
+        "id": 200, "action": "create",
+        "outcome": "drive the robot to the kitchen at 6pm",
+        "title": "robot errand", "interval_min": 360, "deadline_minutes": 600,
+        "steps": [" navigate to kitchen ", "", "take a photo"],
+    })
+    assert connection.error is None
+    assert calls == [("robot errand", "drive the robot to the kitchen at 6pm", {
+        "check_interval_min": 360.0,
+        "deadline_minutes": 600.0,
+        "steps": ["navigate to kitchen", "take a photo"],
+    })]
+
+
 def test_websocket_data_adapters_shape_and_filter_rows(monkeypatch):
     websocket = _load_websocket_module()
     analyzer = types.SimpleNamespace(
