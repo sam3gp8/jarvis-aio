@@ -65,6 +65,7 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_forget_knowledge)
         websocket_api.async_register_command(hass, ws_root_cause)
         websocket_api.async_register_command(hass, ws_compute_camera_coverage)
+        websocket_api.async_register_command(hass, ws_extract_manual_fov)
         websocket_api.async_register_command(hass, ws_reload_appliances)
         websocket_api.async_register_command(hass, ws_search_memory)
         websocket_api.async_register_command(hass, ws_get_briefings)
