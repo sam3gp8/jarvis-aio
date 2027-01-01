@@ -17803,30 +17803,33 @@ ${this._renderExcludedEntities(d)}
         labelCtl += `<button class="faces-ref" data-faces-right="${this._esc(guessed)}" title="Adds this photo to ${safe}'s training. If it's someone else, type their name above.">✓ Yes, that's ${safe}</button>`;
       }
     }
-    // Per-resident best-effort-matcher training progress (#41 §9). Only shown when
-    // the LLM matcher is enabled (ref_hint) and we have calibration for this
-    // person: references enrolled, shadow comparisons in the window + agreement,
-    // and whether they've GRADUATED to assisting narration (vs still TRAINING).
-    let trainChip = "";
+    // Per-resident best-effort-matcher training progress (#41 §9), folded into
+    // the ONE stats line (same height for every card) instead of its own
+    // block. Only when the LLM matcher is enabled (ref_hint) and we have
+    // calibration: references enrolled, shadow comparisons + agreement, and
+    // whether they've GRADUATED (vs still TRAINING).
+    let trainTxt = "";
     if (training && ref_hint) {
       const refs = Number(training.refs || 0);
       const samples = Number(training.samples || 0);
       const grad = !!training.graduated;
       const pct = samples ? Math.round(Number(training.precision || 0) * 100) : 0;
-      const col = grad ? "#36d399" : "#9aa7b4";
-      trainChip = `<div class="faces-train" title="Best-effort LLM face matcher training for this resident — it assists camera narration only once GRADUATED, and never affects intrusion alerts." `
-        + `style="font-size:10px;letter-spacing:.3px;margin-top:4px;color:${col}">`
-        + `Photos ${refs} · Checks ${samples}/10${samples ? ` (${pct}%)` : ""} · <b>${grad ? "GRADUATED" : "TRAINING"}</b></div>`;
+      trainTxt = `Photos ${refs} · Checks ${samples}/10${samples ? ` (${pct}%)` : ""} · <b>${grad ? "GRADUATED" : "TRAINING"}</b>`;
     }
+    const statsLine = [meta.join(" · "), trainTxt].filter(Boolean).join(" · ");
+    // Two-zone card: identity (thumb / name / one stats line, fixed heights)
+    // on top, actions bottom-aligned on one invisible line via margin-top:auto,
+    // so every card in a gallery row lines up no matter which blocks exist.
     return `<div class="faces-card" data-cam="${this._esc(camera_entity || "")}" data-guessed="${this._esc(guessed || "")}">
       <div class="faces-thumb" title="Click to enlarge">${thumb}${badge}${srcChip}</div>
-      ${labelCtl}
       <div class="faces-card-name">${safe}</div>
-      <div class="faces-card-meta">${meta.join(" · ")}</div>
-      ${trainChip}
-      ${acts ? `<div class="faces-card-act">${acts}</div>` : ""}
-      ${refCtl ? `<div class="faces-card-ref">${refCtl}</div>` : ""}
-      ${snapCtl}
+      <div class="faces-card-stats" title="${this._esc(statsLine.replace(/<[^>]*>/g, ""))}">${statsLine}</div>
+      <div class="faces-card-actions">
+        ${labelCtl}
+        ${refCtl ? `<div class="faces-card-ref">${refCtl}</div>` : ""}
+        ${snapCtl}
+        ${acts ? `<div class="faces-card-act">${acts}</div>` : ""}
+      </div>
     </div>`;
   }
 
@@ -21038,14 +21041,18 @@ ${this._renderExcludedEntities(d)}
   .faces-section-head > span:first-child { font-size: 13px; letter-spacing: .04em; color: var(--text, #cfe); }
   .faces-section-sub { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); font-family: var(--font-mono); }
   .faces-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
-  .faces-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; min-width: 0; }
+  .faces-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; min-width: 0; height: 100%; box-sizing: border-box; }
   .faces-thumb { position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 10px; overflow: hidden; background: var(--panel-2, rgba(255,255,255,.04)); border: 1px solid var(--border, rgba(255,255,255,.1)); display: flex; align-items: center; justify-content: center; cursor: zoom-in; }
   .faces-thumb:hover { border-color: var(--cyan, #00f2fe); }
   .faces-thumb-img { width: 100%; height: 100%; object-fit: cover; }
   .faces-thumb-ph { font-size: 32px; font-weight: 600; color: var(--text-dim); font-family: var(--font-mono); }
-  .faces-card-name { font-size: 13px; color: var(--text, #cfe); margin-top: 4px; word-break: break-word; }
-  .faces-card-meta { font-size: 10px; color: var(--text-dim); font-family: var(--font-mono); }
-  .faces-card-act { margin-top: 4px; }
+  /* Identity zone: fixed heights so every card in a gallery row aligns. */
+  .faces-card-name { font-size: 13px; color: var(--text, #cfe); height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .faces-card-stats { font-size: 10px; color: var(--text-dim); font-family: var(--font-mono); height: 16px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  /* Actions zone: bottom-aligned on one invisible line (margin-top:auto)
+     regardless of which optional blocks a card has. */
+  .faces-card-actions { margin-top: auto; display: flex; flex-direction: column; gap: 6px; align-items: center; width: 100%; min-width: 0; }
+  .faces-card-act { display: flex; gap: 6px; justify-content: center; }
   .faces-mark { font-size: 10px; padding: 3px 8px; }
   .faces-badge { position: absolute; top: 6px; left: 6px; font-size: 8px; letter-spacing: .06em; padding: 1px 5px; border-radius: 7px; font-family: var(--font-mono); }
   .faces-badge.resident { background: rgba(80,200,120,.85); color: #04210f; }
@@ -21108,14 +21115,15 @@ ${this._renderExcludedEntities(d)}
   .voices-forget { padding: 2px 8px; }
   .voices-enroll { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
   .voices-enroll .voices-name-input { flex: 1; min-width: 140px; }
-  .faces-card-ref { margin-top: 4px; }
-  .faces-ref { display: inline-block; font-size: 10px; padding: 3px 8px; border-radius: 6px; border: 1px dashed var(--border, rgba(255,255,255,.2)); color: var(--text-dim); cursor: pointer; }
+  .faces-card-ref { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; width: 100%; min-width: 0; }
+  .faces-ref { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 26px; font-size: 10px; padding: 3px 8px; border-radius: 6px; border: 1px dashed var(--border, rgba(255,255,255,.2)); color: var(--text-dim); cursor: pointer; white-space: nowrap; }
+  .faces-ref.faces-refdel-res { color: #ff8a8a; border-color: rgba(255,120,120,.35); }
   .faces-ref.set { border-style: solid; color: var(--text, #cfe); }
   .faces-ref:hover { border-color: var(--cyan, #00f2fe); }
   .faces-ref-auto { margin-left: 6px; font-size: 8px; letter-spacing: .06em; padding: 1px 5px; border-radius: 6px; font-family: var(--font-mono); background: rgba(170,120,230,.18); color: var(--purple, #b488e6); vertical-align: middle; }
   /* On-the-fly labeling (#140) */
   .faces-cap { background: transparent; margin-left: 6px; font-family: inherit; }
-  .faces-card-snap { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+  .faces-card-snap { height: 28px; display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
   .faces-snap-cam { max-width: 140px; }
   /* The camera <select> carries both .faces-assign-sel and .faces-snap-cam; since
      .faces-assign-sel's max-width:100% is declared later at equal specificity it
@@ -21137,7 +21145,7 @@ ${this._renderExcludedEntities(d)}
      colour pair so they aren't near-invisible on the dim theme. */
   .faces-panel select option, .faces-panel datalist option { color: #e8f4ff; background: #0d1b2a; }
   /* Free-text "Name this face" labeling (#388 follow-up) */
-  .faces-card-label { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: center; }
+  .faces-card-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: center; width: 100%; min-width: 0; }
   .faces-label-input {
     font-size: 11px; font-family: var(--font-mono);
     padding: 4px 7px; border-radius: 6px; width: 120px; max-width: 100%;
