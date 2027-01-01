@@ -1,3 +1,9 @@
+## [9.381.0] — Faces panel: two-zone cards with fixed identity heights and bottom-aligned actions
+
+### Fixed
+
+- **The face cards no longer jump around when their content differs.** Each card is now split into two zones — a fixed-height identity zone (avatar + name/role) and a bottom-aligned action bar — so cards in a row line up regardless of how much text each one carries, and the action buttons sit on a consistent baseline. CSS/markup only; no change to face recognition, enrollment or any backend behaviour. (thanks **@illuminaticaxt-glitch**, #918)
+
 ## [9.380.0] — Opt-in manual FOV extraction from a camera manual (experimental)
 
 For a no-name camera that isn't in the built-in model preset table, you can now pull its field-of-view and range straight from the manual instead of measuring by hand. Contributed by @illuminaticaxt-glitch (#917), as an opt-in, experimental helper — the preset table and the FOV help panel still cover the common cases.
