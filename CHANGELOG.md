@@ -1,3 +1,9 @@
+## [9.381.0] — Faces panel: two-zone cards with fixed identity heights and bottom-aligned actions
+
+### Fixed
+
+- **The face cards no longer jump around when their content differs.** Each card is now split into two zones — a fixed-height identity zone (avatar + name/role) and a bottom-aligned action bar — so cards in a row line up regardless of how much text each one carries, and the action buttons sit on a consistent baseline. CSS/markup only; no change to face recognition, enrollment or any backend behaviour. (thanks **@illuminaticaxt-glitch**, #918)
+
 ## [9.379.0] — Geo-anchored floor plans: shared backend/frontend coordinate system + global geo-context switch
 
 The editor could already calibrate a satellite overlay (two-point lat/lon/rotation), but the backend kernel model knew nothing about it, so geometric questions that need real metres ("how far is this point from the property line") had no shared coordinate system. Contributed by @illuminaticaxt-glitch (#915), as part of the #779 map overhaul.
