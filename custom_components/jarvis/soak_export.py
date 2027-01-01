@@ -45,6 +45,20 @@ ARTIFACT = "jarvis-soak-evidence"
 HARD_FLOOR_HOURS = 72
 RECOMMENDED_HOURS = 168  # 7 days
 
+# Restart-tolerant soak: on an install where uninterrupted power is not a given
+# (grid flaps, no multi-hour UPS), a hard restart should not throw away days of
+# proven running — restart *resilience* is the thing the soak is meant to prove.
+# So qualifying uptime accrues ACROSS restarts, as long as they stay on one build.
+# Two honesty guards keep this from inflating: a build change restarts the accrual
+# (the soak must prove ONE frozen build), and a crash-loop — several very short
+# sessions — does not count and flags the window.
+MIN_QUALIFYING_SESSION_S = 300    # 5 min; a session shorter than this is "churn"
+CRASH_LOOP_SHORT_SESSIONS = 3     # this many sub-threshold sessions ⇒ crash-loop
+_SOAK_HEARTBEAT_MINUTES = 5       # how often the live session's uptime is banked
+_LEDGER_STORE_KEY = "jarvis_soak_sessions"
+_LEDGER_STORE_VERSION = 1
+_MAX_LEDGER_SESSIONS = 240        # cap the persisted ledger (plenty for a 7-day soak)
+
 # The first ten canonical classes each have an honest live observer folded into
 # the shared certification ledger; the last four (privacy, multimodal_handoff,
 # hazard, optimization) have no automated closed-loop surface and close only under
@@ -114,19 +128,106 @@ def class_status(*, exercised: bool, closed_loop: bool, has_observer: bool) -> s
     return STATUS_UNPROVEN if has_observer else STATUS_NEEDS_SOAK
 
 
-def soak_window(now_ts: Optional[float], started_ts: Optional[float]) -> Dict[str, Any]:
-    """Describe the continuous soak run from two wall-clock seconds handed in.
+def _session_duration_s(session: Mapping[str, Any], *, now_ts: Optional[float] = None,
+                        is_current: bool = False) -> float:
+    """How long one recorded boot session ran, in seconds, from its banked
+    ``boot_ts``/``last_seen_ts``. The current (live) session is extended to
+    ``now_ts`` so the latest uptime counts even between heartbeats. Never raises."""
+    try:
+        boot = float(session.get("boot_ts"))
+    except (TypeError, ValueError):
+        return 0.0
+    try:
+        last = float(session.get("last_seen_ts", boot))
+    except (TypeError, ValueError):
+        last = boot
+    if is_current and now_ts and float(now_ts) > boot:
+        last = max(last, float(now_ts))
+    d = last - boot
+    return d if d > 0 else 0.0
 
-    ``started_ts`` is when this run began (reset on restart/reload); ``None`` or a
-    non-positive value means "unknown". Durations are ``None`` when unknown, and
-    the hard-floor / recommended checks read ``False`` rather than guess."""
+
+def _sessions_on_current_build(sessions: Optional[List[Mapping[str, Any]]],
+                               current_build: Optional[str]) -> List[Mapping[str, Any]]:
+    """The contiguous tail of boot sessions running the current build, oldest
+    first. A session on a DIFFERENT build resets the accrual (the soak must prove
+    one frozen build), so only sessions since the last build change are returned.
+    When the build is unknown, every session counts. Pure."""
+    rows = [s for s in (sessions or []) if isinstance(s, Mapping)]
+    if current_build is None:
+        return rows
+    tail: List[Mapping[str, Any]] = []
+    for s in rows:
+        b = s.get("build")
+        if b is not None and str(b) != str(current_build):
+            tail = []            # a build change restarts the qualifying window
+        else:
+            tail.append(s)
+    return tail
+
+
+def accumulate_sessions(sessions: Optional[List[Mapping[str, Any]]],
+                        current_build: Optional[str],
+                        *, now_ts: Optional[float] = None) -> Dict[str, Any]:
+    """Sum qualifying uptime across same-build restarts. Pure — the session ledger
+    is handed in. Returns cumulative/continuous/max seconds, session + restart
+    counts, and a crash-loop flag (several very short sessions = instability, which
+    must not count toward the floor)."""
+    tail = _sessions_on_current_build(sessions, current_build)
+    durs: List[float] = []
+    for i, s in enumerate(tail):
+        durs.append(_session_duration_s(s, now_ts=now_ts, is_current=(i == len(tail) - 1)))
+    cumulative = sum(durs)
+    continuous = durs[-1] if durs else 0.0
+    # A crash-loop is several very short sessions BACK-TO-BACK (the build boots,
+    # dies, reboots, dies — real instability). It is NOT a running total of short
+    # sessions across the whole window: on flaky power without a UPS, isolated
+    # outages spread over days each leave a short session, and counting those
+    # cumulatively would permanently fail an otherwise-stable build. So flag the
+    # loop on the longest run of CONSECUTIVE sub-threshold sessions instead.
+    short = sum(1 for d in durs if d < MIN_QUALIFYING_SESSION_S)
+    max_consecutive_short = 0
+    _run = 0
+    for d in durs:
+        if d < MIN_QUALIFYING_SESSION_S:
+            _run += 1
+            max_consecutive_short = max(max_consecutive_short, _run)
+        else:
+            _run = 0
+    return {
+        "cumulative_s": round(cumulative, 1),
+        "continuous_s": round(continuous, 1),
+        "max_session_s": round(max(durs), 1) if durs else 0.0,
+        "session_count": len(durs),
+        "short_session_count": short,
+        "max_consecutive_short": max_consecutive_short,
+        "restart_count": max(0, len(durs) - 1),
+        "crash_loop": bool(max_consecutive_short >= CRASH_LOOP_SHORT_SESSIONS),
+    }
+
+
+def soak_window(now_ts: Optional[float], started_ts: Optional[float],
+                *, sessions: Optional[List[Mapping[str, Any]]] = None,
+                current_build: Optional[str] = None) -> Dict[str, Any]:
+    """Describe the soak run from the wall-clock seconds handed in.
+
+    By default this is the *continuous* run since the last restart/reload
+    (``started_ts``); ``None`` or a non-positive value means "unknown", durations
+    read ``None``, and the thresholds read ``False`` rather than guess.
+
+    When a boot-session ``sessions`` ledger is supplied the window becomes
+    **restart-tolerant**: a restart no longer resets it — qualifying uptime accrues
+    across same-build sessions, so an install on flaky power can still earn the
+    72h. ``duration_hours`` stays the current continuous run; ``cumulative_hours``
+    is the accrued total and drives the hard-floor. A build change or a crash-loop
+    still fails the window."""
     start = float(started_ts) if started_ts and started_ts > 0 else None
     now = float(now_ts) if now_ts and now_ts > 0 else None
     duration_s: Optional[float] = None
     if start is not None and now is not None and now >= start:
         duration_s = now - start
     hours = (duration_s / 3600.0) if duration_s is not None else None
-    return {
+    window: Dict[str, Any] = {
         "started_ts": start,
         "now_ts": now,
         "duration_s": round(duration_s, 1) if duration_s is not None else None,
@@ -135,9 +236,34 @@ def soak_window(now_ts: Optional[float], started_ts: Optional[float]) -> Dict[st
         "recommended_hours": RECOMMENDED_HOURS,
         "meets_hard_floor": bool(hours is not None and hours >= HARD_FLOOR_HOURS),
         "meets_recommended": bool(hours is not None and hours >= RECOMMENDED_HOURS),
+        "basis": "continuous_since_boot",
+        "restart_tolerant": False,
         "note": ("Continuous run since the last Home Assistant restart or "
                  "integration reload; a restart resets this window."),
     }
+    if sessions is not None:
+        acc = accumulate_sessions(sessions, current_build, now_ts=now)
+        cum_h = acc["cumulative_s"] / 3600.0
+        crash = acc["crash_loop"]
+        window.update({
+            "basis": "cumulative_across_restarts",
+            "restart_tolerant": True,
+            "continuous_hours": round(acc["continuous_s"] / 3600.0, 2),
+            "cumulative_duration_s": acc["cumulative_s"],
+            "cumulative_hours": round(cum_h, 2),
+            "max_session_hours": round(acc["max_session_s"] / 3600.0, 2),
+            "session_count": acc["session_count"],
+            "restart_count": acc["restart_count"],
+            "crash_loop": crash,
+            "meets_hard_floor": bool(cum_h >= HARD_FLOOR_HOURS and not crash),
+            "meets_recommended": bool(cum_h >= RECOMMENDED_HOURS and not crash),
+            "note": ("Qualifying uptime accrued across restarts on a single build: "
+                     "a restart no longer resets the soak, but switching builds or a "
+                     "crash-loop (repeated very short sessions) does. 'duration_hours' "
+                     "is the current continuous run since the last boot; "
+                     "'cumulative_hours' is the accrued total and meets the hard-floor."),
+        })
+    return window
 
 
 def _class_rows(certification: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
@@ -208,8 +334,13 @@ def sign_off_gate(certification: Mapping[str, Any],
             f"{required - closed_count} of {required} scenario class(es) have not "
             f"closed their loop: {', '.join(missing)}")
     if not meets_floor:
-        blocking.append(
-            f"the soak has not yet met the {HARD_FLOOR_HOURS}h hard-floor duration")
+        if window.get("crash_loop"):
+            blocking.append(
+                "the run shows a crash-loop (repeated very short sessions); "
+                "stabilise and re-soak before certifying")
+        else:
+            blocking.append(
+                f"the soak has not yet met the {HARD_FLOOR_HOURS}h hard-floor duration")
     return {
         "is_certified": bool(certification.get("is_certified")),
         "all_classes_closed": all_closed,
@@ -225,15 +356,19 @@ def build(*, generated_at: str, integration_version: Optional[str],
           ha_version: Optional[str], now_ts: Optional[float],
           window_started_ts: Optional[float], observations: Optional[int],
           certification: Optional[Mapping[str, Any]],
-          readiness: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+          readiness: Optional[Mapping[str, Any]],
+          sessions: Optional[List[Mapping[str, Any]]] = None) -> Dict[str, Any]:
     """Assemble the complete soak-evidence artifact from already-curated inputs.
 
     ``certification`` is a certification dashboard dict (``CertificationReport`` /
     ``CertificationLedger`` ``.to_dict()``); ``readiness`` is a metrics-only
-    snapshot the caller has already reduced and scrubbed. Pure: all timestamps and
-    live values are handed in."""
+    snapshot the caller has already reduced and scrubbed. ``sessions`` is the
+    optional boot-session ledger — when given, the soak window is restart-tolerant
+    (uptime accrues across same-build restarts). Pure: all timestamps and live
+    values are handed in."""
     cert = dict(certification or {})
-    window = soak_window(now_ts, window_started_ts)
+    window = soak_window(now_ts, window_started_ts, sessions=sessions,
+                         current_build=integration_version)
     return {
         "artifact": ARTIFACT,
         "schema_version": SCHEMA_VERSION,
@@ -524,6 +659,88 @@ def _manifest_version() -> Optional[str]:
         return None
 
 
+def _as_bool(v: Any, default: bool = False) -> bool:
+    """Lenient truthiness for a stored config flag."""
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def restart_tolerant_enabled(hass) -> bool:
+    """Owner toggle (default ON): accrue qualifying uptime across restarts rather
+    than resetting the soak window on every reboot. Surfaced in the panel."""
+    try:
+        from . import jarvis_config
+        return _as_bool(jarvis_config.get_all().get("soak_restart_tolerant", True), True)
+    except Exception:
+        return True
+
+
+# ── persisted boot-session ledger (restart-tolerant soak) ────────────────────────
+# A tiny local Store (.storage) that records one row per boot — its build, start,
+# and a periodically-banked "last seen" — so uptime survives a restart. Local-only;
+# no entity ids, names, or places, so the ledger itself is PII-safe. Store is
+# imported lazily so this module still loads without Home Assistant (unit tests).
+
+async def _load_ledger(hass):
+    """Open the Store and return (store, sessions). (None, []) if unavailable."""
+    try:
+        from homeassistant.helpers.storage import Store
+        store = Store(hass, _LEDGER_STORE_VERSION, _LEDGER_STORE_KEY)
+        data = await store.async_load()
+        sessions = data.get("sessions") if isinstance(data, Mapping) else None
+        return store, list(sessions) if isinstance(sessions, list) else []
+    except Exception:
+        return None, []
+
+
+async def _save_ledger(store, sessions) -> None:
+    try:
+        await store.async_save({"sessions": sessions[-_MAX_LEDGER_SESSIONS:]})
+    except Exception:
+        pass
+
+
+async def async_record_boot(hass) -> None:
+    """Append a fresh boot session (this run's build + start). Called once per real
+    Home Assistant start. Best-effort; a reload does not re-record (see __init__)."""
+    import time
+    store, sessions = await _load_ledger(hass)
+    if store is None:
+        return
+    build = await hass.async_add_executor_job(_manifest_version)
+    try:
+        from homeassistant.const import __version__ as ha_version
+    except Exception:
+        ha_version = None
+    now = time.time()
+    sessions.append({
+        "boot_ts": now,
+        "last_seen_ts": now,
+        "build": str(build) if build else None,
+        "ha_version": str(ha_version) if ha_version else None,
+    })
+    await _save_ledger(store, sessions)
+
+
+async def async_heartbeat(hass) -> None:
+    """Bank the live session's current uptime by advancing its ``last_seen_ts``, so
+    a later abrupt power loss still credits everything up to the last heartbeat."""
+    import time
+    store, sessions = await _load_ledger(hass)
+    if store is None or not sessions:
+        return
+    sessions[-1]["last_seen_ts"] = time.time()
+    await _save_ledger(store, sessions)
+
+
+async def _read_sessions(hass) -> List[Mapping[str, Any]]:
+    _store, sessions = await _load_ledger(hass)
+    return sessions
+
+
 async def async_build_soak_evidence(hass, entry=None) -> Dict[str, Any]:
     """Build the full soak-evidence artifact for a live install (panel export).
 
@@ -568,6 +785,17 @@ async def async_build_soak_evidence(hass, entry=None) -> Dict[str, Any]:
 
     readiness = await _curated_readiness(hass)
 
+    # Restart-tolerant soak window: bank the live session's uptime, then hand the
+    # boot-session ledger to the builder so a reboot doesn't throw away the soak
+    # (owner toggle, default ON). When off, the window stays continuous-since-boot.
+    sessions: Optional[List[Mapping[str, Any]]] = None
+    if restart_tolerant_enabled(hass):
+        try:
+            await async_heartbeat(hass)
+            sessions = await _read_sessions(hass)
+        except Exception:
+            sessions = None
+
     # Scrub the live halves (certification notes + readiness) before assembly; the
     # static envelope build() adds is author-controlled and left intact.
     certification = _scrub_live(certification)
@@ -582,4 +810,5 @@ async def async_build_soak_evidence(hass, entry=None) -> Dict[str, Any]:
         observations=observations,
         certification=certification,
         readiness=readiness,
+        sessions=sessions,
     )

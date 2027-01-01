@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from typing import Any, Optional
 
@@ -54,6 +55,10 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_get_panel_data)
         websocket_api.async_register_command(hass, ws_get_activity_log)
         websocket_api.async_register_command(hass, ws_update_config)
+        websocket_api.async_register_command(hass, ws_set_antigravity_key)
+        websocket_api.async_register_command(hass, ws_test_antigravity)
+        websocket_api.async_register_command(hass, ws_set_delegated_backend_key)
+        websocket_api.async_register_command(hass, ws_test_delegated_backend)
         websocket_api.async_register_command(hass, ws_set_lockdown)
         websocket_api.async_register_command(hass, ws_get_knowledge)
         websocket_api.async_register_command(hass, ws_add_knowledge)
@@ -89,6 +94,8 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_soak_export)
         websocket_api.async_register_command(hass, ws_voice_confirm_test)
         websocket_api.async_register_command(hass, ws_announce)
+        websocket_api.async_register_command(hass, ws_place_call)
+        websocket_api.async_register_command(hass, ws_send_text)
         websocket_api.async_register_command(hass, ws_intrusion)
         websocket_api.async_register_command(hass, ws_intrusion_snapshot)
         websocket_api.async_register_command(hass, ws_faces)
@@ -109,9 +116,11 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_step_up_set_pin)
         websocket_api.async_register_command(hass, ws_set_sip_secret)
         websocket_api.async_register_command(hass, ws_sip_probe)
+        websocket_api.async_register_command(hass, ws_resolve_imagery)
         websocket_api.async_register_command(hass, ws_floorplan_sources)
         websocket_api.async_register_command(hass, ws_import_floorplan)
         websocket_api.async_register_command(hass, ws_segment_floorplan_rooms)
+        websocket_api.async_register_command(hass, ws_vision_chat)
     except Exception as exc:
         _LOGGER.debug("WS command register note: %s", exc)
 
@@ -917,6 +926,19 @@ async def ws_get_panel_data(
                 # surfaced here. ──
                 "observer_quiet_start": quiet_start,
                 "observer_quiet_end": quiet_end,
+                # Antigravity delegated backend configuration. Never expose its
+                # API key through panel readback; credentials remain in secrets.yaml.
+                "antigravity_enabled": bool(_runtime_opt(hass, entry, "antigravity_enabled", False)),
+                "antigravity_model": str(_runtime_opt(hass, entry, "antigravity_model", "gemini-4-hydrogen") or "gemini-4-hydrogen"),
+                "antigravity_workspace": str(_runtime_opt(hass, entry, "antigravity_workspace", "") or ""),
+                # Claude / OpenAI delegated backends (same posture as Antigravity:
+                # API keys stay in secrets.yaml and are never echoed back).
+                "claude_backend_enabled": bool(_runtime_opt(hass, entry, "claude_backend_enabled", False)),
+                "claude_backend_model": str(_runtime_opt(hass, entry, "claude_backend_model", "sonnet") or "sonnet"),
+                "claude_backend_workspace": str(_runtime_opt(hass, entry, "claude_backend_workspace", "") or ""),
+                "openai_backend_enabled": bool(_runtime_opt(hass, entry, "openai_backend_enabled", False)),
+                "openai_backend_model": str(_runtime_opt(hass, entry, "openai_backend_model", "gpt-5.1") or "gpt-5.1"),
+                "openai_backend_workspace": str(_runtime_opt(hass, entry, "openai_backend_workspace", "") or ""),
                 "bedroom_areas": list(bedroom_areas or []),
                 "broadcast_group": broadcast_group,
                 # Follow-you entity allowlists (empty = every light/speaker in the
@@ -925,6 +947,18 @@ async def ws_get_panel_data(
                 "follow_speakers": list(_runtime_opt(hass, entry, "follow_speakers", []) or []),
                 # How often presence-follow re-checks (seconds) — owner-tunable tick.
                 "presence_follow_interval": _runtime_opt(hass, entry, "presence_follow_interval", 3),
+                # Opt-in (default off): keep turning off interior lights that come
+                # on while the house is empty, not just once when everyone leaves.
+                "presence_follow_away_sweep": bool(_runtime_opt(hass, entry, "presence_follow_away_sweep", False)),
+                # Database retention / storage + document watch folders. These are
+                # panel-writable and the panel reads them back here to show the
+                # current value; without this they snapped back to blank on every
+                # re-render even though the save worked (defaults match the backend:
+                # __init__ retention 90/0, empty storage path, documents.py folders).
+                "db_retention_days": _runtime_opt(hass, entry, "db_retention_days", 90),
+                "db_source_retention_days": _runtime_opt(hass, entry, "db_source_retention_days", 0),
+                "db_storage_path": str(_runtime_opt(hass, entry, "db_storage_path", "") or ""),
+                "document_watch_folders": _runtime_opt(hass, entry, "document_watch_folders", "") or "",
                 # ── Issue #400 settings ──
                 # (arrival_greeting_enabled is surfaced once, with its canonical
                 # opt-in default False, below — the earlier duplicate here that
@@ -995,6 +1029,9 @@ async def ws_get_panel_data(
                 "departure_lead_minutes": _runtime_opt(hass, entry, "departure_lead_minutes", 30),
                 "departure_origin_entity": str(_runtime_opt(hass, entry, "departure_origin_entity", "") or ""),
                 "departure_osrm_url": str(_runtime_opt(hass, entry, "departure_osrm_url", "") or ""),
+                "departure_nominatim_url": str(_runtime_opt(hass, entry, "departure_nominatim_url", "") or ""),
+                "departure_local_only": bool(_runtime_opt(hass, entry, "departure_local_only", False)),
+                "commute_travel_enabled": bool(_runtime_opt(hass, entry, "commute_travel_enabled", False)),
                 "departure_travel_sensor": str(_runtime_opt(hass, entry, "departure_travel_sensor", "") or ""),
                 "driving_mode_enabled": bool(_runtime_opt(hass, entry, "driving_mode_enabled", False)),
                 "driving_notify_briefings": bool(_runtime_opt(hass, entry, "driving_notify_briefings", True)),
@@ -1013,6 +1050,12 @@ async def ws_get_panel_data(
                 "sms_owner_number": str(_runtime_opt(hass, entry, "sms_owner_number", "") or ""),
                 "sms_allowed_numbers": _runtime_opt(hass, entry, "sms_allowed_numbers", "") or "",
                 "sms_transport_ready": _sms_transport_ready(hass),
+                "proactive_comms": _as_bool(_runtime_opt(hass, entry, "proactive_comms", False)),
+                "answer_calls_enabled": _as_bool(_runtime_opt(hass, entry, "answer_calls_enabled", False)),
+                "answer_calls_allow_info": _as_bool(_runtime_opt(hass, entry, "answer_calls_allow_info", False)),
+                "answer_calls_allow_control": _as_bool(_runtime_opt(hass, entry, "answer_calls_allow_control", False)),
+                "confirm_push_actions": _as_bool(_runtime_opt(hass, entry, "confirm_push_actions", False)),
+                "restrict_agent_to_exposed_entities": _as_bool(_runtime_opt(hass, entry, "restrict_agent_to_exposed_entities", False)),
                 "sip_enabled": _as_bool(_runtime_opt(hass, entry, "sip_enabled", False)),
                 "sip_call_service": str(_runtime_opt(hass, entry, "sip_call_service", "") or ""),
                 "sip_server": str(_runtime_opt(hass, entry, "sip_server", "") or ""),
@@ -1027,12 +1070,16 @@ async def ws_get_panel_data(
                 "sip_call_tts_entity_field": str(_runtime_opt(hass, entry, "sip_call_tts_entity_field", "") or ""),
                 "sip_call_voice_field": str(_runtime_opt(hass, entry, "sip_call_voice_field", "") or ""),
                 "sip_call_language_field": str(_runtime_opt(hass, entry, "sip_call_language_field", "") or ""),
+                "sip_call_tts_engine": str(_runtime_opt(hass, entry, "sip_call_tts_engine", "") or ""),
+                "sip_call_tts_language": str(_runtime_opt(hass, entry, "sip_call_tts_language", "") or ""),
+                "sip_call_tts_voice": str(_runtime_opt(hass, entry, "sip_call_tts_voice", "") or ""),
                 "sip_password_set": _as_bool(_runtime_opt(hass, entry, "sip_password_set", False)),
                 "sip_transport_ready": _sip_transport_ready(hass),
                 "visual_output": bool(_runtime_opt(hass, entry, "visual_output", False)),
                 "lists_enabled": _as_bool(_runtime_opt(hass, entry, "lists_enabled", True)),
                 "timers_enabled": _as_bool(_runtime_opt(hass, entry, "timers_enabled", True)),
                 "upkeep_watch": _as_bool(_runtime_opt(hass, entry, "upkeep_watch", True)),
+                "soak_restart_tolerant": _as_bool(_runtime_opt(hass, entry, "soak_restart_tolerant", True), True),
                 "upkeep_battery_threshold": _runtime_opt(hass, entry, "upkeep_battery_threshold", 20),
                 "upkeep_unavailable_hours": _runtime_opt(hass, entry, "upkeep_unavailable_hours", 24),
                 "upkeep_backup_max_days": _runtime_opt(hass, entry, "upkeep_backup_max_days", 7),
@@ -1043,6 +1090,7 @@ async def ws_get_panel_data(
                 "visitor_dialogue_enabled": _as_bool(_runtime_opt(hass, entry, "visitor_dialogue_enabled", False)),
                 "interpreter_enabled": _as_bool(_runtime_opt(hass, entry, "interpreter_enabled", False)),
                 "interpreter_timeout_s": _runtime_opt(hass, entry, "interpreter_timeout_s", 180),
+                "home_admin_write_enabled": _as_bool(_runtime_opt(hass, entry, "home_admin_write_enabled", False)),
                 "escalation_enabled": _as_bool(_runtime_opt(hass, entry, "escalation_enabled", False)),
                 "escalation_step_seconds": _runtime_opt(hass, entry, "escalation_step_seconds", 120),
                 "escalation_max_rounds": _runtime_opt(hass, entry, "escalation_max_rounds", 3),
@@ -1055,6 +1103,29 @@ async def ws_get_panel_data(
                 "wellness_response_seconds": _runtime_opt(hass, entry, "wellness_response_seconds", 300),
                 "wellness_suppress_when_away": _as_bool(_runtime_opt(hass, entry, "wellness_suppress_when_away", True)),
                 "wellness_suppress_with_guests": _as_bool(_runtime_opt(hass, entry, "wellness_suppress_with_guests", True)),
+                "photo_chat_enabled": _as_bool(_runtime_opt(hass, entry, "photo_chat_enabled", True)),
+                "network_awareness_enabled": _as_bool(_runtime_opt(hass, entry, "network_awareness_enabled", False)),
+                "network_finding_entities": _runtime_opt(hass, entry, "network_finding_entities", []),
+                "network_finding_prefix": str(_runtime_opt(hass, entry, "network_finding_prefix", "sentinel") or "sentinel"),
+                "camera_events_enabled": _as_bool(_runtime_opt(hass, entry, "camera_events_enabled", False)),
+                "camera_event_entities": _runtime_opt(hass, entry, "camera_event_entities", []),
+                "camera_event_dedup_seconds": _runtime_opt(hass, entry, "camera_event_dedup_seconds", 120),
+                "robot_area_guard_enabled": _as_bool(_runtime_opt(hass, entry, "robot_area_guard_enabled", True)),
+                "robot_alerts_enabled": _as_bool(_runtime_opt(hass, entry, "robot_alerts_enabled", False)),
+                "robot_clean_when_away": _as_bool(_runtime_opt(hass, entry, "robot_clean_when_away", False)),
+                "workshop_alerts_enabled": _as_bool(_runtime_opt(hass, entry, "workshop_alerts_enabled", False)),
+                "workshop_camera_check": _as_bool(_runtime_opt(hass, entry, "workshop_camera_check", True)),
+                "workshop_printer_entities": _runtime_opt(hass, entry, "workshop_printer_entities", []),
+                "car_status_enabled": _as_bool(_runtime_opt(hass, entry, "car_status_enabled", True)),
+                "car_preconditioning_enabled": _as_bool(_runtime_opt(hass, entry, "car_preconditioning_enabled", False)),
+                "car_precondition_lead_minutes": _runtime_opt(hass, entry, "car_precondition_lead_minutes", 10),
+                "car_entities": _runtime_opt(hass, entry, "car_entities", []),
+                "whatif_enabled": _as_bool(_runtime_opt(hass, entry, "whatif_enabled", True)),
+                "whatif_min_hours": _runtime_opt(hass, entry, "whatif_min_hours", 48),
+                "whatif_indoor_entity": _runtime_opt(hass, entry, "whatif_indoor_entity", []),
+                "whatif_outdoor_entity": _runtime_opt(hass, entry, "whatif_outdoor_entity", []),
+                "ai_task_enabled": _as_bool(_runtime_opt(hass, entry, "ai_task_enabled", False)),
+                "ai_task_image_provider": str(_runtime_opt(hass, entry, "ai_task_image_provider", "") or ""),
                 "fast_model": str(_runtime_opt(hass, entry, "fast_model", "") or ""),
                 "fast_provider": str(_runtime_opt(hass, entry, "fast_provider", "") or ""),
                 "fast_chat_max_complexity": _runtime_opt(hass, entry, "fast_chat_max_complexity", 70),
@@ -1072,6 +1143,7 @@ async def ws_get_panel_data(
                 "tts_use_ha_voice": bool(_runtime_opt(hass, entry, "tts_use_ha_voice", False)),
                 "narrate_whereabouts": bool(_runtime_opt(hass, entry, "narrate_whereabouts", False)),
                 "arrival_greeting_enabled": bool(_runtime_opt(hass, entry, "arrival_greeting_enabled", False)),
+                "proactive_arrival_briefing_enabled": bool(_runtime_opt(hass, entry, "proactive_arrival_briefing_enabled", False)),
                 "arrival_greeting_doors": _get_runtime_json(hass, entry, "arrival_greeting_doors", []),
                 "arrival_greeting_start": str(_runtime_opt(hass, entry, "arrival_greeting_start", "") or ""),
                 "arrival_greeting_end": str(_runtime_opt(hass, entry, "arrival_greeting_end", "") or ""),
@@ -1247,6 +1319,13 @@ async def ws_get_panel_data(
                 "floor_plan_entities":  _get_runtime_json(hass, entry, "floor_plan_entities", {}),
                 "floor_plan_bg_opacity": _runtime_opt(hass, entry, "floor_plan_bg_opacity", ""),
                 "floor_plan_property":  _get_runtime_json(hass, entry, "floor_plan_property", {}),
+                "weather3d_forecast_scrubber": bool(_runtime_opt(hass, entry, "weather3d_forecast_scrubber", True)),
+                "weather3d_sun_shadows":       bool(_runtime_opt(hass, entry, "weather3d_sun_shadows", True)),
+                "weather3d_weather_entity":    _runtime_opt(hass, entry, "weather3d_weather_entity", []),
+                "weather3d_cloud_sensor":      _runtime_opt(hass, entry, "weather3d_cloud_sensor", []),
+                "weather3d_precip_sensor":     _runtime_opt(hass, entry, "weather3d_precip_sensor", []),
+                "weather3d_wind_sensor":       _runtime_opt(hass, entry, "weather3d_wind_sensor", []),
+                "weather3d_illuminance_sensor": _runtime_opt(hass, entry, "weather3d_illuminance_sensor", []),
                 "home_context_max_entities": _int_opt(hass, entry, "home_context_max_entities", 15),
                 "ui_language": _runtime_opt(hass, entry, "ui_language", "auto"),
                 "disabled_cameras":     _get_runtime_json(hass, entry, "disabled_cameras", []),
@@ -1755,7 +1834,47 @@ async def ws_get_activity_log(
 # ─── Config update WebSocket command ─────────────────────────────────────────
 
 # Only these keys can be toggled from the panel. Prevents arbitrary writes.
+# Optional external delegated agent backends beyond Antigravity. Each runs a
+# provider's agentic SDK with full host capability, so each is opt-in, off by
+# default, gated behind the strong Settings warning, and its API key is write-only
+# to secrets.yaml (never echoed). The SDK is installed only when enabled.
+_DELEGATED_BACKENDS = {
+    "claude": {
+        "label": "Claude",
+        "enabled_key": "claude_backend_enabled",
+        "workspace_key": "claude_backend_workspace",
+        "model_key": "claude_backend_model",
+        "default_model": "sonnet",
+        "secret": "jarvis_claude_backend_api_key",
+        "requirement": "claude-agent-sdk",
+        "key_hint": "Save an Anthropic API key first.",
+        "marker": "JARVIS_CLAUDE_PIPELINE_OK",
+    },
+    "openai": {
+        "label": "OpenAI",
+        "enabled_key": "openai_backend_enabled",
+        "workspace_key": "openai_backend_workspace",
+        "model_key": "openai_backend_model",
+        "default_model": "gpt-5.1",
+        "secret": "jarvis_openai_backend_api_key",
+        "requirement": "openai-agents",
+        "key_hint": "Save an OpenAI API key first.",
+        "marker": "JARVIS_OPENAI_PIPELINE_OK",
+    },
+}
+
+
 PANEL_WRITABLE_KEYS = {
+    # Antigravity delegated backend settings; credentials use a dedicated secret command.
+    "antigravity_enabled",
+    "antigravity_model",
+    "antigravity_workspace",
+    "claude_backend_enabled",
+    "claude_backend_model",
+    "claude_backend_workspace",
+    "openai_backend_enabled",
+    "openai_backend_model",
+    "openai_backend_workspace",
     "ui_language",
     "announcements_enabled",
     "announce_notify_only",      # bool: mute speakers — proactive announcements go to notifications only (#181)
@@ -1778,12 +1897,15 @@ PANEL_WRITABLE_KEYS = {
     "departure_lead_minutes",
     "departure_origin_entity",
     "departure_osrm_url",
+    "departure_nominatim_url",   # str: self-hosted Nominatim base URL (blank = public OSM geocoder)
+    "departure_local_only",      # bool: never contact public OSM/OSRM — self-hosted only, else fall back to a fixed lead
+    "commute_travel_enabled",    # bool: routine commute ETA (drive home from your current location near the usual return time)
     "departure_travel_sensor",
-    "driving_mode_enabled",          # bool: route proactive alerts to the car (Android Auto) screen
-    "driving_car_sensor",            # str: head-unit-connected binary_sensor (blank = auto-detect *_android_auto)
-    "driving_notify_briefings",      # bool: route proactive briefings to the car screen
-    "driving_notify_travel",         # bool: route departure / leave-now heads-ups to the car screen
-    "driving_notify_security",       # bool: route security / hazard / camera alerts to the car screen
+    "driving_mode_enabled",          # bool: route proactive alerts to phone/car (Android Auto / CarPlay) while driving
+    "driving_car_sensor",            # str: car/driving binary_sensor or input_boolean (blank = auto-detect *android_auto* / *carplay* / *car_play*)
+    "driving_notify_briefings",      # bool: route proactive briefings while driving
+    "driving_notify_travel",         # bool: route departure / leave-now heads-ups while driving
+    "driving_notify_security",       # bool: route security / hazard / camera alerts while driving
     "driving_suppress_home_audio",   # bool: while driving, skip the home spoken announcement for routed alerts
     "memory_threading_enabled",
     "memory_threading_hours",
@@ -1803,7 +1925,7 @@ PANEL_WRITABLE_KEYS = {
     "floor_plan_bg_opacity",     # 0-1: opacity of the imported floor-plan background image
     "floor_plan_bg",             # JSON: base64 background images per floor
     "floor_plan_bg_transform",    # JSON: {floor: {x,y,w,h,rot}} imported-plan placement
-    "floor_plan_sat",              # JSON: Esri World Imagery satellite overlay settings {enabled,lat,lon,rot,zoom,opacity,mpu,ox,oy} (display only)
+    "floor_plan_sat",              # JSON: satellite overlay settings {enabled,lat,lon,rot,zoom,opacity,mpu,ox,oy,src,custom_url,custom_maxzoom} (display only; open-imagery or custom tile URL)
     "geo_context",               # bool: global geo-context switch — off hides the satellite layer and geo-derived hints, reverting to the relative grid (default on; calibration stays stored)
     # Residence model (the 3D house on the Residence tab)
     "residence_style",           # str: home style template (cape_cod, ranch, …)
@@ -1936,10 +2058,19 @@ PANEL_WRITABLE_KEYS = {
     "tts_use_ha_voice",              # bool: use Home Assistant's configured TTS voice instead of the JARVIS Piper voice
     "narrate_whereabouts",           # bool: speak a resident's room-level whereabouts / let a camera call out a recognised resident (opt-in; default off, 9.267.0)
     "arrival_greeting_enabled",      # bool: greet a resident by name on arrival through a chosen door (opt-in; v9.84.0)
+    "proactive_arrival_briefing_enabled",  # bool: full spoken arrival briefing when a resident arrives home (split from arrival_greeting_enabled; #885). Default off for fresh installs; existing installs seeded by the v8→v9 migration.
     "arrival_greeting_doors",        # list: binary_sensor door entity_ids that trigger an arrival greeting
     "arrival_greeting_start",        # str: "HH:MM" start of the greeting window (blank = no start bound)
     "arrival_greeting_end",          # str: "HH:MM" end of the greeting window (blank = no end bound)
     "arrival_greeting_cooldown_min", # int: minutes before the same resident is greeted again
+    # 3D Residence weather overlay — Tier 4 (localized forecast + local sensor overrides, display-only)
+    "weather3d_forecast_scrubber",   # bool: show the hourly forecast time-scrubber on the 3D weather overlay (default on)
+    "weather3d_sun_shadows",         # bool: cast a sun-position ground shadow across the 3D Residence (default on, display-only)
+    "weather3d_weather_entity",      # list (first used): explicit weather.* entity for the overlay (blank = auto: weather.home → forecast_home → first)
+    "weather3d_cloud_sensor",        # list (first used): local cloud-cover % sensor to override the weather entity's cloud coverage
+    "weather3d_precip_sensor",       # list (first used): local precipitation-rate sensor (mm/h etc.) to override precipitation intensity
+    "weather3d_wind_sensor",         # list (first used): local wind-speed sensor to override wind speed
+    "weather3d_illuminance_sensor",  # list (first used): local outdoor lux sensor to grade scene brightness
     "pattern_learn_motion",          # bool: learn motion/occupancy triggers for "when X, do Y" suggestions (rate-limited)
     "suggest_garage_confirmation",   # bool: opt-in to safety-sensitive confirmation-sequence suggestions (e.g. close the garage once the car is confirmed inside)
     "appliance_profile",            # JSON list of declared appliances (name/type/entity/watts)
@@ -1969,6 +2100,7 @@ PANEL_WRITABLE_KEYS = {
     "sms_owner_number",             # str (M16): the owner's phone number JARVIS texts (+15551234567)
     "sms_inbound_enabled",          # bool (M16): answer texts from approved numbers, read-only tools (default off)
     "sms_allowed_numbers",          # list/str (M16): extra numbers allowed to text JARVIS (owner number always is)
+    "proactive_comms",              # bool (M16): let JARVIS place a call / send a text on its own when the situation calls for it (default off; needs sign-off)
     "sip_enabled",                  # bool (M16): let place_call ring a SIP contact / confirmed number (default off)
     "sip_call_service",             # str (M16): the HA service (domain.service) JARVIS calls to place a SIP call
     "sip_server",                   # str (M16): SIP registrar/server host (informational; referenced by the owner's SIP config)
@@ -1983,10 +2115,14 @@ PANEL_WRITABLE_KEYS = {
     "sip_call_tts_entity_field",    # str (M16): payload field name for the TTS engine (default "tts_entity")
     "sip_call_voice_field",         # str (M16): payload field name for the engine voice ID (default "voice")
     "sip_call_language_field",      # str (M16): payload field name for the language (default "language")
+    "sip_call_tts_engine",          # str: TTS engine for calls, picked from HA's tts.* entities (blank = JARVIS's own voice)
+    "sip_call_tts_language",        # str: language for calls, picked from that engine's languages (blank = engine default)
+    "sip_call_tts_voice",           # str: voice for calls, picked from that language's voices (blank = engine default)
     "visual_output",                # bool (M14): let show_on_screen put a camera/agenda/weather/energy/chart on a display (default off; privacy-gated)
     "lists_enabled",                # bool (M15): let manage_list read/edit HA todo.* lists (default on)
     "timers_enabled",               # bool (M15): countdown timers — manage_timer + offline (default on)
     "upkeep_watch",                 # bool (M15): home upkeep watch — briefing + upkeep_report (default on)
+    "soak_restart_tolerant",        # bool (M23): accrue certification-soak uptime across restarts (one build) instead of resetting on reboot (default on)
     "upkeep_battery_threshold",     # int  (M15): battery % below which a device is "low" (default 20)
     "upkeep_unavailable_hours",     # int  (M15): hours offline before a device is reported (default 24)
     "upkeep_backup_max_days",       # int  (M15): days since last backup before it's "stale" (default 7)
@@ -1994,9 +2130,15 @@ PANEL_WRITABLE_KEYS = {
     "call_announce_sensors",        # list (M16): phone-state sensors to watch (empty → auto-detect)
     "call_announce_urgent",         # list (M16): callers that announce even in sleep/quiet
     "call_announce_caller_attribute",  # str (M16): sensor attribute holding the caller id
+    "answer_calls_enabled",         # bool (M16): JARVIS answers inbound VoIP/SIP calls as the Assist agent (default off)
+    "answer_calls_allow_info",      # bool (M16): a phone caller may hear household status — who's home, locks, calendar (default off)
+    "answer_calls_allow_control",   # bool (M16): a phone caller may control devices — lights, locks, scenes (default off)
+    "confirm_push_actions",         # bool (#857): put Yes/No buttons on confirmation push notifications (default off)
+    "restrict_agent_to_exposed_entities",  # bool: JARVIS only controls entities exposed to Assist (default off)
     "visitor_dialogue_enabled",     # bool (M16): talk to a visitor at the door (default off)
     "interpreter_enabled",          # bool (M16): two-language interpreter mode (default off)
     "interpreter_timeout_s",        # int  (M16): interpreter inactivity timeout, seconds (default 180)
+    "home_admin_write_enabled",     # bool (M22 gap 20): admin WRITE tier — owner-gated, default OFF
     "escalation_enabled",           # bool (M17): emergency escalation ladder (default off)
     "escalation_step_seconds",      # int  (M17): grace/repeat interval, seconds (default 120)
     "escalation_max_rounds",        # int  (M17): max contact rounds before giving up (default 3)
@@ -2009,6 +2151,29 @@ PANEL_WRITABLE_KEYS = {
     "wellness_response_seconds",    # int  (M17 gap 8): grace before escalating a check-in
     "wellness_suppress_when_away",  # bool (M17 gap 8): hold checks while away (default on)
     "wellness_suppress_with_guests",# bool (M17 gap 8): hold checks with a guest (default on)
+    "photo_chat_enabled",           # bool (M18 gap 10): share a photo in chat to ask about it (default on)
+    "network_awareness_enabled",    # bool (M18 gap 11): read network-monitor findings (default off)
+    "network_finding_entities",     # list (M18 gap 11): explicit finding entities to read
+    "network_finding_prefix",       # str  (M18 gap 11): name prefix to auto-discover finding entities
+    "camera_events_enabled",        # bool (M18 gap 21): read camera detections into awareness (default off)
+    "camera_event_entities",        # list (M18 gap 21): explicit camera event.* entities to read
+    "camera_event_dedup_seconds",   # int  (M18 gap 21): vision-dedup window / per-detection debounce
+    "robot_area_guard_enabled",     # bool (M19 gap 12): occupancy + no-overlap guard on robot dispatch (default on)
+    "robot_alerts_enabled",         # bool (M19 gap 12): speak up on robot error/stuck/bin-full (default off)
+    "robot_clean_when_away",        # bool (M19 gap 12): offer to run the vacuum when everyone leaves (default off)
+    "workshop_alerts_enabled",      # bool (M19 gap 12): 3D-printer finish/failure/pause alerts (default off)
+    "workshop_camera_check",        # bool (M19 gap 12): look at the print-bed camera on a failure (default on)
+    "workshop_printer_entities",    # list (M19 gap 12): explicit printer state/progress entities (else auto-detect)
+    "car_status_enabled",           # bool (M19 gap 12): the read-only car_status tool (default on)
+    "car_preconditioning_enabled",  # bool (M19 gap 12): suggest pre-conditioning before a departure (default off)
+    "car_precondition_lead_minutes",# int (M19 gap 12): minutes before leave-time to suggest pre-conditioning
+    "car_entities",                 # list (M19 gap 12): explicit car entities (else auto-detect by brand)
+    "whatif_enabled",               # bool (M20 gap 15): the read-only what_if estimator (default on)
+    "whatif_min_hours",             # int  (M20 gap 15): min outdoor history before answering (else "not enough data")
+    "whatif_indoor_entity",         # list (M20 gap 15): explicit thermostat (else auto-detect a climate entity)
+    "whatif_outdoor_entity",        # list (M20 gap 15): explicit outdoor temp source (else auto-detect sensor/weather)
+    "ai_task_enabled",              # bool (M21 gap 19): expose JARVIS as an HA AI Task entity (default OFF)
+    "ai_task_image_provider",       # str  (M21 gap 19): cloud image provider for generate_image (blank = data-only)
     "fast_model",                   # str: the small model for the fast-chat tier (e.g. gemma3n:e4b)
     "call_integration_domains",     # str: extra integration domains to treat as VoIP/SIP calls, full-duplex, no ambient gate (#554; HA `voip` is built in)
     "fast_provider",                # str: provider for the fast model (blank = same as Main Agent)
@@ -2023,6 +2188,7 @@ PANEL_WRITABLE_KEYS = {
     "follow_lights",                # list[entity_id]: lights follow-you may control (empty = all in room)
     "follow_speakers",              # list[entity_id]: speakers follow-you may use (empty = all in room)
     "presence_follow_interval",     # int seconds: how often presence-follow re-checks (2–300, default 3)
+    "presence_follow_away_sweep",   # bool: re-sweep interior lights off while the house is empty (default off)
     "honorific",                    # str: form of address (e.g. "sir")
     "honorific_by_person",          # dict: person entity -> honorific (#597)
     "honorific_require_sole_occupant",  # bool: only map a person when sole occupant (#597)
@@ -2546,6 +2712,104 @@ async def ws_update_config(
         )
         return
 
+    if key == "antigravity_enabled" and value is True:
+        from . import ha_secrets
+        from pathlib import Path
+        entry_for_check = _get_entry(hass)
+        workspace = str(_runtime_opt(hass, entry_for_check, "antigravity_workspace", "") or "")
+        workspace_path = Path(os.path.expandvars(workspace)).expanduser() if workspace else None
+        if not workspace_path or not workspace_path.is_absolute() or not await hass.async_add_executor_job(workspace_path.is_dir):
+            connection.send_error(msg["id"], "antigravity_workspace_required", "Set an existing absolute workspace directory first.")
+            return
+        if not await ha_secrets.async_get_secret(hass, "jarvis_antigravity_api_key"):
+            connection.send_error(msg["id"], "antigravity_key_required", "Save a Gemini Developer API key first.")
+            return
+
+        # Install the SDK only when an administrator explicitly enables the
+        # Antigravity backend. It is intentionally absent from manifest.json so
+        # installations that never opt in incur no dependency or compatibility cost.
+        if not _runtime_opt(hass, entry_for_check, "antigravity_enabled", False):
+            try:
+                from homeassistant.requirements import async_process_requirements
+                await async_process_requirements(
+                    hass, DOMAIN, ["google-antigravity==0.1.24"]
+                )
+            except Exception:
+                _LOGGER.exception("Could not install the optional Antigravity SDK")
+                connection.send_error(
+                    msg["id"], "antigravity_dependency_failed",
+                    "Could not install the Antigravity SDK. Check Home Assistant logs and try again.",
+                )
+                return
+
+    if key == "antigravity_workspace":
+        from pathlib import Path
+        if value and (not isinstance(value, str) or len(value) > 1024):
+            connection.send_error(msg["id"], "invalid_workspace", "Workspace must be a valid directory path.")
+            return
+        if value:
+            workspace_path = Path(os.path.expandvars(value)).expanduser()
+            if not workspace_path.is_absolute():
+                connection.send_error(msg["id"], "invalid_workspace", "Workspace must be an absolute directory path.")
+                return
+            try:
+                await hass.async_add_executor_job(
+                    lambda: workspace_path.mkdir(parents=True, exist_ok=True)
+                )
+                if not await hass.async_add_executor_job(workspace_path.is_dir):
+                    raise OSError("path is not a directory")
+            except OSError:
+                connection.send_error(msg["id"], "invalid_workspace", "JARVIS could not create the workspace directory. Check the path and permissions.")
+                return
+    if key == "antigravity_model" and (not isinstance(value, str) or not value.strip() or len(value) > 200):
+        connection.send_error(msg["id"], "invalid_model", "Enter a valid model identifier.")
+        return
+
+    # Claude / OpenAI delegated backends: same gate as Antigravity — enabling one
+    # requires a saved API key and an existing absolute workspace, and installs the
+    # provider SDK on first enable (never a manifest dependency).
+    for _bk, _bspec in _DELEGATED_BACKENDS.items():
+        if key == _bspec["enabled_key"] and value is True:
+            from . import ha_secrets
+            from pathlib import Path
+            entry_for_check = _get_entry(hass)
+            workspace = str(_runtime_opt(hass, entry_for_check, _bspec["workspace_key"], "") or "")
+            workspace_path = Path(os.path.expandvars(workspace)).expanduser() if workspace else None
+            if not workspace_path or not workspace_path.is_absolute() or not await hass.async_add_executor_job(workspace_path.is_dir):
+                connection.send_error(msg["id"], "delegated_workspace_required", f"Set an existing absolute workspace directory for the {_bspec['label']} backend first.")
+                return
+            if not await ha_secrets.async_get_secret(hass, _bspec["secret"]):
+                connection.send_error(msg["id"], "delegated_key_required", _bspec["key_hint"])
+                return
+            if not _runtime_opt(hass, entry_for_check, _bspec["enabled_key"], False):
+                try:
+                    from homeassistant.requirements import async_process_requirements
+                    await async_process_requirements(hass, DOMAIN, [_bspec["requirement"]])
+                except Exception:
+                    _LOGGER.exception("Could not install the optional %s SDK", _bspec["label"])
+                    connection.send_error(msg["id"], "delegated_dependency_failed", f"Could not install the {_bspec['label']} SDK. Check Home Assistant logs and try again.")
+                    return
+        if key == _bspec["workspace_key"]:
+            from pathlib import Path
+            if value and (not isinstance(value, str) or len(value) > 1024):
+                connection.send_error(msg["id"], "invalid_workspace", "Workspace must be a valid directory path.")
+                return
+            if value:
+                ws_path = Path(os.path.expandvars(value)).expanduser()
+                if not ws_path.is_absolute():
+                    connection.send_error(msg["id"], "invalid_workspace", "Workspace must be an absolute directory path.")
+                    return
+                try:
+                    await hass.async_add_executor_job(lambda p=ws_path: p.mkdir(parents=True, exist_ok=True))
+                    if not await hass.async_add_executor_job(ws_path.is_dir):
+                        raise OSError("path is not a directory")
+                except OSError:
+                    connection.send_error(msg["id"], "invalid_workspace", "JARVIS could not create the workspace directory. Check the path and permissions.")
+                    return
+        if key == _bspec["model_key"] and (not isinstance(value, str) or not value.strip() or len(value) > 200):
+            connection.send_error(msg["id"], "invalid_model", "Enter a valid model identifier.")
+            return
+
     entry = _get_entry(hass)
     if entry is None:
         connection.send_error(msg["id"], "no_entry", "No JARVIS config entry found")
@@ -2614,6 +2878,229 @@ async def ws_update_config(
     except Exception as exc:
         _LOGGER.warning("ws_update_config failed: %s", exc)
         connection.send_error(msg["id"], "update_failed", str(exc))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/set_antigravity_key",
+    vol.Required("api_key"): str,
+})
+@websocket_api.async_response
+async def ws_set_antigravity_key(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Store the Antigravity Gemini API key in secrets.yaml; never echo it."""
+    api_key = str(msg.get("api_key") or "").strip()
+    if not api_key or len(api_key) > 4096:
+        connection.send_error(msg["id"], "invalid_key", "Enter a valid API key.")
+        return
+    try:
+        from . import ha_secrets
+        ok = await hass.async_add_executor_job(
+            ha_secrets.set_secret_sync, "jarvis_antigravity_api_key", api_key,
+            ha_secrets._path_from_hass(hass),
+        )
+        if not ok:
+            connection.send_error(msg["id"], "credential_save_failed", "Could not securely save the API key.")
+            return
+        connection.send_result(msg["id"], {"configured": True})
+    except Exception:
+        _LOGGER.exception("Could not save Antigravity credential")
+        connection.send_error(msg["id"], "credential_save_failed", "Could not securely save the API key.")
+
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/test_antigravity",
+})
+@websocket_api.async_response
+async def ws_test_antigravity(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Exercise the Antigravity adapter through JARVIS's real delegation dispatcher."""
+    entry = _get_entry(hass)
+    if entry is None:
+        connection.send_result(msg["id"], {"ok": False, "stage": "configuration", "error": "JARVIS config entry is unavailable."})
+        return
+    config = {
+        key: _runtime_opt(hass, entry, key, default)
+        for key, default in (
+            ("antigravity_enabled", False),
+            ("antigravity_model", "gemini-4-hydrogen"),
+            ("antigravity_workspace", ""),
+        )
+    }
+    if not config["antigravity_enabled"]:
+        connection.send_result(msg["id"], {"ok": False, "stage": "configuration", "error": "Enable Antigravity before running the test."})
+        return
+    objective = (
+        "Connection diagnostic: respond with exactly the text "
+        "'JARVIS_ANTIGRAVITY_PIPELINE_OK'. Do not inspect, read, or modify workspace files."
+    )
+    try:
+        from . import agent
+        raw = await asyncio.wait_for(
+            agent._run_delegated(
+                hass,
+                {"objective": objective, "backend": "antigravity"},
+                persona="diagnostic",
+                provider_name="diagnostic",
+                api_key="",
+                model="",
+                base_url=None,
+                config=config,
+                depth=0,
+                requester=None,
+            ),
+            timeout=195.0,
+        )
+        import json
+        try:
+            result = json.loads(raw) if isinstance(raw, str) else {"result": str(raw)}
+        except (TypeError, ValueError):
+            result = {"result": str(raw)}
+        if result.get("error"):
+            connection.send_result(msg["id"], {
+                "ok": False, "stage": "delegation", "error": str(result["error"])[:500],
+                "backend": result.get("backend", "antigravity"),
+            })
+            return
+        response = str(result.get("text", "")).strip()
+        passed = "JARVIS_ANTIGRAVITY_PIPELINE_OK" in response
+        connection.send_result(msg["id"], {
+            "ok": passed,
+            "stage": "complete" if passed else "provider_response",
+            "backend": result.get("backend", "antigravity"),
+            "model": result.get("model", config["antigravity_model"]),
+            "response": response[:1000],
+            "error": None if passed else "The provider responded, but the diagnostic marker was not returned.",
+        })
+    except asyncio.TimeoutError:
+        connection.send_result(msg["id"], {"ok": False, "stage": "timeout", "error": "Antigravity diagnostic exceeded 195 seconds."})
+    except Exception:
+        _LOGGER.exception("Antigravity connection diagnostic failed")
+        connection.send_result(msg["id"], {"ok": False, "stage": "diagnostic", "error": "Antigravity diagnostic failed; see Home Assistant logs for details."})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/set_delegated_backend_key",
+    vol.Required("backend"): str,
+    vol.Required("api_key"): str,
+})
+@websocket_api.async_response
+async def ws_set_delegated_backend_key(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Store a Claude/OpenAI delegated backend API key in secrets.yaml; never echo it."""
+    backend = str(msg.get("backend") or "").strip().lower()
+    spec = _DELEGATED_BACKENDS.get(backend)
+    if spec is None:
+        connection.send_error(msg["id"], "invalid_backend", "Unknown delegated backend.")
+        return
+    api_key = str(msg.get("api_key") or "").strip()
+    if not api_key or len(api_key) > 4096:
+        connection.send_error(msg["id"], "invalid_key", "Enter a valid API key.")
+        return
+    try:
+        from . import ha_secrets
+        ok = await hass.async_add_executor_job(
+            ha_secrets.set_secret_sync, spec["secret"], api_key,
+            ha_secrets._path_from_hass(hass),
+        )
+        if not ok:
+            connection.send_error(msg["id"], "credential_save_failed", "Could not securely save the API key.")
+            return
+        connection.send_result(msg["id"], {"configured": True})
+    except Exception:
+        _LOGGER.exception("Could not save %s credential", spec["label"])
+        connection.send_error(msg["id"], "credential_save_failed", "Could not securely save the API key.")
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/test_delegated_backend",
+    vol.Required("backend"): str,
+})
+@websocket_api.async_response
+async def ws_test_delegated_backend(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Exercise a Claude/OpenAI backend through JARVIS's real delegation dispatcher."""
+    backend = str(msg.get("backend") or "").strip().lower()
+    spec = _DELEGATED_BACKENDS.get(backend)
+    if spec is None:
+        connection.send_error(msg["id"], "invalid_backend", "Unknown delegated backend.")
+        return
+    entry = _get_entry(hass)
+    if entry is None:
+        connection.send_result(msg["id"], {"ok": False, "stage": "configuration", "error": "JARVIS config entry is unavailable."})
+        return
+    config = {
+        spec["enabled_key"]: _runtime_opt(hass, entry, spec["enabled_key"], False),
+        spec["model_key"]: _runtime_opt(hass, entry, spec["model_key"], spec["default_model"]),
+        spec["workspace_key"]: _runtime_opt(hass, entry, spec["workspace_key"], ""),
+    }
+    if not config[spec["enabled_key"]]:
+        connection.send_result(msg["id"], {"ok": False, "stage": "configuration", "error": f"Enable the {spec['label']} backend before running the test."})
+        return
+    marker = spec["marker"]
+    objective = (
+        f"Connection diagnostic: respond with exactly the text '{marker}'. "
+        "Do not inspect, read, or modify workspace files."
+    )
+    try:
+        from . import agent
+        raw = await asyncio.wait_for(
+            agent._run_delegated(
+                hass,
+                {"objective": objective, "backend": backend},
+                persona="diagnostic",
+                provider_name="diagnostic",
+                api_key="",
+                model="",
+                base_url=None,
+                config=config,
+                depth=0,
+                requester=None,
+            ),
+            timeout=195.0,
+        )
+        import json
+        try:
+            result = json.loads(raw) if isinstance(raw, str) else {"result": str(raw)}
+        except (TypeError, ValueError):
+            result = {"result": str(raw)}
+        if result.get("error"):
+            connection.send_result(msg["id"], {
+                "ok": False, "stage": "delegation", "error": str(result["error"])[:500],
+                "backend": result.get("backend", backend),
+            })
+            return
+        response = str(result.get("text", "")).strip()
+        passed = marker in response
+        connection.send_result(msg["id"], {
+            "ok": passed,
+            "stage": "complete" if passed else "provider_response",
+            "backend": result.get("backend", backend),
+            "model": result.get("model", config[spec["model_key"]]),
+            "response": response[:1000],
+            "error": None if passed else "The provider responded, but the diagnostic marker was not returned.",
+        })
+    except asyncio.TimeoutError:
+        connection.send_result(msg["id"], {"ok": False, "stage": "timeout", "error": f"{spec['label']} diagnostic exceeded 195 seconds."})
+    except Exception:
+        _LOGGER.exception("%s connection diagnostic failed", spec["label"])
+        connection.send_result(msg["id"], {"ok": False, "stage": "diagnostic", "error": f"{spec['label']} diagnostic failed; see Home Assistant logs for details."})
 
 
 @websocket_api.websocket_command({
@@ -2749,16 +3236,18 @@ async def ws_step_up_set_pin(
     pin = msg.get("pin") or ""
     def _save():
         from . import jarvis_config, identity as _id, step_up_auth
+        # Store a salted hash, never the cleartext PIN (defense in depth).
         if person:
             pins = dict(jarvis_config.get("step_up_pins", {}) or {})
             key = _id.normalize(person)
             if pin:
-                pins[key] = str(pin)
+                pins[key] = step_up_auth.hash_pin(str(pin))
             else:
                 pins.pop(key, None)
             jarvis_config.set_many({"step_up_pins": pins})
         else:
-            jarvis_config.set_many({"step_up_pin": str(pin) if pin else ""})
+            jarvis_config.set_many(
+                {"step_up_pin": step_up_auth.hash_pin(str(pin)) if pin else ""})
         return step_up_auth.status(hass)
     try:
         status = await hass.async_add_executor_job(_save)
@@ -2889,6 +3378,7 @@ async def ws_set_enforcement(
         connection.send_error(msg["id"], "enforcement_set_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/enable_ready_shadows",
 })
@@ -2930,6 +3420,71 @@ async def ws_enable_ready_shadows(
         _LOGGER.warning("ws_enable_ready_shadows failed: %s", exc)
         connection.send_error(
             msg["id"], "enable_ready_shadows_failed", str(exc))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/floorplan/resolve_imagery",
+    vol.Optional("latitude"): vol.Coerce(float),
+    vol.Optional("longitude"): vol.Coerce(float),
+    vol.Optional("open_only", default=True): bool,
+    vol.Optional("include_historic", default=False): bool,
+    vol.Optional("force_refresh", default=False): bool,
+    vol.Optional("limit", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=25)),
+})
+@websocket_api.async_response
+async def ws_resolve_imagery(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Resolve keyless, open-licensed aerial imagery layers for the home's
+    coordinates, for the floor-plan satellite background.
+
+    Discovery is done by eli_imagery_resolver against the OSM Editor Layer
+    Index (cached on disk). Proprietary/API-key/OSM-editor-only sources are
+    filtered out so only re-usable open-data orthophotos (USGS, state/national
+    GIS, etc.) are returned. Admin-gated; read-only (no config write). On a
+    network failure with no cache it returns an empty layer list plus a vector
+    fallback and a warning, so the panel degrades cleanly instead of erroring."""
+    from .eli_imagery_resolver import async_resolve_home_imagery
+
+    try:
+        payload = await async_resolve_home_imagery(
+            hass,
+            latitude=msg.get("latitude"),
+            longitude=msg.get("longitude"),
+            open_only=msg["open_only"],
+            include_historic=msg["include_historic"],
+            limit=msg["limit"],
+            force_refresh=msg["force_refresh"],
+        )
+    except ValueError:
+        connection.send_error(
+            msg["id"], "no_location",
+            "Home Assistant latitude/longitude is not configured",
+        )
+        return
+    except Exception as exc:  # network/parse failure with no usable cache
+        _LOGGER.warning("ws_resolve_imagery degraded: %s", exc)
+        lat = msg.get("latitude")
+        lon = msg.get("longitude")
+        connection.send_result(msg["id"], {
+            "latitude": lat if lat is not None else hass.config.latitude,
+            "longitude": lon if lon is not None else hass.config.longitude,
+            "source": "osm_editor_layer_index",
+            "open_only": msg["open_only"],
+            "count": 0,
+            "layers": [],
+            "error": str(exc),
+            "fallback": {
+                "vector_style": "https://tiles.openfreemap.org/styles/liberty",
+                "oam_xyz": "https://global.imagery.hotosm.org/{z}/{x}/{y}.png",
+            },
+        })
+        return
+
+    connection.send_result(msg["id"], payload)
 
 
 @websocket_api.websocket_command({
@@ -3117,7 +3672,7 @@ async def _fetch_models(hass, provider: str, api_key: str, base_url: str) -> lis
     normalise to a list of strings.
     """
     provider = (provider or "").lower()
-    if provider == "gemini":
+    if provider in ("gemini", "antigravity"):
         return await hass.async_add_executor_job(_fetch_gemini_models, api_key)
 
     from homeassistant.helpers import aiohttp_client
@@ -3206,7 +3761,10 @@ async def ws_list_models(hass: HomeAssistant, connection, msg) -> None:
     provider = (msg.get("provider") or "").lower()
     entry = _get_entry(hass)
     from . import ha_secrets
-    api_key = await ha_secrets.async_get_provider_key(hass, provider)
+    if provider == "antigravity":
+        api_key = await ha_secrets.async_get_secret(hass, "jarvis_antigravity_api_key")
+    else:
+        api_key = await ha_secrets.async_get_provider_key(hass, provider)
     from .const import PROVIDER_BASE_URL_FIELDS
     endpoint_field = PROVIDER_BASE_URL_FIELDS.get(provider)
     base_url = msg.get("base_url") or str(
@@ -3532,6 +4090,7 @@ async def ws_area_lights(
         connection.send_error(msg["id"], "area_lights_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/get_debug_log",
 })
@@ -3541,7 +4100,9 @@ async def ws_get_debug_log(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Return JARVIS internal debug log entries."""
+    """Return JARVIS internal debug log entries. Admin-only: the debug log can
+    carry internal state and operational detail, so it is not exposed to
+    non-admin household members (CWE-862)."""
     connection.send_result(msg["id"], {"entries": list(_DEBUG_LOG)})
 
 
@@ -3758,6 +4319,7 @@ def _snap_log(entity_id: str, msg: str) -> None:
     jarvis_log("CAMERA", f"{entity_id} snapshot: {msg}")
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/camera_snapshot",
     vol.Required("entity_id"): str,
@@ -4064,8 +4626,13 @@ async def ws_intrusion(
     vol.Required("type"): "jarvis/faces",
     vol.Optional("action"): vol.In(
         ["list", "add_resident", "remove_resident", "set_reference", "remove_reference",
-         "set_guest", "remove_guest", "correct_llm_guess", "add_alias"]),
+         "clear_references", "set_guest", "remove_guest", "correct_llm_guess", "add_alias",
+         "reassign"]),
     vol.Optional("name"): str,
+    vol.Optional("from_name"): str,       # reassign (#717)
+    vol.Optional("to_name"): str,
+    vol.Optional("guessed"): str,         # set_reference: who the LLM said this was
+    vol.Optional("camera_entity"): str,   # set_reference: where it was seen
     vol.Optional("alias"): str,   # a backend alias for `name` (#41 §4/§9)
     vol.Optional("note"): str,    # free-text note for a known guest (#549)
     vol.Optional("image"): str,   # base64 JPEG for set_reference (#140 Phase 3)
@@ -4084,8 +4651,8 @@ async def ws_faces(
         from . import recognition, face_roster, guest_roster
         action = msg.get("action", "list")
         if action in ("add_resident", "remove_resident", "set_reference",
-                      "remove_reference", "set_guest", "remove_guest",
-                      "correct_llm_guess", "add_alias", "reassign") \
+                      "remove_reference", "clear_references", "set_guest",
+                      "remove_guest", "correct_llm_guess", "add_alias", "reassign") \
                 and _deny_non_admin(connection, msg):
             return
         # Roster file I/O happens on the executor; the read below then runs on the
@@ -4095,25 +4662,18 @@ async def ws_faces(
             jarvis_log("CAMERA", f"Household resident added: {msg['name']}")
         elif action == "remove_resident" and msg.get("name"):
             await hass.async_add_executor_job(face_roster.remove_resident, msg["name"])
-            # Drop the enrollment reference photo too, so it can't linger.
-            await hass.async_add_executor_job(recognition.remove_face_reference, msg["name"])
+            # Drop the whole training set (slot + gallery) too, so nothing lingers.
+            await hass.async_add_executor_job(recognition.clear_all_references, msg["name"])
             jarvis_log("CAMERA", f"Household resident removed: {msg['name']}")
         elif action == "set_reference" and msg.get("name") and msg.get("image"):
-            import base64
-            try:
-                raw = base64.b64decode(str(msg["image"]).split(",", 1)[-1])
-            except Exception:
-                raw = b""
-            ok = await hass.async_add_executor_job(
-                recognition.set_face_reference, msg["name"], raw)
-            if not ok:
+            if not await _add_labelled_face(hass, msg):
                 connection.send_error(msg["id"], "reference_failed",
                                       "could not store the reference photo")
                 return
-            jarvis_log("CAMERA", f"Resident reference photo set: {msg['name']}")
-        elif action == "remove_reference" and msg.get("name"):
-            await hass.async_add_executor_job(recognition.remove_face_reference, msg["name"])
-            jarvis_log("CAMERA", f"Resident reference photo removed: {msg['name']}")
+        elif action in ("remove_reference", "clear_references") and msg.get("name"):
+            # Every photo of them: the main one and the gallery.
+            await hass.async_add_executor_job(recognition.clear_all_references, msg["name"])
+            jarvis_log("CAMERA", f"Face training photos cleared: {msg['name']}")
         elif action == "set_guest" and msg.get("name"):
             # Curate a known guest/friend + note JARVIS keeps in mind (#549).
             await hass.async_add_executor_job(
@@ -4121,6 +4681,9 @@ async def ws_faces(
             jarvis_log("CAMERA", f"Known guest saved: {msg['name']}")
         elif action == "remove_guest" and msg.get("name"):
             await hass.async_add_executor_job(guest_roster.remove_guest, msg["name"])
+            if not face_roster.is_resident(msg["name"]):
+                await hass.async_add_executor_job(
+                    recognition.clear_all_references, msg["name"])
             jarvis_log("CAMERA", f"Known guest removed: {msg['name']}")
         elif action == "correct_llm_guess" and msg.get("name"):
             # A human says the LLM matcher named the wrong person — record it as a
@@ -4138,6 +4701,13 @@ async def ws_faces(
         elif action == "reassign" and msg.get("from_name") and msg.get("to_name"):
             # #717: a stored face is actually <to_name>, not <from_name> — move the
             # enrolled photos onto the right person (sibling / false-match cleanup).
+            if not (face_roster.is_resident(msg["to_name"])
+                    or guest_roster.is_known_guest(msg["to_name"])):
+                connection.send_error(
+                    msg["id"], "reassign_failed",
+                    f"{msg['to_name']} isn't a resident or known guest — check the "
+                    "spelling, or add them first")
+                return
             res = await hass.async_add_executor_job(
                 recognition.reassign_references, msg["from_name"], msg["to_name"])
             if not res or not res.get("moved"):
@@ -4203,6 +4773,55 @@ async def ws_faces(
         connection.send_error(msg["id"], "faces_failed", str(exc))
 
 
+async def _add_labelled_face(hass: HomeAssistant, msg: dict) -> bool:
+    """Someone named the face on a card: add the photo to that person's training,
+    and score the LLM matcher: on its guess when it made one, otherwise by testing
+    it on the new photo. False if not stored."""
+    import base64
+    from . import face_roster, guest_roster, llm_recognition, recognition
+    try:
+        raw = base64.b64decode(str(msg["image"]).split(",", 1)[-1])
+    except ValueError:
+        return False
+    camera = msg.get("camera_entity") or ""
+    # An uploaded file says nothing about the light outside right now.
+    bucket = recognition._lighting_bucket(hass) if camera else "day"
+    guessed = (msg.get("guessed") or "").strip()
+    if guessed and not recognition.answer_llm_guess(camera, guessed):
+        guessed = ""    # judged already
+
+    def _store():
+        name = face_roster.canonical_name(msg["name"]) or msg["name"]
+        # Read before storing, so the matcher is never shown the photo it's tested on.
+        others = ({} if recognition.has_manual_photo(name, raw)
+                  else llm_recognition.reference_photos())
+        if not recognition.add_manual_reference_sync(name, raw, bucket=bucket, camera=camera):
+            return None
+        if not face_roster.is_resident(name) and not guest_roster.is_known_guest(name):
+            # Photos only count for people JARVIS knows. A guest is the safe
+            # default: guests never stand an intrusion alert down.
+            guest_roster.set_guest(name)
+        right = True
+        if guessed:
+            said = face_roster.canonical_name(guessed) or guessed
+            right = said.strip().lower() == name.strip().lower()
+            recognition.record_llm_calibration(
+                said, "agreed" if right else "wrong_person",
+                source="user_confirmed" if right else "user_correction")
+        return name, right, others
+
+    done = await hass.async_add_executor_job(_store)
+    if not done:
+        return False
+    name, right, others = done
+    jarvis_log("CAMERA", f"Face photo added: {name}"
+               + ("" if right else f" (the guess was {guessed})"))
+    if not guessed and others:
+        hass.async_create_task(llm_recognition.calibrate_enrollment(
+            hass, name, base64.b64encode(raw).decode(), others))
+    return True
+
+
 def _read_jpeg_data_url(path: Optional[str]) -> Optional[str]:
     """Read a private JPEG file on disk and return a ``data:image/jpeg;base64,…``
     URL, or None if missing/empty. Blocking I/O — call on the executor."""
@@ -4259,6 +4878,7 @@ def _read_intrusion_snapshot_data_url(filename: str) -> Optional[str]:
         return None
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/face_reference",
     vol.Required("name"): str,
@@ -4270,9 +4890,10 @@ async def ws_face_reference(
     msg: dict,
 ) -> None:
     """Return one resident's enrolled reference photo as an inline data URL so
-    the Faces panel can show the snapshot the user uploaded (#394). A read, so
-    it is not admin-gated — the whole Faces panel sits behind Home Assistant
-    auth, and this only ever returns a photo the user themselves enrolled."""
+    the Faces panel can show the snapshot the user uploaded (#394). Admin-only:
+    the handler takes an arbitrary resident name, so it cannot be tied to the
+    requesting household member's own data; a non-admin user must not be able to
+    pull another resident's enrolled face (CWE-862, defense in depth)."""
     try:
         data_url = await hass.async_add_executor_job(
             _read_reference_data_url, msg["name"])
@@ -4282,6 +4903,7 @@ async def ws_face_reference(
         connection.send_error(msg["id"], "face_reference_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/face_snapshot",
     vol.Required("key"): str,
@@ -4292,8 +4914,9 @@ async def ws_face_snapshot(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Return a private recognition-time face snapshot as an inline data URL
-    for the Faces panel (#751). Read-only behind Home Assistant auth."""
+    """Return a private recognition-time face snapshot as an inline data URL for
+    the Faces panel (#751). Admin-only: it takes an arbitrary snapshot key and
+    so cannot be scoped to the caller's own data (CWE-862, defense in depth)."""
     try:
         data_url = await hass.async_add_executor_job(
             _read_face_snapshot_data_url, msg["key"])
@@ -4303,6 +4926,7 @@ async def ws_face_snapshot(
         connection.send_error(msg["id"], "face_snapshot_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/intrusion_snapshot",
     vol.Required("filename"): str,
@@ -4314,7 +4938,8 @@ async def ws_intrusion_snapshot(
     msg: dict,
 ) -> None:
     """Return a private intrusion snapshot as an inline data URL for the
-    Intrusion card and log (#751). Read-only behind Home Assistant auth."""
+    Intrusion card and log (#751). Admin-only: it takes an arbitrary filename
+    and so cannot be scoped to the caller's own data (CWE-862, defense in depth)."""
     try:
         data_url = await hass.async_add_executor_job(
             _read_intrusion_snapshot_data_url, msg["filename"])
@@ -4326,7 +4951,7 @@ async def ws_intrusion_snapshot(
 
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/voices",
-    vol.Optional("action"): vol.In(["list", "enroll", "identify", "forget"]),
+    vol.Optional("action"): vol.In(["list", "enroll", "identify", "forget", "download"]),
     vol.Optional("name"): str,
     vol.Optional("audio"): str,   # base64 WAV clip for enroll/identify (Path B)
 })
@@ -4342,9 +4967,24 @@ async def ws_voices(
     on the executor (model inference) and only the embedding is kept — never the
     clip."""
     try:
-        from . import voice_roster, speaker_id, voice_recognition
+        from . import voice_roster, speaker_id, voice_recognition, speaker_nn
         action = msg.get("action", "list")
-        if action in ("enroll", "forget") and _deny_non_admin(connection, msg):
+        if action in ("enroll", "forget", "download") and _deny_non_admin(connection, msg):
+            return
+
+        if action == "download":
+            # Fetch (or re-fetch) the frozen numpy speaker model on demand. A
+            # fresh download reloads the entry (after we reply) so the speaker-ID
+            # STT tee registers.
+            from . import speaker_model
+            st = await speaker_model.async_ensure_model(hass, force=True)
+            connection.send_result(msg["id"], {"provision": st})
+            if st.get("downloaded"):
+                entry0 = _get_entry(hass)
+                if entry0 is not None:
+                    hass.async_create_background_task(
+                        hass.config_entries.async_reload(entry0.entry_id),
+                        name="jarvis_reload_after_speaker_model")
             return
 
         if action == "enroll" and msg.get("name") and msg.get("audio"):
@@ -4384,13 +5024,18 @@ async def ws_voices(
 
         entry = _get_entry(hass)
         profiles = await hass.async_add_executor_job(_voice_profiles_summary)
+        md = await hass.async_add_executor_job(speaker_id.model_dir)
         backend = await hass.async_add_executor_job(speaker_id.backend_available)
+        model_present = await hass.async_add_executor_job(speaker_nn.model_present, md)
         connection.send_result(msg["id"], {
             "profiles": profiles,
             "current": voice_recognition.current_local_speaker(),
             "local_enabled": _as_bool(_runtime_opt(hass, entry, "voice_recognition_local", False)),
             "delegate_stt": str(_runtime_opt(hass, entry, "voice_recognition_delegate_stt", "") or ""),
             "model_path": str(_runtime_opt(hass, entry, "voice_embedding_model_path", "") or ""),
+            "model_dir": md,
+            "model_present": bool(model_present),
+            "engine": "numpy",
             "backend_available": bool(backend),
         })
     except Exception as exc:
@@ -4528,6 +5173,125 @@ async def ws_announce(
 
 
 @websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/place_call",
+    vol.Required("to"): str,              # saved SIP contact name, or a number
+    vol.Optional("message"): str,         # optional line spoken when it connects
+})
+@websocket_api.async_response
+async def ws_place_call(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """M16: place a SIP call from the Chat-tab Call & Text box. The owner pressed
+    Call, so this is their own explicit action — ``confirm`` is set, which lets
+    sip_call ring a typed number as well as a saved contact; its block on
+    emergency/short-code numbers, rate limit and transport check still apply.
+    Admin-only, like every panel action that leaves the house."""
+    if _deny_non_admin(connection, msg):
+        return
+    to = str(msg.get("to", "")).strip()
+    if not to:
+        connection.send_error(msg["id"], "empty_to", "who should I call?")
+        return
+    try:
+        from . import sip_call
+        res = await sip_call.place_call(
+            hass, to=to,
+            message=(str(msg.get("message", "")).strip() or None),
+            confirm=True,
+        )
+        if res.get("success"):
+            # Don't log the typed number — the debug log is readable by non-admins.
+            jarvis_log("AGENT", "panel call placed")
+            connection.send_result(msg["id"], res)
+        else:
+            connection.send_error(msg["id"], "call_failed",
+                                  res.get("error", "the call couldn't be placed"))
+    except Exception as exc:
+        _LOGGER.exception("ws_place_call failed: %s", exc)
+        connection.send_error(msg["id"], "call_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/send_text",
+    vol.Required("to"): str,              # saved contact name, owner, or a number
+    vol.Required("message"): str,
+})
+@websocket_api.async_response
+async def ws_send_text(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """M16: send a text from the Chat-tab Call & Text box. The owner typed the
+    recipient, so an un-listed number is allowed here (``allow_unapproved``) —
+    the agent texting tool never sets that. Transport check, rate limit and dedup
+    live in sms_link. Admin-only."""
+    if _deny_non_admin(connection, msg):
+        return
+    to = str(msg.get("to", "")).strip()
+    text = str(msg.get("message", "")).strip()
+    if not to:
+        connection.send_error(msg["id"], "empty_to", "who should I text?")
+        return
+    if not text:
+        connection.send_error(msg["id"], "empty_message", "message is required")
+        return
+    try:
+        from . import sms_link
+        res = await sms_link.async_send_text(hass, to, text,
+                                             allow_unapproved=True, kind="panel")
+        if res.get("success"):
+            jarvis_log("AGENT", "panel text sent")
+            connection.send_result(msg["id"], res)
+        else:
+            connection.send_error(msg["id"], "text_failed",
+                                  res.get("error", "the text couldn't be sent"))
+    except Exception as exc:
+        _LOGGER.exception("ws_send_text failed: %s", exc)
+        connection.send_error(msg["id"], "text_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/vision_chat",
+    vol.Required("image"): str,          # data: URL of the shared image
+    vol.Optional("text"): str,           # the owner's question about it
+})
+@websocket_api.async_response
+async def ws_vision_chat(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """M18 (gap 10): answer a question about an image the owner shares in the
+    panel chat, routed to the Vision role. The image is held only for this one
+    turn — never stored, cached or logged — so there is nothing for another
+    resident to retrieve later. Off switch: photo_chat_enabled."""
+    try:
+        from . import owner_confirm, vision_chat
+        # They've moved on: a later "yes" is about the photo, not an older question.
+        owner_confirm.discard_user(str(getattr(
+            getattr(connection, "user", None), "id", "") or ""))
+        honorific = str(_runtime_opt(hass, None, "honorific", "") or "").strip()
+        res = await vision_chat.ask(
+            hass,
+            text=str(msg.get("text", "") or ""),
+            image=str(msg.get("image", "") or ""),
+            honorific=honorific or None,
+        )
+        if res.get("ok"):
+            jarvis_log("AGENT", "panel photo question answered")
+            connection.send_result(msg["id"], {"response": res.get("response", "")})
+        else:
+            connection.send_error(msg["id"], "vision_chat_failed",
+                                  res.get("error", "could not analyse the image"))
+    except Exception as exc:
+        _LOGGER.exception("ws_vision_chat failed: %s", exc)
+        connection.send_error(msg["id"], "vision_chat_failed", str(exc))
+
+
+@websocket_api.websocket_command({
     vol.Required("type"): "jarvis/diagnostics",
 })
 @websocket_api.async_response
@@ -4604,6 +5368,7 @@ async def ws_soak_export(
         connection.send_error(msg["id"], "soak_export_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/semantic_search",
     vol.Required("action"): vol.In(["status", "enable", "disable", "test"]),
@@ -4663,6 +5428,7 @@ async def ws_semantic_search(
         connection.send_error(msg["id"], "semantic_search_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/documents",
     vol.Required("action"): vol.In(["status", "ingest", "search", "upload",
@@ -4943,6 +5709,8 @@ async def ws_get_area_sparklines(
     vol.Optional("title"): str,
     vol.Optional("outcome"): str,
     vol.Optional("interval_min"): vol.Coerce(float),
+    vol.Optional("deadline_minutes"): vol.Coerce(float),
+    vol.Optional("steps"): [str],
 })
 @websocket_api.async_response
 async def ws_goal_action(
@@ -4966,6 +5734,15 @@ async def ws_goal_action(
             kwargs = {}
             if msg.get("interval_min") is not None:
                 kwargs["check_interval_min"] = float(msg["interval_min"])
+            if msg.get("deadline_minutes") is not None:
+                kwargs["deadline_minutes"] = float(msg["deadline_minutes"])
+            # #909: the panel can now send structured steps so a real multi-step
+            # goal keeps its instructions (the old single-line input silently
+            # truncated at 240 chars). goals.create normalises/limits them.
+            steps = [str(s).strip() for s in (msg.get("steps") or [])
+                     if str(s).strip()]
+            if steps:
+                kwargs["steps"] = steps
             res = await hass.async_add_executor_job(
                 lambda: goals.create(title, outcome, **kwargs))
             if res.get("error"):
@@ -4997,6 +5774,7 @@ async def ws_goal_action(
         connection.send_error(msg["id"], "goal_action_failed", str(exc))
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "jarvis/get_person_routines",
 })
@@ -5006,7 +5784,9 @@ async def ws_get_person_routines(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Per-person learned routines, grouped by person, for the Memory panel."""
+    """Per-person learned routines, grouped by person, for the Memory panel.
+    Admin-only: it returns every resident's behavioural routines at once, which
+    can't be scoped to a single calling household member (CWE-862, defense in depth)."""
     try:
         routines = await hass.async_add_executor_job(_get_person_routines)
         connection.send_result(msg["id"], {"routines": routines})

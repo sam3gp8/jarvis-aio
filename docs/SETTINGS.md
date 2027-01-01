@@ -135,6 +135,30 @@ configured reasoning model; with no model reachable it says so and stays on rath
 than failing. It takes over the normal chat while active, which is why it's
 opt-in.
 
+### …JARVIS to answer questions about a photo?
+On by default. In the **Chat** tab a 📷 button sits next to the message box: pick
+an image, type a question about it, and JARVIS answers using your configured Vision
+model (`vision_provider` / `vision_model` — the same one camera analysis uses). The
+image is held only for that one answer — never stored, cached, written to disk or
+logged — so there is nothing for anyone else to retrieve afterwards. Turn it off with
+**Photo input** (**`photo_chat_enabled`**) in Settings → Fast chat if you'd rather no
+picture ever leave the box (your vision model may be a cloud one). There is an 8 MB
+size cap and only standard image types (JPEG, PNG, WebP, GIF) are accepted; if your
+vision model can't take images, JARVIS tells you plainly.
+
+### …JARVIS to tell me what my network monitor found?
+Off by default. If you run a network monitor that surfaces findings as Home Assistant
+entities — a Sentinel/AdGuard add-on, a router integration, Pi-hole, an IDS — turn on
+**Network awareness** (**`network_awareness_enabled`**) and point JARVIS at those
+sensors (**`network_finding_entities`**), and/or let it auto-detect any sensor whose
+name contains your monitor's name (**`network_finding_prefix`**, default `sentinel`).
+A new device, an unusual destination or a blocked host then appears in your next
+briefing once, and you can ask "anything new on the network?" (the `network_status`
+tool). JARVIS only **reports** what the monitor found — it never blocks, isolates or
+changes anything on the network; that stays your monitor's job. With no monitor
+connected, it says so plainly rather than implying all is clear. Nothing is sent to a
+cloud model, and no vendor or entity is baked in.
+
 ### …JARVIS to talk to someone at the door?
 Off by default. Turn on **Talk to visitors at the door**
 (**`visitor_dialogue_enabled`**) — it also needs camera audio on (Settings →
@@ -254,12 +278,12 @@ degrades what JARVIS sees.
 - **`identity_enabled`** — recognise who's home + recent camera face recognition.
   No special hardware.
 - **`recognition_source`** — `frigate | doubletake | both` for face recognition.
-- **`llm_face_recognition`** — best‑effort resident recognition via the local
-  vision model (opt‑in); **`llm_face_autotrain`** auto‑enrols reference photos
+- **`llm_face_recognition`** — best‑effort recognition of residents and known
+  guests via your vision provider, which receives their photos (opt‑in); **`llm_face_autotrain`** auto‑enrols reference photos
   from confident recognitions.
 - **Managing the roster (Faces tab).** Residents *and* curated **guests** can be
-  added, removed, and given a **reference photo** (upload, change, or grab from a
-  camera); each person shows **how many photos are stored** for them. When a
+  added, removed, and given a **training photos** (upload, or grab from a
+  camera; each one adds to the set); each person shows **how many photos are stored** for them. When a
   camera mislabels a face — e.g. mixed‑up siblings, or a wrong name auto‑inserted
   — use **Fix a false match** to move one person's stored photos onto the correct
   identity; the source is left clean and its best‑effort training is reset.
@@ -322,17 +346,69 @@ can **Import Map** from a robot‑vacuum/dashboard image and **Detect Rooms** to
 auto‑segment it. This powers room‑aware announcements, camera coverage, and the
 property‑line camera scope.
 
+### …a wall‑mounted kiosk tablet (`/jarvis-kiosk`)?
+Open **`/jarvis-kiosk`** directly in Fully Kiosk Browser, the Home Assistant
+Companion App, or any tablet browser — or tap the **KIOSK** pill in the main
+JARVIS panel masthead. The route is intentionally hidden from the Home Assistant
+sidebar so wall tablets stay uncluttered (tap the **JARVIS** wordmark to jump
+back to the full Command Center).
+
+- **Room scoping (`?area=<room>`).** Append `?area=kitchen` (matching your HA
+  area name) to scope incoming M14 visual pushes (`jarvis_show_on_screen`) to
+  that tablet. Leave `?area=` off to accept all panel pushes.
+- **Rotatable 3D Residence.** Uses the same saved floor plan, storey tabs, roof
+  toggle, camera cones, live room lights, and a live atmospheric weather overlay
+  (**Wx** in kiosk / **☁ Weather** on `/jarvis` Residence, persisted locally in
+  the browser) as the main panel — drag to orbit, pinch/wheel to zoom, and tap
+  lit lamp dots to toggle room lights.
+- **Live weather & cameras.** Picks up your Home Assistant `weather.*`,
+  `sun.sun`, and optional `sensor.moon_phase` entities for live atmospheric
+  animations across both the Weather tile and the 3D Residence stage — including
+  time-of-day sky gradients, sun/moon horizon arc with accurate lunar phase, and
+  baked architectural scene grading that preserves semantic room/door/light
+  indicators (100% local, zero external APIs, honouring `prefers-reduced-motion`
+  and pausing when hidden) — and uses your configured `camera_streams` /
+  `camera_overrides` with automatic MJPEG → still → snapshot fallback.
+- **Tap to Talk.** Uses the browser microphone via Web Speech when served over
+  **HTTPS**, and automatically switches to tap‑a‑chip / text input on plain HTTP
+  LAN connections — both routed through JARVIS's HA `conversation/process` agent.
+- **Safe quick actions.** **Lockdown** and **All lights off** require a 2‑tap
+  confirmation within 4 seconds. Lockdown and **Away mode** require a Home
+  Assistant admin user; non‑admin wall‑tablet accounts see a clean notice
+  instead of failing silently.
+
 ### …departure / "leave now" alerts?
 Enable **`departure_alerts_enabled`**, set **`departure_origin_entity`** (home
 location) and a travel‑time source (**`departure_travel_sensor`** or an OSRM URL
 in **`departure_osrm_url`**), and a lead time (**`departure_lead_minutes`**).
 **`departure_require_location`** skips online‑only meetings.
 
-### …alerts to my car screen (Android Auto)?
-Turn on **`driving_mode_enabled`** and pick the head‑unit sensor
-(**`driving_car_sensor`**, blank = auto‑detect). Choose what routes to the car
+Travel time is computed from your live GPS to the event's address with
+**keyless open‑source services only** — OpenStreetMap/Nominatim to geocode the
+address, OSRM to route — so no Google/Waze/HERE and no fixed per‑route setup.
+The defaults use the public OSM/OSRM demo servers; point them at your own with
+**`departure_osrm_url`** (router) and **`departure_nominatim_url`** (geocoder),
+and set **`departure_local_only`** to never contact a public server (it falls
+back to the fixed lead when a self‑hosted leg is missing). Without live‑traffic
+data these are estimates.
+
+### …a travel estimate for my usual commute home?
+Turn on **`commute_travel_enabled`**. When a resident is out near the time they
+usually get home (a learned arrival routine) and has a GPS tracker, JARVIS
+estimates the drive home from where they are now and when to set off — the
+"leaving work, going home" case. Home is the destination, so no geocoder is
+needed; it honours the same OSRM URL and `departure_local_only` switch. Opt‑in;
+one heads‑up per person per day; stays quiet if routing isn't available.
+
+### …alerts while driving (Android Auto / iPhone CarPlay)?
+Turn on **`driving_mode_enabled`** and pick the car/driving sensor
+(**`driving_car_sensor`**, blank = auto‑detect `*_android_auto` / `*carplay*`,
+or pick a custom `binary_sensor`/`input_boolean` driving sensor for iPhone
+Shortcuts/webhooks). Choose what routes while driving
 (`driving_notify_briefings/travel/security`) and whether to mute the home audio
-for routed alerts (`driving_suppress_home_audio`).
+for routed alerts (`driving_suppress_home_audio`). Android Auto receives
+`car_ui` head‑unit cards; iOS receives `push.interruption-level: time-sensitive`
+delivery hints.
 
 ### …read‑only email?
 **Settings → Email**: enable **`imap_enabled`**, set host/port/user/folder/SSL.
@@ -470,12 +546,15 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `departure_alerts_enabled` | "Leave now" / travel‑time heads‑ups for calendar events. |
 | `departure_require_location` | Only alert for events with a physical location. |
 | `departure_lead_minutes` | How far ahead to warn. |
-| `departure_origin_entity`, `departure_travel_sensor`, `departure_osrm_url` | Home location + travel‑time source. |
+| `departure_origin_entity`, `departure_travel_sensor`, `departure_osrm_url` | Origin location + travel‑time source (OSRM router). |
+| `departure_nominatim_url` | Self‑hosted Nominatim geocoder base URL; blank uses the public OpenStreetMap geocoder. |
+| `departure_local_only` | Never contact the public OSM/OSRM servers — self‑hosted URLs only, else fall back to the fixed lead. |
+| `commute_travel_enabled` | Routine commute ETA: estimate the drive home from your current location near your usual return time (opt‑in). |
 | `arrival_greeting_enabled`, `arrival_min_away_minutes`, `arrival_greeting_start/end` | Welcome‑home greeting on arrival + its window. |
 | `greeting_follow_presence` | Greet the arriver on the speakers in the room they walked into (via `person_whereabouts`), not house‑wide; falls back to broadcast when their room is unknown. On by default. |
 | `arrival_push_enabled` | Also push the "heading home" anticipation alert to phones. |
-| `driving_mode_enabled`, `driving_car_sensor` | Route proactive alerts to the car (Android Auto) screen. |
-| `driving_notify_briefings/travel/security`, `driving_suppress_home_audio` | What routes to the car, and whether to mute home audio for it. |
+| `driving_mode_enabled`, `driving_car_sensor` | Route proactive alerts while driving (Android Auto / iPhone CarPlay / custom driving sensor). |
+| `driving_notify_briefings/travel/security`, `driving_suppress_home_audio` | What routes while driving, and whether to mute home audio for it. |
 
 ### Observer, proactive & briefings
 | Setting | What it does |
@@ -521,6 +600,7 @@ Booleans are on/off toggles; defaults are JARVIS's out‑of‑the‑box behaviou
 | `floor_plan_bg`, `floor_plan_bg_opacity` | Imported background image(s) + opacity. |
 | `floor_plan_units`, `floor_plan_sqft`, `floor_plan_elements` | Units, square footage, placed windows/doors (+ sensor map). |
 | `residence_style`, `home_stories`, `has_basement`, `home_roof`, `garage_bays`, `home_bedrooms`, `home_bathrooms`, `chimney_*`, `dormers_*`, `home_attached`, `basement_entrance`, `door_mapping` | The 3D Residence model's shape and stats. |
+| `weather3d_forecast_scrubber`, `weather3d_sun_shadows`, `weather3d_weather_entity`, `weather3d_cloud_sensor`, `weather3d_precip_sensor`, `weather3d_wind_sensor`, `weather3d_illuminance_sensor` | 3D Residence weather (Tiers 3 & 4), all under **Settings → 3D Weather**: the hourly forecast time‑scrubber on the `/jarvis` and `/jarvis-kiosk` overlays (on by default); sun‑position directional ground shadows cast from `sun.sun`'s azimuth/elevation (on by default, display‑only); an explicit weather entity (blank = auto‑pick); and optional local sensor overrides (cloud %, precipitation rate, wind speed, and an outdoor illuminance/lux sensor that grades overall scene brightness) that refine the live picture. Display‑only, 100% local, no external services. |
 
 ### Security, intrusion & hazards
 | Setting | What it does |

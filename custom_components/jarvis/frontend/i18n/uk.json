@@ -1322,5 +1322,9 @@
   "Answer my texts": "Відповідати на мої SMS",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Відповідає на SMS з мого номера та схвалених номерів нижче. Лише відповіді: через SMS у домі нічого не змінюється. Перевірка приблизно раз на хвилину.",
   "Other approved numbers": "Інші схвалені номери",
-  "Comma-separated. Only these and my number get replies.": "Через кому. Відповідь отримають лише ці номери та мій."
+  "Comma-separated. Only these and my number get replies.": "Через кому. Відповідь отримають лише ці номери та мій.",
+  "↑↓ Floors": "↑↓ Поверхи",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Показувати інші поверхи пунктирними контурами (червоний = нижче, жовтий = вище) — натисніть, щоб перемкнути",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Інші поверхи показані пунктирними контурами (червоний нижче / жовтий вище)",
+  "Other-storey outlines hidden": "Контури інших поверхів приховані"
 }

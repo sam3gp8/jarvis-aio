@@ -73,13 +73,15 @@ const JARVIS3D = (function () {
   }
 
   // ---------- palette (JARVIS dark-cyan HUD) ----------
-  var C = {
+  var BASE_C = {
     wallF: 'rgba(22,46,66,0.34)', wallS: 'rgba(0,242,254,0.5)',
     wallDk:'rgba(14,32,48,0.40)', wallSdk:'rgba(0,242,254,0.34)',
     roofF: 'rgba(10,24,36,0.94)', roofS: 'rgba(0,206,247,0.5)',
     roofDk:'rgba(6,17,27,0.96)',  roofSdk:'rgba(0,206,247,0.3)',
+    roofGlass:'rgba(10,24,36,0.28)',
     gableF:'rgba(18,38,56,0.6)',  gableS:'rgba(0,242,254,0.46)',
-    chimF: 'rgba(13,28,42,0.97)', chimS:'rgba(0,242,254,0.42)',
+    chimF: 'rgba(13,28,42,0.97)', chimDk:'rgba(8,19,29,0.97)', chimS:'rgba(0,242,254,0.42)',
+    dormerW:'rgba(14,30,44,0.96)',
     doorOff:'rgba(0,242,254,0.10)', doorOn:'rgba(0,242,254,0.30)', doorS:'rgba(0,242,254,0.6)',
     doorOpen:'rgba(255,170,40,0.32)', doorOpenS:'rgba(255,190,72,0.95)', doorOpenGlow:'rgba(255,170,40,0.42)',
     winOff:'rgba(0,242,254,0.07)', winOn:'rgba(0,242,254,0.72)', winDom:'rgba(0,245,160,0.82)',
@@ -87,6 +89,30 @@ const JARVIS3D = (function () {
     edge:'rgba(0,242,254,0.5)', dim:'rgba(0,242,254,0.26)', faint:'rgba(0,242,254,0.13)',
     glowOn:'rgba(0,242,254,0.5)', glowDom:'rgba(0,245,160,0.55)'
   };
+  var C = Object.assign({}, BASE_C);
+  var BASE_C_KEYS = Object.keys(BASE_C);
+  var STRUCT_FILL_KEYS = ['wallF', 'wallDk', 'roofF', 'roofDk', 'roofGlass', 'gableF', 'chimF', 'chimDk', 'dormerW'];
+  var STRUCT_EDGE_KEYS = ['wallS', 'wallSdk', 'roofS', 'roofSdk', 'gableS', 'chimS'];
+  function applyPaletteGrade(grade, gradeFn) {
+    var k, i;
+    for (i = 0; i < BASE_C_KEYS.length; i++) {
+      k = BASE_C_KEYS[i];
+      C[k] = BASE_C[k];
+    }
+    var fn = typeof gradeFn === 'function'
+      ? gradeFn
+      : (typeof JARVISWeather3D !== 'undefined' && typeof JARVISWeather3D.gradeRgba === 'function'
+        ? JARVISWeather3D.gradeRgba : null);
+    if (!grade || !fn) return;
+    for (i = 0; i < STRUCT_FILL_KEYS.length; i++) {
+      k = STRUCT_FILL_KEYS[i];
+      C[k] = fn(BASE_C[k], grade);
+    }
+    for (i = 0; i < STRUCT_EDGE_KEYS.length; i++) {
+      k = STRUCT_EDGE_KEYS[i];
+      C[k] = fn(BASE_C[k], grade, grade.edgeTintMix);
+    }
+  }
 
   // ---------- projection (turntable axonometric, orthographic) ----------
   function rot(p, t) {
@@ -99,6 +125,11 @@ const JARVIS3D = (function () {
     return [-r[0] * SCALE, -(r[1] * Math.sin(PITCH) + r[2] * Math.cos(PITCH)) * SCALE];
   }
   function faceDepth(face, thetaDeg) {
+    // Centroid depth for HOUSE faces (painter's order for the building
+    // itself). Cone fills use a separate nearest-vertex key (_nearDepth in
+    // renderSVG) so long radial quads don't paint over walls they overlap;
+    // switching this function globally to nearest-vertex broke house
+    // sorting (roof slopes, doors and dormers flipped order).
     var t = thetaDeg * Math.PI / 180, cy = 0, cz = 0, n = face.p.length, i, r;
     for (i = 0; i < n; i++) { r = rot(face.p[i], t); cy += r[1]; cz += r[2]; }
     cy /= n; cz /= n;
@@ -186,7 +217,7 @@ const JARVIS3D = (function () {
 
   function dormerFront(L, GL, cx, state) {
     var w = 6, yF = 1.6, zSill = WALL + 2.2, zHead = WALL + 6.2, zPk = WALL + 8.2, yBack = 6.2;
-    var wf = 'rgba(14,30,44,0.96)', rf = 'rgba(8,19,29,0.97)', es = C.roofSdk;
+    var wf = C.dormerW, rf = C.chimDk, es = C.roofSdk;
     // side walls (triang│ following slope back into roof)
     F(L, [[cx-w/2,yF,zSill],[cx-w/2,yF,zHead],[cx-w/2,yBack,WALL+RISE*(1-(yBack)/RY)]], wf, es, 0.55);
     F(L, [[cx+w/2,yF,zSill],[cx+w/2,yF,zHead],[cx+w/2,yBack,WALL+RISE*(1-(yBack)/RY)]], wf, es, 0.55);
@@ -202,7 +233,7 @@ const JARVIS3D = (function () {
   // ---------- the rear dormer with a ROUND window (the upstairs bath) ----------
   function dormerRearRound(L, GL, cx, state) {
     var w = 7, yB = D - 1.6, zSill = WALL + 2.0, zHead = WALL + 6.6, zPk = WALL + 8.4, yFwd = D - 6.2;
-    var wf = 'rgba(14,30,44,0.96)', rf = 'rgba(8,19,29,0.97)', es = C.roofSdk;
+    var wf = C.dormerW, rf = C.chimDk, es = C.roofSdk;
     var zSlope = function (yy) { return WALL + RISE * (1 - (D - yy) / RY); };
     F(L, [[cx-w/2,yB,zSill],[cx-w/2,yB,zHead],[cx-w/2,yFwd,zSlope(yFwd)]], wf, es, 0.55);
     F(L, [[cx+w/2,yB,zSill],[cx+w/2,yB,zHead],[cx+w/2,yFwd,zSlope(yFwd)]], wf, es, 0.55);
@@ -273,8 +304,8 @@ const JARVIS3D = (function () {
     if (side === 'left') { x0 = XG0; x1 = XG0 - 2.2; zt = GRIDGE + 4; }   // west gable (garage end)
     else { x0 = XHE; x1 = XHE + 2.2; zt = RIDGE + 4; }                    // default: east gable
     F(L, [[x1,ya,0],[x1,yb,0],[x1,yb,zt],[x1,ya,zt]], C.chimF, C.chimS, 0.7);      // outer
-    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zt],[x0,ya,zt]], 'rgba(8,19,29,0.97)', C.chimS, 0.6); // front side
-    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zt],[x0,yb,zt]], 'rgba(8,19,29,0.97)', C.dim, 0.5);    // back side
+    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zt],[x0,ya,zt]], C.chimDk, C.chimS, 0.6); // front side
+    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zt],[x0,yb,zt]], C.chimDk, C.dim, 0.5);    // back side
     F(L, [[x0,ya,zt],[x1,ya,zt],[x1,yb,zt],[x0,yb,zt]], 'rgba(0,242,254,0.08)', C.chimS, 0.5); // cap
   }
 
@@ -623,7 +654,10 @@ const JARVIS3D = (function () {
     }
     return rects;
   }
-  function extWallsPoly(L, rooms, z0, z1) {
+  // topOf(room) -> wall-top override for a room's segments (null = use z1).
+  // A detached single-storey building must stop at its own room top, not
+  // at the global eave (which is the top storey's ceiling).
+  function extWallsPoly(L, rooms, z0, z1, topOf) {
     var encl = (rooms || []).filter(function (r) { return r.type !== 'outdoor' && r.type !== 'stairs' && r.type !== 'door'; });
     var corners = [];
     encl.forEach(function (r) { _roomCorners(r).forEach(function (c) { corners.push(c); }); });
@@ -651,7 +685,7 @@ const JARVIS3D = (function () {
           var t0 = ts[k], t1 = ts[k + 1]; if (t1 - t0 < 0.001) continue;
           var tm = (t0 + t1) / 2, smx = a[0] + dx * tm, smy = a[1] + dy * tm;
           if (inAny(smx + nx * 1.5, smy + ny * 1.5, r)) continue;
-          segs.push({ a: [a[0] + dx * t0, a[1] + dy * t0], b: [a[0] + dx * t1, a[1] + dy * t1], front: front });
+          segs.push({ a: [a[0] + dx * t0, a[1] + dy * t0], b: [a[0] + dx * t1, a[1] + dy * t1], front: front, z1: (topOf && topOf(r)) || z1 });
         }
       }
     });
@@ -663,11 +697,11 @@ const JARVIS3D = (function () {
     for (var s = 0; s < segs.length; s++) {
       if (used[s]) continue;
       used[s] = true;
-      var A = segs[s].a, B = segs[s].b, fr = segs[s].front, grew = true;
+      var A = segs[s].a, B = segs[s].b, fr = segs[s].front, z1s = segs[s].z1, grew = true;
       while (grew) {
         grew = false;
         for (var j = 0; j < segs.length; j++) {
-          if (used[j] || segs[j].front !== fr) continue;
+          if (used[j] || segs[j].front !== fr || segs[j].z1 !== z1s) continue;   // only merge equal-height runs
           var ta = segs[j].a, tb = segs[j].b;
           if (!coll(A, B, ta) || !coll(A, B, tb)) continue;
           if (nr(tb, A)) { A = ta; used[j] = true; grew = true; }
@@ -676,7 +710,7 @@ const JARVIS3D = (function () {
           else if (nr(tb, B)) { B = ta; used[j] = true; grew = true; }
         }
       }
-      F(L, [[A[0], A[1], z0], [B[0], B[1], z0], [B[0], B[1], z1], [A[0], A[1], z1]], fr ? C.wallF : C.wallDk, fr ? C.wallS : C.wallSdk, 0.7);
+      F(L, [[A[0], A[1], z0], [B[0], B[1], z0], [B[0], B[1], z1s], [A[0], A[1], z1s]], fr ? C.wallF : C.wallDk, fr ? C.wallS : C.wallSdk, 0.7);
     }
   }
   // ----- generalized roofs over the derived footprint (v7.94.0) -----
@@ -793,9 +827,65 @@ const JARVIS3D = (function () {
     }
   }
 
-  function garageDoorsOn(L, GL, x0, x1, yF, state, baysState) {
+  // Which y-edge carries the garage bay doors? A placed BAY door element on
+  // the garage room wins (editor placement, elements in FEET — a bay door is
+  // >5 ft, pedestrian doors ~4 ft). Otherwise the edge bordering the DRIVEWAY
+  // (the bays face the drive). A plain yard/garden must NOT vote: the opening
+  // faces the street, not whatever outdoor room happens to touch the garage.
+  // Last resort: the global-extremes heuristic, front-biased.
+  //
+  // Regression guard (garage-doors-on-rear): the previous version treated ANY
+  // outdoor room as "the driveway" AND tested the rear edge first, so a back
+  // yard bordering the garage's rear wall dragged every bay door to the back
+  // of the house. Now a yard is ignored; only a named driveway pins a wall,
+  // and the generic fallbacks prefer the front.
+  function _garageDoorWall(plan, elements, miny, maxy, outdoorRects) {
+    var g = null;
+    (plan['1f'] || []).forEach(function (r) { if (!g && String(r.name).toLowerCase().indexOf('garage') >= 0) g = r; });
+    if (!g) return null;
+    var cands = ((elements && elements['1f']) || []).filter(function (e) {
+      return e.type === 'door' && String(e.room || '').toLowerCase() === String(g.name).toLowerCase() && e.kind !== 'interior' && e.kind !== 'cased';
+    }).sort(function (a, b) { return (b.w || 0) - (a.w || 0); });
+    var el = cands.length && (cands[0].w || 0) > 5 ? cands[0] : null;
+    if (el && el.wall === 'front') return { gy: g.y, side: 'front' };
+    if (el && el.wall === 'back') return { gy: g.y + g.d, side: 'back' };
+    // _planToFeet drops outdoor rooms, so adjacency must come from the
+    // caller-supplied feet rects (Einfahrt etc.) — not from plan['1f'].
+    var outs = Array.isArray(outdoorRects) ? outdoorRects : [];
+    // Only a driveway/parking/carport names the wall the bays face. A garden,
+    // back yard, patio, lawn etc. is deliberately excluded.
+    var isDrive = function (nm) {
+      return /driveway|\bdrive\b|parking|carport|motor\s*court|einfahrt|auffahrt|uppfart|oprit|cochera|all[e\u00e9]e/.test(String(nm || '').toLowerCase());
+    };
+    var edgeHasOutdoor = function (yEdge, driveOnly) {
+      for (var i = 0; i < outs.length; i++) {
+        var r = outs[i];
+        if (driveOnly && !isDrive(r.name)) continue;
+        var rd = (r.d != null ? r.d : r.h) || 0;
+        var sharesY = Math.abs(r.y - yEdge) < 1.5 || Math.abs((r.y + rd) - yEdge) < 1.5;
+        if (sharesY && r.x <= g.x + g.w + 1.5 && r.x + r.w >= g.x - 1.5) return true;
+      }
+      return false;
+    };
+    // 1) A named driveway pins the wall; front wins when both edges touch one.
+    if (edgeHasOutdoor(g.y, true)) return { gy: g.y, side: 'front' };
+    if (edgeHasOutdoor(g.y + g.d, true)) return { gy: g.y + g.d, side: 'back' };
+    // 2) Any other outdoor room implies FRONT only (bays face out); a rear yard
+    //    is never allowed to pull the doors to the back.
+    if (edgeHasOutdoor(g.y, false)) return { gy: g.y, side: 'front' };
+    // 3) Global-extremes fallback, front-first (pre-#877 behavior).
+    if (Math.abs(g.y - miny) < 1.5) return { gy: miny, side: 'front' };
+    if (Math.abs(g.y + g.d - maxy) < 1.5) return { gy: maxy, side: 'back' };
+    return { gy: g.y, side: 'front' };
+  }
+
+  function garageDoorsOn(L, GL, x0, x1, yF, state, baysState, side) {
     var bays = SPEC.garageBays > 0 ? SPEC.garageBays : 3, gap = 1.8;
-    var W = x1 - x0, dw = (W - gap * (bays + 1)) / bays, z0 = 0.4, z1 = 7.2, n = -0.06, i, gx, k;
+    var W = x1 - x0, dw = (W - gap * (bays + 1)) / bays, z0 = 0.4, z1 = 7.2, i, gx, k;
+    // Offset is OUTWARD from the wall face: -0.06 on the front (min-y)
+    // wall, +0.06 on the back (max-y) wall — a fixed -0.06 buried the
+    // doors inside the wall on 'back'.
+    var n = side === 'back' ? 0.06 : -0.06;
     if (dw <= 1) { gap = 0.6; dw = (W - gap * (bays + 1)) / bays; }
     if (dw <= 0) return;
     var litD = state === 'on' || state === 'dom';
@@ -805,7 +895,8 @@ const JARVIS3D = (function () {
       var bayOpen = baysState && baysState[i] && baysState[i].open;
       if (bayOpen) {
         // door rolled up: amber opening + a raised panel at the top
-        F(L, [[gx,yF+n-0.35,z0],[gx+dw,yF+n-0.35,z0],[gx+dw,yF+n-0.35,z1-1.4],[gx,yF+n-0.35,z1-1.4]], 'rgba(255,170,40,0.12)', C.doorOpenS, 0.6, { cls: 'door-open' });
+        var _openOff = side === 'back' ? 0.35 : -0.35; // open-bay panel sits outward on 'back' too
+        F(L, [[gx,yF+n+_openOff,z0],[gx+dw,yF+n+_openOff,z0],[gx+dw,yF+n+_openOff,z1-1.4],[gx,yF+n+_openOff,z1-1.4]], 'rgba(255,170,40,0.12)', C.doorOpenS, 0.6, { cls: 'door-open' });
         F(L, [[gx,yF+n,z1-1.4],[gx+dw,yF+n,z1-1.4],[gx+dw,yF+n,z1],[gx,yF+n,z1]], C.doorOpen, C.doorOpenS, 1.0, { cls: 'gdoor door-open' });
         if (GL) GL.push({ p: [[gx-1.2,yF+n,z0],[gx+dw+1.2,yF+n,z0],[gx+dw+1.2,yF+n,z1+1.2],[gx-1.2,yF+n,z1+1.2]], f: C.doorOpenGlow });
       } else {
@@ -819,8 +910,8 @@ const JARVIS3D = (function () {
   function chimneyAt(L, xEdge, yc, zTop, outward) {
     var ya = yc - 1.8, yb = yc + 1.8, x0 = xEdge, x1 = xEdge + outward * 2.2;
     F(L, [[x1,ya,0],[x1,yb,0],[x1,yb,zTop],[x1,ya,zTop]], C.chimF, C.chimS, 0.7);
-    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zTop],[x0,ya,zTop]], 'rgba(8,19,29,0.97)', C.chimS, 0.6);
-    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zTop],[x0,yb,zTop]], 'rgba(8,19,29,0.97)', C.dim, 0.5);
+    F(L, [[x0,ya,0],[x1,ya,0],[x1,ya,zTop],[x0,ya,zTop]], C.chimDk, C.chimS, 0.6);
+    F(L, [[x0,yb,0],[x1,yb,0],[x1,yb,zTop],[x0,yb,zTop]], C.chimDk, C.dim, 0.5);
     F(L, [[x0,ya,zTop],[x1,ya,zTop],[x1,yb,zTop],[x0,yb,zTop]], 'rgba(0,242,254,0.08)', C.chimS, 0.5);
   }
   // #324: a free-standing chimney stack that rises through the roof at an
@@ -828,9 +919,9 @@ const JARVIS3D = (function () {
   function chimneyStack(L, cx, cy, zBase, zTop) {
     var r = 1.3, xa = cx - r, xb = cx + r, ya = cy - r, yb = cy + r;
     F(L, [[xb,ya,zBase],[xb,yb,zBase],[xb,yb,zTop],[xb,ya,zTop]], C.chimF, C.chimS, 0.7);               // east
-    F(L, [[xa,ya,zBase],[xa,yb,zBase],[xa,yb,zTop],[xa,ya,zTop]], 'rgba(8,19,29,0.97)', C.dim, 0.5);    // west
-    F(L, [[xa,ya,zBase],[xb,ya,zBase],[xb,ya,zTop],[xa,ya,zTop]], 'rgba(8,19,29,0.97)', C.chimS, 0.6);  // front
-    F(L, [[xa,yb,zBase],[xb,yb,zBase],[xb,yb,zTop],[xa,yb,zTop]], 'rgba(8,19,29,0.97)', C.dim, 0.5);    // back
+    F(L, [[xa,ya,zBase],[xa,yb,zBase],[xa,yb,zTop],[xa,ya,zTop]], C.chimDk, C.dim, 0.5);    // west
+    F(L, [[xa,ya,zBase],[xb,ya,zBase],[xb,ya,zTop],[xa,ya,zTop]], C.chimDk, C.chimS, 0.6);  // front
+    F(L, [[xa,yb,zBase],[xb,yb,zBase],[xb,yb,zTop],[xa,yb,zTop]], C.chimDk, C.dim, 0.5);    // back
     F(L, [[xa,ya,zTop],[xb,ya,zTop],[xb,yb,zTop],[xa,yb,zTop]], 'rgba(0,242,254,0.08)', C.chimS, 0.5);  // cap
   }
 
@@ -944,15 +1035,43 @@ const JARVIS3D = (function () {
     // runs across its short side). Each 1f room belongs to the roof over its centre.
     var _xr = (plan.roof || []).slice().sort(function (a, b) { return b.w * b.d - a.w * a.d; });
     var _xrOf = function (r) { var cx = r.x + r.w / 2, cy = r.y + r.d / 2; for (var i = 0; i < _xr.length; i++) { var q = _xr[i]; if (cx >= q.x && cx <= q.x + q.w && cy >= q.y && cy <= q.y + q.d) return q; } return null; };
+    // A 1f room has a storey above it when a 2f/attic room overlaps its
+    // footprint — then its exterior wall runs to the global eave. A detached
+    // single-storey building (greenhouse, sheds) stops at its OWN room top.
+    var _hasAbove = function (r) {
+      var above = (plan['2f'] || []).concat(plan.attic || []);
+      return above.some(function (a) { return r.x < a.x + a.w - 0.5 && r.x + r.w > a.x + 0.5 && r.y < a.y + a.d - 0.5 && r.y + r.d > a.y + 0.5; });
+    };
+    var _wallTop = function (r) { return _hasAbove(r) ? null : _roomTop(r, _planZ('1f')); };
+    // Per-mass eave for roofs: same rule over the mass's rooms — a mass
+    // with nothing above it gets the max room top, never the global ztop.
+    var _massEave = function (m) {
+      var tops = [], anyAbove = false;
+      (plan['1f'] || []).forEach(function (r) {
+        // Membership by room CENTRE, not any corner: a single-storey wing
+        // touching a 2-storey main mass at a shared edge must not inherit
+        // anyAbove from the main mass's rooms (that left a floating roof
+        // gap over the wing).
+        var cx = r.x + r.w / 2, cy = r.y + r.d / 2;
+        if (!(cx > m.x0 + 0.01 && cx < m.x1 - 0.01 && cy > m.y0 + 0.01 && cy < m.y1 - 0.01)) return;
+        if (_hasAbove(r)) anyAbove = true; else tops.push(_roomTop(r, _planZ('1f')));
+      });
+      // eave: wall top for pitched roofs. flatTop: flat-slab height — the
+      // storey ceiling (ztop) only when a storey sits above this mass,
+      // else the mass's own room tops (a detached shed's flat roof must
+      // sit on its own 6.6 ft walls, not float at ztop).
+      var ownTop = tops.length ? Math.max.apply(null, tops) : eave;
+      return { eave: (anyAbove || !tops.length) ? eave : ownTop, flatTop: anyAbove ? ztop : ownTop };
+    };
     if (_xr.length && (plan['1f'] || []).length) {
       _xr.forEach(function (q) {
         var grp = (plan['1f'] || []).filter(function (r) { return _xrOf(r) === q; });
         if (grp.length) extWallsPoly(L, grp, 0, q.eave_ft != null ? q.eave_ft : eave);
       });
       var _orph = (plan['1f'] || []).filter(function (r) { return !_xrOf(r); });
-      if (_orph.length) extWallsPoly(L, _orph, 0, eave);
+      if (_orph.length) extWallsPoly(L, _orph, 0, eave, _wallTop);
     }
-    else if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave);
+    else if ((plan['1f'] || []).length) extWallsPoly(L, plan['1f'], 0, eave, _wallTop);
     else extWalls(L, minx, miny, maxx, maxy, 0, eave);
 
     var TOL = 1.5, EDGE = 3, z0 = 3, z1 = 7, garageRoom = null;
@@ -1029,11 +1148,11 @@ const JARVIS3D = (function () {
     });
     if (garageRoom) {
       var g = garageRoom;
-      var gy = Math.abs(g.y - miny) < TOL ? miny : (Math.abs(g.y + g.d - maxy) < TOL ? maxy : g.y);
+      var _gw = _garageDoorWall(plan, opts.elements, miny, maxy, opts.outdoorRects);
       // door_span = [x0, x1]: the real door, not the whole garage wall (#attic-floor)
       // garageDoorsOn keeps a 1.8 ft jamb gap each side: widen by it so the door itself spans door_span
       var gds = Array.isArray(g.door_span) && g.door_span.length === 2 ? [g.door_span[0] - 1.8, g.door_span[1] + 1.8] : [g.x + 0.5, g.x + g.w - 0.5];
-      garageDoorsOn(L, GL, gds[0], gds[1], gy, wOf(g.name), opts.garage);
+      garageDoorsOn(L, GL, gds[0], gds[1], _gw.gy, wOf(g.name), opts.garage, _gw.side);
     }
 
     var roof, gLow = ((rt === 'gable' || rt === 'gambrel') && garageRoom && garageRoom.w > 8);
@@ -1170,8 +1289,8 @@ const JARVIS3D = (function () {
       if (!_fm.length) _fm = [{ x0: minx, y0: miny, x1: maxx, y1: maxy }];
       _fm.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
       _fm.forEach(function (m, mi) {
-        var _rs = _roofExt(m, mi === 0);
-        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, eave, minRise, ztop);
+        var _rs = _roofExt(m, mi === 0), _me = _massEave(m);
+        var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me.eave, minRise, _me.flatTop);
         if (mi === 0) roof = _r;
       });
     }
@@ -1186,27 +1305,29 @@ const JARVIS3D = (function () {
       if (!houseRect) {
         var hmasses = _footprintMasses(houseRooms);
         hmasses.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
-        hmasses.forEach(function (m, mi) { var _rs = _roofExt(m, mi === 0); var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, eave, minRise, ztop); if (mi === 0) roof = _r; });
+        hmasses.forEach(function (m, mi) { var _rs = _roofExt(m, mi === 0), _me = _massEave(m); var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me.eave, minRise, _me.flatTop); if (mi === 0) roof = _r; });
       } else {
-        var _rsh = _roofExt({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }, true);
-        roof = roofOver(L, GL, _roomRoof({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }), _rsh.x0, _rsh.y0, _rsh.x1, _rsh.y1, eave, minRise, ztop);
+        var _rsh = _roofExt({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }, true), _meh = _massEave({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 });
+        roof = roofOver(L, GL, _roomRoof({ x0: hb.x0, y0: hb.y0, x1: hb.x1, y1: hb.y1 }), _rsh.x0, _rsh.y0, _rsh.x1, _rsh.y1, _meh.eave, minRise, _meh.flatTop);
       }
       // attached garage: low, shallow-pitch roof over its ACTUAL bbox (spans its real depth)
-      // — honor a per-room roof override when the user set one.
-      if (garageRoom.roof) roofOver(L, GL, garageRoom.roof, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _oneFloorTop(), 0, ztop);
-      else gableRoofOver(L, GL, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _oneFloorTop(), 0, 0.20);
+      // — honor a per-room roof override when the user set one; eave = the
+      // garage's OWN room top, not the storey default.
+      var _ge = _roomTop(garageRoom, _planZ('1f'));
+      if (garageRoom.roof) roofOver(L, GL, garageRoom.roof, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _ge, 0, _ge);
+      else gableRoofOver(L, GL, garageRoom.x, garageRoom.y, garageRoom.x + garageRoom.w, garageRoom.y + garageRoom.d, _ge, 0, 0.20);
     } else {
       var _masses = _footprintMasses(plan['1f'] || []);
       if (_masses.length > 1) {   // irregular footprint (L/T) -> a gable per rectangular mass
         _masses.sort(function (a, b) { return (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0); });
         _masses.forEach(function (m, mi) {
-          var _rs = _roofExt(m, mi === 0);
-          var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, eave, minRise, ztop);
+          var _rs = _roofExt(m, mi === 0), _me = _massEave(m);
+          var _r = roofOver(L, GL, _roomRoof(m), _rs.x0, _rs.y0, _rs.x1, _rs.y1, _me.eave, minRise, _me.flatTop);
           if (mi === 0) roof = _r;   // largest mass is the dormer reference
         });
       } else {
-        var _rs2 = _roofExt({ x0: minx, y0: miny, x1: maxx, y1: maxy }, _mCnt <= 1);
-        roof = roofOver(L, GL, _roomRoof({ x0: minx, y0: miny, x1: maxx, y1: maxy }), _rs2.x0, _rs2.y0, _rs2.x1, _rs2.y1, eave, minRise, ztop);
+        var _rs2 = _roofExt({ x0: minx, y0: miny, x1: maxx, y1: maxy }, _mCnt <= 1), _me2 = _massEave({ x0: minx, y0: miny, x1: maxx, y1: maxy });
+        roof = roofOver(L, GL, _roomRoof({ x0: minx, y0: miny, x1: maxx, y1: maxy }), _rs2.x0, _rs2.y0, _rs2.x1, _rs2.y1, _me2.eave, minRise, _me2.flatTop);
       }
     }
 
@@ -1468,7 +1589,7 @@ const JARVIS3D = (function () {
     if (SPEC.stackAll === false) return ext;
     // ... and every storey stacked inside it, under a see-through roof, so the
     // levels read one above the other (#attic-floor).
-    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk || (f.roof && f.f === C.gableF)) f.f = 'rgba(10,24,36,0.28)'; });
+    ext.faces.forEach(function (f) { if (f.f === C.roofF || f.f === C.roofDk || (f.roof && f.f === C.gableF)) f.f = C.roofGlass; });
     var _noLbl = [];
     // floor slabs: fill the gap between a storey's ceiling and the floor above
     var _BELOW = { '2f': '1f', attic: '2f', '1f': 'b' };
@@ -1500,6 +1621,7 @@ const JARVIS3D = (function () {
   function build(opts) {
     opts = opts || {};
     applySpec(opts.spec);                           // home type/specs (empty = default)
+    applyPaletteGrade(opts.weatherGrade || null, opts.gradeColor); // Tier 2: baked atmospheric palette grading
     if (opts.plan) return buildFromPlan(opts);      // data-driven: geometry from the editor's rooms
     CENTER = DEFAULT_CENTER;                         // hardcoded path uses the fixed model center
     var lit = opts.lit || {};                       // { 'master bedroom':'on'|'mmwave'|'dom', ... }
@@ -1562,8 +1684,8 @@ const JARVIS3D = (function () {
     _LAMPS = [];
     var built = build(opts);
     var faces = built.faces, glow = built.glow, labels = built.labels || [];
-    // depth sort: farthest first
-    faces.sort(function (a, b) { return faceDepth(b, theta) - faceDepth(a, theta); });
+    // (No faces.sort here: faces are merged into the single depth-sorted
+    // drawables stream below, which is sorted once.)
 
     // bounds
     var mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9, all = faces.concat(glow), i, j, q;
@@ -1575,6 +1697,8 @@ const JARVIS3D = (function () {
     var pad = 40, X0, Y0, W, H;
     if (opts.box) { X0 = opts.box[0]; Y0 = opts.box[1]; W = opts.box[2]; H = opts.box[3]; }
     else { X0 = mnx - pad; Y0 = mny - pad; W = (mxx - mnx) + 2 * pad; H = (mxy - mny) + 2 * pad; }
+    // Pan: shift the window so the model moves with the drag (grab behaviour).
+    if (opts.pan) { X0 -= opts.pan[0]; Y0 -= opts.pan[1]; }
     var vb = X0.toFixed(1) + ' ' + Y0.toFixed(1) + ' ' + W.toFixed(1) + ' ' + H.toFixed(1);
     var pp = function (pts) { return pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' '); };
 
@@ -1583,17 +1707,97 @@ const JARVIS3D = (function () {
          + '<radialGradient id="bg3" cx="50%" cy="40%" r="65%"><stop offset="0%" stop-color="rgba(0,60,90,0.20)"/><stop offset="100%" stop-color="rgba(0,0,0,0)"/></radialGradient>'
          + '<radialGradient id="sh3" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="rgba(0,0,0,0.55)"/><stop offset="100%" stop-color="rgba(0,0,0,0)"/></radialGradient></defs>';
     body += '<rect x="' + X0.toFixed(1) + '" y="' + Y0.toFixed(1) + '" width="' + W.toFixed(1) + '" height="' + H.toFixed(1) + '" fill="url(#bg3)"/>';
-    // ground shadow
+    // ground shadow — sun-directional when a Tier 3 sun-shadow spec is supplied
+    // (offset opposite the sun, stretched at low sun, faded by sky clarity);
+    // otherwise a soft centered blob (unchanged default, e.g. the editor preview).
     var gc = project([CENTER[0], CENTER[1], 0], theta);
-    body += '<ellipse cx="' + gc[0].toFixed(1) + '" cy="' + (mxy + pad * 0.2).toFixed(1) + '" rx="' + ((mxx - mnx) * 0.42).toFixed(1) + '" ry="20" fill="url(#sh3)"/>';
+    var _shSpan = (mxx - mnx), _shCx = gc[0], _shCy = (mxy + pad * 0.2), _shRx = _shSpan * 0.42, _shExtra = '';
+    var _sun = opts.sunShadow;
+    if (_sun) {
+      _shCx = gc[0] + (_sun.ox || 0) * _shSpan * 0.5;
+      _shRx = _shSpan * 0.42 * (_sun.elong || 1);
+      var _shO = Math.max(0, Math.min(1, (_sun.opacity == null ? 0.5 : _sun.opacity) / 0.5));
+      _shExtra = ' opacity="' + _shO.toFixed(3) + '" transform="rotate(' + (_sun.angleDeg || 0).toFixed(1) + ' ' + _shCx.toFixed(1) + ' ' + _shCy.toFixed(1) + ')"';
+    }
+    body += '<ellipse cx="' + _shCx.toFixed(1) + '" cy="' + _shCy.toFixed(1) + '" rx="' + _shRx.toFixed(1) + '" ry="20" fill="url(#sh3)"' + _shExtra + '/>';
     // glow
     for (i = 0; i < glow.length; i++) body += '<polygon points="' + pp(glow[i].p) + '" fill="' + glow[i].f + '" filter="url(#g3)"/>';
-    // faces
+    // faces — house faces and camera-cone FILLS are merged into ONE
+    // depth-sorted stream (farthest first) so cone fills are occluded by
+    // walls/floors in front of them instead of always drawing on top of the
+    // model. (Cone outlines stay on top, below, as before.)
+    var drawables = [];
     for (i = 0; i < faces.length; i++) {
       var fc = faces[i], closed = fc.f !== 'none';
-      body += '<poly' + (closed ? 'gon' : 'line') + ' points="' + pp(fc.p) + '"' + (fc.cls ? ' class="' + fc.cls + '"' : '')
-            + ' fill="' + (closed ? fc.f : 'none') + '" stroke="' + fc.s + '" stroke-width="' + fc.w + '" stroke-linejoin="round" stroke-linecap="round"/>';
+      drawables.push({ d: faceDepth(fc, theta),
+        html: '<poly' + (closed ? 'gon' : 'line') + ' points="' + pp(fc.p) + '"' + (fc.cls ? ' class="' + fc.cls + '"' : '')
+            + ' fill="' + (closed ? fc.f : 'none') + '" stroke="' + fc.s + '" stroke-width="' + fc.w + '" stroke-linejoin="round" stroke-linecap="round"/>' });
     }
+    if (opts.cameraCones && opts.cameraCones.length) {
+      var _hexA2 = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
+      // Cone fills use their OWN nearest-vertex depth key (_nearDepth),
+      // distinct from the house faces' centroid key (faceDepth): a quad is
+      // drawn by its closest point, so a sheet whose near end is in front of
+      // a wall paints over it, and one whose near end is behind a wall is
+      // painted under it — instead of every long radial quad painting over
+      // everything it overlaps.
+      var _nearDepth = function (pts) {
+        var t = theta * Math.PI / 180, best = Infinity;
+        for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); best = Math.min(best, r[1] * Math.cos(PITCH) - r[2] * Math.sin(PITCH)); }
+        return best;
+      };
+      // Centroid depth for ground polygons: a large z=0 footprint sorted by
+      // nearest vertex paints ON TOP of walls/roofs it overlaps. Centroid
+      // keeps ground context behind the buildings it lies in front of.
+      var _centroidDepth = function (pts) {
+        var t = theta * Math.PI / 180, cy = 0, cz = 0;
+        for (var i = 0; i < pts.length; i++) { var r = rot(pts[i], t); cy += r[1]; cz += r[2]; }
+        return (cy / pts.length) * Math.cos(PITCH) - (cz / pts.length) * Math.sin(PITCH);
+      };
+      for (var ci = 0; ci < opts.cameraCones.length; ci++) {
+        var cv = opts.cameraCones[ci];
+        if (!cv.surf || !cv.surf.length) continue;
+        var cc2 = cv.color || '#00f2fe';
+        for (var qi = 0; qi < cv.surf.length; qi++) {
+          var qd = cv.surf[qi];
+          drawables.push({ d: _nearDepth(qd),
+            html: '<polygon class="iso-cam-cone" points="' + pp(qd) + '" fill="' + _hexA2(cc2, 0.30) + '" stroke="none" pointer-events="none"/>' });
+        }
+        // Ground footprint (visible ground) + shadow (ground behind
+        // buildings the camera cannot see), both on z=0, depth-sorted with
+        // the rest: footprint = camera-coloured outline + light fill;
+        // shadow = dark fill + dashed outline. Pushed footprint-first so
+        // the stable sort draws the shadow over it.
+        if (cv.fp && cv.fp.length >= 3) {
+          drawables.push({ d: _centroidDepth(cv.fp),
+            html: '<polygon class="iso-cam-fp" points="' + pp(cv.fp) + '" fill="' + _hexA2(cc2, 0.12) + '" stroke="' + _hexA2(cc2, 0.85) + '" stroke-width="1" stroke-linejoin="round" pointer-events="none"/>' });
+        }
+        // Shadow: OUTLINE ONLY (dashed). A filled fan from the apex's
+        // ground point shaded the VISIBLE ground in front of the blocking
+        // building (inverted); an outline arc marks "view blocked here"
+        // without painting over visible ground.
+        if (cv.fpShadow && cv.fpShadow.length >= 2) {
+          drawables.push({ d: _centroidDepth(cv.fpShadow),
+            html: '<polyline class="iso-cam-shadow" points="' + pp(cv.fpShadow.slice(1)) + '" fill="none" stroke="' + _hexA2(cc2, 0.6) + '" stroke-width="0.7" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>' });
+        }
+        // Occluder ground rims: ONLY the polygon edges a first-hit interior
+        // ray actually stopped at, drawn as a CONTINUOUS (solid) camera-
+        // coloured line on z=0 — the facing side of the blocking building.
+        if (cv.occl && cv.occl.length) {
+          for (var oi = 0; oi < cv.occl.length; oi++) {
+            var oc = cv.occl[oi];
+            for (var ei2 = 0; ei2 < oc.edges.length; ei2++) {
+              var a = oc.pts[oc.edges[ei2]], b = oc.pts[(oc.edges[ei2] + 1) % oc.pts.length];
+              var seg = [[a[0], a[1], 0], [b[0], b[1], 0]];
+              drawables.push({ d: _nearDepth(seg),
+                html: '<polyline class="iso-cam-occl" points="' + pp(seg) + '" fill="none" stroke="' + _hexA2(cc2, 0.95) + '" stroke-width="1.3" stroke-linecap="round" pointer-events="none"/>' });
+            }
+          }
+        }
+      }
+    }
+    drawables.sort(function (a, b) { return b.d - a.d; });
+    for (i = 0; i < drawables.length; i++) body += drawables[i].html;
     // room labels + occupancy pulses (upright, drawn on top)
     for (i = 0; i < labels.length; i++) {
       var lb = labels[i], sp = project([lb.x, lb.y, lb.z], theta);
@@ -1616,39 +1820,64 @@ const JARVIS3D = (function () {
       body += '<circle class="lamp-hit" data-room="' + esc(lp.room) + '" cx="' + lq[0].toFixed(1) + '" cy="' + lq[1].toFixed(1) + '" r="9" fill="transparent" pointer-events="all" style="cursor:help">'
             + '<title>' + esc((lp.names.length ? lp.names.length + (lp.names.length > 1 ? ' lights on' : ' light on') + ':\n• ' + lp.names.join('\n• ') : 'Lights on') + '\n(click for controls)') + '</title></circle>';
     }
-    // #676 + step 2: Residence overlay — camera coverage cones (3D surface +
-    // floor footprint, computed in _house3dCameraCones from height/tilt/FOV)
+    // #676 + step 2: Residence overlay — camera coverage frustums (rectangular
+    // pyramid: left/right/bottom planes filled, open far end, computed in
+    // _house3dCameraCones from height/tilt/FOV)
     // and device pins, all rotating WITH the model (fixed leader lines were
     // retired because they can't anchor on a rotatable model). Coords in feet.
-    var ov, k2;
+    var ov, k2, oz;
     if (opts.cameraCones && opts.cameraCones.length) {
       for (k2 = 0; k2 < opts.cameraCones.length; k2++) {
         ov = opts.cameraCones[k2];
-        if (!ov.fp || ov.fp.length < 2) continue;
+        if (!ov.base || ov.base.length < 3) continue;
         // Per-camera colour (hex) → alpha fills; overlapping cones stay
         // distinguishable by colour + the dashed far face + apex number.
         var _hexA = function (hex, a) { var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
         var _cc = ov.color || '#00f2fe';
-        if (ov.surf && ov.surf.length) {
-          // Mantle: one filled path (triangle fan apex → base ring), no
-          // stroke, so no mesh edges show between the fan triangles.
-          var sd = ov.surf.map(function (poly) {
-            return 'M' + poly.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' L') + ' Z';
-          }).join(' ');
-          body += '<path class="iso-cam-cone" d="' + sd + '" fill="' + _hexA(_cc, 0.12) + '" stroke="none" pointer-events="none"/>';
+        // Open-ended rectangular frustum: only the left/right FOV-border
+        // planes and the bottom plane are coloured (filled). Top plane,
+        // near and far faces are outlines only.
+        // Lines are dashed, except segments that hit an object (hit flag
+        // from _house3dCameraCones) which are drawn solid.
+        var _segRuns = function (segs) {
+          // Group consecutive segments by hit flag -> runs of point lists.
+          var runs = [], cur = null;
+          segs.forEach(function (sg) {
+            if (!cur || cur.hit !== sg.hit) { cur = { hit: sg.hit, pts: [sg.a] }; runs.push(cur); }
+            cur.pts.push(sg.b);
+          });
+          return runs;
+        };
+        var _drawSegs = function (segs, closed) {
+          if (!segs || !segs.length) return '';
+          var out = '';
+          // Runs chain continuously: a closed loop already ends back at its
+          // first point via the closing segment (segList(..., true)), so no
+          // run is re-closed here — appending pts[0] to a PARTIAL hit run
+          // drew a spurious chord across the frustum interior.
+          _segRuns(segs).forEach(function (run) {
+            var pts = run.pts.map(function (p) { var q = project(p, theta); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ');
+            out += '<polyline class="iso-cam-cone" points="' + pts + '" fill="none" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-linejoin="round"' + (run.hit ? '' : ' stroke-dasharray="4 3"') + ' pointer-events="none"/>';
+          });
+          return out;
+        };
+        // (Side-surface fills are drawn depth-sorted with the house faces
+        // above, so they are occluded by walls in front of them.)
+        if (ov.near && ov.near.length >= 3) {
+          // Near face (lens plane): light fill + dashed outline, so the cap
+          // at the beginning of the frustum is visible at house scale.
+          body += '<polygon class="iso-cam-cone" points="' + pp(ov.near) + '" fill="' + _hexA(_cc, 0.10) + '" stroke="' + _hexA(_cc, 0.55) + '" stroke-width="0.7" stroke-dasharray="3 3" stroke-linejoin="round" pointer-events="none"/>';
         }
-        if (ov.base && ov.base.length >= 3) {
-          // Far face (deckel): the clipped far rectangle — dashed so it
-          // reads as the far end of THIS camera, not as a wall.
-          body += '<polygon class="iso-cam-cone" points="' + pp(ov.base) + '" fill="' + _hexA(_cc, 0.15) + '" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-dasharray="4 3" stroke-linejoin="round" pointer-events="none"/>';
+        // Far face: open end — outline only, dashed unless a segment hits.
+        // (baseSegs alone covers the perimeter; drawing edgeSegs too stroked
+        // it twice.) The 4 radial corner rays apex→far-corner replace it.
+        body += _drawSegs(ov.baseSegs, true);
+        if (ov.apex && ov.corners) {
+          ov.corners.forEach(function (c) {
+            var ap = project(ov.apex, theta), cp = project(c, theta);
+            body += '<line class="iso-cam-cone" x1="' + ap[0].toFixed(1) + '" y1="' + ap[1].toFixed(1) + '" x2="' + cp[0].toFixed(1) + '" y2="' + cp[1].toFixed(1) + '" stroke="' + _hexA(_cc, 0.85) + '" stroke-width="0.8" stroke-dasharray="4 3" pointer-events="none"/>';
+          });
         }
-        body += '<polygon class="iso-cam-cone" points="' + pp(ov.fp) + '" fill="' + _hexA(_cc, 0.22) + '" stroke="' + _hexA(_cc, 0.9) + '" stroke-width="1.0" stroke-linejoin="round" pointer-events="none"/>';
-        // Side edges (apex → far-face corners): the cone's silhouette, so
-        // it reads as a cone from the apex, not as a sheet past the house.
-        if (ov.edges) ov.edges.forEach(function (pts) {
-          if (pts.length < 2) return;
-          body += '<polyline class="iso-cam-cone" points="' + pts.map(function (p) { var s = project(p, theta); return s[0].toFixed(1) + ',' + s[1].toFixed(1); }).join(' ') + '" fill="none" stroke="' + _hexA(_cc, 0.8) + '" stroke-width="0.8" stroke-linejoin="round" pointer-events="none"/>';
-        });
         if (ov.apex) {
           var _as = project(ov.apex, theta);
           body += '<circle cx="' + _as[0].toFixed(1) + '" cy="' + _as[1].toFixed(1) + '" r="3.4" fill="' + _cc + '" stroke="#04080c" stroke-width="0.6" pointer-events="none"/>';
@@ -1702,6 +1931,1460 @@ const JARVIS3D = (function () {
 if (typeof window !== 'undefined') window.JARVIS3D = JARVIS3D;
 if (typeof module !== 'undefined' && module.exports) module.exports = JARVIS3D;
 
+// Clean-room 3D Residence live weather engine (MIT, 100% local HA-native).
+// Reads Home Assistant `weather.*` and `sun.sun` states directly without any
+// external network calls, maps them to layered atmospheric CSS + batched 2D
+// canvas effects, and shares one controller between /jarvis and /jarvis-kiosk.
+const JARVISWeather3D = (function () {
+  'use strict';
+
+  var UNAVAIL = Object.assign(Object.create(null), { unavailable: 1, unknown: 1, none: 1, '': 1 });
+  var COND_DEFAULTS = Object.assign(Object.create(null), {
+    'sunny':           { cloud: 5,  precipKind: 'none',  precip: 0,    fog: 0,    lightning: 0,    windFallback: 8 },
+    'clear-night':     { cloud: 5,  precipKind: 'none',  precip: 0,    fog: 0,    lightning: 0,    windFallback: 6 },
+    'partlycloudy':    { cloud: 45, precipKind: 'none',  precip: 0,    fog: 0,    lightning: 0,    windFallback: 12 },
+    'cloudy':          { cloud: 88, precipKind: 'none',  precip: 0,    fog: 0.05, lightning: 0,    windFallback: 14 },
+    'fog':             { cloud: 80, precipKind: 'none',  precip: 0,    fog: 0.85, lightning: 0,    windFallback: 5 },
+    'windy':           { cloud: 30, precipKind: 'none',  precip: 0,    fog: 0,    lightning: 0,    windFallback: 34 },
+    'windy-variant':   { cloud: 72, precipKind: 'none',  precip: 0,    fog: 0.05, lightning: 0,    windFallback: 36 },
+    'rainy':           { cloud: 85, precipKind: 'rain',  precip: 0.48, fog: 0.12, lightning: 0,    windFallback: 18 },
+    'pouring':         { cloud: 98, precipKind: 'rain',  precip: 0.92, fog: 0.25, lightning: 0,    windFallback: 26 },
+    'snowy':           { cloud: 86, precipKind: 'snow',  precip: 0.55, fog: 0.18, lightning: 0,    windFallback: 12 },
+    'snowy-rainy':     { cloud: 90, precipKind: 'sleet', precip: 0.65, fog: 0.20, lightning: 0,    windFallback: 20 },
+    'hail':            { cloud: 95, precipKind: 'hail',  precip: 0.82, fog: 0.18, lightning: 0.35, windFallback: 30 },
+    'lightning':       { cloud: 92, precipKind: 'none',  precip: 0,    fog: 0.10, lightning: 0.72, windFallback: 24 },
+    'lightning-rainy': { cloud: 98, precipKind: 'rain',  precip: 0.78, fog: 0.22, lightning: 0.95, windFallback: 32 },
+    'exceptional':     { cloud: 90, precipKind: 'none',  precip: 0,    fog: 0.35, lightning: 0.25, windFallback: 28 },
+  });
+
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  function clamp01(v) { return clamp(v, 0, 1); }
+
+  function finiteNum(v) {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v === 'string' && v.trim() !== '') {
+      var n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    return null;
+  }
+
+  function isValidWeatherObj(ent) {
+    if (!ent || typeof ent.state !== 'string') return false;
+    var s = ent.state.trim().toLowerCase();
+    return !UNAVAIL[s];
+  }
+
+  function pickWeatherEntity(states, preferredId, hintId) {
+    if (!states || typeof states !== 'object') return null;
+    if (preferredId && isValidWeatherObj(states[preferredId])) {
+      return { id: preferredId, ent: states[preferredId] };
+    }
+    var defaults = ['weather.home', 'weather.forecast_home'];
+    for (var i = 0; i < defaults.length; i++) {
+      if (isValidWeatherObj(states[defaults[i]])) {
+        return { id: defaults[i], ent: states[defaults[i]] };
+      }
+    }
+    if (hintId && hintId.indexOf('weather.') === 0 && isValidWeatherObj(states[hintId])) {
+      return { id: hintId, ent: states[hintId] };
+    }
+    var keys = Object.keys(states).filter(function (k) { return k.indexOf('weather.') === 0; }).sort();
+    for (var j = 0; j < keys.length; j++) {
+      if (isValidWeatherObj(states[keys[j]])) {
+        return { id: keys[j], ent: states[keys[j]] };
+      }
+    }
+    return null;
+  }
+
+  function windToKmh(val, unit) {
+    var u = String(unit || 'km/h').trim().toLowerCase();
+    if (u === 'mph' || u === 'mi/h') return val * 1.60934;
+    if (u === 'm/s' || u === 'mps') return val * 3.6;
+    if (u === 'kn' || u === 'kt' || u === 'kts' || u === 'knots') return val * 1.852;
+    if (u === 'ft/s') return val * 1.09728;
+    return val;
+  }
+
+  function precipToMm(val, unit) {
+    var u = String(unit || 'mm').trim().toLowerCase();
+    if (u === 'in' || u === 'in/h' || u === 'inch' || u === 'inches') return val * 25.4;
+    if (u === 'cm' || u === 'cm/h') return val * 10;
+    return val;
+  }
+
+  function visToKm(val, unit) {
+    var u = String(unit || 'km').trim().toLowerCase();
+    if (u === 'mi' || u === 'miles') return val * 1.60934;
+    if (u === 'm' || u === 'meters' || u === 'metres') return val / 1000;
+    if (u === 'ft') return val * 0.0003048;
+    return val;
+  }
+
+  function precipRateToIntensity(mmPerHr, kind) {
+    if (mmPerHr <= 0.05) return 0;
+    if (kind === 'snow') {
+      return clamp01(0.18 + 0.82 * Math.min(1, Math.log1p(mmPerHr * 2.5) / Math.log1p(20)));
+    }
+    return clamp01(0.15 + 0.85 * Math.min(1, Math.log1p(mmPerHr) / Math.log1p(25)));
+  }
+
+  var ARC_W = 400;
+  var ARC_X0 = 24;
+  var ARC_SPAN_X = 352;
+  var ARC_Y_END = 152;
+  var ARC_Y_CTRL = 8;
+  var ARC_PATH_D = 'M ' + ARC_X0 + ' ' + ARC_Y_END + ' Q ' + (ARC_W / 2) + ' ' + ARC_Y_CTRL + ' ' + (ARC_X0 + ARC_SPAN_X) + ' ' + ARC_Y_END;
+
+  var SYNODIC_DAYS = 29.530588853;
+  var REF_NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
+  var HA_MOON_PHASES = Object.assign(Object.create(null), {
+    'new_moon':        { phase: 0.00,  illumination: 0.00, waxing: true,  name: 'new_moon' },
+    'waxing_crescent': { phase: 0.125, illumination: 0.15, waxing: true,  name: 'waxing_crescent' },
+    'first_quarter':   { phase: 0.25,  illumination: 0.50, waxing: true,  name: 'first_quarter' },
+    'waxing_gibbous':  { phase: 0.375, illumination: 0.85, waxing: true,  name: 'waxing_gibbous' },
+    'full_moon':       { phase: 0.50,  illumination: 1.00, waxing: false, name: 'full_moon' },
+    'waning_gibbous':  { phase: 0.625, illumination: 0.85, waxing: false, name: 'waning_gibbous' },
+    'last_quarter':    { phase: 0.75,  illumination: 0.50, waxing: false, name: 'last_quarter' },
+    'waning_crescent': { phase: 0.875, illumination: 0.15, waxing: false, name: 'waning_crescent' },
+  });
+
+  function readMoonPhaseKey(st) {
+    var moonEnt = st && st['sensor.moon_phase'];
+    var raw = moonEnt && typeof moonEnt.state === 'string' ? moonEnt.state.trim().toLowerCase() : '';
+    return HA_MOON_PHASES[raw] ? raw : '';
+  }
+
+  function projectSunU(sunAzimuthDeg, thetaDeg) {
+    if (sunAzimuthDeg === null || sunAzimuthDeg === undefined) return 0.36;
+    var relRad = ((sunAzimuthDeg - thetaDeg) * Math.PI) / 180;
+    return clamp(0.5 + 0.36 * Math.sin(relRad), 0.12, 0.88);
+  }
+
+  // Tier 3: a directional ground shadow cast opposite the sun's real position.
+  // Pure and stylized to match the celestial sun disc — it reuses the same
+  // sin(az - theta) horizontal term as projectSunU, so the shadow always falls
+  // opposite the drawn sun and the two move together as the model is orbited.
+  // Returns null when there is no meaningful cast (night, sun at/below the
+  // horizon, or so overcast/foggy the shadow would wash out). renderSVG maps the
+  // normalized result onto the existing soft ground-shadow ellipse: `ox` is a
+  // horizontal offset as a fraction of the model's screen width, `elong` stretches
+  // the long axis (low sun -> long, raking shadow; high sun -> short), `opacity`
+  // (0..0.5) fades it, and `angleDeg` tilts it toward the offset. 100% local —
+  // azimuth/elevation come from sun.sun, clarity from the same weather sample.
+  function computeSunShadow(sample, thetaDeg) {
+    if (!sample || !sample.available) return null;
+    var elev = finiteNum(sample.sunElevationDeg);
+    var az = finiteNum(sample.sunAzimuthDeg);
+    if (elev === null || az === null) return null;
+    if (sample.isNight || elev <= 3) return null;          // no cast at/below the horizon
+    var th = finiteNum(thetaDeg); if (th === null) th = 0;
+    var su = Math.sin(((az - th) * Math.PI) / 180);        // +1 = sun to the right of view
+    var sunHeight01 = clamp01(elev / 75);                  // 0 low, 1 near-overhead
+    var elong = lerpNum(2.25, 0.72, sunHeight01);          // low sun -> long shadow
+    var ox = -su * lerpNum(0.60, 0.14, sunHeight01);       // opposite the sun; wider at low sun
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var precip01 = clamp01(sample.precipIntensity || 0);
+    var fog01 = clamp01(sample.fogDensity || 0);
+    var clarity = clamp01(1 - cloud01 * 0.85 - precip01 * 0.6 - fog01 * 0.7);
+    var dayStrength = clamp01((elev - 3) / 38);            // ramps in just above the horizon
+    var opacity = clamp(0.5 * clarity * dayStrength, 0, 0.5);
+    if (opacity < 0.05) return null;                       // washed out -> no visible cast
+    var angleDeg = clamp(ox * 30, -30, 30);
+    var sig = [Math.round(ox * 100), Math.round(elong * 100), Math.round(opacity * 100), Math.round(angleDeg)].join(',');
+    return { ox: Number(ox.toFixed(4)), elong: Number(elong.toFixed(3)), opacity: Number(opacity.toFixed(3)), angleDeg: Number(angleDeg.toFixed(1)), sig: sig };
+  }
+
+  function skyArcPoint(u) {
+    var t = clamp01(u);
+    var mt = 1 - t;
+    return {
+      x: ARC_X0 + ARC_SPAN_X * t,
+      y: mt * mt * ARC_Y_END + 2 * mt * t * ARC_Y_CTRL + t * t * ARC_Y_END,
+    };
+  }
+
+  function extractWeatherSample(states, opts) {
+    opts = opts || {};
+    var st = (states && typeof states === 'object') ? states : {};
+    var picked = pickWeatherEntity(st, opts.weatherEntity || null, opts._hintEntity || null);
+    var sunEnt = st['sun.sun'];
+    var sunAttrs = (sunEnt && sunEnt.attributes) || {};
+    var sunElev = finiteNum(sunAttrs.elevation);
+    var sunAz = finiteNum(sunAttrs.azimuth);
+    var sunState = sunEnt && typeof sunEnt.state === 'string' ? sunEnt.state.trim().toLowerCase() : '';
+    var moonPhaseKey = readMoonPhaseKey(st);
+
+    if (!picked) {
+      var nightOnly = sunState === 'below_horizon' || (sunElev !== null && sunElev <= 0);
+      var elevOnly = sunElev !== null ? sunElev : (nightOnly ? -15 : 32);
+      return {
+        available: false,
+        entityId: null,
+        condition: 'none',
+        cloudPct: 0,
+        precipKind: 'none',
+        precipIntensity: 0,
+        windSpeedKmh: 0,
+        windBearingDeg: null,
+        fogDensity: 0,
+        lightningIntensity: 0,
+        sunElevationDeg: elevOnly,
+        sunAzimuthDeg: sunAz,
+        isNight: nightOnly,
+        moonPhaseKey: moonPhaseKey,
+        sig: 'none|' + (nightOnly ? 1 : 0) + '|' + Math.round(elevOnly) + '|' + moonPhaseKey,
+      };
+    }
+
+    var cond = picked.ent.state.trim().toLowerCase();
+    var attrs = picked.ent.attributes || {};
+    var def = COND_DEFAULTS[cond] || { cloud: 35, precipKind: 'none', precip: 0, fog: 0, lightning: 0, windFallback: 10 };
+
+    var cloudAttr = finiteNum(attrs.cloud_coverage);
+    var cloudPct = cloudAttr !== null ? clamp(cloudAttr, 0, 100) : def.cloud;
+
+    var precipRaw = finiteNum(attrs.precipitation);
+    if (precipRaw === null) precipRaw = finiteNum(attrs.precipitation_rate);
+    var precipKind = def.precipKind;
+    var precipIntensity = def.precip;
+    if (precipRaw !== null) {
+      var mm = Math.max(0, precipToMm(precipRaw, attrs.precipitation_unit));
+      if (precipKind !== 'none') {
+        if (mm > 0.05) {
+          precipIntensity = precipRateToIntensity(mm, precipKind);
+          if (cond === 'pouring') precipIntensity = Math.max(0.7, precipIntensity);
+        } else {
+          // Keep a visible light floor when HA explicitly reports a precipitation condition.
+          precipIntensity = Math.min(def.precip, 0.28);
+        }
+      } else if (mm >= 0.2) {
+        precipKind = 'rain';
+        precipIntensity = precipRateToIntensity(mm, 'rain');
+      }
+    }
+
+    var windRaw = finiteNum(attrs.wind_speed);
+    var windSpeedKmh = windRaw !== null
+      ? Math.max(0, windToKmh(windRaw, attrs.wind_speed_unit))
+      : def.windFallback;
+    var windBearingDeg = finiteNum(attrs.wind_bearing);
+    if (windBearingDeg !== null) windBearingDeg = ((windBearingDeg % 360) + 360) % 360;
+
+    var fogDensity = def.fog;
+    var visRaw = finiteNum(attrs.visibility);
+    if (visRaw !== null) {
+      var visKm = Math.max(0, visToKm(visRaw, attrs.visibility_unit));
+      if (visKm < 2.2) {
+        fogDensity = Math.max(fogDensity, clamp01(1 - visKm / 2.2) * 0.9);
+      }
+    }
+
+    var isNight = sunState === 'below_horizon'
+      || (sunElev !== null ? sunElev <= 0 : cond === 'clear-night');
+    var sunElevationDeg = sunElev !== null ? sunElev : (isNight ? -15 : 32);
+    var lightningIntensity = def.lightning;
+
+    var sig = [
+      picked.id,
+      cond,
+      Math.round(cloudPct / 2),
+      precipKind,
+      Math.round(precipIntensity * 20),
+      Math.round(windSpeedKmh / 2),
+      windBearingDeg === null ? '-' : Math.round(windBearingDeg / 5),
+      Math.round(fogDensity * 20),
+      Math.round(lightningIntensity * 20),
+      Math.round(sunElevationDeg),
+      sunAz === null ? '-' : Math.round(sunAz / 5),
+      isNight ? 1 : 0,
+      moonPhaseKey,
+    ].join('|');
+
+    return {
+      available: true,
+      entityId: picked.id,
+      condition: cond,
+      cloudPct: cloudPct,
+      precipKind: precipKind,
+      precipIntensity: clamp01(precipIntensity),
+      windSpeedKmh: windSpeedKmh,
+      windBearingDeg: windBearingDeg,
+      fogDensity: clamp01(fogDensity),
+      lightningIntensity: clamp01(lightningIntensity),
+      sunElevationDeg: sunElevationDeg,
+      sunAzimuthDeg: sunAz,
+      isNight: isNight,
+      moonPhaseKey: moonPhaseKey,
+      sig: sig,
+    };
+  }
+
+  // ── Tier 4: local sensor overrides + forecast scrubbing ────────────────────
+  // Reproduces extractWeatherSample's signature formula so an overridden or a
+  // forecast-derived sample re-bakes the scene exactly like a live one.
+  function _sampleSig(s) {
+    return [
+      s.entityId || 'none',
+      s.condition,
+      Math.round(s.cloudPct / 2),
+      s.precipKind,
+      Math.round(s.precipIntensity * 20),
+      Math.round(s.windSpeedKmh / 2),
+      (s.windBearingDeg === null || s.windBearingDeg === undefined) ? '-' : Math.round(s.windBearingDeg / 5),
+      Math.round(s.fogDensity * 20),
+      Math.round(s.lightningIntensity * 20),
+      Math.round(s.sunElevationDeg),
+      (s.sunAzimuthDeg === null || s.sunAzimuthDeg === undefined) ? '-' : Math.round(s.sunAzimuthDeg / 5),
+      s.isNight ? 1 : 0,
+      s.moonPhaseKey || '',
+    ].join('|');
+  }
+
+  // The owner's entity picker saves a list; an override resolves to one sensor,
+  // so take the first non-empty id. Also tolerates a bare string.
+  function _firstId(v) {
+    if (Array.isArray(v)) {
+      for (var i = 0; i < v.length; i++) {
+        var s = String(v[i] == null ? '' : v[i]).trim();
+        if (s) return s;
+      }
+      return '';
+    }
+    return String(v == null ? '' : v).trim();
+  }
+
+  // Read a numeric local sensor's state + unit; null when absent / unavailable /
+  // non-numeric (clean-room, 100% local — only touches hass.states).
+  function _sensorNum(states, idRaw) {
+    var id = _firstId(idRaw);
+    if (!id || !states || typeof states !== 'object') return { n: null, unit: undefined };
+    var ent = states[id];
+    if (!ent || typeof ent.state !== 'string') return { n: null, unit: undefined };
+    if (UNAVAIL[ent.state.trim().toLowerCase()]) return { n: null, unit: undefined };
+    var attrs = ent.attributes || {};
+    return { n: finiteNum(ent.state), unit: attrs.unit_of_measurement };
+  }
+
+  // Map an outdoor illuminance reading (lux) to a gentle multiplicative brightness
+  // scale for the scene grade: deep dusk reads dim, overcast daylight a touch dim,
+  // full sun neutral-to-bright. Log-anchored (lux spans ~0..1e5) and bounded so the
+  // sensor only grades the residence, never blacks it out. null for a bad reading.
+  function _luxToBrightScale(lux) {
+    if (!(typeof lux === 'number' && isFinite(lux) && lux >= 0)) return null;
+    var l = Math.log10(lux < 1 ? 1 : lux); // 0 (<=1 lux) .. ~5 (1e5 lux)
+    var scale;
+    if (l <= 1) scale = 0.74;                       // <=10 lux  (night / deep dusk)
+    else if (l <= 3) scale = 0.74 + (l - 1) * 0.08; // 10..1e3   -> 0.74..0.90 (dusk / overcast)
+    else if (l <= 4) scale = 0.90 + (l - 3) * 0.10; // 1e3..1e4  -> 0.90..1.00 (bright overcast / day)
+    else scale = 1.00 + (l - 4) * 0.06;             // >1e4      -> up to ~1.06 (full sun)
+    return clamp(scale, 0.72, 1.08);
+  }
+
+  // Refine the live sample with user-configured local sensors. Four variables map
+  // cleanly onto the sample: cloud %, precipitation rate and wind speed override
+  // their fields directly, and an outdoor illuminance sensor sets a brightness
+  // scale that gently grades the scene (applied in computeSceneGrade). An absent /
+  // unavailable / non-numeric sensor leaves that variable untouched. Never mutates
+  // its input; returns a new sample with a recomputed signature (suffixed so a
+  // change to any override — including the live lux reading — always re-bakes).
+  function applyLocalOverrides(sample, states, cfg) {
+    if (!sample || !sample.available || !cfg) return sample;
+    var out = null;
+    var tags = [];
+    function ensure() { if (!out) { out = Object.assign({}, sample); } return out; }
+
+    var cloud = _sensorNum(states, cfg.weather3d_cloud_sensor);
+    if (cloud.n !== null) { ensure().cloudPct = clamp(cloud.n, 0, 100); tags.push('c'); }
+
+    var wind = _sensorNum(states, cfg.weather3d_wind_sensor);
+    if (wind.n !== null) { ensure().windSpeedKmh = Math.max(0, windToKmh(wind.n, wind.unit)); tags.push('w'); }
+
+    var precip = _sensorNum(states, cfg.weather3d_precip_sensor);
+    if (precip.n !== null) {
+      var e = ensure();
+      var mm = Math.max(0, precipToMm(precip.n, precip.unit));
+      var kind = (e.precipKind && e.precipKind !== 'none') ? e.precipKind : 'rain';
+      if (mm <= 0.05) {
+        e.precipIntensity = 0;
+      } else {
+        e.precipKind = kind;
+        e.precipIntensity = precipRateToIntensity(mm, kind);
+      }
+      tags.push('p');
+    }
+
+    var illum = _sensorNum(states, cfg.weather3d_illuminance_sensor);
+    if (illum.n !== null) {
+      var illumScale = _luxToBrightScale(illum.n);
+      if (illumScale !== null) { ensure().illumScale = illumScale; tags.push('i'); }
+    }
+
+    if (!out) return sample;
+    out.cloudPct = clamp(out.cloudPct, 0, 100);
+    out.precipIntensity = clamp01(out.precipIntensity);
+    out.overrides = tags.join('');
+    // Include the lux-derived brightness scale in the signature so a change to the
+    // live illuminance reading (with cloud/precip/wind unchanged) still re-bakes.
+    out.sig = _sampleSig(out) + '|ov' + out.overrides
+      + (typeof out.illumScale === 'number' ? ':' + out.illumScale.toFixed(3) : '');
+    return out;
+  }
+
+  // Turn a weather.get_forecasts hourly payload into an ordered list of scrub
+  // frames. Each frame runs through the exact same normalization as the live
+  // sample (via a synthetic weather entity) so cloud/precip/wind/condition grade
+  // identically. The sun and moon are held at their live values — the scrubber
+  // previews the forecast weather, not the sun's future position (v1 limit).
+  function normalizeForecastList(forecast, liveStates, opts) {
+    opts = opts || {};
+    if (!Array.isArray(forecast) || !forecast.length) return [];
+    var units = opts.units || {};
+    var sun = (liveStates && liveStates['sun.sun']) || null;
+    var moon = (liveStates && liveStates['sensor.moon_phase']) || null;
+    var maxFrames = opts.maxFrames > 0 ? opts.maxFrames : 24;
+    var frames = [];
+    for (var i = 0; i < forecast.length && frames.length < maxFrames; i++) {
+      var f = forecast[i];
+      if (!f || typeof f !== 'object') continue;
+      var cond = typeof f.condition === 'string' ? f.condition.trim().toLowerCase() : '';
+      if (!cond) continue;
+      var attrs = {};
+      if (f.cloud_coverage !== undefined && f.cloud_coverage !== null) attrs.cloud_coverage = f.cloud_coverage;
+      if (f.precipitation !== undefined && f.precipitation !== null) attrs.precipitation = f.precipitation;
+      attrs.precipitation_unit = f.precipitation_unit || units.precipitation_unit;
+      if (f.wind_speed !== undefined && f.wind_speed !== null) attrs.wind_speed = f.wind_speed;
+      attrs.wind_speed_unit = f.wind_speed_unit || units.wind_speed_unit;
+      if (f.wind_bearing !== undefined && f.wind_bearing !== null) attrs.wind_bearing = f.wind_bearing;
+      if (f.visibility !== undefined && f.visibility !== null) attrs.visibility = f.visibility;
+      var fakeStates = {};
+      fakeStates['weather.__jwx_forecast__'] = { state: cond, attributes: attrs };
+      if (sun) fakeStates['sun.sun'] = sun;
+      if (moon) fakeStates['sensor.moon_phase'] = moon;
+      var sample = extractWeatherSample(fakeStates, { weatherEntity: 'weather.__jwx_forecast__' });
+      sample.entityId = opts.entityId || null;
+      sample.forecastIndex = frames.length;
+      sample.datetime = typeof f.datetime === 'string' ? f.datetime : null;
+      sample.temperature = finiteNum(f.temperature);
+      sample.sig = _sampleSig(sample) + '|fc' + frames.length;
+      frames.push({ datetime: sample.datetime, temperature: sample.temperature, sample: sample });
+    }
+    return frames;
+  }
+
+  function computeAtmosphere(sample, viewOpts) {
+    viewOpts = viewOpts || {};
+    var thetaDeg = typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg)
+      ? viewOpts.thetaDeg : 35;
+    if (!sample || !sample.available) {
+      return {
+        sunGlow: 0, sunShafts: 0, sunXNorm: skyArcPoint(0.36).x / ARC_W, sunYNorm: 0.16,
+        starField: 0, cloudCover: 0, cloudDrift: 0, stormVeil: 0,
+        fogVeil: 0, wetSheen: 0, rain: 0, snow: 0, hail: 0,
+        lightning: 0, windPxPerSec: 0, hasActiveAnimation: false,
+        condition: 'none',
+      };
+    }
+
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var fog = clamp01(sample.fogDensity || 0);
+    var dayFactor = sample.isNight ? 0 : clamp01((sample.sunElevationDeg || 0) / 20);
+    var clearFactor = clamp01(1 - cloud01 / 0.85) * (1 - fog * 0.75);
+    var sunGlow = clamp01(dayFactor * clearFactor);
+    var sunShafts = clamp01(sunGlow * 0.85);
+
+    var sunU = projectSunU(sample.sunAzimuthDeg, thetaDeg);
+    var sunXNorm = skyArcPoint(sunU).x / ARC_W;
+    var sunYNorm = clamp(0.36 - 0.24 * clamp01((sample.sunElevationDeg || 0) / 65), 0.08, 0.38);
+
+    var starField = sample.isNight
+      ? clamp01((1 - cloud01 / 0.65) * (1 - fog * 0.8))
+      : 0;
+    var cloudCover = clamp01((cloud01 - 0.22) / 0.62);
+    var cloudDrift = clamp01((cloud01 - 0.28) / 0.55);
+
+    var p = clamp01(sample.precipIntensity || 0);
+    var rain = 0, snow = 0, hail = 0;
+    if (sample.precipKind === 'rain') {
+      rain = p;
+    } else if (sample.precipKind === 'snow') {
+      snow = p;
+    } else if (sample.precipKind === 'sleet') {
+      rain = clamp01(p * 0.65);
+      snow = clamp01(p * 0.65);
+    } else if (sample.precipKind === 'hail') {
+      hail = p;
+      rain = clamp01(p * 0.35);
+    }
+
+    var lightning = clamp01(sample.lightningIntensity || 0);
+    var stormVeil = clamp01(Math.max(rain * 0.72, hail * 0.78, lightning * 0.85));
+    var wetSheen = clamp01(Math.max(rain, hail * 0.6));
+
+    var windMag = clamp(sample.windSpeedKmh || 0, 0, 80) * 3.8;
+    var windDir = 1;
+    if (sample.windBearingDeg !== null && sample.windBearingDeg !== undefined) {
+      var relWindRad = ((sample.windBearingDeg + 180 - thetaDeg) * Math.PI) / 180;
+      windDir = Math.sin(relWindRad);
+    }
+    var windPxPerSec = windMag * windDir;
+
+    return {
+      sunGlow: sunGlow,
+      sunShafts: sunShafts,
+      sunXNorm: sunXNorm,
+      sunYNorm: sunYNorm,
+      starField: starField,
+      cloudCover: cloudCover,
+      cloudDrift: cloudDrift,
+      stormVeil: stormVeil,
+      fogVeil: fog,
+      wetSheen: wetSheen,
+      rain: rain,
+      snow: snow,
+      hail: hail,
+      lightning: lightning,
+      windPxPerSec: windPxPerSec,
+      hasActiveAnimation: (rain > 0 || snow > 0 || hail > 0 || lightning > 0),
+      condition: sample.condition,
+    };
+  }
+
+  // ── Tier 2: Celestial sky arc (sun/moon) & baked architectural scene grading ──
+  function moonPhaseFromDate(date) {
+    var ms;
+    if (date == null || date === '') {
+      ms = Date.now();
+    } else if (date instanceof Date) {
+      ms = date.getTime();
+    } else if (typeof date === 'string') {
+      var parsed = Date.parse(date);
+      ms = Number.isFinite(parsed) ? parsed : Number(date);
+    } else {
+      ms = Number(date);
+    }
+    if (!Number.isFinite(ms)) ms = Date.now();
+    var days = (ms - REF_NEW_MOON_MS) / 86400000;
+    var phase = (((days % SYNODIC_DAYS) + SYNODIC_DAYS) % SYNODIC_DAYS) / SYNODIC_DAYS;
+    var illumination = (1 - Math.cos(phase * Math.PI * 2)) * 0.5;
+    var waxing = phase < 0.5;
+    var name = 'waning_crescent';
+    if (phase < 0.03 || phase >= 0.97) name = 'new_moon';
+    else if (phase < 0.22) name = 'waxing_crescent';
+    else if (phase < 0.28) name = 'first_quarter';
+    else if (phase < 0.47) name = 'waxing_gibbous';
+    else if (phase < 0.53) name = 'full_moon';
+    else if (phase < 0.72) name = 'waning_gibbous';
+    else if (phase < 0.78) name = 'last_quarter';
+    return { phase: phase, illumination: illumination, waxing: waxing, name: name };
+  }
+
+  function skyMoodOf(sample) {
+    if (!sample || !sample.available) return 'night';
+    var elev = sample.sunElevationDeg;
+    if (elev < -6) return 'night';
+    if (elev < 3) return 'twilight';
+    if (elev < 15) return 'golden';
+    return 'day';
+  }
+
+  function buildMoonCrescentPath(cx, cy, r, illum, waxing) {
+    var il = clamp01(illum);
+    if (il <= 0.03) return '';
+    var y0 = (cy - r).toFixed(2);
+    var y1 = (cy + r).toFixed(2);
+    var x0 = cx.toFixed(2);
+    var rr = r.toFixed(2);
+    if (il >= 0.97) {
+      return 'M ' + x0 + ' ' + y0 + ' A ' + rr + ' ' + rr + ' 0 1 1 ' + x0 + ' ' + y1
+        + ' A ' + rr + ' ' + rr + ' 0 1 1 ' + x0 + ' ' + y0 + ' Z';
+    }
+    var outerSweep = waxing ? 1 : 0;
+    var rx = Math.max(0.25, Math.abs(1 - 2 * il) * r).toFixed(2);
+    var innerSweep = il > 0.5 ? outerSweep : (1 - outerSweep);
+    return 'M ' + x0 + ' ' + y0
+      + ' A ' + rr + ' ' + rr + ' 0 0 ' + outerSweep + ' ' + x0 + ' ' + y1
+      + ' A ' + rx + ' ' + rr + ' 0 0 ' + innerSweep + ' ' + x0 + ' ' + y0 + ' Z';
+  }
+
+  function computeCelestial(sample, states, viewOpts) {
+    viewOpts = viewOpts || {};
+    var thetaDeg = typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg)
+      ? viewOpts.thetaDeg : 35;
+
+    var moonKey = (states && typeof states === 'object' ? readMoonPhaseKey(states) : '')
+      || (sample && typeof sample.moonPhaseKey === 'string' && HA_MOON_PHASES[sample.moonPhaseKey] ? sample.moonPhaseKey : '');
+    var moon = moonKey
+      ? Object.assign({}, HA_MOON_PHASES[moonKey])
+      : moonPhaseFromDate(viewOpts.now || new Date());
+
+    if (!sample || !sample.available) {
+      return {
+        skyMood: 'night', showSun: false, sunOpacity: 0, sunX: 200, sunY: 80, sunColor: '#ffe49e',
+        showMoon: false, moonOpacity: 0, moonX: 200, moonY: 80, moon: moon,
+        arcOpacity: 0, structSig: 'off', sig: 'off',
+      };
+    }
+
+    var skyMood = skyMoodOf(sample);
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var fog = clamp01(sample.fogDensity || 0);
+    var elev = sample.sunElevationDeg;
+
+    var sunU = projectSunU(sample.sunAzimuthDeg, thetaDeg);
+    var sunPt = skyArcPoint(sunU);
+    var moonU = clamp(1 - sunU, 0.14, 0.86);
+    var moonPt = skyArcPoint(moonU);
+
+    // Continuous horizon crossfade across elev in [-3 deg, +4 deg] (zero step jump at 0 deg)
+    var showSun = elev > -3;
+    var sunOpacity = showSun
+      ? clamp01(clamp01((elev + 3) / 14) * (1 - cloud01 * 0.78) * (1 - fog * 0.75))
+      : 0;
+    var sunColor = elev < 6 ? '#ff8b42' : (elev < 14 ? '#ffb85c' : '#ffe49e');
+
+    var showMoon = elev < 4;
+    var nightVis = clamp01((4 - elev) / 7);
+    var moonOpacity = showMoon
+      ? clamp01(nightVis * (1 - cloud01 * 0.82) * (1 - fog * 0.8))
+      : 0;
+
+    var arcOpacity = clamp01(0.42 * (1 - cloud01 * 0.75) * (1 - fog * 0.8));
+
+    var structSig = [
+      skyMood,
+      showSun ? 1 : 0, Math.round(sunOpacity * 20), sunColor,
+      showMoon ? 1 : 0, Math.round(moonOpacity * 20),
+      moon.name, Math.round(moon.illumination * 20),
+      Math.round(arcOpacity * 20),
+    ].join('|');
+    var sig = structSig + '|' + Math.round(sunPt.x / 2) + ',' + Math.round(sunPt.y / 2)
+      + '|' + Math.round(moonPt.x / 2) + ',' + Math.round(moonPt.y / 2);
+
+    return {
+      skyMood: skyMood,
+      showSun: showSun,
+      sunOpacity: sunOpacity,
+      sunX: sunPt.x,
+      sunY: sunPt.y,
+      sunColor: sunColor,
+      showMoon: showMoon,
+      moonOpacity: moonOpacity,
+      moonX: moonPt.x,
+      moonY: moonPt.y,
+      moon: moon,
+      arcOpacity: arcOpacity,
+      structSig: structSig,
+      sig: sig,
+    };
+  }
+
+  function renderCelestialInner(cel) {
+    if (!cel || cel.sig === 'off') return '';
+    var parts = [];
+    if (cel.arcOpacity > 0.02) {
+      var arcCol = cel.skyMood === 'night'
+        ? 'rgba(150, 210, 255, ' + (cel.arcOpacity * 0.52).toFixed(3) + ')'
+        : cel.skyMood === 'golden' || cel.skyMood === 'twilight'
+          ? 'rgba(255, 192, 128, ' + (cel.arcOpacity * 0.55).toFixed(3) + ')'
+          : 'rgba(130, 224, 255, ' + (cel.arcOpacity * 0.45).toFixed(3) + ')';
+      parts.push('<path class="jwx3d-arc-track" d="' + ARC_PATH_D + '" fill="none" stroke="' + arcCol + '" stroke-width="1" stroke-dasharray="3 5"/>');
+    }
+    if (cel.showSun && cel.sunOpacity > 0.02) {
+      var sx = cel.sunX.toFixed(1), sy = cel.sunY.toFixed(1);
+      var sop = cel.sunOpacity.toFixed(3);
+      parts.push('<g class="jwx3d-sun-disc" transform="translate(' + sx + ',' + sy + ')" opacity="' + sop + '">');
+      parts.push('<circle cx="0" cy="0" r="18" fill="' + cel.sunColor + '" opacity="0.16"/>');
+      parts.push('<circle cx="0" cy="0" r="11" fill="' + cel.sunColor + '" opacity="0.30"/>');
+      parts.push('<circle cx="0" cy="0" r="6.2" fill="' + cel.sunColor + '"/>');
+      parts.push('</g>');
+    }
+    if (cel.showMoon && cel.moonOpacity > 0.02) {
+      var mx = cel.moonX.toFixed(1), my = cel.moonY.toFixed(1);
+      var mop = cel.moonOpacity.toFixed(3);
+      var cPath = buildMoonCrescentPath(0, 0, 6.8, cel.moon.illumination, cel.moon.waxing);
+      parts.push('<g class="jwx3d-moon-disc" transform="translate(' + mx + ',' + my + ')" opacity="' + mop + '">');
+      parts.push('<circle cx="0" cy="0" r="14" fill="rgba(180,224,255,0.12)"/>');
+      parts.push('<circle cx="0" cy="0" r="6.8" fill="rgba(18,32,54,0.72)" stroke="rgba(185,222,255,0.34)" stroke-width="0.6"/>');
+      if (cPath) parts.push('<path d="' + cPath + '" fill="rgba(232,244,255,0.95)"/>');
+      parts.push('</g>');
+    }
+    return parts.join('');
+  }
+
+  function lerpNum(a, b, t) { return a + (b - a) * t; }
+  function qStep(v, step) { return Math.round(v / step) * step; }
+
+  var MOOD_GRADES = Object.assign(Object.create(null), {
+    'day':      { sat: 1.06, bright: 1.06, tint: [26, 82, 122],  mix: 0.14, edgeMix: 0.08 },
+    'golden':   { sat: 1.08, bright: 1.03, tint: [162, 82, 34],  mix: 0.25, edgeMix: 0.16 },
+    'twilight': { sat: 0.96, bright: 0.90, tint: [56, 38, 92],   mix: 0.26, edgeMix: 0.14 },
+    'night':    { sat: 0.92, bright: 0.83, tint: [10, 20, 42],   mix: 0.30, edgeMix: 0.12 },
+  });
+
+  function computeSceneGrade(sample, atm) {
+    if (!sample || !sample.available) return null;
+    atm = atm || computeAtmosphere(sample);
+    var mood = skyMoodOf(sample);
+    var base = MOOD_GRADES[mood] || MOOD_GRADES.day;
+    var cloud01 = clamp01((sample.cloudPct || 0) / 100);
+    var storm = clamp01(atm.stormVeil || 0);
+    var snow = clamp01(atm.snow || 0);
+
+    var sat = clamp(base.sat - cloud01 * 0.24 - storm * 0.20, 0.56, 1.12);
+    var bright = clamp(base.bright - cloud01 * 0.10 - storm * 0.14, 0.68, 1.12);
+
+    var slateBlend = clamp01(cloud01 * 0.45 + storm * 0.45);
+    var tr = lerpNum(base.tint[0], 42, slateBlend);
+    var tg = lerpNum(base.tint[1], 58, slateBlend);
+    var tb = lerpNum(base.tint[2], 76, slateBlend);
+    var mix = base.mix;
+    var edgeMix = base.edgeMix;
+
+    if (snow > 0) {
+      var frostBlend = snow * 0.55;
+      tr = lerpNum(tr, 108, frostBlend);
+      tg = lerpNum(tg, 162, frostBlend);
+      tb = lerpNum(tb, 202, frostBlend);
+      bright = clamp(bright + snow * 0.12, 0.72, 1.12);
+      mix = clamp(mix + snow * 0.06, 0, 0.36);
+    }
+
+    // Tier 4: an outdoor illuminance sensor grades overall scene brightness
+    // (overcast daylight dimmer, full sun a touch brighter). applyLocalOverrides
+    // sets sample.illumScale; absent -> no effect.
+    if (typeof sample.illumScale === 'number' && isFinite(sample.illumScale)) {
+      bright = clamp(bright * sample.illumScale, 0.68, 1.12);
+    }
+
+    var qSat = Number(qStep(sat, 0.02).toFixed(2));
+    var qBright = Number(qStep(bright, 0.02).toFixed(2));
+    var qMix = Number(qStep(mix, 0.02).toFixed(2));
+    var qEdgeMix = Number(qStep(edgeMix, 0.02).toFixed(2));
+    var tintRgb = [Math.round(tr / 4) * 4, Math.round(tg / 4) * 4, Math.round(tb / 4) * 4];
+    var sig = mood + '|' + qSat + '|' + qBright + '|' + tintRgb.join(',') + '|' + qMix + '|' + qEdgeMix;
+
+    return {
+      mood: mood,
+      sat: qSat,
+      bright: qBright,
+      tintRgb: tintRgb,
+      tintMix: qMix,
+      edgeTintMix: qEdgeMix,
+      sig: sig,
+    };
+  }
+
+  function gradeRgba(rgbaStr, grade, mixOverride) {
+    if (!grade || typeof rgbaStr !== 'string') return rgbaStr;
+    var m = rgbaStr.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+    if (!m) return rgbaStr;
+    var r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+    var alphaStr = m[4];
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return rgbaStr;
+    if (alphaStr !== undefined && !Number.isFinite(Number(alphaStr))) return rgbaStr;
+    var sat = typeof grade.sat === 'number' && Number.isFinite(grade.sat) ? grade.sat : 1;
+    var bright = typeof grade.bright === 'number' && Number.isFinite(grade.bright) ? grade.bright : 1;
+    // ITU-R BT.709 luminance saturation + brightness (gamut-clamped before tint blend)
+    var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    r = clamp((lum + (r - lum) * sat) * bright, 0, 255);
+    g = clamp((lum + (g - lum) * sat) * bright, 0, 255);
+    b = clamp((lum + (b - lum) * sat) * bright, 0, 255);
+    var mixRaw = mixOverride != null ? mixOverride : grade.tintMix;
+    var mix = typeof mixRaw === 'number' && Number.isFinite(mixRaw) ? clamp01(mixRaw) : 0;
+    if (mix > 0 && Array.isArray(grade.tintRgb) && grade.tintRgb.length >= 3
+      && Number.isFinite(grade.tintRgb[0]) && Number.isFinite(grade.tintRgb[1]) && Number.isFinite(grade.tintRgb[2])) {
+      r = lerpNum(r, grade.tintRgb[0], mix);
+      g = lerpNum(g, grade.tintRgb[1], mix);
+      b = lerpNum(b, grade.tintRgb[2], mix);
+    }
+    var ri = Math.round(clamp(r, 0, 255));
+    var gi = Math.round(clamp(g, 0, 255));
+    var bi = Math.round(clamp(b, 0, 255));
+    return alphaStr !== undefined
+      ? 'rgba(' + ri + ',' + gi + ',' + bi + ',' + alphaStr + ')'
+      : 'rgb(' + ri + ',' + gi + ',' + bi + ')';
+  }
+
+  function styles() {
+    return [
+      '.jwx3d-back, .jwx3d-front { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: inherit; display: none; }',
+      '[data-jwx-on] > .jwx3d-back { display: block; z-index: 0; }',
+      '[data-jwx-on] > .jwx3d-front { display: block; z-index: 2; }',
+      '.jwx3d-back > div, .jwx3d-front > div, .jwx3d-canvas, .jwx3d-celestial { position: absolute; inset: 0; pointer-events: none; }',
+      '.jwx3d-canvas, .jwx3d-celestial { width: 100%; height: 100%; display: block; }',
+      '[data-jwx-mood="day"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(28, 108, 168, 0.24) 0%, rgba(12, 46, 82, 0.10) 52%, transparent 100%); }',
+      '[data-jwx-mood="golden"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(46, 62, 104, 0.20) 0%, rgba(188, 98, 44, 0.22) 48%, rgba(232, 134, 62, 0.12) 74%, transparent 100%); }',
+      '[data-jwx-mood="twilight"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(22, 18, 54, 0.36) 0%, rgba(74, 44, 108, 0.24) 50%, rgba(154, 78, 66, 0.10) 76%, transparent 100%); }',
+      '[data-jwx-mood="night"] .jwx3d-sky-mood { background: linear-gradient(180deg, rgba(4, 10, 26, 0.44) 0%, rgba(8, 18, 40, 0.22) 55%, transparent 100%); }',
+      '.jwx3d-stars { opacity: calc(var(--jwx-stars, 0) * 0.85); transition: opacity 0.6s ease; background-image:',
+      '  radial-gradient(1.3px 1.3px at 11% 18%, rgba(225,244,255,0.95), transparent),',
+      '  radial-gradient(1px 1px at 24% 11%, rgba(190,232,255,0.85), transparent),',
+      '  radial-gradient(1.4px 1.4px at 38% 22%, rgba(235,248,255,0.9), transparent),',
+      '  radial-gradient(1px 1px at 52% 9%, rgba(200,236,255,0.8), transparent),',
+      '  radial-gradient(1.5px 1.5px at 67% 19%, rgba(230,246,255,0.95), transparent),',
+      '  radial-gradient(1px 1px at 79% 12%, rgba(195,232,255,0.85), transparent),',
+      '  radial-gradient(1.3px 1.3px at 89% 25%, rgba(225,244,255,0.9), transparent),',
+      '  radial-gradient(1px 1px at 16% 36%, rgba(190,230,255,0.65), transparent),',
+      '  radial-gradient(1.2px 1.2px at 45% 31%, rgba(220,242,255,0.7), transparent),',
+      '  radial-gradient(1px 1px at 74% 34%, rgba(200,236,255,0.65), transparent),',
+      '  radial-gradient(1.2px 1.2px at 92% 40%, rgba(220,244,255,0.6), transparent); }',
+      '.jwx3d-sun-warm { opacity: calc(var(--jwx-sun, 0) * 0.58); transition: opacity 0.6s ease;',
+      '  background: radial-gradient(115% 105% at var(--jwx-sun-x, 36%) var(--jwx-sun-y, 16%),',
+      '    rgba(255, 214, 132, 0.42) 0%, rgba(255, 184, 92, 0.18) 38%, rgba(255, 166, 78, 0.04) 72%, transparent 100%); }',
+      '.jwx3d-sun-shafts { opacity: calc(var(--jwx-shafts, 0) * 0.34); transition: opacity 0.6s ease;',
+      '  background: repeating-conic-gradient(from 195deg at var(--jwx-sun-x, 36%) var(--jwx-sun-y, 16%),',
+      '    rgba(255, 234, 178, 0.18) 0deg, rgba(255, 234, 178, 0) 6deg 15deg);',
+      '  -webkit-mask-image: radial-gradient(110% 110% at var(--jwx-sun-x, 36%) var(--jwx-sun-y, 16%), #000 0%, rgba(0,0,0,0.45) 45%, transparent 80%);',
+      '  mask-image: radial-gradient(110% 110% at var(--jwx-sun-x, 36%) var(--jwx-sun-y, 16%), #000 0%, rgba(0,0,0,0.45) 45%, transparent 80%); }',
+      '.jwx3d-sky-veil { opacity: calc(var(--jwx-cloud, 0) * 0.58); transition: opacity 0.6s ease;',
+      '  background: linear-gradient(180deg, rgba(138, 156, 178, 0.34) 0%, rgba(76, 94, 118, 0.16) 58%, transparent 100%); }',
+      '.jwx3d-clouds { opacity: calc(var(--jwx-drift, 0) * 0.68); transition: opacity 0.6s ease; }',
+      '.jwx3d-cloud { position: absolute; border-radius: 50%;',
+      '  background: radial-gradient(ellipse at center, rgba(16, 26, 40, 0.44) 0%, rgba(16, 26, 40, 0) 68%); }',
+      '.jwx3d-cloud.c1 { width: 58%; height: 42%; left: -35%; top: -8%; }',
+      '.jwx3d-cloud.c2 { width: 46%; height: 34%; left: -30%; top: 18%; }',
+      '.jwx3d-cloud.c3 { width: 66%; height: 46%; left: -42%; top: -14%; }',
+      '[data-jwx-on][data-jwx-drift] .jwx3d-cloud.c1 { animation: jwx3dDrift 24s linear infinite; }',
+      '[data-jwx-on][data-jwx-drift] .jwx3d-cloud.c2 { animation: jwx3dDrift 33s linear infinite; animation-delay: -9s; }',
+      '[data-jwx-on][data-jwx-drift] .jwx3d-cloud.c3 { animation: jwx3dDrift 44s linear infinite; animation-delay: -19s; }',
+      '[data-jwx-on][data-jwx-drift]:not([data-jwx-paused]) .jwx3d-cloud { will-change: transform; }',
+      '[data-jwx-paused] .jwx3d-cloud { animation-play-state: paused !important; }',
+      '@keyframes jwx3dDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(240%, 14%, 0); } }',
+      '.jwx3d-fog { opacity: calc(var(--jwx-fog, 0) * 0.72); transition: opacity 0.6s ease;',
+      '  background: linear-gradient(0deg, rgba(168, 194, 214, 0.30) 0%, rgba(138, 168, 192, 0.16) 38%, rgba(110, 142, 168, 0.04) 72%, transparent 100%); }',
+      '.jwx3d-storm-veil { opacity: calc(var(--jwx-storm, 0) * 0.56); transition: opacity 0.5s ease;',
+      '  background: linear-gradient(180deg, rgba(14, 24, 40, 0.52) 0%, rgba(10, 18, 32, 0.28) 65%, rgba(8, 14, 24, 0.16) 100%); }',
+      '.jwx3d-wet { opacity: calc(var(--jwx-wet, 0) * 0.65); transition: opacity 0.6s ease;',
+      '  background: radial-gradient(42% 24% at 32% 76%, rgba(120, 200, 240, 0.16), transparent 72%),',
+      '    radial-gradient(38% 22% at 68% 82%, rgba(110, 190, 235, 0.14), transparent 72%); }',
+      '.jwx3d-flash { opacity: var(--jwx-flash, 0);',
+      '  background: radial-gradient(125% 85% at 50% -10%, rgba(216, 236, 255, 0.88), rgba(170, 208, 255, 0.30) 42%, transparent 76%); }',
+      '@media (prefers-reduced-motion: reduce) { .jwx3d-cloud { animation: none !important; will-change: auto !important; } }',
+    ].join('\n');
+  }
+
+  function queryReducedMotion() {
+    try {
+      return typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && !!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function strikeEnvelope(tauMs) {
+    if (tauMs < 45) return 1;
+    if (tauMs < 95) return 0.25;
+    if (tauMs < 155) return 0.85;
+    if (tauMs < 360) return 0.85 * (1 - (tauMs - 155) / 205);
+    return 0;
+  }
+
+  function createStageController(stageEl, opts) {
+    opts = opts || {};
+    var enabled = opts.enabled !== false;
+    var paused = false;
+    var destroyed = false;
+    var thetaDeg = typeof opts.thetaDeg === 'number' && Number.isFinite(opts.thetaDeg) ? opts.thetaDeg : 35;
+    var weatherEntity = opts.weatherEntity || null;
+    var onGradeChange = typeof opts.onGradeChange === 'function' ? opts.onGradeChange : null;
+    var cachedEntityId = null;
+    var lastSample = null;
+    var lastSampleSig = '';
+    var liveSample = null;          // Tier 4: the overridden live sample (scrub index 0)
+    var forecastFrames = [];        // Tier 4: normalized scrub frames
+    var scrubIndex = 0;             // Tier 4: 0 = live/now, 1..N = forecast hour
+    var lastCfg = (opts && opts.cfg) || null;
+    var lastAtm = computeAtmosphere(null);
+    var lastCel = computeCelestial(null, null);
+    var lastCelSig = '';
+    var lastCelStructSig = '';
+    var sunG = null;
+    var moonG = null;
+    var lastGrade = null;
+    var lastGradeSig = '';
+    var lastVars = Object.create(null);
+    var lastFlashStr = '0';
+    var attrOn = false;
+    var attrCond = '';
+    var attrMood = '';
+    var attrDrift = false;
+    var attrPaused = false;
+    var cachedReducedMotion = queryReducedMotion();
+
+    var doc = stageEl.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    var backEl = doc.createElement('div');
+    backEl.className = 'jwx3d-back';
+    backEl.setAttribute('aria-hidden', 'true');
+    backEl.innerHTML = '<div class="jwx3d-sky-mood"></div><div class="jwx3d-stars"></div>'
+      + '<svg class="jwx3d-celestial" viewBox="0 0 400 220" preserveAspectRatio="xMidYMin meet" aria-hidden="true"></svg>'
+      + '<div class="jwx3d-sun-warm"></div><div class="jwx3d-sun-shafts"></div><div class="jwx3d-sky-veil"></div>';
+
+    var frontEl = doc.createElement('div');
+    frontEl.className = 'jwx3d-front';
+    frontEl.setAttribute('aria-hidden', 'true');
+    frontEl.innerHTML = '<div class="jwx3d-clouds"><div class="jwx3d-cloud c1"></div><div class="jwx3d-cloud c2"></div><div class="jwx3d-cloud c3"></div></div>'
+      + '<div class="jwx3d-fog"></div><div class="jwx3d-storm-veil"></div><div class="jwx3d-wet"></div>'
+      + '<canvas class="jwx3d-canvas"></canvas><div class="jwx3d-flash"></div>';
+
+    if (stageEl.firstChild) stageEl.insertBefore(backEl, stageEl.firstChild);
+    else stageEl.appendChild(backEl);
+    stageEl.appendChild(frontEl);
+
+    var celestialSvg = backEl.querySelector('.jwx3d-celestial');
+    var canvas = frontEl.querySelector('.jwx3d-canvas');
+    var rafId = 0;
+    var lastTs = 0;
+    var w = 0, h = 0, dpr = 1;
+    var ro = null;
+    var hasCanvasDrawn = false;
+
+    var drops = [];
+    var flakes = [];
+    var pellets = [];
+    var ripples = [];
+    var rippleAcc = 0;
+    var nextStrikeAt = 0;
+    var strikeStart = -1;
+
+    var MAX_DROPS = 260;
+    var MAX_FLAKES = 200;
+    var MAX_PELLETS = 110;
+    var MAX_RIPPLES = 16;
+
+    function setVar(name, val) {
+      if (lastVars[name] !== val) {
+        lastVars[name] = val;
+        stageEl.style.setProperty(name, val);
+      }
+    }
+
+    function setFlash(v) {
+      var s = v <= 0.001 ? '0' : clamp01(v).toFixed(3);
+      if (s !== lastFlashStr) {
+        lastFlashStr = s;
+        stageEl.style.setProperty('--jwx-flash', s);
+      }
+    }
+
+    function syncPausedAttr() {
+      var effPaused = paused || !!(doc && doc.hidden);
+      if (effPaused !== attrPaused) {
+        attrPaused = effPaused;
+        if (effPaused) stageEl.setAttribute('data-jwx-paused', '');
+        else stageEl.removeAttribute('data-jwx-paused');
+      }
+    }
+
+    var probedGetContext = null;
+    var cachedCtx = null;
+    function getCtx() {
+      if (!canvas || typeof canvas.getContext !== 'function') return null;
+      if (canvas.getContext === probedGetContext) return cachedCtx;
+      probedGetContext = canvas.getContext;
+      try { cachedCtx = canvas.getContext('2d') || null; } catch (_) { cachedCtx = null; }
+      return cachedCtx;
+    }
+
+    function resizeCanvas() {
+      if (!canvas) return;
+      var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 0, height: 0 };
+      w = Math.max(1, Math.round(rect.width || stageEl.clientWidth || 320));
+      h = Math.max(1, Math.round(rect.height || stageEl.clientHeight || 220));
+      dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 1.5);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      var ctx = getCtx();
+      if (ctx && typeof ctx.setTransform === 'function') {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    }
+
+    function observeResize() {
+      if (ro || typeof ResizeObserver === 'undefined' || !canvas) return;
+      try {
+        ro = new ResizeObserver(function () { if (rafId) resizeCanvas(); });
+        ro.observe(canvas);
+      } catch (_) { ro = null; }
+    }
+
+    function disconnectResize() {
+      if (ro) { try { ro.disconnect(); } catch (_) {} ro = null; }
+    }
+
+    function spawnDrop(anywhere) {
+      return {
+        x: Math.random() * (w + 120) - 60,
+        y: anywhere ? Math.random() * h : -18,
+        len: 8 + Math.random() * 14,
+        spd: 460 + Math.random() * 400,
+      };
+    }
+
+    function spawnFlake(anywhere) {
+      return {
+        x: Math.random() * (w + 60) - 30,
+        y: anywhere ? Math.random() * h : -10,
+        r: 1.0 + Math.random() * 2.2,
+        spd: 24 + Math.random() * 38,
+        amp: 7 + Math.random() * 18,
+        phase: Math.random() * Math.PI * 2,
+        sway: 0.6 + Math.random() * 0.9,
+      };
+    }
+
+    function spawnPellet(anywhere) {
+      return {
+        x: Math.random() * (w + 100) - 50,
+        y: anywhere ? Math.random() * h : -12,
+        r: 1.4 + Math.random() * 1.4,
+        spd: 740 + Math.random() * 340,
+      };
+    }
+
+    function syncPool(pool, target, spawnFn) {
+      while (pool.length < target) pool.push(spawnFn(true));
+      if (pool.length > target) pool.length = target;
+    }
+
+    function nextGapMs(strength) {
+      var base = 2400 + (1 - clamp01(strength)) * 3200;
+      return base * (0.65 + Math.random() * 0.7);
+    }
+
+    function stopLoop() {
+      if (rafId) {
+        if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafId);
+        }
+        rafId = 0;
+      }
+      disconnectResize();
+      lastTs = 0;
+      nextStrikeAt = 0;
+      strikeStart = -1;
+      ripples.length = 0;
+      setFlash(0);
+      if (hasCanvasDrawn) {
+        var ctx = getCtx();
+        if (ctx && canvas) {
+          // Clear in CSS pixel coordinates (matching ctx.setTransform(dpr, ...)).
+          ctx.clearRect(0, 0, w, h);
+        }
+        hasCanvasDrawn = false;
+      }
+    }
+
+    function shouldRunLoop() {
+      if (destroyed || !enabled || paused) return false;
+      if (doc && doc.hidden) return false;
+      if (!lastAtm.hasActiveAnimation) return false;
+      if (cachedReducedMotion) return false;
+      if (!getCtx()) return false;
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return false;
+      return true;
+    }
+
+    function tick(ts) {
+      if (destroyed || !shouldRunLoop() || !stageEl.isConnected) {
+        stopLoop();
+        return;
+      }
+      var ctx = getCtx();
+      if (!ctx) {
+        stopLoop();
+        return;
+      }
+      hasCanvasDrawn = true;
+      if (!lastTs) lastTs = ts;
+      var dt = (ts - lastTs) / 1000;
+      lastTs = ts;
+      if (dt < 0) dt = 0;
+      if (dt > 0.1) dt = 0.1;
+
+      ctx.clearRect(0, 0, w, h);
+
+      var wind = lastAtm.windPxPerSec || 0;
+      var i;
+
+      // Rain streaks (single batched path + stroke)
+      if (drops.length) {
+        ctx.strokeStyle = 'rgba(182, 224, 248, ' + (0.28 + lastAtm.rain * 0.30).toFixed(3) + ')';
+        ctx.lineWidth = 1.1;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (i = 0; i < drops.length; i++) {
+          var d = drops[i];
+          d.y += d.spd * dt;
+          d.x += wind * dt;
+          if (d.y > h + 20 || d.x < -80 || d.x > w + 80) {
+            drops[i] = spawnDrop(false);
+            continue;
+          }
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x - wind * 0.022, d.y - d.len);
+        }
+        ctx.stroke();
+      }
+
+      // Hail pellets (fast crisp streaks)
+      if (pellets.length) {
+        ctx.strokeStyle = 'rgba(224, 244, 255, ' + (0.55 + lastAtm.hail * 0.32).toFixed(3) + ')';
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (i = 0; i < pellets.length; i++) {
+          var p = pellets[i];
+          p.y += p.spd * dt;
+          p.x += wind * 0.7 * dt;
+          if (p.y > h + 16 || p.x < -60 || p.x > w + 60) {
+            pellets[i] = spawnPellet(false);
+            continue;
+          }
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - wind * 0.012, p.y - 5.5);
+        }
+        ctx.stroke();
+      }
+
+      // Ground impact ripples during rain/hail
+      var impactStrength = Math.max(lastAtm.rain, lastAtm.hail);
+      if (impactStrength > 0.15) {
+        rippleAcc += dt;
+        if (rippleAcc > 0.065 && ripples.length < MAX_RIPPLES) {
+          rippleAcc = 0;
+          ripples.push({
+            x: Math.random() * w,
+            y: h * 0.48 + Math.random() * h * 0.46,
+            r: 1.2,
+            a: 0.42,
+          });
+        }
+      }
+      if (ripples.length) {
+        ctx.strokeStyle = 'rgba(150, 218, 248, 0.34)';
+        ctx.lineWidth = 1;
+        for (i = ripples.length - 1; i >= 0; i--) {
+          var rp = ripples[i];
+          rp.r += 24 * dt;
+          rp.a -= 0.9 * dt;
+          if (rp.a <= 0) {
+            ripples.splice(i, 1);
+            continue;
+          }
+          ctx.globalAlpha = Math.max(0, rp.a);
+          ctx.beginPath();
+          ctx.ellipse(rp.x, rp.y, rp.r, rp.r * 0.38, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Snowflakes (single batched path + fill)
+      if (flakes.length) {
+        ctx.fillStyle = 'rgba(238, 248, 255, ' + (0.55 + lastAtm.snow * 0.32).toFixed(3) + ')';
+        ctx.beginPath();
+        for (i = 0; i < flakes.length; i++) {
+          var f = flakes[i];
+          f.y += f.spd * dt;
+          f.x += wind * 0.28 * dt;
+          f.phase += f.sway * dt;
+          var fx = f.x + Math.sin(f.phase) * f.amp;
+          if (f.y > h + 12 || f.x < -50 || f.x > w + 50) {
+            flakes[i] = spawnFlake(false);
+            continue;
+          }
+          ctx.moveTo(fx + f.r, f.y);
+          ctx.arc(fx, f.y, f.r, 0, Math.PI * 2);
+        }
+        ctx.fill();
+      }
+
+      // Lightning flash envelope
+      if (lastAtm.lightning > 0) {
+        if (nextStrikeAt === 0) {
+          nextStrikeAt = ts + nextGapMs(lastAtm.lightning);
+        }
+        if (strikeStart < 0) {
+          setFlash(0);
+          if (ts >= nextStrikeAt) strikeStart = ts;
+        } else {
+          var tau = ts - strikeStart;
+          setFlash(strikeEnvelope(tau) * (0.65 + lastAtm.lightning * 0.35));
+          if (tau >= 360) {
+            strikeStart = -1;
+            nextStrikeAt = ts + nextGapMs(lastAtm.lightning);
+            setFlash(0);
+          }
+        }
+      } else {
+        strikeStart = -1;
+        nextStrikeAt = 0;
+        setFlash(0);
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    }
+
+    function reconcileLoop() {
+      syncPausedAttr();
+      cachedReducedMotion = queryReducedMotion();
+      if (!shouldRunLoop()) {
+        stopLoop();
+        return;
+      }
+      if (!rafId) {
+        resizeCanvas();
+        observeResize();
+      }
+      syncPool(drops, Math.round(lastAtm.rain * MAX_DROPS), spawnDrop);
+      syncPool(flakes, Math.round(lastAtm.snow * MAX_FLAKES), spawnFlake);
+      syncPool(pellets, Math.round(lastAtm.hail * MAX_PELLETS), spawnPellet);
+      if (!rafId) {
+        lastTs = 0;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    }
+
+    function applyAtmosphere(viewOnly) {
+      if (destroyed) return;
+      var active = enabled && !!(lastSample && lastSample.available);
+      if (active !== attrOn) {
+        attrOn = active;
+        if (active) stageEl.setAttribute('data-jwx-on', '');
+        else stageEl.removeAttribute('data-jwx-on');
+      }
+      var nextCond = active ? (lastAtm.condition || 'none') : '';
+      if (nextCond !== attrCond) {
+        attrCond = nextCond;
+        if (nextCond) stageEl.setAttribute('data-jwx-cond', nextCond);
+        else stageEl.removeAttribute('data-jwx-cond');
+      }
+      var nextCel = active ? computeCelestial(lastSample, null, { thetaDeg: thetaDeg }) : computeCelestial(null, null);
+      lastCel = nextCel;
+      var nextMood = active ? nextCel.skyMood : '';
+      if (nextMood !== attrMood) {
+        attrMood = nextMood;
+        if (nextMood) stageEl.setAttribute('data-jwx-mood', nextMood);
+        else stageEl.removeAttribute('data-jwx-mood');
+      }
+      if (celestialSvg && nextCel.sig !== lastCelSig) {
+        lastCelSig = nextCel.sig;
+        var nextStructSig = active ? nextCel.structSig : 'off';
+        if (nextStructSig !== lastCelStructSig) {
+          lastCelStructSig = nextStructSig;
+          celestialSvg.innerHTML = active ? renderCelestialInner(nextCel) : '';
+          sunG = active ? celestialSvg.querySelector('.jwx3d-sun-disc') : null;
+          moonG = active ? celestialSvg.querySelector('.jwx3d-moon-disc') : null;
+        } else if (active) {
+          if (sunG) sunG.setAttribute('transform', 'translate(' + nextCel.sunX.toFixed(1) + ',' + nextCel.sunY.toFixed(1) + ')');
+          if (moonG) moonG.setAttribute('transform', 'translate(' + nextCel.moonX.toFixed(1) + ',' + nextCel.moonY.toFixed(1) + ')');
+        }
+      }
+
+      var gradeChanged = false;
+      if (!viewOnly) {
+        var nextGrade = active ? computeSceneGrade(lastSample, lastAtm) : null;
+        var nextGradeSig = nextGrade ? nextGrade.sig : '';
+        gradeChanged = nextGradeSig !== lastGradeSig;
+        lastGrade = nextGrade;
+        lastGradeSig = nextGradeSig;
+      }
+
+      var nextDrift = active && lastAtm.cloudDrift > 0.005;
+      if (nextDrift !== attrDrift) {
+        attrDrift = nextDrift;
+        if (nextDrift) stageEl.setAttribute('data-jwx-drift', '');
+        else stageEl.removeAttribute('data-jwx-drift');
+      }
+      setVar('--jwx-sun', active ? lastAtm.sunGlow.toFixed(3) : '0');
+      setVar('--jwx-shafts', active ? lastAtm.sunShafts.toFixed(3) : '0');
+      setVar('--jwx-sun-x', (lastAtm.sunXNorm * 100).toFixed(1) + '%');
+      setVar('--jwx-sun-y', (lastAtm.sunYNorm * 100).toFixed(1) + '%');
+      setVar('--jwx-stars', active ? lastAtm.starField.toFixed(3) : '0');
+      setVar('--jwx-cloud', active ? lastAtm.cloudCover.toFixed(3) : '0');
+      setVar('--jwx-drift', active ? lastAtm.cloudDrift.toFixed(3) : '0');
+      setVar('--jwx-storm', active ? lastAtm.stormVeil.toFixed(3) : '0');
+      setVar('--jwx-fog', active ? lastAtm.fogVeil.toFixed(3) : '0');
+      setVar('--jwx-wet', active ? lastAtm.wetSheen.toFixed(3) : '0');
+      if (!viewOnly) reconcileLoop();
+      if (gradeChanged && onGradeChange) {
+        try { onGradeChange(lastGrade); } catch (_) {}
+      }
+    }
+
+    function onVisibilityChange() {
+      if (destroyed) return;
+      reconcileLoop();
+    }
+    if (doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    // Tier 4: the sample currently driving the scene — the overridden live
+    // sample when scrubbing is at "now" (index 0), else the chosen forecast hour.
+    function effectiveSample() {
+      if (scrubIndex > 0 && forecastFrames[scrubIndex - 1]) return forecastFrames[scrubIndex - 1].sample;
+      return liveSample;
+    }
+
+    return {
+      update: function (states, viewOpts) {
+        if (destroyed) return lastAtm;
+        viewOpts = viewOpts || {};
+        var thetaChanged = false;
+        if (typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg) && viewOpts.thetaDeg !== thetaDeg) {
+          thetaDeg = viewOpts.thetaDeg;
+          thetaChanged = true;
+        }
+        var enabledChanged = false;
+        if (viewOpts.enabled !== undefined && !!viewOpts.enabled !== enabled) {
+          enabled = !!viewOpts.enabled;
+          enabledChanged = true;
+        }
+        if (viewOpts.weatherEntity !== undefined) {
+          weatherEntity = viewOpts.weatherEntity || null;
+        }
+        if (viewOpts.cfg !== undefined) lastCfg = viewOpts.cfg || null;
+        var live = extractWeatherSample(states, { weatherEntity: weatherEntity, _hintEntity: cachedEntityId });
+        if (live.entityId) cachedEntityId = live.entityId;
+        live = applyLocalOverrides(live, states, lastCfg);
+        liveSample = live;
+        var sample = effectiveSample();
+        var changed = sample.sig !== lastSampleSig;
+        lastSample = sample;
+        lastSampleSig = sample.sig;
+        if (changed || thetaChanged || enabledChanged || !Object.keys(lastVars).length) {
+          lastAtm = computeAtmosphere(sample, { thetaDeg: thetaDeg });
+          applyAtmosphere(false);
+        } else {
+          reconcileLoop();
+        }
+        return lastAtm;
+      },
+      setView: function (viewOpts) {
+        if (destroyed || !viewOpts) return;
+        if (typeof viewOpts.thetaDeg === 'number' && Number.isFinite(viewOpts.thetaDeg) && viewOpts.thetaDeg !== thetaDeg) {
+          thetaDeg = viewOpts.thetaDeg;
+          lastAtm = computeAtmosphere(lastSample, { thetaDeg: thetaDeg });
+          applyAtmosphere(true);
+        }
+      },
+      setEnabled: function (on) {
+        if (destroyed) return;
+        var next = !!on;
+        if (next === enabled) return;
+        enabled = next;
+        applyAtmosphere(false);
+      },
+      setPaused: function (p) {
+        if (destroyed) return;
+        var next = !!p;
+        if (next === paused) return;
+        paused = next;
+        reconcileLoop();
+      },
+      setForecast: function (frames) {
+        if (destroyed) return;
+        forecastFrames = Array.isArray(frames) ? frames : [];
+        if (scrubIndex > forecastFrames.length) {
+          scrubIndex = 0;
+          var eff0 = effectiveSample();
+          if (eff0) {
+            lastSample = eff0;
+            lastSampleSig = eff0.sig;
+            lastAtm = computeAtmosphere(eff0, { thetaDeg: thetaDeg });
+            applyAtmosphere(false);
+          }
+        }
+      },
+      setScrubIndex: function (i) {
+        if (destroyed) return;
+        var n = forecastFrames.length;
+        var idx = Math.round(typeof i === 'number' ? i : 0);
+        if (!Number.isFinite(idx) || idx < 0) idx = 0;
+        if (idx > n) idx = n;
+        if (idx === scrubIndex) return;
+        scrubIndex = idx;
+        var eff = effectiveSample();
+        if (!eff) return;
+        lastSample = eff;
+        lastSampleSig = eff.sig;
+        lastAtm = computeAtmosphere(eff, { thetaDeg: thetaDeg });
+        applyAtmosphere(false);
+      },
+      getScrubState: function () {
+        return {
+          index: scrubIndex,
+          count: forecastFrames.length,
+          frame: scrubIndex > 0 ? (forecastFrames[scrubIndex - 1] || null) : null,
+        };
+      },
+      getGrade: function () { return lastGrade; },
+      getCelestial: function () { return lastCel; },
+      getState: function () {
+        return { enabled: enabled, paused: paused, sample: lastSample, atmosphere: lastAtm, celestial: lastCel, grade: lastGrade };
+      },
+      destroy: function () {
+        if (destroyed) return;
+        destroyed = true;
+        stopLoop();
+        if (doc && typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('visibilitychange', onVisibilityChange);
+        }
+        stageEl.removeAttribute('data-jwx-on');
+        stageEl.removeAttribute('data-jwx-cond');
+        stageEl.removeAttribute('data-jwx-mood');
+        stageEl.removeAttribute('data-jwx-drift');
+        stageEl.removeAttribute('data-jwx-paused');
+        var varKeys = Object.keys(lastVars);
+        for (var k = 0; k < varKeys.length; k++) {
+          stageEl.style.removeProperty(varKeys[k]);
+        }
+        stageEl.style.removeProperty('--jwx-flash');
+        if (celestialSvg) celestialSvg.innerHTML = '';
+        if (backEl.parentNode) backEl.parentNode.removeChild(backEl);
+        if (frontEl.parentNode) frontEl.parentNode.removeChild(frontEl);
+        onGradeChange = null;
+        cachedEntityId = null;
+        lastSample = null;
+        lastSampleSig = '';
+        liveSample = null;
+        forecastFrames = [];
+        scrubIndex = 0;
+        lastAtm = computeAtmosphere(null);
+        lastCel = computeCelestial(null, null);
+        lastCelSig = '';
+        lastCelStructSig = '';
+        sunG = null;
+        moonG = null;
+        lastGrade = null;
+        lastGradeSig = '';
+        lastVars = Object.create(null);
+      },
+    };
+  }
+
+  return {
+    extractWeatherSample: extractWeatherSample,
+    applyLocalOverrides: applyLocalOverrides,
+    normalizeForecastList: normalizeForecastList,
+    computeAtmosphere: computeAtmosphere,
+    moonPhaseFromDate: moonPhaseFromDate,
+    computeCelestial: computeCelestial,
+    computeSceneGrade: computeSceneGrade,
+    computeSunShadow: computeSunShadow,
+    gradeRgba: gradeRgba,
+    styles: styles,
+    createStageController: createStageController,
+  };
+})();
+
+if (typeof window !== 'undefined') window.JARVISWeather3D = JARVISWeather3D;
+
 class JarvisPanel extends HTMLElement {
   // Tile request cap: at most SAT_TILE_GRID_CAP × SAT_TILE_GRID_CAP (81)
   // tiles per render. _satTilesForVB lowers the zoom until the visible grid
@@ -1730,6 +3413,7 @@ class JarvisPanel extends HTMLElement {
     this._chatMessages = [];
     this._chatBusy = false;         // a request is in flight (disables send)
     this._chatConvId = null;        // HA conversation_id, for multi-turn context
+    this._pendingImage = null;      // {dataUrl, name} staged for a photo question (M18)
     this._knowledge = { facts: [], stats: {} }; // curated memory tab state
     this._knowledgeLoaded = false;
     this._logFilter = "all";       // log category filter
@@ -1748,20 +3432,33 @@ class JarvisPanel extends HTMLElement {
     this._house3dBoxKey = null;    // cache key (floor + spec signature)
     this._house3dShowDevices = false; // #676: overlay floor-plan device pins on the 3D model
     this._house3dShowCameras = false; // #676: overlay camera coverage cones on the 3D model
+    this._house3dShowWeather = true;  // Tier 1: live HA weather overlay on the 3D residence stage
+    this._house3dWxCtl = null;
+    this._house3dWxEl = null;
+    try {
+      const _wxPref = window.localStorage.getItem('jarvis_house3d_wx');
+      if (_wxPref !== null) this._house3dShowWeather = _wxPref !== '0';
+    } catch (_) {}
     this._rot3dX = -18;            // 3D house rotation X (gentle, so the gable reads as a mass)
     this._zoom3d = 1;              // 3D house zoom level
     this._zoomAuto = true;         // auto-fit house to column until user zooms
-    this._viewLock = { residence: false, editor: false, editor3d: false };  // #717 + r7: 3D preview lock is independent of the 2D editor lock
+    // View locks default CLOSED (locked=true): on a fresh start (no stored
+    // preference — e.g. a browser that wipes localStorage/cookies on close)
+    // wheel/drag zoom is frozen until the user clicks the lock open. A stored
+    // preference overrides per key, so regular users keep their setting.
+    this._viewLock = { residence: true, editor: true, editor3d: true };  // #717 + r7: 3D preview lock is independent of the 2D editor lock
     this._fpEditMode = false;      // Grundriss r7: default = Pan (drag pans the map, click selects); orange button = edit (drag moves objects)
     try {
       const _vl = JSON.parse(window.localStorage.getItem('jarvis_view_lock') || '{}');
-      this._viewLock.residence = !!(_vl && _vl.residence);
-      this._viewLock.editor = !!(_vl && _vl.editor);
-      this._viewLock.editor3d = !!(_vl && _vl.editor3d);
+      if (_vl && typeof _vl === 'object') {
+        ['residence', 'editor', 'editor3d'].forEach((k) => { if (k in _vl) this._viewLock[k] = !!_vl[k]; });
+      }
     } catch (_) {}
+    this._fpGhostFloors = true;   // dashed ghost outlines of other storeys in the 2D editor (red below / yellow above) — opt-in toggle
     try {
       const _em = window.localStorage.getItem('jarvis_fp_edit_mode');
       this._fpEditMode = _em === null ? window.localStorage.getItem('jarvis_fp_pan_mode') === '0' : _em === '1';  // default Pan; migrate legacy pan='0' -> edit active
+      this._fpGhostFloors = window.localStorage.getItem('jarvis_fp_ghost_floors') !== '0';  // default ON (below ghost was always drawn); toggle hides both
     } catch (_) {}
     // Ghost floors in the editor: which neighbouring floor's outline shows as a
     // dashed reference while drawing walls — 'below' (red, legacy), 'above'
@@ -1885,6 +3582,7 @@ class JarvisPanel extends HTMLElement {
     this._camSubs = [];
     this._stateSubs.forEach(u => { try { u && u(); } catch (_) {} });
     this._stateSubs = [];
+    this._destroyHouse3dWeather();
   }
 
   async _fetchAreaSparklines() {
@@ -2113,10 +3811,10 @@ class JarvisPanel extends HTMLElement {
         const cat = cc[e.cat] || { color: 'var(--text)', icon: '•', label: e.cat };
         const isError = e.cat === 'ERROR' || e.msg.toLowerCase().includes('error') || e.msg.toLowerCase().includes('failed');
         const bgClass = isError ? 'log-entry-error' : '';
-        return `<div class="log-entry ${bgClass}" data-cat="${e.cat}">
-          <span class="log-ts">${e.ts}</span>
-          <span class="log-cat" title="${this._esc(e.cat)}" style="color:${cat.color}">${cat.icon} ${e.cat}</span>
-          <span class="log-msg">${e.msg}</span>
+        return `<div class="log-entry ${bgClass}" data-cat="${this._esc(e.cat)}">
+          <span class="log-ts">${this._esc(e.ts)}</span>
+          <span class="log-cat" title="${this._esc(e.cat)}" style="color:${cat.color}">${cat.icon} ${this._esc(e.cat)}</span>
+          <span class="log-msg">${this._esc(e.msg)}</span>
         </div>`;
       }).join('') : `<div class="log-loading">No entries match${search ? ` "${this._esc(search)}"` : ''}${activeFilter !== 'all' ? ` in ${activeFilter}` : ''}.</div>`;
 
@@ -2134,7 +3832,7 @@ class JarvisPanel extends HTMLElement {
       }
     } catch (err) {
       const c = this.shadowRoot?.getElementById("debug-log-entries");
-      if (c) c.innerHTML = '<div class="log-entry-error" style="padding:12px;">Error loading logs: ' + err + '</div>';
+      if (c) c.innerHTML = '<div class="log-entry-error" style="padding:12px;">Error loading logs: ' + this._esc(String(err)) + '</div>';
     }
   }
 
@@ -2882,7 +4580,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
                 : m.role === "error" ? "chat-msg chat-error"
                 : "chat-msg chat-jarvis";
       const who = m.role === "user" ? "YOU" : m.role === "error" ? "ERROR" : "JARVIS";
-      return `<div class="${cls}"><span class="chat-who">${who}</span><span class="chat-text">${this._esc(m.text)}</span></div>`;
+      const img = m.image ? `<img class="chat-img" src="${this._esc(m.image)}" alt="shared image">` : "";
+      return `<div class="${cls}"><span class="chat-who">${who}</span>${img}<span class="chat-text">${this._esc(m.text)}</span></div>`;
     }).join("");
     const typing = this._chatBusy
       ? `<div class="chat-msg chat-jarvis chat-typing"><span class="chat-who">JARVIS</span><span class="chat-text">…</span></div>`
@@ -2914,25 +4613,39 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (this._chatBusy) return;
     const input = this.shadowRoot?.getElementById("chat-input");
     const text = (input?.value || "").trim();
-    if (!text) return;
+    const image = this._pendingImage;           // {dataUrl, name} or null (M18)
+    if (!text && !image) return;
     if (input) input.value = "";
-    this._chatMessages.push({ role: "user", text });
+    this._chatMessages.push({ role: "user", text, image: image?.dataUrl });
+    this._pendingImage = null;
+    this._renderPendingImage();
     this._chatBusy = true;
     this._refreshChat();
     try {
-      const payload = {
-        type: "conversation/process",
-        text,
-        language: this._hass?.language || undefined,
-      };
-      const agent = this._jarvisAgentId();
-      if (agent) payload.agent_id = agent;
-      if (this._chatConvId) payload.conversation_id = this._chatConvId;
-      const res = await this._hass.callWS(payload);
-      this._chatConvId = res?.conversation_id || this._chatConvId;
-      const reply = res?.response?.speech?.plain?.speech
-        || "(JARVIS returned no text.)";
-      this._chatMessages.push({ role: "jarvis", text: reply });
+      if (image) {
+        // Photo question (M18 gap 10): route to the Vision role. The image is
+        // request-scoped — the backend holds it only for this one turn.
+        const res = await this._hass.callWS({
+          type: "jarvis/vision_chat",
+          image: image.dataUrl,
+          text: text || undefined,
+        });
+        this._chatMessages.push({ role: "jarvis", text: res?.response || "(JARVIS returned no text.)" });
+      } else {
+        const payload = {
+          type: "conversation/process",
+          text,
+          language: this._hass?.language || undefined,
+        };
+        const agent = this._jarvisAgentId();
+        if (agent) payload.agent_id = agent;
+        if (this._chatConvId) payload.conversation_id = this._chatConvId;
+        const res = await this._hass.callWS(payload);
+        this._chatConvId = res?.conversation_id || this._chatConvId;
+        const reply = res?.response?.speech?.plain?.speech
+          || "(JARVIS returned no text.)";
+        this._chatMessages.push({ role: "jarvis", text: reply });
+      }
     } catch (err) {
       this._chatMessages.push({
         role: "error",
@@ -2945,6 +4658,56 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }
   }
 
+  // Stage an image for the next chat send (M18 gap 10). Reads the file as a data
+  // URL, caps the size client-side, and shows a small preview the user can clear.
+  _onChatImagePick(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type || "")) {
+      this._chatMessages.push({ role: "error", text: "That file isn't an image." });
+      this._refreshChat();
+      return;
+    }
+    const MAX = 8 * 1024 * 1024;
+    if (file.size > MAX) {
+      this._chatMessages.push({ role: "error", text: "That image is too large (limit 8 MB)." });
+      this._refreshChat();
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      this._pendingImage = { dataUrl: String(reader.result || ""), name: file.name || "image" };
+      this._renderPendingImage();
+    };
+    reader.onerror = () => {
+      this._chatMessages.push({ role: "error", text: "Couldn't read that image." });
+      this._refreshChat();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // The 📷 attach control, shown only when photo input is enabled (M18 gap 10).
+  // Returned as a built string (not an inline template ternary) so the chat-tab
+  // block stays a single clean template literal.
+  _chatAttachControls() {
+    if (this._data()?.config?.photo_chat_enabled === false) return "";
+    const dis = this._chatBusy ? "disabled" : "";
+    return '<input id="chat-image-file" class="chat-image-file" type="file" accept="image/*" hidden>'
+      + '<button id="chat-attach" class="chat-attach-btn" ' + dis
+      + ' title="Share a photo to ask about it">\u{1F4F7}</button>';
+  }
+
+  _renderPendingImage() {
+    const strip = this.shadowRoot?.getElementById("chat-attach-preview");
+    if (!strip) return;
+    if (!this._pendingImage) { strip.innerHTML = ""; strip.style.display = "none"; return; }
+    strip.style.display = "flex";
+    strip.innerHTML = `<img class="chat-attach-thumb" src="${this._esc(this._pendingImage.dataUrl)}" alt="attached">`
+      + `<span class="chat-attach-name">${this._esc(this._pendingImage.name)}</span>`
+      + `<button id="chat-attach-clear" class="chat-attach-clear" title="Remove">\u00d7</button>`;
+    const clr = this.shadowRoot?.getElementById("chat-attach-clear");
+    if (clr) clr.addEventListener("click", () => { this._pendingImage = null; this._renderPendingImage(); });
+  }
+
   _render() {
     let body;
     try {
@@ -2954,6 +4717,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       body = '<div class="panel"><div class="head"><span>Panel error</span></div>'
         + '<div class="appliance-intro">JARVIS hit an error while drawing this page \u2014 usually a stale entity still referenced in configuration. The details are in your browser console (F12). Reloading often clears it; if not, please report the console error.</div></div>';
     }
+    this._destroyHouse3dWeather();
     this.shadowRoot.innerHTML = this._styles() + body;
     // Stamp each Settings card with its section BEFORE localization rewrites the
     // heading text — otherwise a translated UI can't be matched back to a section.
@@ -2971,6 +4735,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
 
   _updateLiveValues() {
     this._updateClock();
+    if (this._currentTab === 'residence') this._syncHouse3dWeather();
   }
 
   _updateClock() {
@@ -3165,15 +4930,273 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <button class="toggle-btn" type="button" data-fast-test
                 title="List the fast provider's models and check the fast model is there. Never downloads anything.">Test fast model</button>
         <span class="fast-chat-test-result" data-fast-test-result></span>
+      </div>`;
+  }
+
+  // These feature areas used to be appended to _fastChatRows, which dropped them
+  // in as direct children of the AI-models .model-row grid (110px / 135px / 1fr).
+  // Every toggle, field and entity picker was crushed into one of those narrow
+  // tracks and then clipped by the card's overflow:hidden — the cramped,
+  // overlapping, cut-off Settings panel. They are their own concerns, so they
+  // render as their own full-width Settings panels (grouped by theme) instead.
+  // Pure relocation: identical markup, data-cfg-keys and delegated wiring, no
+  // behaviour change — only where in the DOM the rows live.
+  _featurePanels(cfg) {
+    const c = cfg || {};
+    return `
+      <div class="panel feature-panel">
+        <div class="head"><span>Conversation</span><span class="side">CHAT</span></div>
+        <div class="toggle-list">
+          ${this._reflexRows(c)}
+          ${this._visualRows(c)}
+          ${this._interpreterRows(c)}
+          ${this._aiTaskRows(c)}
+          ${this._confirmPushRow(c)}
+        </div>
       </div>
-      ${this._reflexRows(cfg)}
-      ${this._visualRows(cfg)}
-      ${this._listsRows(cfg)}
-      ${this._timersRows(cfg)}
-      ${this._upkeepRows(cfg)}
-      ${this._callAnnouncerRows(cfg)}
-      ${this._visitorRows(cfg)}
-      ${this._interpreterRows(cfg)}`;
+      <div class="panel feature-panel">
+        <div class="head"><span>Calls &amp; Door</span><span class="side">CALLS</span></div>
+        <div class="toggle-list">
+          ${this._callAnnouncerRows(c)}
+          ${this._answerCallsRows(c)}
+          ${this._proactiveCommsRow(c)}
+          ${this._visitorRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>Household</span><span class="side">HOME</span></div>
+        <div class="toggle-list">
+          ${this._listsRows(c)}
+          ${this._timersRows(c)}
+          ${this._upkeepRows(c)}
+          ${this._whatifRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>Awareness</span><span class="side">SENSE</span></div>
+        <div class="toggle-list">
+          ${this._photoChatRows(c)}
+          ${this._cameraEventsRows(c)}
+          ${this._networkRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>Devices</span><span class="side">GEAR</span></div>
+        <div class="toggle-list">
+          ${this._exposureGuardRow(c)}
+          ${this._robotsRows(c)}
+          ${this._workshopRows(c)}
+          ${this._carRows(c)}
+        </div>
+      </div>
+      <div class="panel feature-panel">
+        <div class="head"><span>3D Weather</span><span class="side">SKY</span></div>
+        <div class="toggle-list">
+          ${this._weather3dRows(c)}
+        </div>
+      </div>`;
+  }
+
+  // 3D Residence weather overlay — Tier 4: a localized forecast time-scrubber on
+  // the live weather overlay, plus optional local-sensor overrides that refine
+  // the "now" picture. Clean-room, 100% local, display-only — no actuation, no
+  // external services (the forecast comes from your own weather entity).
+  _weather3dRows(cfg) {
+    const scrubOn = !(cfg && cfg.weather3d_forecast_scrubber === false);
+    const shadowOn = !(cfg && cfg.weather3d_sun_shadows === false);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Forecast time-scrubber</span>
+        <span class="toggle-desc">On the 3D Residence weather overlay (the ☁ Weather / Wx view), show a slider that scrubs through the coming hours so you can preview how the sky, clouds and precipitation change — drawn from your weather entity's own hourly forecast, with no external services. On by default.</span>
+        <button class="toggle-btn ${scrubOn ? 'on' : 'off'}" data-cfg-key="weather3d_forecast_scrubber" data-cfg-val="${scrubOn ? 'false' : 'true'}">${scrubOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row">
+        <span class="toggle-label">Sun-position shadows</span>
+        <span class="toggle-desc">Cast a soft ground shadow from the sun's real position (azimuth and elevation from sun.sun) across the 3D Residence — long and raking near sunrise and sunset, short at midday, and fading out under heavy cloud or at night. Local only, no external services. On by default.</span>
+        <button class="toggle-btn ${shadowOn ? 'on' : 'off'}" data-cfg-key="weather3d_sun_shadows" data-cfg-val="${shadowOn ? 'false' : 'true'}">${shadowOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row">
+        <label>Weather entity <span class="mode-bind-sub">leave empty to auto-pick (weather.home, then forecast_home, then the first available)</span></label>
+        ${this._renderEntityMulti('weather3d_weather_entity', (cfg && cfg.weather3d_weather_entity), { domain: 'weather', placeholder: 'type to find a weather entity…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local cloud-cover sensor <span class="mode-bind-sub">optional — a local % sensor to override the forecast's cloudiness for the live view</span></label>
+        ${this._renderEntityMulti('weather3d_cloud_sensor', (cfg && cfg.weather3d_cloud_sensor), { domain: 'sensor', placeholder: 'type to find a cloud sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local precipitation sensor <span class="mode-bind-sub">optional — a local rain/snow rate sensor (mm/h etc.) to override the live precipitation</span></label>
+        ${this._renderEntityMulti('weather3d_precip_sensor', (cfg && cfg.weather3d_precip_sensor), { domain: 'sensor', placeholder: 'type to find a precipitation sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local wind sensor <span class="mode-bind-sub">optional — a local wind-speed sensor to override the live wind</span></label>
+        ${this._renderEntityMulti('weather3d_wind_sensor', (cfg && cfg.weather3d_wind_sensor), { domain: 'sensor', placeholder: 'type to find a wind sensor…' })}
+      </div>
+      <div class="cfg-row">
+        <label>Local illuminance sensor <span class="mode-bind-sub">optional — an outdoor lux sensor to grade the scene's brightness (overcast dimmer, full sun brighter)</span></label>
+        ${this._renderEntityMulti('weather3d_illuminance_sensor', (cfg && cfg.weather3d_illuminance_sensor), { domain: 'sensor', placeholder: 'type to find an illuminance sensor…' })}
+      </div>`;
+  }
+
+  // Car (M19 gap 12): JARVIS reads the car's status (charge/fuel, range, lock,
+  // charging, open doors/windows, location) on request, and — suggestion-first,
+  // never actuating on its own — can offer to pre-condition the cabin before a
+  // calendar departure. Status read on by default; the proactive offer off.
+  _carRows(cfg) {
+    const statusOn = !(cfg && cfg.car_status_enabled === false);
+    const preOn = !!(cfg && cfg.car_preconditioning_enabled);
+    const lead = (cfg && cfg.car_precondition_lead_minutes != null) ? cfg.car_precondition_lead_minutes : 10;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Car status</span>
+        <span class="toggle-desc">Let JARVIS answer about the car — its charge or fuel level, range, whether it's locked, plugged in or charging, a door or window left open, and where it is. Read-only: JARVIS reports; it never locks, starts, or changes the car. Works with Tesla, BMW, Kia/Hyundai, VW, Volvo, FordPass and the like. On by default.</span>
+        <button class="toggle-btn ${statusOn ? 'on' : 'off'}" data-cfg-key="car_status_enabled" data-cfg-val="${statusOn ? 'false' : 'true'}">${statusOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${statusOn ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Suggest pre-conditioning before a trip</span>
+        <span class="toggle-desc">Before a calendar event you'll drive to, JARVIS offers to warm or cool the car's cabin so it's comfortable when you leave. It only asks — it never starts the climate on its own; say yes and it will. Off by default.</span>
+        <button class="toggle-btn ${preOn ? 'on' : 'off'}" data-cfg-key="car_preconditioning_enabled" data-cfg-val="${preOn ? 'false' : 'true'}">${preOn ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${preOn ? '' : 'style="opacity:.5"'}>
+        <label>Pre-condition this many minutes before leaving <span class="cfg-sub">how long the cabin needs to get comfortable</span></label>
+        <input class="cfg-field cfg-num" type="number" min="1" max="120" step="1" data-cfg-key="car_precondition_lead_minutes" value="${lead}" placeholder="10">
+      </div>
+      <div class="cfg-row" ${statusOn ? '' : 'style="opacity:.5"'}>
+        <label>Car entities <span class="mode-bind-sub">leave empty to auto-detect your vehicle's sensors, tracker, lock and climate</span></label>
+        ${this._renderEntityMulti('car_entities', (cfg && cfg.car_entities), { placeholder: 'type to find a car entity…' })}
+      </div>`;
+  }
+
+  // Workshop watch (M19 gap 12): a 3D printer runs longest unattended and fails
+  // most expensively. JARVIS reads the printer's state/progress sensors and speaks
+  // up on a finish, a failure (with a look at the print-bed camera) or a pause;
+  // ongoing progress rides your briefing, not an interruption. Off by default.
+  _workshopRows(cfg) {
+    const on = !!(cfg && cfg.workshop_alerts_enabled);
+    const cam = !(cfg && cfg.workshop_camera_check === false);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Workshop / 3D-printer alerts</span>
+        <span class="toggle-desc">Let JARVIS watch your 3D printer and speak up on the moments that matter — a finished print, a failure, a pause — and stay quiet while it runs. Ongoing progress shows up in your briefing instead of interrupting. Works with OctoPrint, Moonraker/Klipper, Bambu, PrusaLink and the like. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="workshop_alerts_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="toggle-row" ${on ? '' : 'style="opacity:.5"'}>
+        <span class="toggle-label">Look at the camera on a failure</span>
+        <span class="toggle-desc">When a print fails, snapshot the print-bed camera and add a one-line description of what's there — a detached print, spaghetti, or a clear bed. Needs a camera pointed at the bed and a vision model; skipped cleanly if either is missing.</span>
+        <button class="toggle-btn ${cam ? 'on' : 'off'}" data-cfg-key="workshop_camera_check" data-cfg-val="${cam ? 'false' : 'true'}">${cam ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Printer entities <span class="mode-bind-sub">leave empty to auto-detect your printer's state and progress sensors</span></label>
+        ${this._renderEntityMulti('workshop_printer_entities', (cfg && cfg.workshop_printer_entities), { domain: 'sensor', placeholder: 'type to find a printer sensor…' })}
+      </div>`;
+  }
+
+  // Robot fleet guard (M19 gap 12): vacuums and mowers are one class. With the
+  // guard on (default), JARVIS won't send a robot into a room that looks occupied
+  // or to a room it just sent another robot to; the owner can still say "send it
+  // anyway" for one dispatch. Turning this off removes both guards.
+  // Household what-if (M20 gap 15): estimate the energy/comfort effect of a
+  // thermostat change ("drop the heat 3°C tonight") from the home's own recorded
+  // outdoor temperature — answered as a range with its data window, never applied.
+  // Read-only and offline. On by default; the owner can point it at a specific
+  // thermostat / outdoor sensor, or leave them to auto-detect.
+  _whatifRows(cfg) {
+    const on = !(cfg && cfg.whatif_enabled === false);
+    const minH = (cfg && cfg.whatif_min_hours != null) ? cfg.whatif_min_hours : 48;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Household what-if estimates</span>
+        <span class="toggle-desc">Let JARVIS estimate the effect of a change before you make it, from your home's own recorded history — a thermostat setback ("what if I drop the heat 3 degrees tonight?") from outdoor temperature, or moving an appliance ("what if I run the dishwasher at 2am?") from whole-home power and your peak threshold. Answers come with a range and the data window behind them, back-tested against your own recent history so the range covers how far past estimates actually landed, and say "not enough data" rather than guess. Read-only: it only estimates and offers the change, it never touches the thermostat or schedules anything. On by default. (Appliances and the power meter are set in Settings → Energy.)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="whatif_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Thermostat <span class="mode-bind-sub">leave empty to auto-detect your climate entity</span></label>
+        ${this._renderEntityMulti('whatif_indoor_entity', (cfg && cfg.whatif_indoor_entity), { domain: 'climate', placeholder: 'type to find a thermostat…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Outdoor temperature source <span class="mode-bind-sub">leave empty to auto-detect an outdoor sensor or weather entity</span></label>
+        ${this._renderEntityMulti('whatif_outdoor_entity', (cfg && cfg.whatif_outdoor_entity), { placeholder: 'type to find an outdoor temperature…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Minimum history to answer (hours) <span class="cfg-sub">below this much recorded outdoor history, JARVIS says "not enough data"</span></label>
+        <input class="cfg-field cfg-num" type="number" min="6" max="720" step="6" data-cfg-key="whatif_min_hours" value="${minH}" placeholder="48">
+      </div>`;
+  }
+
+  _robotsRows(cfg) {
+    const on = !(cfg && cfg.robot_area_guard_enabled === false);
+    const alerts = !!(cfg && cfg.robot_alerts_enabled);
+    const away = !!(cfg && cfg.robot_clean_when_away);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="When on (default), JARVIS won't start a robot vacuum or mower in a room that looks occupied, or send a second robot to a room it just dispatched one to. You can always override a single run by saying 'send it anyway'. Turn off to remove both guards.">Robot fleet safety guard (occupancy + no-overlap)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="robot_area_guard_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row">
+        <span title="When on, JARVIS speaks up once when a vacuum or mower needs you — an error, stuck, or a full bin. Off by default.">Robot alerts (stuck / bin-full / error)</span>
+        <button class="toggle-btn ${alerts ? 'on' : 'off'}" data-cfg-key="robot_alerts_enabled" data-cfg-val="${alerts ? 'false' : 'true'}">${alerts ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row">
+        <span title="When on, JARVIS offers to run the vacuum once everyone has left the house. It only asks — it never starts a robot on its own. Off by default.">Offer to clean when everyone leaves</span>
+        <button class="toggle-btn ${away ? 'on' : 'off'}" data-cfg-key="robot_clean_when_away" data-cfg-val="${away ? 'false' : 'true'}">${away ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Camera-event perception (M18 gap 21): read a camera's own detections — a
+  // person, vehicle, line-crossing or doorbell press exposed as event.* entities
+  // — into JARVIS's awareness at zero model cost, de-duplicated against the vision
+  // narration. Off by default; the owner points it at their camera event entities.
+  _cameraEventsRows(cfg) {
+    const on = !!(cfg && cfg.camera_events_enabled);
+    const dedup = (cfg && cfg.camera_event_dedup_seconds != null) ? cfg.camera_event_dedup_seconds : 120;
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Camera-event awareness</span>
+        <span class="toggle-desc">Let JARVIS notice your cameras' own detections — a person, a vehicle, a line-crossing, a doorbell press that your camera exposes as an event entity — as a free perception signal, so "what happened outside?" and your briefing can mention it even when the vision model never ran. De-duplicated against the camera narration. Read-only. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="camera_events_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Camera event entities <span class="mode-bind-sub">leave empty to auto-detect motion/doorbell/person/vehicle event entities</span></label>
+        ${this._renderEntityMulti('camera_event_entities', (cfg && cfg.camera_event_entities), { domain: 'event', placeholder: 'type to find a camera event entity…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>De-duplicate window (seconds) <span class="cfg-sub">suppress a detection the camera narration already covered, and repeats within this window</span></label>
+        <input class="cfg-field cfg-num" type="number" min="5" max="3600" step="5" data-cfg-key="camera_event_dedup_seconds" value="${dedup}" placeholder="120">
+      </div>`;
+  }
+
+  // Network awareness (M18 gap 11): read the owner's network monitor's findings
+  // (new device, unusual destination, blocked/isolated host) into briefings and
+  // the network_status tool. Read-only — JARVIS reports; the monitor acts. Off
+  // by default; the owner points it at their monitor's entities.
+  _networkRows(cfg) {
+    const on = !!(cfg && cfg.network_awareness_enabled);
+    const prefix = (cfg && cfg.network_finding_prefix) || 'sentinel';
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Network awareness</span>
+        <span class="toggle-desc">Let JARVIS read what your network monitor (a Sentinel/AdGuard add-on, router, Pi-hole or IDS) finds — a new device, an unusual destination, a blocked host — into your briefing and a "what's on the network?" answer. Read-only: JARVIS reports; your monitor acts. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="network_awareness_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Finding entities <span class="mode-bind-sub">the sensors your monitor exposes for findings</span></label>
+        ${this._renderEntityMulti('network_finding_entities', (cfg && cfg.network_finding_entities), { placeholder: 'type to find a monitor sensor…' })}
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Auto-detect by name <span class="cfg-sub">also read any sensor whose name contains this (e.g. your add-on's name)</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="network_finding_prefix" value="${this._esc(prefix)}" placeholder="sentinel">
+      </div>`;
+  }
+
+  // Photo input (M18 gap 10): share a picture in the chat tab and ask about it.
+  // The image is routed to the Vision role and held only for that one turn —
+  // never stored, so another resident can't retrieve it later. On by default.
+  _photoChatRows(cfg) {
+    const on = !(cfg && cfg.photo_chat_enabled === false);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS answer questions about a photo you share in the Chat tab ('what kind of plant is this?', 'read me this label'). A 📷 button appears next to the chat box. The image is sent to your Vision model and kept only for that one answer — never stored, so no one else can retrieve it. Default on.">Photo input (ask about a picture)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="photo_chat_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
   }
 
   // Interpreter mode (M16): two-language live interpreting for a visitor or call.
@@ -3192,6 +5215,61 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <span title="End interpreting automatically after this many seconds with nothing said.">Interpreter timeout (seconds)</span>
         <input class="cfg-field cfg-num" type="number" min="30" max="3600" step="10"
                data-cfg-key="interpreter_timeout_s" value="${to}" placeholder="180">
+      </div>`;
+  }
+
+  // AI Task provider (M21, gap 19): expose JARVIS as a Home Assistant AI Task
+  // entity so automations/scripts/dashboards can use it for structured data and
+  // yes/no evaluations — your one AI inside automations, instead of a second
+  // integration. Data runs on your local model (works offline); image generation
+  // appears only when a cloud image provider is set. It generates data only — no
+  // conversation, and it can never control a device. Off by default.
+  _aiTaskRows(cfg) {
+    const on = !!(cfg && cfg.ai_task_enabled);
+    const img = (cfg && cfg.ai_task_image_provider != null) ? cfg.ai_task_image_provider : '';
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">AI Task provider (AI inside automations)</span>
+        <span class="toggle-desc">Register JARVIS as a Home Assistant AI Task entity so your automations, scripts and dashboard can hand it a job — structured data ("return {high, low} for tomorrow") or a yes/no about text or a camera snapshot — using your one house AI instead of adding a second integration. The data and evaluate paths run on your local model, so they work with every cloud provider down. It only generates data: it holds no conversation and can never control a device, run a scene or call a service. An automation has no requester, so a camera snapshot of a private room (bedroom/bathroom) is refused. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="ai_task_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="cfg-row" ${on ? '' : 'style="opacity:.5"'}>
+        <label>Image generation provider <span class="cfg-sub">leave blank for data-only (local). Type openai or gemini to offer generate_image with that provider's key, or openai:model-name to pick the model.</span></label>
+        <input class="cfg-field" type="text" data-cfg-key="ai_task_image_provider" value="${this._esc(img)}" placeholder="(none — data only)">
+      </div>`;
+  }
+
+  // Assist-exposure guard: restrict JARVIS to acting only on entities you have
+  // exposed to Assist (Settings → Voice assistants → Expose). A security control
+  // that shrinks the blast radius if a prompt-injection or a compromised turn
+  // ever tries to actuate something — JARVIS can still SEE and talk about any
+  // entity, but control/press/vacuum/bulk actions refuse anything you haven't
+  // explicitly exposed. Off by default so nothing changes until you turn it on.
+  _exposureGuardRow(cfg) {
+    const on = !!(cfg && cfg.restrict_agent_to_exposed_entities);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Only control entities exposed to Assist</span>
+        <span class="toggle-desc">Limit what JARVIS can actuate to the entities you've exposed to Assist (Home Assistant → Settings → Voice assistants → Expose). JARVIS can still see and talk about every entity, but turning things on/off, pressing buttons, sending a vacuum and bulk actions will refuse any entity you haven't exposed — so a prompt-injection or a hijacked turn can't reach devices you never meant to hand it. Scenes and scripts are not filtered (people often keep those unexposed on purpose). Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="restrict_agent_to_exposed_entities" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Actionable confirmation pushes (#857): when JARVIS asks for your own yes
+  // before a gated action — calling a number that isn't a saved contact, or a
+  // home-administration change — also send a mobile push with Yes/No buttons, so
+  // you can decide from the notification instead of opening the chat to type
+  // "yes". Needs the Home Assistant Companion app and your notify service set
+  // below. A tap keeps every existing safeguard: it only resolves that one
+  // pending question, must come from your signed-in app, is single-use, and
+  // expires with the question. Spoken/typed "yes" still works. Off by default.
+  _confirmPushRow(cfg) {
+    const on = !!(cfg && cfg.confirm_push_actions);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Yes/No buttons on confirmation pushes</span>
+        <span class="toggle-desc">When JARVIS needs your own yes before a sensitive action — calling a number that isn't a saved contact, or changing your Home Assistant setup — it also sends a push notification with Yes and No buttons, so you can answer from your phone without opening the chat. Requires the Home Assistant Companion app and a notify service (set under Notifications). Tapping Yes or No resolves only that one pending question, must come from your signed-in app, is single-use, and expires with the question; saying or typing "yes" still works too. Off by default.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="confirm_push_actions" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
       </div>`;
   }
 
@@ -3242,6 +5320,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // quiet in-home check-in first ("are you all right?") and only escalates via the
   // emergency contacts above if no one answers. Missing/dead sensors are reported
   // honestly, never read as "all fine". Supplementary, non-medical, off by default.
+  // Home administration WRITE tier (M22, gap 20): let JARVIS change the HA setup
+  // itself by voice — create/rename an area or floor, create a label, hide an
+  // entity. Owner-gated, default OFF, confirmed before each change, journalled.
+  // Hard exclusions hold even with it on: no deleting anything, no credential
+  // changes, no hiding/disabling a safety device, no self-modifying JARVIS.
+  _homeAdminRows(cfg) {
+    const on = !!(cfg && cfg.home_admin_write_enabled);
+    return `
+      <div class="toggle-row">
+        <span class="toggle-label">Let JARVIS change the home setup (write tier)</span>
+        <span class="toggle-desc">Off by default. When on, you can ask JARVIS to reorganise Home Assistant itself &mdash; "create an area called Loft", "rename the Playroom to Studio", "add a label Holiday", "hide that sensor". Every change is read back to you and applied only after you confirm, and it's journalled. Even with this on, JARVIS will never delete an entity, device or area, never change an integration's credentials, never hide or disable a safety device (lock, alarm panel, hazard sensor), and never change its own configuration or these governance switches. Controlling devices (lights, locks, climate) does not need this &mdash; it's only for changing the setup. Owner-only: turning this on is your decision, not something JARVIS can learn to do.</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="home_admin_write_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
   _wellnessRows(cfg) {
     const on = !!(cfg && cfg.wellness_enabled);
     const morning = !!(cfg && cfg.wellness_morning_check);
@@ -3369,6 +5462,50 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <span title="Optional: the sensor attribute that holds the caller's name or number, if your setup exposes one.">Caller-id attribute (optional)</span>
         <input class="cfg-field" type="text" data-cfg-key="call_announce_caller_attribute"
                value="${(cfg && cfg.call_announce_caller_attribute) || ''}" placeholder="e.g. caller">
+      </div>`;
+  }
+
+  // Proactive calls & texts (M16): let JARVIS place a call or send a text on its
+  // own when a situation clearly calls for reaching someone — not only when you
+  // ask. Off by default (it's outbound contact that leaves the house). It never
+  // widens WHO can be reached: place_call / send_text still only reach a saved
+  // contact, the owner, or a number you've given, and never emergency numbers.
+  // The safety escalation ladder is a separate switch.
+  _proactiveCommsRow(cfg) {
+    const on = !!(cfg && cfg.proactive_comms);
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS place a call or send a text on its own when a situation clearly calls for reaching someone, instead of only when you ask. It still only reaches a saved contact, you, or a number you've given it — never a number you haven't, and never emergency/short-code numbers. Off by default. (Emergency auto-reach is the separate escalation ladder.)">Proactive calls &amp; texts (acts on its own)</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="proactive_comms" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>`;
+  }
+
+  // Answer incoming calls (M16): let JARVIS pick up and talk on an inbound VoIP/
+  // SIP call, as Home Assistant's Voice over IP agent. Off by default. A caller's
+  // identity is NOT verified (caller ID over a SIP trunk is not proof), so once
+  // answering is on the DEFAULT is converse-only: JARVIS reveals nothing about
+  // the home and can change nothing. Hearing home status, and controlling the
+  // home, are each a separate, explicit, off-by-default opt-in.
+  _answerCallsRows(cfg) {
+    const on = !!(cfg && cfg.answer_calls_enabled);
+    const info = !!(cfg && cfg.answer_calls_allow_info);
+    const ctrl = !!(cfg && cfg.answer_calls_allow_control);
+    const sub = on ? '' : 'style="opacity:.5"';
+    return `
+      <div class="model-hint model-thinking-row">
+        <span title="Let JARVIS pick up and talk on an incoming phone/SIP call, as Home Assistant's Voice over IP agent. Needs the VoIP integration wired to your gateway (see the note below). By DEFAULT a caller can only chat — JARVIS reveals nothing about your home and can change nothing, because caller ID isn't proof of who's calling. Off by default.">Answer incoming calls</span>
+        <button class="toggle-btn ${on ? 'on' : 'off'}" data-cfg-key="answer_calls_enabled" data-cfg-val="${on ? 'false' : 'true'}">${on ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${sub}>
+        <span title="Let a caller ask about the home's status — who's home, whether doors are locked, device states, the calendar. Off by default: this information is withheld from callers entirely. Caller ID over a SIP trunk is not proof of identity, so turn this on only if you accept that anyone who reaches the line can hear it.">Let callers hear home status</span>
+        <button class="toggle-btn ${info ? 'on' : 'off'}" data-cfg-key="answer_calls_allow_info" data-cfg-val="${info ? 'false' : 'true'}">${info ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint model-thinking-row" ${sub}>
+        <span title="Let a caller control the home by phone — lights, scenes, and unlocking or opening locks, doors and the garage. Strongly discouraged: caller ID is not proof of who's calling, so anyone who reaches the line could do these things. Off by default.">Let callers control devices (not advised)</span>
+        <button class="toggle-btn ${ctrl ? 'on' : 'off'}" data-cfg-key="answer_calls_allow_control" data-cfg-val="${ctrl ? 'false' : 'true'}">${ctrl ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="model-hint" ${sub}>
+        <span class="mode-bind-sub">Wiring: in the Google Voice SIP gateway add-on set <code>home_assistant_extension</code> (e.g. 200) and add it to <code>ring_on_incoming</code>; add Home Assistant's Voice over IP integration; then set that VoIP device's Assist pipeline conversation agent to JARVIS. Calls to your number then reach JARVIS.</span>
       </div>`;
   }
 
@@ -3522,6 +5659,185 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         }
       });
     });
+  }
+
+  async _loadAntigravityModels(selectEl) {
+    if (!this._hass || !selectEl) return;
+    const current = selectEl.getAttribute("data-current") || selectEl.value || "";
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/list_models", provider: "antigravity" });
+      const models = Array.isArray(res?.models) ? res.models : [];
+      let options = "";
+      if (current && !models.includes(current)) {
+        options += `<option value="${this._esc(current)}" selected>${this._esc(current)} (current)</option>`;
+      }
+      options += models.map(m => `<option value="${this._esc(m)}"${m === current ? " selected" : ""}>${this._esc(m)}</option>`).join("");
+      if (!models.length) {
+        options += `<option value="" disabled>${this._esc(res?.error || "No models returned — check API key")}</option>`;
+      }
+      options += '<option value="__custom__">✎ Custom…</option>';
+      selectEl.innerHTML = options;
+      if (current && !models.includes(current)) selectEl.value = current;
+    } catch (_) {
+      // Keep the configured model visible if the live catalog cannot be loaded.
+    }
+  }
+
+  _wireAntigravityControls() {
+    const model = this.shadowRoot?.getElementById("antigravity-model");
+    const workspace = this.shadowRoot?.getElementById("antigravity-workspace");
+    const key = this.shadowRoot?.getElementById("antigravity-api-key");
+    const saveKey = this.shadowRoot?.getElementById("antigravity-save-key");
+    const modelCustom = this.shadowRoot?.getElementById("antigravity-model-custom");
+    if (model && !model._wired) {
+      model._wired = true;
+      this._loadAntigravityModels(model);
+      model.addEventListener("change", async () => {
+        if (model.value === "__custom__") {
+          if (modelCustom) { modelCustom.style.display = ""; modelCustom.focus(); }
+          return;
+        }
+        if (!model.value) return;
+        if (modelCustom) modelCustom.style.display = "none";
+        await this._saveConfig("antigravity_model", model.value);
+        model.setAttribute("data-current", model.value);
+      });
+    }
+    if (modelCustom && !modelCustom._wired) {
+      modelCustom._wired = true;
+      modelCustom.addEventListener("change", async () => {
+        const value = modelCustom.value.trim();
+        if (!value) { this._toast("✗ A model ID is required", "err"); return; }
+        await this._saveConfig("antigravity_model", value);
+        if (model) {
+          model.setAttribute("data-current", value);
+          model.innerHTML = `<option value="${this._esc(value)}" selected>${this._esc(value)}</option><option value="__custom__">✎ Custom…</option>`;
+        }
+        modelCustom.style.display = "none";
+      });
+    }
+    if (workspace && !workspace._wired) {
+      workspace._wired = true;
+      workspace.addEventListener("change", async () => {
+        const value = workspace.value.trim();
+        if (!value) { this._toast("✗ A value is required", "err"); return; }
+        await this._saveConfig("antigravity_workspace", value);
+        await this._fetchAndRender();
+      });
+    }
+    const testButton = this.shadowRoot?.getElementById("antigravity-test");
+    const testResult = this.shadowRoot?.getElementById("antigravity-test-result");
+    if (testButton && !testButton._wired) {
+      testButton._wired = true;
+      testButton.addEventListener("click", async () => {
+        if (!this._hass) return;
+        testButton.disabled = true;
+        testButton.textContent = "Testing…";
+        if (testResult) testResult.textContent = "Checking SDK, provider response and JARVIS delegation…";
+        try {
+          const res = await this._hass.callWS({ type: "jarvis/test_antigravity" });
+          const passed = !!res?.ok;
+          if (testResult) testResult.textContent = passed
+            ? `✓ PASS — ${res.model || "Antigravity"} responded through JARVIS delegation.`
+            : `✗ FAIL (${res.stage || "unknown"}): ${res.error || "Diagnostic did not pass."}`;
+          this._toast(passed ? "✓ Antigravity pipeline test passed" : "✗ Antigravity test failed — see result", passed ? "ok" : "err");
+        } catch (err) {
+          if (testResult) testResult.textContent = "✗ Test request failed: " + (err?.message || err);
+          this._toast("✗ Antigravity test request failed", "err");
+        } finally {
+          testButton.disabled = false;
+          testButton.textContent = "Test connection & JARVIS pipeline";
+        }
+      });
+    }
+    if (saveKey && !saveKey._wired) {
+      saveKey._wired = true;
+      saveKey.addEventListener("click", async () => {
+        const value = key?.value.trim() || "";
+        if (!value || !this._hass) { this._toast("Enter a Gemini Developer API key first.", "err"); return; }
+        saveKey.disabled = true;
+        try {
+          await this._hass.callWS({ type: "jarvis/set_antigravity_key", api_key: value });
+          if (key) key.value = "";
+          // First-time setup may have loaded the model list before a key
+          // existed. Refresh it now that the credential has been saved.
+          if (model) await this._loadAntigravityModels(model);
+          this._toast("✓ Antigravity API key saved to secrets.yaml", "ok");
+        } catch (err) {
+          this._toast("✗ API key was not saved — " + (err?.message || err), "err");
+        } finally { saveKey.disabled = false; }
+      });
+    }
+  }
+
+  _wireDelegatedBackendControls() {
+    const backends = [
+      { id: "claude-backend", modelKey: "claude_backend_model", workspaceKey: "claude_backend_workspace", backend: "claude", label: "Claude" },
+      { id: "openai-backend", modelKey: "openai_backend_model", workspaceKey: "openai_backend_workspace", backend: "openai", label: "OpenAI" },
+    ];
+    for (const b of backends) {
+      const model = this.shadowRoot?.getElementById(`${b.id}-model`);
+      const workspace = this.shadowRoot?.getElementById(`${b.id}-workspace`);
+      const key = this.shadowRoot?.getElementById(`${b.id}-api-key`);
+      const saveKey = this.shadowRoot?.getElementById(`${b.id}-save-key`);
+      const testButton = this.shadowRoot?.getElementById(`${b.id}-test`);
+      const testResult = this.shadowRoot?.getElementById(`${b.id}-test-result`);
+      if (model && !model._wired) {
+        model._wired = true;
+        model.addEventListener("change", async () => {
+          const value = model.value.trim();
+          if (!value) { this._toast("✗ A model ID is required", "err"); return; }
+          await this._saveConfig(b.modelKey, value);
+        });
+      }
+      if (workspace && !workspace._wired) {
+        workspace._wired = true;
+        workspace.addEventListener("change", async () => {
+          const value = workspace.value.trim();
+          if (!value) { this._toast("✗ A value is required", "err"); return; }
+          await this._saveConfig(b.workspaceKey, value);
+          await this._fetchAndRender();
+        });
+      }
+      if (testButton && !testButton._wired) {
+        testButton._wired = true;
+        testButton.addEventListener("click", async () => {
+          if (!this._hass) return;
+          testButton.disabled = true;
+          testButton.textContent = "Testing…";
+          if (testResult) testResult.textContent = "Checking SDK, provider response and JARVIS delegation…";
+          try {
+            const res = await this._hass.callWS({ type: "jarvis/test_delegated_backend", backend: b.backend });
+            const passed = !!res?.ok;
+            if (testResult) testResult.textContent = passed
+              ? `✓ PASS — ${res.model || b.label} responded through JARVIS delegation.`
+              : `✗ FAIL (${res.stage || "unknown"}): ${res.error || "Diagnostic did not pass."}`;
+            this._toast(passed ? `✓ ${b.label} pipeline test passed` : `✗ ${b.label} test failed — see result`, passed ? "ok" : "err");
+          } catch (err) {
+            if (testResult) testResult.textContent = "✗ Test request failed: " + (err?.message || err);
+            this._toast(`✗ ${b.label} test request failed`, "err");
+          } finally {
+            testButton.disabled = false;
+            testButton.textContent = "Test connection & JARVIS pipeline";
+          }
+        });
+      }
+      if (saveKey && !saveKey._wired) {
+        saveKey._wired = true;
+        saveKey.addEventListener("click", async () => {
+          const value = key?.value.trim() || "";
+          if (!value || !this._hass) { this._toast("Enter an API key first.", "err"); return; }
+          saveKey.disabled = true;
+          try {
+            await this._hass.callWS({ type: "jarvis/set_delegated_backend_key", backend: b.backend, api_key: value });
+            if (key) key.value = "";
+            this._toast(`✓ ${b.label} API key saved to secrets.yaml`, "ok");
+          } catch (err) {
+            this._toast("✗ API key was not saved — " + (err?.message || err), "err");
+          } finally { saveKey.disabled = false; }
+        });
+      }
+    }
   }
 
   // ── Governance tab: the kernel enforce kill-switches ──────────────────────
@@ -4118,8 +6434,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <span class="side">${activeCount} ACTIVE</span>
         </div>
         <div class="goal-new">
-          <input class="goal-new-input" type="text" placeholder="Give JARVIS a goal to work toward…" maxlength="240" />
+          <textarea class="goal-new-input" rows="2" placeholder="Give JARVIS a goal to work toward… (full text is kept — no 240-char cut-off)"></textarea>
           <button class="goal-new-btn" title="Add goal">+ ADD</button>
+        </div>
+        <div class="goal-new-meta">
+          <span class="goal-new-count" title="characters">0</span>
+          <details class="goal-new-adv">
+            <summary>Advanced (optional)</summary>
+            <input class="goal-adv-title" type="text" placeholder="Short title (optional — defaults to the first line)" />
+            <div class="goal-adv-row">
+              <label>Check every <input class="goal-adv-interval" type="number" min="1" max="1440" placeholder="30" /> min</label>
+              <label>Deadline in <input class="goal-adv-deadline" type="number" min="1" placeholder="none" /> min</label>
+            </div>
+            <textarea class="goal-adv-steps" rows="3" placeholder="Steps, one per line (optional)"></textarea>
+            <div class="goal-adv-hint">Defaults when left blank: checks every 30 min, no deadline, no steps.</div>
+          </details>
         </div>
         <div class="goal-list">${rows || '<div class="goal-empty">No goals yet. Add one above, or ask JARVIS to set one.</div>'}</div>
       </div>`;
@@ -4342,16 +6671,26 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <button class="toggle-btn ${voiceOn ? 'on' : 'off'}" data-cfg-key="sip_call_send_voice" data-cfg-val="${voiceOn ? 'false' : 'true'}">${voiceOn ? 'ON' : 'OFF'}</button>
           </div>
           <div class="toggle-row">
-            <span class="toggle-label">Voice payload fields</span>
-            <span class="toggle-desc">Field names for the TTS engine, voice ID and language, when the voice is sent. Pick a common name from the menu or type your own. Defaults in the boxes match Google Voice's place_call.</span>
+            <span class="toggle-label">Call voice</span>
+            <span class="toggle-desc">The text-to-speech engine, language and voice calls speak with, listed from Home Assistant. Pick an engine, then one of its languages, then a voice for that language. "Same as JARVIS" speaks calls the way JARVIS speaks; "Engine default" leaves that choice to the engine.</span>
             <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_tts_entity_field" list="jx-dl-sip-tts" autocomplete="off" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_tts_entity_field) || '')}" placeholder="tts_entity"/>${this._fieldNameDatalist('jx-dl-sip-tts', ['tts_entity', 'entity_id', 'engine', 'tts'])}
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_voice_field" list="jx-dl-sip-voice" autocomplete="off" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_voice_field) || '')}" placeholder="voice"/>${this._fieldNameDatalist('jx-dl-sip-voice', ['voice', 'voice_id', 'voice_name'])}
-              <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_language_field" list="jx-dl-sip-language" autocomplete="off" style="max-width:120px;"
-                value="${this._esc((cfg && cfg.sip_call_language_field) || '')}" placeholder="language"/>${this._fieldNameDatalist('jx-dl-sip-language', ['language', 'lang', 'language_code', 'locale'])}
+              ${this._sipVoicePickers(cfg)}
             </span>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Voice field names</span>
+            <span class="toggle-desc">Only for a call service that names these fields differently. The defaults match Google Voice's place_call.</span>
+            <details>
+              <summary class="toggle-desc" style="cursor:pointer;">Change field names</summary>
+              <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+                <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_tts_entity_field" list="jx-dl-sip-tts" autocomplete="off" style="max-width:120px;"
+                  value="${this._esc((cfg && cfg.sip_call_tts_entity_field) || '')}" placeholder="tts_entity"/>${this._fieldNameDatalist('jx-dl-sip-tts', ['tts_entity', 'entity_id', 'engine', 'tts'])}
+                <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_voice_field" list="jx-dl-sip-voice" autocomplete="off" style="max-width:120px;"
+                  value="${this._esc((cfg && cfg.sip_call_voice_field) || '')}" placeholder="voice"/>${this._fieldNameDatalist('jx-dl-sip-voice', ['voice', 'voice_id', 'voice_name'])}
+                <input class="cfg-field cfg-text" type="text" data-cfg-key="sip_call_language_field" list="jx-dl-sip-language" autocomplete="off" style="max-width:120px;"
+                  value="${this._esc((cfg && cfg.sip_call_language_field) || '')}" placeholder="language"/>${this._fieldNameDatalist('jx-dl-sip-language', ['language', 'lang', 'language_code', 'locale'])}
+              </span>
+            </details>
           </div>
           <div class="toggle-row">
             <span class="toggle-label">Caller ID</span>
@@ -4395,6 +6734,76 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>`;
   }
 
+  // Call voice pickers (sip_call_tts_engine/_language/_voice). Every choice
+  // comes from Home Assistant: the engines are its tts.* entities, the
+  // languages come from tts/engine/get and the voices from tts/engine/voices.
+  // Language and voice lists load once per engine/language and are cached, so
+  // a re-render draws them straight away; _wireSip fills them on first load.
+  _sipVoicePickers(cfg) {
+    const engine = String((cfg && cfg.sip_call_tts_engine) || '');
+    const lang = String((cfg && cfg.sip_call_tts_language) || '');
+    const voice = String((cfg && cfg.sip_call_tts_voice) || '');
+    const engineSel = `<select class="cfg-field" data-sip-voice="engine" style="max-width:180px;">${this._ttsEntityOptions(engine, { placeholder: 'Same as JARVIS' })}</select>`;
+    const langSel = `<select class="cfg-field" data-sip-voice="language" style="max-width:160px;"${engine ? '' : ' disabled'}>${this._sipLanguageOptions(engine, lang)}</select>`;
+    const voiceSel = `<select class="cfg-field" data-sip-voice="voice" style="max-width:200px;"${engine && lang ? '' : ' disabled'}>${this._sipVoiceOptions(engine, lang, voice)}</select>`;
+    return engineSel + langSel + voiceSel;
+  }
+
+  _sipLanguageOptions(engine, selected) {
+    if (!engine) return '<option value="">Same as JARVIS</option>';
+    const cache = (this._sipTtsLangs || {})[engine];
+    const langs = Array.isArray(cache) ? cache.slice() : [];
+    if (selected && !langs.includes(selected)) langs.unshift(selected);
+    const head = '<option value=""' + (!selected ? ' selected' : '') + '>' + (cache === undefined ? 'Loading languages…' : 'Engine default') + '</option>';
+    return head + langs.map(l => '<option value="' + this._esc(l) + '"' + (l === selected ? ' selected' : '') + '>' + this._esc(l) + '</option>').join('');
+  }
+
+  _sipVoiceOptions(engine, lang, selected) {
+    if (!engine) return '<option value="">Same as JARVIS</option>';
+    if (!lang) return '<option value="">Engine default (pick a language to choose a voice)</option>';
+    const cache = (this._sipTtsVoices || {})[engine + '|' + lang];
+    const voices = Array.isArray(cache) ? cache.slice() : [];
+    if (selected && !voices.some(v => v.voice_id === selected)) voices.unshift({ voice_id: selected, name: selected });
+    const head = '<option value=""' + (!selected ? ' selected' : '') + '>' + (cache === undefined ? 'Loading voices…' : (voices.length ? 'Engine default' : 'Engine default (no voices listed)')) + '</option>';
+    return head + voices.map(v => '<option value="' + this._esc(v.voice_id) + '"' + (v.voice_id === selected ? ' selected' : '') + '>' + this._esc(v.name || v.voice_id) + '</option>').join('');
+  }
+
+  // Load the language and voice lists the call voice pickers need, then redraw
+  // just those two selects. A list that fails to load is cached as empty, so the
+  // picker falls back to "Engine default" instead of retrying on every render.
+  async _sipLoadVoiceLists(root, cfg) {
+    if (!this._hass || !root) return;
+    const engine = String((cfg && cfg.sip_call_tts_engine) || '');
+    const lang = String((cfg && cfg.sip_call_tts_language) || '');
+    if (!engine) return;
+    this._sipTtsLangs = this._sipTtsLangs || {};
+    this._sipTtsVoices = this._sipTtsVoices || {};
+    if (this._sipTtsLangs[engine] === undefined) {
+      try {
+        const res = await this._hass.callWS({ type: 'tts/engine/get', engine_id: engine });
+        const langs = (res && res.provider && res.provider.supported_languages) || [];
+        this._sipTtsLangs[engine] = Array.from(new Set(langs.map(String))).sort();
+      } catch (_) {
+        this._sipTtsLangs[engine] = [];
+      }
+      const el = root.querySelector('select[data-sip-voice="language"]');
+      if (el) el.innerHTML = this._sipLanguageOptions(engine, lang);
+    }
+    const key = engine + '|' + lang;
+    if (lang && this._sipTtsVoices[key] === undefined) {
+      try {
+        const res = await this._hass.callWS({ type: 'tts/engine/voices', engine_id: engine, language: lang });
+        this._sipTtsVoices[key] = ((res && res.voices) || [])
+          .filter(v => v && v.voice_id)
+          .map(v => ({ voice_id: String(v.voice_id), name: String(v.name || v.voice_id) }));
+      } catch (_) {
+        this._sipTtsVoices[key] = [];
+      }
+      const el = root.querySelector('select[data-sip-voice="voice"]');
+      if (el) el.innerHTML = this._sipVoiceOptions(engine, lang, String((cfg && cfg.sip_call_tts_voice) || ''));
+    }
+  }
+
   _wireSip(root) {
     if (!root || !this._hass) return;
     const saveBtn = root.querySelector("#sip-pw-save");
@@ -4421,6 +6830,30 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       clearBtn._wired = true;
       clearBtn.addEventListener("click", () => setSecret(""));
     }
+    // Call voice pickers: changing the engine clears the language and voice,
+    // and changing the language clears the voice, because each list belongs to
+    // the choice before it.
+    const cfg = (this._data && this._data().config) || {};
+    root.querySelectorAll('select[data-sip-voice]').forEach(el => {
+      if (el._wired) return;
+      el._wired = true;
+      el.addEventListener('change', async () => {
+        const which = el.getAttribute('data-sip-voice');
+        const value = el.value;
+        if (which === 'engine') {
+          await this._saveConfig('sip_call_tts_engine', value);
+          await this._saveConfig('sip_call_tts_language', '');
+          await this._saveConfig('sip_call_tts_voice', '');
+        } else if (which === 'language') {
+          await this._saveConfig('sip_call_tts_language', value);
+          await this._saveConfig('sip_call_tts_voice', '');
+        } else {
+          await this._saveConfig('sip_call_tts_voice', value);
+        }
+        await this._fetchAndRender();
+      });
+    });
+    this._sipLoadVoiceLists(root, cfg);
     const probeBtn = root.querySelector("#sip-probe-btn");
     if (probeBtn && !probeBtn._wired) {
       probeBtn._wired = true;
@@ -4568,16 +7001,28 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _getFloorPlan() {
     // Dashboard view: always reads from saved config (NOT _editingPlan)
     const d = this._data();
+    let plan = null;
     try {
       const raw = d.config?.floor_plan_rooms;
       if (raw) {
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (parsed && typeof parsed === 'object' && Object.keys(parsed).length) {
-          return parsed;
+          plan = parsed;
         }
       }
     } catch (_) {}
-    return this._defaultFloorPlan();
+    if (!plan) plan = this._defaultFloorPlan();
+    // #886: "Basement: NO" (has_basement === false) must apply to the floor-plan
+    // sketch, 3D model, camera cones and area estimate too — not just the
+    // Residence/Kiosk floor tabs. Strip the basement floor from a shallow copy
+    // so the saved floor_plan_rooms is never mutated. _getEditingPlan() clones
+    // from here, so the editor tabs and working copy inherit this.
+    if (d.config?.has_basement === false) {
+      plan = Object.assign({}, plan);
+      delete plan.bsmt;
+      delete plan.basement;
+    }
+    return plan;
   }
 
   // Placed openings (windows/doors) — v7.94.0. Parallel to the room plan.
@@ -4668,7 +7113,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _setProperty(pts) { this._editingProperty = pts; }
   _propPathD(pts) { return pts.map((p, k) => (k ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ') + ' Z'; }
   _floorBelow(floor) { return ({ 'attic': '2f', '2f': '1f', '1f': 'bsmt' })[floor] || null; }
-  _floorAbove(floor) { return ({ 'bsmt': '1f', '1f': '2f', '2f': 'attic' })[floor] || null; }
+  _floorsAbove(floor) { const ORDER = ['bsmt', '1f', '2f', 'attic']; const i = ORDER.indexOf(floor); return i < 0 ? [] : ORDER.slice(i + 1); }
 
   // ---------- opening anchors: a window/door sits on a wall EDGE ----------
   // An opening anchors to an edge of a room's polygon — or, with no room
@@ -5089,6 +7534,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return out;
   }
   _house3dPlan() { return this._planToFeet(this._getFloorPlan()); }
+  // 1f outdoor rooms (driveway, garden) as FEET rects — _planToFeet drops
+  // them from the model plan, but garage-door placement needs the driveway
+  // edge they border.
+  _outdoorRects1f(rawPlan) {
+    const FT = 0.2;
+    return (((rawPlan || {})['1f'] || {}).rooms || [])
+      .filter(r => r.type === 'outdoor')
+      .map(r => ({ x: (r.x || 0) * FT, y: (r.y || 0) * FT, w: (r.w || 0) * FT, d: (r.h || 0) * FT, name: r.name || '' }));
+  }
 
   // Placed openings -> feet, with open/closed resolved from each mapped sensor
   // (v7.94.0). When the opening anchors to a room-edge or the footprint, the
@@ -5196,7 +7650,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // ---------- 3D navigation: view cube + toolbar (Fusion-style) (#attic-floor) ----------
   _navOverlay(scope, lockScope) {
     const ic = (d) => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
-    const b = (act, title, d) => '<button class="nav-b" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
+    const b = (act, title, d) => '<button class="nav-b' + ((act === 'pan' && this._panOn && this._panOn[scope]) ? ' on' : '') + '" data-nav="' + act + '" title="' + title + '">' + ic(d) + '</button>';
     lockScope = lockScope || scope;  // r7: the 3D preview gets its own lock key (editor3d), decoupled from the 2D editor lock
     const locked = !!(this._viewLock && this._viewLock[lockScope]);
     return '<div class="nav3d" data-scope="' + scope + '">' +
@@ -5213,6 +7667,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         b('zout', 'Zoom out', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4-4"/>') +
         b('zin', 'Zoom in', '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4-4"/>') +
         b('fit', 'Fit', '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>') +
+        b('pan', 'Pan — drag moves the view (instead of orbiting); Shift-drag or right-drag always pans', '<path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/>') +
         '<span class="nav-sep"></span>' +
         b('roof', 'Show / hide roof', '<path d="M3 12l9-7 9 7"/><path d="M6 10.5V19h12v-8.5"/><path d="M15 6V4h2v3.5"/>') +
         '<span class="nav-sep"></span>' +
@@ -5315,14 +7770,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const a = b.getAttribute('data-nav');
         const _lk = nav.querySelector('.nav-lock');
         if (this._viewLock && this._viewLock[_lk ? _lk.getAttribute('data-zscope') : scope] && a !== 'roof') return;   // #717/r7: nav governed by its own lock key
+        if (a === 'pan') { this._panOn = this._panOn || {}; this._panOn[scope] = !this._panOn[scope]; b.classList.toggle('on', this._panOn[scope]); return; }
         if (a === 'orbl') this._animateTheta(scope, this._navTheta(scope) - 45);
         else if (a === 'orbr') this._animateTheta(scope, this._navTheta(scope) + 45);
-        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; this._animateTheta(scope, 35, 30); }
+        else if (a === 'home') { this._zoom = this._zoom || {}; this._zoom[scope === 'editor' ? 'editor' : 'residence'] = 1; if (scope === 'editor') this._editorPan = [0, 0]; else this._house3dPan = [0, 0]; this._animateTheta(scope, 35, 30); }
         else if (a === 'tup') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) + 15);
         else if (a === 'tdn') this._animateTheta(scope, this._navTheta(scope), this._navPitch(scope) - 15);
         else if (a === 'zin') this._zoomBy(scope, 1.25);
         else if (a === 'zout') this._zoomBy(scope, 0.8);
-        else if (a === 'fit') this._zoomBy(scope, 0);
+        else if (a === 'fit') { if (scope === 'editor') this._editorPan = [0, 0]; else this._house3dPan = [0, 0]; this._zoomBy(scope, 0); }
         else if (a === 'roof') {
           this._hideRoof = !this._hideRoof;
           this.shadowRoot.querySelectorAll('.nav-b[data-nav="roof"]').forEach(x => x.classList.toggle('off', this._hideRoof));
@@ -5358,11 +7814,29 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (!el || el._dragWired) return;
     el._dragWired = true;
     el.addEventListener('wheel', (e) => { if (this._viewLock && this._viewLock.editor3d) return; e.preventDefault(); this._zoomBy('editor', e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
-    let dragging = false, lastX = 0, raf = null;
+    let dragging = false, lastX = 0, lastY = 0, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._refreshEditorPreview(); }); };
-    const move = (e) => { if (!dragging) return; const p = (e.touches && e.touches[0]) ? e.touches[0] : e; if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; schedule(); };
-    const up = () => { dragging = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
-    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; lastX = ((e.touches && e.touches[0]) ? e.touches[0] : e).clientX; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    // preserveAspectRatio="meet" (default): the viewBox maps with the
+    // SMALLER of the width/height scales, so 1:1 pan needs max(w, h)
+    // ratios — using only vb[2]/width drifts whenever the box is letterboxed.
+    const panScale = () => { const svg = el.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && r.height && vb[2] && vb[3]) ? Math.max(vb[2] / r.width, vb[3] / r.height) : 1; };
+    let rightDrag = false;   // captured in mousedown: e.button is always 0 in mousemove
+    const move = (e) => {
+      if (!dragging) return;
+      const p = (e.touches && e.touches[0]) ? e.touches[0] : e;
+      if ((this._panOn && this._panOn.editor) || e.shiftKey || rightDrag) {   // pan mode: translate, don't orbit
+        if (e.cancelable) e.preventDefault();
+        const k = panScale();
+        this._editorPan = this._editorPan || [0, 0];
+        this._editorPan[0] += (p.clientX - lastX) * k;
+        this._editorPan[1] += (p.clientY - lastY) * k;
+        lastX = p.clientX; lastY = p.clientY; schedule(); return;
+      }
+      if (e.cancelable) e.preventDefault(); this._editorTheta -= (p.clientX - lastX) * 0.6; lastX = p.clientX; lastY = p.clientY; schedule();
+    };
+    const up = () => { dragging = false; rightDrag = false; el.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up); };
+    const down = (e) => { if (this._viewLock && this._viewLock.editor3d) return; dragging = true; rightDrag = e.button === 2; const p0 = ((e.touches && e.touches[0]) ? e.touches[0] : e); lastX = p0.clientX; lastY = p0.clientY; el.classList.add('dragging'); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); window.addEventListener('touchmove', move, { passive: false }); window.addEventListener('touchend', up); };
+    el.addEventListener('contextmenu', (e) => e.preventDefault());   // right-drag pans
     el.addEventListener('mousedown', down); el.addEventListener('touchstart', down, { passive: true });
   }
 
@@ -5373,7 +7847,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const spec = this._houseSpec();
       const garage = this._house3dGarage();
       const box = JARVIS3D.fixedBox({ floor: 'all', spec, plan, elements, garage, tilt: true });
-      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(), cameraCones: this._house3dCameraCones('all', this._getEditingCameras()) });
+      return JARVIS3D.renderSVG({ theta: this._editorTheta, pitch: this._editorPitch == null ? 30 : this._editorPitch, floor: 'all', lit: this._house3dLit(), spec, plan, elements, garage, box, openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(), pan: this._editorPan || [0, 0], outdoorRects: this._outdoorRects1f(this._getEditingPlan()) });
     } catch (e) { return '<div class="fp-3d-empty">3D preview</div>'; }
   }
   _refreshEditorPreview() {
@@ -5561,6 +8035,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   _renderHouse3d() {
     const mount = this.shadowRoot?.querySelector('#res-iso');
     if (!mount || typeof JARVIS3D === 'undefined') return;
+    const scene = this.shadowRoot?.getElementById('house3d-scene');
+    this._inRenderHouse3d = true;
+    try {
+      if (this._house3dWxCtl && this._house3dWxEl === scene) {
+        this._house3dWxCtl.setView({ thetaDeg: this._house3dTheta });
+      } else {
+        this._syncHouse3dWeather();
+      }
+    } finally {
+      this._inRenderHouse3d = false;
+    }
     const floor = this._house3dFloor();
     const spec = this._houseSpec();
     const plan = this._house3dPlan();
@@ -5571,11 +8056,22 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       this._house3dBox = JARVIS3D.fixedBox({ floor, spec, plan, elements, garage, tilt: true });
       this._house3dBoxKey = key;
     }
+    const wxGrade = (this._house3dShowWeather && this._house3dWxCtl) ? this._house3dWxCtl.getGrade() : null;
+    // Tier 3: sun-position ground shadow (display-only, default on). Opposite the
+    // sun, stretched at low sun, faded under cloud/at night; null = soft default blob.
+    const _wxCfg = (this._data && this._data().config) || {};
+    const _wxSt = (this._house3dShowWeather && this._house3dWxCtl && this._house3dWxCtl.getState) ? this._house3dWxCtl.getState() : null;
+    const sunShadow = (_wxSt && _wxCfg.weather3d_sun_shadows !== false && typeof JARVISWeather3D !== 'undefined' && typeof JARVISWeather3D.computeSunShadow === 'function')
+      ? JARVISWeather3D.computeSunShadow(_wxSt.sample, this._house3dTheta) : null;
     mount.innerHTML = JARVIS3D.renderSVG({
       theta: this._house3dTheta, pitch: this._house3dPitch == null ? 30 : this._house3dPitch, floor, lit: this._house3dLit(), doors: this._house3dDoors(), box: this._house3dBox, spec, plan, elements, garage,
       openings: this._house3dOpenings(), hideRoof: !!this._hideRoof, lights: this._house3dLights(),
+      pan: this._house3dPan || [0, 0],
+      outdoorRects: this._outdoorRects1f(this._getFloorPlan()),
       devicePins: this._house3dShowDevices ? this._house3dDevicePins(floor) : null,
-      cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null
+      cameraCones: this._house3dShowCameras ? this._house3dCameraCones(floor) : null,
+      weatherGrade: wxGrade,
+      sunShadow: sunShadow
     });
     this._applyZoom(mount, (this._zoom || {}).residence || 1);
     this._drawViewCube('residence');
@@ -5584,6 +8080,154 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const tot = (d.areasGrid || []).length || 14;
     const occEl = this.shadowRoot.getElementById('res-occ');
     if (occEl) occEl.textContent = occ + ' / ' + tot;
+  }
+
+  _destroyHouse3dWeather() {
+    if (this._house3dWxCtl) {
+      this._house3dWxCtl.destroy();
+      this._house3dWxCtl = null;
+      this._house3dWxEl = null;
+    }
+    this._house3dFcEntity = null;
+    this._house3dFcAt = 0;
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    if (bar) bar.hidden = true;
+  }
+
+  _syncHouse3dWeather() {
+    if (this._currentTab !== 'residence' || typeof JARVISWeather3D === 'undefined') {
+      this._destroyHouse3dWeather();
+      return;
+    }
+    const scene = this.shadowRoot?.getElementById('house3d-scene');
+    if (!scene) {
+      this._destroyHouse3dWeather();
+      return;
+    }
+    if (this._house3dWxCtl && this._house3dWxEl !== scene) {
+      this._destroyHouse3dWeather();
+    }
+    // Tier 4: local sensor overrides refine the live sample on /jarvis, and the
+    // hourly forecast scrubber (below the stage) previews the coming hours.
+    const wxCfg = (this._data && this._data().config) || {};
+    const wxEntity = Array.isArray(wxCfg.weather3d_weather_entity)
+      ? wxCfg.weather3d_weather_entity[0]
+      : wxCfg.weather3d_weather_entity;
+    if (!this._house3dWxCtl) {
+      this._house3dWxCtl = JARVISWeather3D.createStageController(scene, {
+        enabled: !!this._house3dShowWeather,
+        thetaDeg: this._house3dTheta,
+        cfg: wxCfg,
+        onGradeChange: () => {
+          if (!this._inRenderHouse3d && this._currentTab === 'residence' && !scene.classList.contains('dragging')) {
+            this._renderHouse3d();
+          }
+        },
+      });
+      this._house3dWxEl = scene;
+    }
+    this._house3dWxCtl.update((this._hass && this._hass.states) || {}, {
+      thetaDeg: this._house3dTheta,
+      enabled: !!this._house3dShowWeather,
+      weatherEntity: wxEntity || undefined,
+      cfg: wxCfg,
+    });
+    this._refreshHouse3dForecast(wxCfg);
+    this._renderHouse3dScrub();
+  }
+
+  // Tier 4: fetch the weather entity's hourly forecast (local HA service, no
+  // external call) and feed it to the stage controller as scrub frames; throttled
+  // to every 15 min per entity. Mirrors the /jarvis-kiosk forecast scrubber.
+  _refreshHouse3dForecast(cfg) {
+    cfg = cfg || (this._data && this._data().config) || {};
+    const scrubOn = cfg.weather3d_forecast_scrubber !== false;
+    const ctl = this._house3dWxCtl;
+    if (!this._house3dShowWeather || !scrubOn || !ctl || !this._hass || typeof this._hass.callWS !== 'function') {
+      this._clearHouse3dScrub();
+      return;
+    }
+    const st = ctl.getState && ctl.getState();
+    const entityId = (st && st.sample && st.sample.entityId)
+      || (Array.isArray(cfg.weather3d_weather_entity) ? cfg.weather3d_weather_entity[0] : cfg.weather3d_weather_entity)
+      || null;
+    if (!entityId) { this._clearHouse3dScrub(); return; }
+    const nowMs = Date.now();
+    if (this._house3dFcEntity === entityId && this._house3dFcAt && (nowMs - this._house3dFcAt) < 15 * 60 * 1000) return;
+    this._house3dFcEntity = entityId;
+    this._house3dFcAt = nowMs;
+    const states = (this._hass && this._hass.states) || {};
+    Promise.resolve(this._hass.callWS({
+      type: 'call_service',
+      domain: 'weather',
+      service: 'get_forecasts',
+      service_data: { type: 'hourly' },
+      target: { entity_id: entityId },
+      return_response: true,
+    })).then((res) => {
+      if (!this._house3dWxCtl || typeof JARVISWeather3D.normalizeForecastList !== 'function') return;
+      const resp = (res && res.response) ? res.response : res;
+      const payload = (resp && resp[entityId]) ? resp[entityId] : null;
+      const list = (payload && Array.isArray(payload.forecast)) ? payload.forecast : [];
+      const wEnt = states[entityId];
+      const units = (wEnt && wEnt.attributes)
+        ? { precipitation_unit: wEnt.attributes.precipitation_unit, wind_speed_unit: wEnt.attributes.wind_speed_unit }
+        : {};
+      const frames = JARVISWeather3D.normalizeForecastList(list, states, { entityId: entityId, units: units, maxFrames: 24 });
+      this._house3dWxCtl.setForecast(frames);
+      this._renderHouse3dScrub();
+    }).catch(() => {
+      this._house3dFcAt = 0; // allow a retry on the next sync
+      this._clearHouse3dScrub();
+    });
+  }
+
+  _renderHouse3dScrub() {
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    const range = this.shadowRoot?.getElementById('house3d-scrub-range');
+    if (!bar || !range) return;
+    const ctl = this._house3dWxCtl;
+    const sc = (ctl && ctl.getScrubState) ? ctl.getScrubState() : { index: 0, count: 0 };
+    if (!this._house3dShowWeather || !sc.count) { bar.hidden = true; return; }
+    range.max = String(sc.count);
+    range.value = String(Math.min(sc.index || 0, sc.count));
+    bar.hidden = false;
+    this._updateHouse3dScrubLabel();
+  }
+
+  _clearHouse3dScrub() {
+    const bar = this.shadowRoot?.getElementById('house3d-scrub');
+    if (bar) bar.hidden = true;
+    const ctl = this._house3dWxCtl;
+    if (ctl && ctl.getScrubState && ctl.getScrubState().index !== 0 && ctl.setScrubIndex) {
+      ctl.setScrubIndex(0);
+    }
+    this._house3dFcEntity = null;
+  }
+
+  _updateHouse3dScrubLabel() {
+    const label = this.shadowRoot?.getElementById('house3d-scrub-label');
+    const ctl = this._house3dWxCtl;
+    if (!label || !ctl || !ctl.getScrubState) return;
+    const sc = ctl.getScrubState();
+    if (!sc.index || !sc.frame) { label.textContent = 'Now'; return; }
+    let txt = '+' + sc.index + 'h';
+    const dt = sc.frame.datetime;
+    if (dt) {
+      const d = new Date(dt);
+      if (!isNaN(d.getTime())) {
+        try { txt = d.toLocaleTimeString([], { hour: 'numeric' }); } catch (_) {}
+      }
+    }
+    label.textContent = txt;
+  }
+
+  _applyHouse3dScrub(idx) {
+    const ctl = this._house3dWxCtl;
+    if (!ctl || !ctl.setScrubIndex) return;
+    ctl.setScrubIndex(idx);
+    this._updateHouse3dScrubLabel();
+    this._renderHouse3d();
   }
 
   // #676: device pins for the 3D overlay — floor_plan_entities converted to feet
@@ -5604,11 +8248,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return out.length ? out : null;
   }
 
-  // Vertical FOV from the horizontal FOV + 16:9 sensor aspect (same aspect math
-  // the FOV help uses for the diagonal): tan(v/2) = tan(h/2) * 9/16.
+  // Vertical FOV from the horizontal FOV + sensor aspect (16:9 default — every
+  // listed sensor format is 16:9; 4:3 only when a manual quotes a diagonal).
   _camVfov(hfov, aspectW, aspectH) {
-    // vfov from hfov via the sensor aspect (16:9 default — every listed sensor
-    // format is 16:9; 4:3 only when a manual quotes a diagonal, see FOV help).
     const aw = isFinite(aspectW) && aspectW > 0 ? aspectW : 16, ah = isFinite(aspectH) && aspectH > 0 ? aspectH : 9;
     return 2 * Math.atan(Math.tan((hfov * Math.PI / 180) / 2) * ah / aw) * 180 / Math.PI;
   }
@@ -5619,16 +8261,30 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // floor..+7ft, window: floor+3..+7ft) — the 3D analogue of the 2D gaps.
   // Cached by plan fingerprint: _renderHouse3d runs on every drag frame, so
   // rebuilding this per camera per frame froze the view.
+  // Storey z-band [z0, z1] from the CURRENT house spec's floorZ (European
+  // houses override the module-global FLOOR_Z defaults), falling back to
+  // JARVIS3D.planZ. Reading the spec directly avoids stale global state
+  // when cones/walls are built outside a build() call.
+  _storeyZ(fk, spec) {
+    const m = fk === 'bsmt' ? 'b' : fk;
+    const fz = (spec && spec.floorZ && spec.floorZ[m]) || (spec && spec.floorZ && spec.floorZ[fk]);
+    return Array.isArray(fz) && fz.length === 2 ? [Number(fz[0]), Number(fz[1])] : JARVIS3D.planZ(fk);
+  }
+
   _house3dWalls3d(storeys) {
+    const spec = this._houseSpec();
     const planKey = JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {});
-    const cacheKey = planKey + '|' + (storeys || []).join(',');
+    const cacheKey = planKey + '|' + (storeys || []).join(',') + '|' + JSON.stringify((spec && spec.floorZ) || {});
     if (!this._walls3dCache) this._walls3dCache = {};
     if (this._walls3dCache[cacheKey]) return this._walls3dCache[cacheKey];
+    // Cap the cache: plan edits churn keys, and stale entries would linger.
+    const _ck = Object.keys(this._walls3dCache);
+    if (_ck.length > 8) { for (let _i = 0; _i < _ck.length - 8; _i++) delete this._walls3dCache[_ck[_i]]; }
     const FT = 0.2, walls = [], gaps = [];
     (storeys || []).forEach(fk => {
-      const zr = JARVIS3D.planZ(fk);
+      const zr = this._storeyZ(fk, spec);
       const geo = this._planGeometrySaved(fk === 'b' ? 'bsmt' : fk);
-      (geo.walls || []).forEach(w => walls.push({ x0: w.x0 * FT, y0: w.y0 * FT, x1: w.x1 * FT, y1: w.y1 * FT, z0: zr[0], z1: zr[1] }));
+      (geo.walls || []).forEach(w => walls.push({ x0: w.x0 * FT, y0: w.y0 * FT, x1: w.x1 * FT, y1: w.y1 * FT, z0: zr[0], z1: w.z1 != null ? w.z1 : zr[1] }));
       (geo.gaps || []).forEach(g => gaps.push({ x0: g.x0 * FT, y0: g.y0 * FT, x1: g.x1 * FT, y1: g.y1 * FT, z0: zr[0] + (g.kind === 'window' ? 3 : 0), z1: zr[0] + 7 }));
     });
     const res = { walls, gaps };
@@ -5640,14 +8296,79 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // the first obstruction: a wall (within its z-range, skipping openings), the
   // footprint plane (planeZ), or the range cap (horizontal distance rangeFt).
   // Returns the 3D hit point in feet — the 3D form of _rayCast.
-  // wallZCheck=false: treat walls as 2D obstacles (ignore their z-range) —
-  // used for the floor footprint, so it stops at walls in the ground plane
-  // exactly like the 2D editor, instead of flying over them.
-  _rayCast3d(apex, theta, phi, walls, gaps, planeZ, rangeFt, ceilZ, wallZCheck, noPlanes) {
+  // wallZCheck=false: treat walls as 2D obstacles (ignore their z-range).
+  // noPlanes=true: ignore ground/ceiling planes (target point already slab-clipped).
+  _rayCast3d(apex, theta, phi, walls, gaps, planeZ, rangeFt, ceilZ, wallZCheck, noPlanes, planes, roofs, tPlane) {
     const cf = Math.cos(phi), sf = Math.sin(phi);
     const d = [cf * Math.cos(theta), cf * Math.sin(theta), sf];
     const tMax = rangeFt / Math.max(cf, 0.05);
-    let best = tMax;
+    // Frustum-plane cap: terminate where the ray crosses the plane
+    // perpendicular to the camera axis at axial distance dist3d (tPlane).
+    // tPlane >= dist3d >= tMax always, so Math.min(tMax, tPlane) would
+    // always pick the sphere cap — use the plane as the cap itself.
+    const tCap = tPlane != null ? tPlane : tMax;
+    let best = tCap;
+    // Sloped gable/hip roofs of topmost rooms: a ray entering the roof
+    // volume must stop at the slope surface (or the gable-end triangle),
+    // not fly through it — the horizontal ceiling plane alone only stops
+    // rays crossing z=top, so rays from an apex ABOVE the eave sailed
+    // through low buildings' roofs. Roof = {x0,y0,x1,y1,top,ridge,axis}
+    // with the ridge along the longer dimension; slope height across the
+    // short span rises linearly from top (eave) to ridge.
+    if (roofs && roofs.length) {
+      for (let ri2 = 0; ri2 < roofs.length; ri2++) {
+        const rf = roofs[ri2];
+        const alongX = rf.axis === 'x';
+        const s0 = alongX ? rf.y0 : rf.x0, s1 = alongX ? rf.y1 : rf.x1;
+        const l0 = alongX ? rf.x0 : rf.y0, l1 = alongX ? rf.x1 : rf.y1;
+        const span = s1 - s0, rise = rf.ridge - rf.top;
+        if (span <= 0.01 || rise <= 0.01) continue;
+        const ds = alongX ? d[1] : d[0], dl = alongX ? d[0] : d[1];
+        const as = alongX ? apex[1] : apex[0], al = alongX ? apex[0] : apex[1];
+        const surfZ = function (s) { const v = (s - s0) / span; return rf.top + rise * (1 - Math.abs(2 * v - 1)); };
+        // Slope surfaces: solve z(t) = top + rise*(2v or 2(1-v)) on each half.
+        for (let half = 0; half < 2; half++) {
+          const slopeK = (half === 0 ? 2 : -2) * rise / span; // dzSurf/ds
+          const denom = sf - slopeK * ds;
+          if (Math.abs(denom) < 1e-9) continue;
+          const t = (rf.top + (half === 0 ? rise * 2 * (as - s0) / span : rise * 2 * (s1 - as) / span) - apex[2]) / denom;
+          if (t <= 0.05 || t >= best) continue;
+          const s = as + t * ds, l = al + t * dl;
+          if (s < s0 - 1e-6 || s > s1 + 1e-6 || l < l0 - 1e-6 || l > l1 + 1e-6) continue;
+          const v = (s - s0) / span;
+          if (half === 0 && v > 0.5 + 1e-6) continue;
+          if (half === 1 && v < 0.5 - 1e-6) continue;
+          best = t;
+        }
+        // Gable-end triangles: vertical planes at l=l0 / l=l1.
+        if (Math.abs(dl) > 1e-9) {
+          for (let ei = 0; ei < 2; ei++) {
+            const t = ((ei === 0 ? l0 : l1) - al) / dl;
+            if (t <= 0.05 || t >= best) continue;
+            const s = as + t * ds, z = apex[2] + t * sf;
+            if (s < s0 - 1e-6 || s > s1 + 1e-6) continue;
+            if (z > rf.top + 0.01 && z < surfZ(s) - 0.01) best = t;
+          }
+        }
+      }
+    }
+    // Horizontal storey slabs (floor/ceiling planes of every storey in
+    // scope): a ray stops at the first slab it crosses. Without this,
+    // noPlanes face samples flew straight through floors and roofs, turning
+    // the frustum top into one horizontal lid over the house.
+    if (planes && Math.abs(sf) > 0.001) {
+      for (let pi = 0; pi < planes.length; pi++) {
+        const pl = planes[pi];
+        const t = (pl.z - apex[2]) / sf;
+        if (t <= 0.05 || t >= best) continue;
+        // Slab only blocks where a room of that storey actually sits.
+        const hx = apex[0] + t * d[0], hy = apex[1] + t * d[1];
+        for (let ri = 0; ri < pl.rects.length; ri++) {
+          const r = pl.rects[ri];
+          if (hx >= r[0] && hx <= r[0] + r[2] && hy >= r[1] && hy <= r[1] + r[3]) { best = t; break; }
+        }
+      }
+    }
     if (!noPlanes && sf < -0.001) { // footprint plane (only when the ray goes down)
       const t = (planeZ - apex[2]) / sf;
       if (t > 0.05 && t < best) best = t;
@@ -5656,15 +8377,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const t = (ceilZ - apex[2]) / sf;
       if (t > 0.05 && t < best) best = t;
     }
-    const ex = apex[0] + tMax * cf * Math.cos(theta), ey = apex[1] + tMax * cf * Math.sin(theta);
+    const ex = apex[0] + tCap * cf * Math.cos(theta), ey = apex[1] + tCap * cf * Math.sin(theta);
+    // Near-vertical rays (cf ~ 0) cannot hit vertical walls except at the
+    // apex; skip the wall search instead of dividing by ~0.
+    if (cf < 1e-6) return [apex[0] + best * d[0], apex[1] + best * d[1], apex[2] + best * d[2]];
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
       const ip = this._segIntersect(apex[0], apex[1], ex, ey, w.x0, w.y0, w.x1, w.y1);
       if (!ip) continue;
-      const t = Math.hypot(ip.x - apex[0], ip.y - apex[1]) / Math.max(cf, 0.05);
+      const t = Math.hypot(ip.x - apex[0], ip.y - apex[1]) / cf;
       if (t <= 0.05 || t >= best) continue;
       const z = apex[2] + t * sf;
-      if (wallZCheck !== false && (z < w.z0 || z > w.z1)) continue;
+      if (wallZCheck !== false && (z < w.z0 - 1e-6 || z > w.z1 + 1e-6)) continue;
       let inOpening = false; // door/window: pass through inside the opening's z-range
       for (let gi = 0; gi < gaps.length; gi++) {
         const g = gaps[gi];
@@ -5678,19 +8402,65 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return [apex[0] + best * d[0], apex[1] + best * d[1], apex[2] + best * d[2]];
   }
 
-  // #676 + step 2: camera coverage frustums for the 3D overlay. A real
-  // camera FOV is a rectangular pyramid (HFOV × VFOV), not a cone: apex at
-  // floorZ + height (clamped under the ceiling), axis from aim + tilt, and
-  // a rectangular far face at range h along the axis (half-width
-  // rH = h·tan(hfov/2), half-height rV = h·tan(vfov/2)) — like the
-  // JVSG/mint.gg lens calculators. Every far-perimeter ray is cast in 3D
-  // against the saved walls, so the frustum ends at walls/floor/ceiling
-  // exactly where the view is blocked. The footprint is the frustum's
-  // floor intersection (near/far boundary sweeps projected to the floor,
-  // walls treated as 2D obstacles). Indoor cameras footprint on their own
-  // storey floor; outdoor cameras on the ground plane (z=0) against every
-  // storey.
-  // Returns { surf (side-surface triangles), base (clipped far perimeter), fp } in feet.
+  // Split segment p->q at the first wall crossing (plan-view intersection with
+  // z inside the wall band, not through an opening). Returns [p, ...crossings,
+  // q] so rendered surfaces stop exactly at walls instead of cutting through
+  // wall corners between two raycasted samples. Radial edges (apex->sample)
+  // are already raycasted; this fixes the chords between samples.
+  _splitChord(p, q, walls, gaps) {
+    const out = [p];
+    let a = p;
+    for (let guard = 0; guard < 8; guard++) {
+      let bestT = 1, hit = null;
+      const dH = Math.hypot(q[0] - a[0], q[1] - a[1]);
+      if (dH < 1e-9) break;
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        const ip = this._segIntersect(a[0], a[1], q[0], q[1], w.x0, w.y0, w.x1, w.y1);
+        if (!ip) continue;
+        const t = Math.hypot(ip.x - a[0], ip.y - a[1]) / dH;
+        // At an endpoint (already raycasted / on the wall), or within
+        // 0.05 ft of one: grazing contact, not a cut through the wall.
+        if (t <= 1e-6 || t >= 1 || t * dH < 0.05 || (1 - t) * dH < 0.05) continue;
+        const z = a[2] + (q[2] - a[2]) * t;
+        if (z < w.z0 - 1e-6 || z > w.z1 + 1e-6) continue;
+        let inGap = false;
+        for (let gi = 0; gi < gaps.length; gi++) {
+          const g = gaps[gi];
+          if (ip.x >= Math.min(g.x0, g.x1) - 0.5 && ip.x <= Math.max(g.x0, g.x1) + 0.5 &&
+              ip.y >= Math.min(g.y0, g.y1) - 0.5 && ip.y <= Math.max(g.y0, g.y1) + 0.5 &&
+              z >= g.z0 && z <= g.z1) { inGap = true; break; }
+        }
+        if (inGap) continue;
+        if (t < bestT) { bestT = t; hit = [ip.x, ip.y, z]; }
+      }
+      if (!hit) break;
+      out.push(hit);
+      a = hit;
+    }
+    out.push(q);
+    return out;
+  }
+
+  // #676 + step 2: camera coverage cones for the 3D overlay. A real camera
+  // FOV is a rectangular pyramid (HFOV × VFOV), not a cone: apex at floorZ +
+  // height (clamped under the ceiling), axis from aim + tilt, and a
+  // rectangular far face at the camera's SET range h along the axis
+  // (half-width rH = h·tan(hfov/2), half-height rV = h·tan(vfov/2)) — like
+  // the JVSG/mint.gg lens calculators. Every far-perimeter point is slab-
+  // clipped to [planeZ, ceilClip] and raycast from the apex against the
+  // saved walls (z-checked, openings pass), so the cone ends at walls /
+  // floor / ceiling exactly where the view is blocked. Side surfaces are
+  // triangle fans apex -> perimeter edge, with every chord between samples
+  // split at wall crossings (_splitChord) so no surface cuts through a
+  // wall corner. Only the left, right and bottom planes are filled; the
+  // top plane and both end faces are outlines only (open-ended frustum).
+  // Returns { surf (side-surface quads), base (clipped far perimeter), near, corners } in feet.
+  _camNearDistFt(cam) {
+    const f = cam && cam.fov_lens;
+    return (isFinite(f) && f > 0) ? Math.min(10, Math.max(1, 3.28 * f / 2.8)) : 3.28;
+  }
+
   _house3dCameraCones(floor, camsSrc) {
     const FT = 0.2, cams = camsSrc || this._getFloorCameras();
     // Per-camera identity for the 3D overlay: distinct palette colour + index
@@ -5699,14 +8469,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     let coneIdx = 0;
     // Result depends only on cameras + saved plan + floor selection (not on
     // theta/pitch), so cache it — _renderHouse3d runs on every drag frame.
-    const cacheKey = JSON.stringify(cams || {}) + '|' + JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {}) + '|' + floor;
+    const _specC = this._houseSpec();
+    const cacheKey = JSON.stringify(cams || {}) + '|' + JSON.stringify(this._getFloorPlan() || {}) + '|' + JSON.stringify(this._getFloorElements() || {}) + '|' + floor + '|' + JSON.stringify((_specC && _specC.floorZ) || {}) + '|' + ((_specC && _specC.roof) || '') + '|' + ((_specC && _specC.pitch) || '');
     if (this._cones3dCache && this._cones3dCache.key === cacheKey) return this._cones3dCache.res;
     const out = [];
     const ORDER = ['b', '1f', '2f', 'attic'];
     Object.keys(cams || {}).forEach(fk => {
       const mk = fk === 'bsmt' ? 'b' : fk;
       if (floor && floor !== 'all' && mk !== floor) return;
-      const zr = JARVIS3D.planZ(fk), floorZ = zr[0], ceilZ = zr[1];
+      const zr = this._storeyZ(fk, _specC), floorZ = zr[0], ceilZ = zr[1];
       (cams[fk] || []).forEach(cam => {
         if (!cam || cam.x == null || cam.y == null) return;
         const ang = cam.angle != null ? cam.angle : 270;
@@ -5714,117 +8485,392 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const rng = Math.max(cam.range != null ? cam.range : 55, 5);
         const tilt = Math.max(-60, Math.min(30, cam.tilt != null ? cam.tilt : 0));
         const hFt = (cam.height != null ? cam.height : 43) * FT;
-        const apex = [cam.x * FT, cam.y * FT, Math.max(floorZ + 0.2, Math.min(floorZ + hFt, ceilZ - 0.2))];
+        // Apex height: clamp to the CONTAINING room's own top (z1_ft /
+        // height_ft), not just the storey ceiling — a camera taller than its
+        // room would otherwise sit above its ceiling slab and every downward
+        // near ray would be clipped instantly by that slab.
+        let apexTop = ceilZ;
+        {
+          const rooms = ((this._getFloorPlan() || {})[fk === 'b' ? 'bsmt' : fk] || {}).rooms || [];
+          for (const r of rooms) {
+            if (r && r.type !== 'outdoor' && r.type !== 'stairs' && cam.x >= r.x && cam.x <= r.x + r.w && cam.y >= r.y && cam.y <= r.y + (r.h || r.d || 0)) {
+              apexTop = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? floorZ + r.height_ft : ceilZ);
+              break;
+            }
+          }
+        }
+        const apex = [cam.x * FT, cam.y * FT, Math.max(floorZ + 0.2, Math.min(floorZ + hFt, apexTop - 0.2))];
         const indoor = cam.indoor !== false;
-        const planeZ = indoor ? floorZ : 0;
-        // Outdoor: ALL storeys — rays going up must be blocked by the floors
-        // above the camera too, not just the floors below it.
-        const storeys = indoor ? [fk] : ORDER.slice();
+        // Real ground for EVERY camera: downward rays must reach z=0 (a 2nd-
+        // floor camera's FOV casts down through the storeys below to the ground,
+        // stopped only by walls/slabs it actually meets). The old indoor
+        // planeZ=floorZ froze the frustum bottom at the camera's own floor.
+        // Ground for downward rays: z=0 for above-grade cameras, but a
+        // basement camera's floor (floorZ < 0) — clipping its downward
+        // rays at z=0 would stop them above the cellar floor.
+        const planeZ = floorZ < 0 ? floorZ : 0;
+        // ALL storeys for every camera: rays going up or down must be
+        // blocked by the floors above and below too, not just the camera's
+        // own storey (previously indoor cameras ignored lower-storey walls,
+        // so rays passed straight through the house).
+        const storeys = ORDER.slice();
         const { walls, gaps } = this._house3dWalls3d(storeys);
         const _asp = (cam.fov_aspect || '16:9').split(':').map(Number);
         const vfov = this._camVfov(hfov, _asp[0], _asp[1]);
-        const N = Math.max(24, Math.round(hfov / 3));
-        const a0 = (ang - hfov / 2) * Math.PI / 180, step = (hfov * Math.PI / 180) / N;
-        const phiNear = Math.max(-89, Math.min(89, (tilt - vfov / 2) * Math.PI / 180));
-        const phiFar = Math.max(-89, Math.min(89, (tilt + vfov / 2) * Math.PI / 180));
         // Indoor: bound by the room ceiling. Outdoor: bound by the topmost
         // storey's ceiling (roof plane) — otherwise the upper boundary ray
         // flies off to the range cap and the cone looks like a wild sheet.
-        const ceilClip = indoor ? ceilZ : Math.max.apply(null, ORDER.map(fk => JARVIS3D.planZ(fk)[1]));
-        // Footprint: near + far boundary sweeps projected to the floor plane.
-        // Both sweeps use the same ceiling clip AND the 3D wall z-check
-        // (wallZCheck=true), so a boundary ray passes OVER a low wall (the
-        // garage) instead of stopping at it in 2D — the ceiling plane still
-        // bounds the upper sweep, so nothing flies over the roof.
-        const near = [], farFloor = [];
-        for (let i = 0; i <= N; i++) {
-          const th = a0 + i * step;
-          near.push(this._rayCast3d(apex, th, phiNear, walls, gaps, planeZ, rng * FT, ceilClip, true));
-          farFloor.push(this._rayCast3d(apex, th, phiFar, walls, gaps, planeZ, rng * FT, ceilClip, true));
-        }
-        const fp = near.map(p => [p[0], p[1], planeZ + 0.1]).concat(farFloor.slice().reverse().map(p => [p[0], p[1], planeZ + 0.1]));
-        // Frustum: a real camera FOV is a rectangular pyramid (HFOV × VFOV),
-        // not a cone — the far face is a RECTANGLE at range h along the axis
-        // (half-width rH = h·tan(hfov/2), half-height rV = h·tan(vfov/2)),
-        // exactly like the JVSG/mint.gg lens calculators. Sample the far
-        // rectangle's perimeter and raycast every perimeter point from the
-        // apex, so the frustum ends at walls/floor/ceiling exactly where
-        // the view is blocked. The 4 side surfaces are fans apex → clipped
-        // perimeter edge, and the far face is the clipped perimeter polygon.
+        const ceilClip = indoor ? ceilZ : Math.max.apply(null, ORDER.map(fk => this._storeyZ(fk, _specC)[1]));
         const angRad = ang * Math.PI / 180, tiltRad = tilt * Math.PI / 180;
         const axis = [Math.cos(tiltRad) * Math.cos(angRad), Math.cos(tiltRad) * Math.sin(angRad), Math.sin(tiltRad)];
-        const hLen = rng * FT;
-        const rH = hLen * Math.tan(hfov / 2 * Math.PI / 180);
-        const rV = hLen * Math.tan(vfov / 2 * Math.PI / 180);
+        const hLen = rng * FT; // far face at the SET range (sight distance)
+        const dNear = Math.min(this._camNearDistFt(cam), hLen * 0.5); // near face at the lens plane
         const u = [-Math.sin(angRad), Math.cos(angRad), 0]; // horizontal, ⊥ axis
         const v = [axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2], axis[0] * u[1] - axis[1] * u[0]]; // axis × u
-        const C = [apex[0] + axis[0] * hLen, apex[1] + axis[1] * hLen, apex[2] + axis[2] * hLen];
-        const corner = function (su, sv) { return [C[0] + su * rH * u[0] + sv * rV * v[0], C[1] + su * rH * u[1] + sv * rV * v[1], C[2] + su * rH * u[2] + sv * rV * v[2]]; };
-        const NH = Math.max(8, Math.round(hfov / 3)), NV = Math.max(4, Math.round(vfov / 3));
-        // Perimeter edges in order: top (TL→TR), right (TR→BR), bottom (BR→BL), left (BL→TL).
-        const edges = [
-          { a: corner(-1, 1), b: corner(1, 1), n: NH },
-          { a: corner(1, 1), b: corner(1, -1), n: NV },
-          { a: corner(1, -1), b: corner(-1, -1), n: NH },
-          { a: corner(-1, -1), b: corner(-1, 1), n: NV }
+        const NH = Math.max(12, Math.round(hfov / 1.5)), NV = Math.max(8, Math.round(vfov / 1.5));
+        // Perimeter edges in order: top (TL->TR), right (TR->BR), bottom (BR->BL), left (BL->TL).
+        const edgeDefs = [
+          { a: [-1, 1], b: [1, 1], n: NH },
+          { a: [1, 1], b: [1, -1], n: NV },
+          { a: [1, -1], b: [-1, -1], n: NH },
+          { a: [-1, -1], b: [-1, 1], n: NV }
         ];
-        // Clip each rectangle edge to the slab [planeZ, ceilClip] FIRST: the
-        // far face is the rectangle ∩ slab, so its top/bottom edges sit on
-        // the ceiling/ground planes at range h — not where a ray from the
-        // apex hits those planes near the camera (that zigzagged the side
-        // edges 28 ft -> 222 ft -> 22 ft on camera 1). Only then raycast
-        // against walls (noPlanes), so walls still occlude the far face.
-        const clipSlab = function (a, b) {
-          const dz = b[2] - a[2];
-          if (Math.abs(dz) < 1e-9) return (a[2] >= planeZ && a[2] <= ceilClip) ? [a, b] : null;
-          const t0 = (planeZ - a[2]) / dz, t1 = (ceilClip - a[2]) / dz;
-          const lo = Math.max(0, Math.min(t0, t1)), hi = Math.min(1, Math.max(t0, t1));
-          if (lo > hi) return null; // edge entirely above ceiling / below ground
-          return [[a[0] + (b[0] - a[0]) * lo, a[1] + (b[1] - a[1]) * lo, a[2] + dz * lo],
-                  [a[0] + (b[0] - a[0]) * hi, a[1] + (b[1] - a[1]) * hi, a[2] + dz * hi]];
+        // Storey slabs for EVERY storey: each room contributes a floor
+        // plane at its storey's floor and a ceiling plane at its OWN top
+        // (z1_ft / height_ft, else the storey default). A ray crossing any
+        // floor or ceiling over that room stops there — so no ray passes
+        // through the 'between-storeys' plane, and low rooms block only up
+        // to their real height. (Previously only the camera's own storey
+        // had slabs, so rays sailed through every other floor.)
+        const planes = [];
+        const planAll = this._getFloorPlan() || {};
+        ORDER.forEach((sfk) => {
+          const sz = this._storeyZ(sfk, _specC);
+          ((planAll[sfk === 'b' ? 'bsmt' : sfk] || {}).rooms || []).forEach(function (r) {
+            if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
+            const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? sz[0] + r.height_ft : sz[1]);
+            const rect = [[r.x * FT, r.y * FT, r.w * FT, (r.h || r.d || 0) * FT]];
+            planes.push({ z: sz[0], rects: rect });
+            planes.push({ z: top, rects: rect });
+          });
+        });
+        // Ground plane blocks downward rays everywhere.
+        planes.push({ z: planeZ, rects: [[-1e9, -1e9, 2e9, 2e9]] });
+        // Sloped roofs of TOPMOST rooms only (a room with a storey above
+        // it has no roof — its ceiling plane is the floor of the storey
+        // above). Flat roofs need no entry: the lid sits at z=top and the
+        // ceiling plane already stops crossings there. Gable/hip roofs
+        // get slope surfaces (rise = span/2 * 0.9 * pitch, as in
+        // gableRoofOver/_roofRise) so rays stop AT the slope.
+        const roofs = [];
+        let _pitch = 1, _specRoof = 'gable';
+        try { const _sp = this._houseSpec(); if (_sp && _sp.pitch > 0) _pitch = _sp.pitch; if (_sp && _sp.roof) _specRoof = _sp.roof; } catch (e) {}
+        const _higher = fk => fk === '1f' ? '2f' : (fk === '2f' ? 'attic' : null);
+        ['1f', '2f', 'attic'].forEach((rfk) => {
+          const rsz = this._storeyZ(rfk, _specC);
+          ((planAll[rfk] || {}).rooms || []).forEach(function (r) {
+            if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
+            const hAbove = _higher(rfk);
+            if (hAbove) {
+              for (const hr of (planAll[hAbove] || {}).rooms || []) {
+                if (!hr) continue;
+                const ox = Math.max(0, Math.min(r.x + r.w, hr.x + hr.w) - Math.max(r.x, hr.x));
+                const oy = Math.max(0, Math.min(r.y + (r.h || r.d || 0), hr.y + (hr.h || hr.d || 0)) - Math.max(r.y, hr.y));
+                if (ox * oy > 0.5 * r.w * (r.h || r.d || 0)) return; // storey above -> no roof
+              }
+            }
+            const rt = r.roof || _specRoof;
+            if (rt === 'flat') return;
+            const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? rsz[0] + r.height_ft : rsz[1]);
+            const wFt = r.w * FT, dFt = (r.h || r.d || 0) * FT;
+            roofs.push({ x0: r.x * FT, y0: r.y * FT, x1: (r.x + r.w) * FT, y1: (r.y + (r.h || r.d || 0)) * FT,
+              top: top, ridge: top + (Math.min(wFt, dFt) / 2) * 0.9 * Math.max(_pitch, 0.08), axis: wFt >= dFt ? 'x' : 'y' });
+          });
+        });
+        // Occluder footprints (OUTDOOR cameras only): every room whose wall
+        // or roof a far sample actually hits becomes a camera-coloured ground
+        // outline, so it is obvious WHICH building blocks the view — and
+        // what lies behind it is not seen. Indoor cameras clip at their own
+        // walls constantly, so they get none (would be pure noise).
+        // Point-in-polygon test for own-room / plan-view checks: the bbox
+        // alone marks an L-shaped courtyard's notch as "inside", which
+        // wrongly suppressed (or allowed) occluder edges. Defined here (not
+        // inside the occRooms builder) so both the builder and the hit-edge
+        // pass below can use it.
+        const pip = function (px, py, pts) {
+          let inside = false;
+          for (let a2 = 0, b2 = pts.length - 1; a2 < pts.length; b2 = a2++) {
+            const xi = pts[a2][0], yi = pts[a2][1], xj = pts[b2][0], yj = pts[b2][1];
+            if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+          }
+          return inside;
         };
-        const perimeter = [], edgePoints = [];
-        edges.forEach(function (e) {
-          const seg = clipSlab(e.a, e.b);
-          if (!seg) return; // boundary comes from the neighbouring edges' crossings
-          const pts = [];
+        const occRooms = [];
+        if (!indoor) {
+          const self = this;
+          const zonePts = function (r) {
+            if (typeof this._zonePoints === 'function') return this._zonePoints(r);
+            const h = r.h || r.d || 0;
+            return [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + h], [r.x, r.y + h]];
+          };
+          ORDER.forEach(function (rfk) {
+            if (rfk === 'b') return; // cellar walls are underground — never ground-level occluders
+            const rsz = self._storeyZ(rfk, _specC);
+            ((planAll[rfk === 'b' ? 'bsmt' : rfk] || {}).rooms || []).forEach(function (r) {
+              if (!r || r.type === 'outdoor' || r.type === 'stairs') return;
+              const pts = zonePts.call(self, r).map(function (p) { return [p[0] * FT, p[1] * FT]; });
+              let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+              pts.forEach(function (p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); });
+              const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? rsz[0] + r.height_ft : rsz[1]);
+              occRooms.push({ pts: pts, x0: x0, y0: y0, x1: x1, y1: y1, z0: rsz[0], top: top,
+                ridge: top + (Math.min(x1 - x0, y1 - y0) / 2) * 0.9 * Math.max(_pitch, 0.08) });
+            });
+          }, this);
+        }
+        // Ray-based perimeter sampling: every sample is one ray from the apex
+        // through a rectangle-perimeter point (su, sv). Near and far points
+        // are cast on the SAME ray, so mantel quads are radial by
+        // construction and stop at the first wall / storey slab on that ray.
+        const tanH = Math.tan(hfov / 2 * Math.PI / 180), tanV = Math.tan(vfov / 2 * Math.PI / 180);
+        const dirFor = function (su, sv) {
+          const px = axis[0] + su * tanH * u[0] + sv * tanV * v[0];
+          const py = axis[1] + su * tanH * u[1] + sv * tanV * v[1];
+          const pz = axis[2] + su * tanH * u[2] + sv * tanV * v[2];
+          const len = Math.hypot(px, py, pz);
+          return [px / len, py / len, pz / len];
+        };
+        const castDir = function (dir, dist3d) {
+          const phi = Math.asin(Math.max(-1, Math.min(1, dir[2])));
+          // noPlanes=false: the ceiling (ceilClip) and ground (planeZ) planes
+          // MUST clip rays — with noPlanes=true the upper boundary rays of
+          // outdoor cameras flew past the roof to the range cap (top edge at
+          // z 38-64 ft for an apex at 8.4 ft), making the frustum look upside
+          // down with dashed arcs in the sky. The `planes` storey slabs still
+          // apply on top of this.
+          const axDot = dir[0] * axis[0] + dir[1] * axis[1] + dir[2] * axis[2];
+          const tPlane = axDot > 1e-6 ? dist3d / axDot : null;
+          return this._rayCast3d(apex, Math.atan2(dir[1], dir[0]), phi, walls, gaps, planeZ, dist3d * Math.cos(phi), ceilClip, undefined, false, planes, roofs, tPlane);
+        };
+        const sampleEdge = function (e) {
+          const nearL = [], farL = [];
           for (let k = 0; k <= e.n; k++) {
             const t = k / e.n;
-            const P = [seg[0][0] + (seg[1][0] - seg[0][0]) * t, seg[0][1] + (seg[1][1] - seg[0][1]) * t, seg[0][2] + (seg[1][2] - seg[0][2]) * t];
-            const dx = P[0] - apex[0], dy = P[1] - apex[1], dz = P[2] - apex[2];
-            const hit = this._rayCast3d(apex, Math.atan2(dy, dx), Math.atan2(dz, Math.hypot(dx, dy)), walls, gaps, planeZ, Math.hypot(dx, dy), ceilClip, undefined, true);
-            pts.push(hit);
-            if (k > 0) perimeter.push(hit); // skip duplicate corner, shared with previous edge
+            const su = e.a[0] + (e.b[0] - e.a[0]) * t, sv = e.a[1] + (e.b[1] - e.a[1]) * t;
+            const dir = dirFor(su, sv);
+            nearL.push({ p: castDir.call(this, dir, dNear), t: t, dir: dir });
+            farL.push({ p: castDir.call(this, dir, hLen), t: t, dir: dir });
           }
-          edgePoints.push(pts);
-        }, this);
-        // Side surfaces: triangle fan apex → clipped perimeter edge.
-        const tris = [];
-        edgePoints.forEach(function (pts) {
-          for (let i = 0; i + 1 < pts.length; i++) tris.push([apex, pts[i], pts[i + 1]]);
-        });
-        if (fp.length >= 2 && perimeter.length >= 4) out.push({ surf: tris, base: perimeter, fp, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex, edges: edgePoints });
+          return [nearL, farL];
+        };
+        const nearEdges = [], farEdges = [];
+        edgeDefs.forEach(function (e) { const pair = sampleEdge.call(this, e); nearEdges.push(pair[0]); farEdges.push(pair[1]); }, this);
+        // Refine: when any quad edge or diagonal would cut a wall between
+        // two samples, insert the midpoint ray into BOTH lists at the same
+        // parameter. Radial pairing is preserved; angular bisection shrinks
+        // the quad until no chord crosses a wall.
+        for (let ei = 0; ei < 4; ei++) {
+          for (let guard = 0; guard < 1200; guard++) {
+            let splitAt = -1;
+            for (let k = 0; k + 1 < nearEdges[ei].length; k++) {
+              // Stop bisecting an interval once it is below ~0.1° of arc:
+              // at wall discontinuities the chord can stay "crossing"
+              // forever (endpoint on a wall corner), which burned the
+              // whole 1200 guard inserting duplicate vertices.
+              if (nearEdges[ei][k + 1].t - nearEdges[ei][k].t < 0.0015) continue;
+              const segs = [[nearEdges[ei][k].p, nearEdges[ei][k + 1].p], [farEdges[ei][k].p, farEdges[ei][k + 1].p],
+                           [nearEdges[ei][k].p, farEdges[ei][k + 1].p], [farEdges[ei][k].p, nearEdges[ei][k + 1].p]];
+              if (segs.some(function (sg) { return this._splitChord(sg[0], sg[1], walls, gaps).length > 2; }, this)) { splitAt = k; break; }
+            }
+            if (splitAt < 0) break;
+            const da = nearEdges[ei][splitAt].dir, db = nearEdges[ei][splitAt + 1].dir;
+            let mx = da[0] + db[0], my = da[1] + db[1], mz = da[2] + db[2];
+            const ml = Math.hypot(mx, my, mz) || 1; mx /= ml; my /= ml; mz /= ml;
+            const dirM = [mx, my, mz], tM = (nearEdges[ei][splitAt].t + nearEdges[ei][splitAt + 1].t) / 2;
+            nearEdges[ei].splice(splitAt + 1, 0, { p: castDir.call(this, dirM, dNear), t: tM, dir: dirM });
+            farEdges[ei].splice(splitAt + 1, 0, { p: castDir.call(this, dirM, hLen), t: tM, dir: dirM });
+          }
+        }
+        // Face loops: concatenate the split per-edge samples and split every
+        // consecutive pair INCLUDING the closing pair, so no face edge cuts
+        // a wall (previously the implicit close of the far face cut diagonally
+        // across the plan when an edge fell outside the slab).
+        const splitLoop = function (edges) {
+          const loop = [];
+          edges.forEach(function (pts) { pts.forEach(function (q) { loop.push(q.p); }); });
+          const out = [];
+          for (let i = 0; i < loop.length; i++) {
+            const a = loop[i], b = loop[(i + 1) % loop.length];
+            if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) < 1e-9) { out.push(a); continue; }
+            const run = this._splitChord(a, b, walls, gaps);
+            for (let j = 0; j + 1 < run.length; j++) out.push(run[j]);
+          }
+          return out;
+        };
+        const base = splitLoop.call(this, farEdges);
+        const near = splitLoop.call(this, nearEdges);
+        // Ground footprint + shadow (OUTDOOR cameras only — an indoor
+        // camera's bottom boundary stops at its own room floor, not the
+        // ground): sample the bottom-boundary rays (sv=-1) across the full
+        // FOV. A ray that reaches the ground plane (z=0) marks a VISIBLE
+        // footprint vertex; one stopped by a wall or slab before the ground
+        // marks the SHADOW — ground behind a building that the camera
+        // cannot see (projected to z=0). This is what makes low buildings
+        // like the greenhouse visibly occlude the ground.
+        const fpPts = [], fpShadow = [];
+        if (!indoor) {
+          const NF = Math.max(12, Math.round(hfov / 1.5));
+          for (let k = 0; k <= NF; k++) {
+            const su = -1 + 2 * (k / NF);
+            const p = castDir.call(this, dirFor(su, -1), hLen);
+            if (Math.abs(p[2] - planeZ) < 0.05) fpPts.push(p);
+            // Shadow only for rays that actually DESCEND to a wall below
+            // eye level; an upward-tilted camera's bottom rays would
+            // otherwise paint a dark shadow over empty space.
+            else if (p[2] < apex[2]) fpShadow.push([p[0], p[1], 0]);
+          }
+        }
+        // Fan-close the footprint through the apex's ground projection
+        // instead of a first-to-last chord: a bare <polygon> cut straight
+        // across buildings and collapsed to a line on flat walls. (The
+        // shadow stays an open arc — it is drawn as a dashed outline.)
+        if (fpPts.length >= 2) fpPts.unshift([apex[0], apex[1], 0]);
+        // Filled surfaces: ONLY the left (su=-1), right (su=+1) and bottom
+        // (sv=-1) planes — the FOV borders and the frustum floor. The top
+        // plane (ei 0, sv=+1) gets no fill, only its outline; the far end
+        // stays open. Quad strips between corresponding near/far samples
+        // (same index = same ray from the apex). Both endpoints of every
+        // connecting edge are raycast-clipped on that ray, so the mantle
+        // stops exactly at walls instead of fanning from the apex point
+        // through wall corners.
+        const surf = [];
+        for (let ei = 1; ei < 4; ei++) { // ei 0 = top plane: outline only
+          const ne = nearEdges[ei], fe = farEdges[ei];
+          for (let k = 0; k + 1 < ne.length && k + 1 < fe.length; k++) {
+            surf.push([ne[k].p, ne[k + 1].p, fe[k + 1].p, fe[k].p]);
+          }
+        }
+        // No separate ground footprint: the frustum floor is the bottom
+        // plane (sv=-1, filled above), clipped by rays to the ground.
+        // Hit flags for the dashed/solid line style: a segment touching an
+        // object (endpoint on a wall, or a split point inserted at a wall
+        // crossing) is drawn solid, all other segments dashed.
+        const onWall = function (p) {
+          for (let wi = 0; wi < walls.length; wi++) {
+            const w = walls[wi];
+            if (p[2] < w.z0 - 1e-6 || p[2] > w.z1 + 1e-6) continue;
+            const dx = w.x1 - w.x0, dy = w.y1 - w.y0, len2 = dx * dx + dy * dy;
+            if (len2 < 1e-12) continue;
+            let tt = ((p[0] - w.x0) * dx + (p[1] - w.y0) * dy) / len2;
+            tt = Math.max(0, Math.min(1, tt));
+            if (Math.hypot(p[0] - (w.x0 + tt * dx), p[1] - (w.y0 + tt * dy)) > 0.05) continue;
+            let inGap = false;
+            for (let gi = 0; gi < gaps.length; gi++) {
+              const g = gaps[gi];
+              if (p[0] >= Math.min(g.x0, g.x1) - 0.5 && p[0] <= Math.max(g.x0, g.x1) + 0.5 &&
+                  p[1] >= Math.min(g.y0, g.y1) - 0.5 && p[1] <= Math.max(g.y0, g.y1) + 0.5 &&
+                  p[2] >= g.z0 && p[2] <= g.z1) { inGap = true; break; }
+            }
+            if (!inGap) return true;
+          }
+          return false;
+        };
+        const segList = function (pts, closed) {
+          const out = [];
+          const nSeg = closed ? pts.length : pts.length - 1;
+          for (let i = 0; i < nSeg; i++) {
+            const a = pts[i], b = pts[(i + 1) % pts.length];
+            out.push({ a: a, b: b, hit: onWall(a) || onWall(b) });
+          }
+          return out;
+        };
+        // Occluder edges: cast a GRID of INTERIOR rays (not just the frustum
+        // perimeter — a wall hit only by interior rays, e.g. the greenhouse
+        // east wall, would otherwise never be seen). Each first-hit point
+        // marks the specific polygon EDGE it lies on (wall band) or, for
+        // roof hits, the nearest edge. Only those edges are drawn — the
+        // facing side of a building, not the whole footprint.
+        const occl = [];
+        if (!indoor && occRooms.length) {
+          const segDist = function (px, py, a, b) {
+            const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+            if (L2 < 1e-12) return Math.hypot(px - a[0], py - a[1]);
+            const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / L2));
+            return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+          };
+          const hitEdges = new Map(); // room -> Set(edgeIdx)
+          for (let gi = 0; gi < 9; gi++) {
+            for (let gj = 0; gj < 7; gj++) {
+              const su = -0.9 + 1.8 * (gi / 8), sv = -0.9 + 1.8 * (gj / 6);
+              const p = castDir.call(this, dirFor(su, sv), hLen);
+              for (const rr of occRooms) {
+                if (apex[2] < rr.top && pip(apex[0], apex[1], rr.pts)) continue; // own room (point-in-polygon, not bbox)
+                let bestEi = -1, bestD = 0.15;
+                for (let ei = 0; ei < rr.pts.length; ei++) {
+                  const d = segDist(p[0], p[1], rr.pts[ei], rr.pts[(ei + 1) % rr.pts.length]);
+                  if (d < bestD) { bestD = d; bestEi = ei; }
+                }
+                // Wall hit: ON an edge, z inside the wall band, at or below
+                // camera height (upward rays that climb over the eave into
+                // upper storeys do not block the view). Roof hit: strictly
+                // ABOVE the lid (z > top+0.05) and inside the footprint — a
+                // flat ceiling-plane hit (z == top) does NOT count.
+                const atCamHeight = p[2] <= apex[2] + 0.5;
+                const inBand = atCamHeight && p[2] >= rr.z0 - 0.05 && p[2] <= rr.top + 0.05;
+                const onSlope = atCamHeight && p[0] >= rr.x0 && p[0] <= rr.x1 && p[1] >= rr.y0 && p[1] <= rr.y1 && p[2] > rr.top + 0.05 && p[2] <= rr.ridge + 0.05;
+                // Plan-view occlusion: the ground rim belongs to the FIRST
+                // building the ray reaches in plan view. If the ray's xy path
+                // enters another room's footprint before the hit point (e.g.
+                // it flies over a lower intervening roof onto a detached
+                // outbuilding's east wall), suppress — at ground level that
+                // wall is hidden behind the intervening building.
+                let planBlocked = false;
+                if ((bestEi >= 0 && inBand) || onSlope) {
+                  const ddx = p[0] - apex[0], ddy = p[1] - apex[1];
+                  const LL = Math.hypot(ddx, ddy);
+                  if (LL > 1e-9) {
+                    const nSteps = Math.max(4, Math.ceil(LL / 0.5));
+                    outer: for (let s2 = 1; s2 < nSteps; s2++) { // strictly before the hit point
+                      const t = s2 / nSteps;
+                      const qx = apex[0] + ddx * t, qy = apex[1] + ddy * t;
+                      for (const o of occRooms) {
+                        if (o === rr) continue;
+                        if (apex[2] < o.top && pip(apex[0], apex[1], o.pts)) continue; // camera's own room
+                        if (qx < o.x0 || qx > o.x1 || qy < o.y0 || qy > o.y1) continue;
+                        let inside = false;
+                        for (let a2 = 0, b2 = o.pts.length - 1; a2 < o.pts.length; b2 = a2++) {
+                          const xi = o.pts[a2][0], yi = o.pts[a2][1], xj = o.pts[b2][0], yj = o.pts[b2][1];
+                          if ((yi > qy) !== (yj > qy) && qx < (xj - xi) * (qy - yi) / (yj - yi) + xi) inside = !inside;
+                        }
+                        if (inside) { planBlocked = true; break outer; }
+                      }
+                    }
+                  }
+                }
+                if (planBlocked) continue;
+                if ((bestEi >= 0 && inBand) || onSlope) {
+                  if (bestEi < 0) { // slope hit: nearest edge
+                    let bd = Infinity;
+                    for (let ei = 0; ei < rr.pts.length; ei++) { const d = segDist(p[0], p[1], rr.pts[ei], rr.pts[(ei + 1) % rr.pts.length]); if (d < bd) { bd = d; bestEi = ei; } }
+                  }
+                  if (!hitEdges.has(rr)) hitEdges.set(rr, new Set());
+                  hitEdges.get(rr).add(bestEi);
+                }
+              }
+            }
+          }
+          hitEdges.forEach(function (edges, rr) { occl.push({ pts: rr.pts, edges: [...edges] }); });
+        }
+        if (base.length >= 3 && surf.length) out.push({ surf: surf, base: base, near: near, color: PALETTE[coneIdx % PALETTE.length], idx: coneIdx, apex: apex,
+          corners: farEdges.map(function (e) { return e[0].p; }),
+          fp: fpPts.length >= 3 ? fpPts : null, fpShadow: fpShadow.length >= 3 ? fpShadow : null,
+          occl: occl,
+          baseSegs: segList(base, true) });
         coneIdx++;
       });
     });
     const res = out.length ? out : null;
     this._cones3dCache = { key: cacheKey, res };
     return res;
-  }
-
-  // Cone as an explicit point fan (apex + arc), clipped by walls via _rayCast —
-  // the point form of _clippedCone, so the 3D overlay can project each vertex.
-  _conePointsEditor(cam, geo) {
-    const cx = cam.x, cy = cam.y, ang = cam.angle != null ? cam.angle : 270,
-          fov = cam.fov != null ? cam.fov : 90, rng = Math.max(cam.range != null ? cam.range : 55, 5);
-    const N = Math.max(24, Math.round(fov / 3)), a0 = (ang - fov / 2) * Math.PI / 180, step = (fov * Math.PI / 180) / N;
-    const hasWalls = geo && geo.walls && geo.walls.length;
-    const pts = [[cx, cy]];
-    for (let i = 0; i <= N; i++) {
-      const a = a0 + i * step, dist = hasWalls ? this._rayCast(cx, cy, a, rng, geo) : rng;
-      pts.push([cx + dist * Math.cos(a), cy + dist * Math.sin(a)]);
-    }
-    return pts;
   }
 
   // Line-of-sight geometry (walls + opening gaps) from the SAVED plan, mirroring
@@ -5834,16 +8880,26 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const plan = (this._getFloorPlan() || {})[floor];
     const rooms = (plan && plan.rooms) || [];
     const walls = [], gaps = [];
+    // Per-room top (feet): explicit z1_ft wins, then height_ft above the
+    // storey floor, then the storey default ceiling — same rule as the 3D
+    // renderer (_roomTop). Walls carry their room's top so low buildings
+    // (greenhouse, sheds) block rays only up to their real height instead of
+    // the full storey ceiling.
+    const zr = this._storeyZ(floor, this._houseSpec());
     rooms.forEach(r => {
       if (r.type === 'stairs' || r.type === 'door' || r.type === 'outdoor') return;
+      const top = r.z1_ft != null ? r.z1_ft : (r.height_ft != null ? zr[0] + r.height_ft : zr[1]);
       const rp = this._zonePoints(r);
-      for (let i = 0; i < rp.length; i++) { const a = rp[i], b = rp[(i + 1) % rp.length]; walls.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1] }); }
+      for (let i = 0; i < rp.length; i++) { const a = rp[i], b = rp[(i + 1) % rp.length]; walls.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1], z1: top }); }
     });
     ((this._getFloorElements() || {})[floor] || []).forEach(e => {
       if (e.type !== 'door' && e.type !== 'window') return;
       const a = this._openingAnchorRooms(rooms, e);
       if (!a) return;
       const ow = e.w || 20;
+      // kind is load-bearing: _house3dWalls3d lifts windows to a 3–7 ft
+      // sill band (doors stay 0–7 ft); without it every window acted as a
+      // full-height door gap.
       gaps.push({ x0: a.x - a.ux * ow / 2, y0: a.y - a.uy * ow / 2, x1: a.x + a.ux * ow / 2, y1: a.y + a.uy * ow / 2, kind: e.type });
     });
     return { walls, gaps };
@@ -5876,7 +8932,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         // Clamp so a mis-scaled editor plan can never print an absurd number.
         sqft = Math.min(5000, Math.max(600, Math.round(u * 0.032 / 50) * 50));
       }
-      sqEl.textContent = sqft ? '~' + Number(sqft).toLocaleString() : '—';
+      // #886: the floor plan's unit setting also governs the residence area
+      // readout. floor_plan_sqft stays the canonical sq ft storage for the 3D
+      // model/backend; convert to m² only for display when units are metric.
+      const metric = this._fpUnits() === 'metric';
+      const sqLbl = this.shadowRoot.querySelector('#res-sqft-label');
+      if (sqLbl) sqLbl.textContent = metric ? 'EST M\u00b2' : 'EST SQ FT';
+      sqEl.textContent = sqft
+        ? '~' + (metric ? Math.round(Number(sqft) * 0.092903) : Number(sqft)).toLocaleString() + (metric ? ' m\u00b2' : '')
+        : '—';
     }
     const styleTag = this.shadowRoot.querySelector('#res-style-tag');
     if (styleTag) {
@@ -5947,12 +9011,35 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         const which = btn.getAttribute('data-overlay');
         if (which === 'devices') this._house3dShowDevices = !this._house3dShowDevices;
         else if (which === 'cameras') this._house3dShowCameras = !this._house3dShowCameras;
+        else if (which === 'weather') {
+          this._house3dShowWeather = !this._house3dShowWeather;
+          try { window.localStorage.setItem('jarvis_house3d_wx', this._house3dShowWeather ? '1' : '0'); } catch (_) {}
+          btn.classList.toggle('active', this._house3dShowWeather);
+          this._syncHouse3dWeather();
+          return;
+        }
         else return;
         const on = which === 'devices' ? this._house3dShowDevices : this._house3dShowCameras;
         btn.classList.toggle('active', on);
         this._renderHouse3d();
       });
     });
+    const scrubRange = this.shadowRoot.getElementById('house3d-scrub-range');
+    if (scrubRange && !scrubRange._wired) {
+      scrubRange._wired = true;
+      scrubRange.addEventListener('input', (e) => {
+        this._applyHouse3dScrub(parseInt(e.currentTarget.value, 10) || 0);
+      });
+    }
+    const scrubNow = this.shadowRoot.getElementById('house3d-scrub-now');
+    if (scrubNow && !scrubNow._wired) {
+      scrubNow._wired = true;
+      scrubNow.addEventListener('click', () => {
+        const r = this.shadowRoot.getElementById('house3d-scrub-range');
+        if (r) r.value = '0';
+        this._applyHouse3dScrub(0);
+      });
+    }
     const sel = this.shadowRoot.getElementById('res-style-sel');
     if (sel && !sel._wired) {
       sel._wired = true;
@@ -6045,14 +9132,17 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   }
 
   _carSensorOptions(selected) {
-    // Candidate "car / head-unit connected" binary sensors. The HA companion
-    // app exposes an Android Auto sensor (binary_sensor.<phone>_android_auto);
-    // also surface generic connectivity/car sensors so any setup can pick one.
+    // Candidate "car / head-unit / driving" entities. The HA companion app
+    // exposes Android Auto (*android_auto*) and iOS CarPlay (*carplay*) binary
+    // sensors; iPhone Shortcuts/webhooks also commonly drive an input_boolean
+    // or custom binary_sensor (e.g. binary_sensor.phone_driving).
     const states = this._hass?.states || {};
+    const carTokenRe = /android[_\s-]?auto|car[_\s-]?play|head[_\s-]?unit|driving|(?:^|[._\s-])car(?:$|[._\s-])/i;
     const cands = Object.keys(states).filter(eid => {
-      if (eid.split('.')[0] !== 'binary_sensor') return false;
+      const dom = eid.split('.')[0];
+      if (dom !== 'binary_sensor' && dom !== 'input_boolean') return false;
       const a = states[eid].attributes || {}, dc = a.device_class || '', fn = a.friendly_name || '';
-      return /android[_ ]?auto|head[_ ]?unit|\bcar\b/i.test(eid) || dc === 'connectivity' || /android auto|head unit|\bcar\b/i.test(fn);
+      return carTokenRe.test(eid) || carTokenRe.test(fn) || (dom === 'binary_sensor' && dc === 'connectivity');
     }).sort();
     if (selected && !cands.includes(selected)) cands.unshift(selected);
     const opts = cands.map(eid => `<option value="${this._esc(eid)}"${eid === selected ? ' selected' : ''}>${this._esc(this._entName(eid))}</option>`).join('');
@@ -6148,9 +9238,26 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     let dragging = false, lastX = 0, startX = 0, startY = 0, axis = null, raf = null;
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; this._renderHouse3d(); }); };
     const pt = (e) => (e.touches && e.touches[0] ? e.touches[0] : e);
+    // Cursor px -> viewBox units, so a pan drag tracks the pointer 1:1
+    // regardless of zoom / element size.
+    // preserveAspectRatio="meet" (default): see editor drag — 1:1 pan needs
+    // max(w, h) ratios, not just vb[2]/width.
+    const panScale = () => { const svg = scene.querySelector('svg'); if (!svg) return 1; const r = svg.getBoundingClientRect(); const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number); return (r.width && r.height && vb[2] && vb[3]) ? Math.max(vb[2] / r.width, vb[3] / r.height) : 1; };
+    let rightDrag = false;   // captured in mousedown: e.button is always 0 in mousemove
     const move = (e) => {
       if (!dragging) return;
       const p = pt(e);
+      // Pan mode (toolbar toggle), Shift-drag, or right-drag: translate the
+      // view instead of orbiting.
+      if ((this._panOn && this._panOn.residence) || e.shiftKey || rightDrag) {
+        if (e.cancelable) e.preventDefault();
+        const k = panScale();
+        this._house3dPan = this._house3dPan || [0, 0];
+        this._house3dPan[0] += (p.clientX - lastX) * k;
+        this._house3dPan[1] += (p.clientY - (this._lastDragY == null ? p.clientY : this._lastDragY)) * k;
+        lastX = p.clientX; this._lastDragY = p.clientY;
+        schedule(); return;
+      }
       // On touch, decide the gesture's axis once: horizontal rotates the model,
       // vertical is a page scroll — so dragging up/down the phone never fights
       // the model, and a sideways drag never scrolls the page mid-rotation.
@@ -6171,19 +9278,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       schedule();
     };
     const up = () => {
-      dragging = false; axis = null; scene.classList.remove('dragging');
+      dragging = false; axis = null; rightDrag = false; scene.classList.remove('dragging');
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
       window.removeEventListener('touchmove', move); window.removeEventListener('touchend', up);
     };
     const down = (e) => {
       if (this._viewLock && this._viewLock.residence) return;   // #717: locked view ignores drag-rotation
       const p = pt(e);
-      dragging = true; axis = null; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
+      dragging = true; axis = null; rightDrag = e.button === 2; startX = lastX = p.clientX; startY = p.clientY; this._lastDragY = p.clientY;
       scene.classList.add('dragging');
       window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
       window.addEventListener('touchmove', move, { passive: false });   // non-passive: rotation can block scroll
       window.addEventListener('touchend', up);
     };
+    scene.addEventListener('contextmenu', (e) => e.preventDefault());   // right-drag pans
     scene.addEventListener('mousedown', (e) => { down(e); e.preventDefault(); });
     scene.addEventListener('touchstart', (e) => down(e), { passive: true });
   }
@@ -6193,6 +9301,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // real per-room dimensions are the source the 3D structure is built from.
   _fpUnits() { return (this._data().config?.floor_plan_units === 'metric') ? 'metric' : 'imperial'; }
   _fpUnitLabel() { return this._fpUnits() === 'metric' ? 'm' : 'ft'; }
+  // #886: residence area is stored as sq ft (floor_plan_sqft) for the 3D model
+  // and backend; display + accept it in m² when the floor plan uses metric
+  // units. Returns '' when nothing is stored so the input shows its placeholder.
+  _fpDisplaySq() {
+    const raw = this._data().config?.floor_plan_sqft;
+    if (raw == null || raw === '') return '';
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    return this._fpUnits() === 'metric' ? Math.round(n * 0.092903) : Math.round(n);
+  }
   _fpToReal(u) {
     const ft = (u || 0) * 0.2;
     return this._fpUnits() === 'metric' ? Math.round(ft * 0.3048 * 10) / 10 : Math.round(ft * 10) / 10;
@@ -6260,8 +9378,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         (_fpLocked ? '🔒' : '🔓') + '</button>'
       + '<button class="ctrl" id="fp-zoom-fit" style="padding:4px 10px;font-size:9px;">\u2922 Fit</button>'
       + '<button class="ctrl' + (this._fpEditMode ? ' warn' : '') + '" id="fp-pan-mode" style="padding:4px 10px;font-size:9px;" title="Edit mode: ON (orange) = drag moves rooms/zones/cameras \u00b7 OFF = Pan mode (drag pans the map, click selects)">\u270d Edit</button>'
-      + '<label style="display:flex;align-items:center;gap:5px;font-family:var(--font-mono);font-size:9px;color:var(--text-dim);letter-spacing:0.08em;" title="Show the floor below (red) and/or above (orange) as a dashed outline reference while drawing walls">GHOST'
-        + '<select class="ctrl" id="fp-ghost-mode" style="padding:4px 6px;font-size:9px;">' + this._optsLabeled([['below', '\u2193 Below'], ['above', '\u2191 Above'], ['both', '\u2193\u2191 Both'], ['off', 'Off']], this._fpGhost) + '</select></label>'
+      + '<button class="ctrl' + (this._fpGhostFloors !== false ? ' primary' : '') + '" id="fp-ghost-floors" style="padding:4px 10px;font-size:9px;" title="' + this._t("Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle") + '">' + this._t("\u2191\u2193 Floors") + '</button>'
       + '<span style="font-size:9px;color:var(--text-faint);font-family:var(--font-mono);">scroll to zoom · drag empty space to pan · ✍ Edit (orange) = move objects</span></div>';
     html += '<div class="fp-editor-canvas" id="fp-editor-canvas">';
     html += this._renderEditableSVG(plan, floor);
@@ -6272,7 +9389,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     html += '</div></div>';  // close .fp-main
     html += '<aside class="fp-side">'
       + this._fpSideSection('bg', 'BACKGROUND · IMPORTED PLAN', this._renderBgSection(floor))
-      + this._fpSideSection('sat', 'SATELLITE · Esri World Imagery', this._renderSatSection(floor))
+      + this._fpSideSection('sat', 'SATELLITE · OPEN IMAGERY', this._renderSatSection(floor))
       + this._fpSideSection('openings', 'OPENINGS · Windows, Doors & Dormers', this._renderOpenings(floor))
       + this._fpSideSection('cameras', 'CAMERAS · Field of View', this._renderCameras(floor))
       + this._fpSideSection('entities', 'DEVICES ON PLAN', this._renderPlanEntities(floor))
@@ -6428,12 +9545,178 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // tan(h/2) = tan(diag/2) * (sensor width / sensor diagonal)
     return 2 * Math.atan(Math.tan(diagDeg * Math.PI / 360) * aspectW / Math.hypot(aspectW, aspectH)) * 180 / Math.PI;
   }
+  // ── Camera-model presets ────────────────────────────────────────────────
+  // A local, vendor-neutral table of common surveillance cameras and video
+  // doorbells. Picking a model in the FOV helper fills the camera's field-of-
+  // view (and, when the spec publishes one, its night range) so a household
+  // doesn't have to dig out a manual. LOCAL ONLY — no network lookup.
+  //
+  // CONTRACT for every entry (keep it honest; this ships in a public repo):
+  //  • `hfov` is the HORIZONTAL field of view in degrees. The cones use the
+  //    horizontal angle, so a spec that only quotes a DIAGONAL goes in as
+  //    `diag` (+ `aspect`, default 16:9) and is converted at fill time — never
+  //    dropped in as if it were horizontal.
+  //  • VARIFOCAL (zoomable) lenses: `hfov` = the WIDEST angle, `hfov_tele` =
+  //    the narrowest. The picker fills the widest; the note says it's a range.
+  //  • `ir_range_ft` is the manufacturer's INFRARED night-vision range (the
+  //    worst-case reach in darkness), in feet. Omit it when the spec doesn't
+  //    publish a distance — the picker then fills FOV only and leaves range.
+  //  • `pan_tilt: true` for a PTZ / pan-tilt body — its angle covers only the
+  //    current facing, so we fill the instantaneous FOV and never invent a
+  //    pan range.
+  //  • `source` is the exact spec page/datasheet the figures came from.
+  //  • A model with no published horizontal (or convertible diagonal) FOV is
+  //    left out, not estimated.
+  // Adding a model = one more object below. Which model a given household's
+  // cameras are is never stored here — it lives in their own saved floor plan.
+  _cameraModels() {
+    return [
+      // Lorex — horizontal FOV; IR range quoted in total darkness.
+      { key: 'lorex-e893dd', brand: 'Lorex', model: 'E893DD', form: 'dome', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://www.lorex.com/products/lorex-4k-ip-wired-dome-security-camera-with-smart-deterrence-and-smart-motion-detection' },
+      { key: 'lorex-e892ab', brand: 'Lorex', model: 'E892AB', form: 'bullet', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/1163/1976/files/E892AB_Spec_Sheet_R1.pdf' },
+      { key: 'lorex-w462aqc-e', brand: 'Lorex', model: 'W462AQC-E', form: 'ptz', hfov: 92, ir_range_ft: 33, pan_tilt: true, source: 'https://cdn.lorex.com/downloads/security-cameras/W462AQC/W462AQC_Series_Specs_R1.pdf' },
+      { key: 'lorex-e841cab', brand: 'Lorex', model: 'E841CAB', hfov: 105, ir_range_ft: 90, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/1163/1976/files/E841CAB_Specs.pdf' },
+      { key: 'lorex-lkb383a', brand: 'Lorex', model: 'LKB383A', form: 'bullet', hfov: 93, ir_range_ft: 90, pan_tilt: false, source: 'https://www.lorextechnology.com/downloads/ip-cameras/LKB383A/LKB383A_Specs_R1.pdf' },
+      // Ring — horizontal FOV; Ring does not publish an IR distance.
+      { key: 'ring-video-doorbell-2', brand: 'Ring', model: 'Video Doorbell (2nd Gen)', form: 'doorbell', hfov: 155, pan_tilt: false, source: 'https://ring.com/support/articles/043lt/Ring-Video-Doorbell-2nd-Generation-Information' },
+      { key: 'ring-video-doorbell-4', brand: 'Ring', model: 'Video Doorbell 4', form: 'doorbell', hfov: 160, pan_tilt: false, source: 'https://ring.com/support/articles/uc381/Learn-About-Video-Doorbell-4' },
+      { key: 'ring-video-doorbell-pro-2', brand: 'Ring', model: 'Video Doorbell Pro 2', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://ring.com/support/articles/oio52/Learn-About-Ring-Video-Doorbell-Pro-2' },
+      { key: 'ring-battery-doorbell-plus', brand: 'Ring', model: 'Battery Doorbell Plus', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://ring.com/us/en/support/articles/o8f47/Ring-Battery-Doorbell-Plus-Information' },
+      { key: 'ring-battery-doorbell-pro', brand: 'Ring', model: 'Battery Doorbell Pro', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://ring.com/support/products/doorbells/battery-doorbell-pro' },
+      { key: 'ring-stick-up-cam-2', brand: 'Ring', model: 'Stick Up Cam (2nd Gen)', form: 'bullet', hfov: 110, pan_tilt: false, source: 'https://ring.com/support/products/cameras/stick-up-cam-gen-2' },
+      { key: 'ring-stick-up-cam-pro', brand: 'Ring', model: 'Stick Up Cam Pro', form: 'bullet', hfov: 139, pan_tilt: false, source: 'https://ring.com/support/articles/n951v/Stick-Up-Cam-Pro-Information' },
+      { key: 'ring-spotlight-cam-plus', brand: 'Ring', model: 'Spotlight Cam Plus', form: 'bullet', hfov: 140, pan_tilt: false, source: 'https://ring.com/support/articles/731m0/Learn-About-Spotlight-Cam-Plus' },
+      { key: 'ring-spotlight-cam-pro', brand: 'Ring', model: 'Spotlight Cam Pro', form: 'bullet', hfov: 140, pan_tilt: false, source: 'https://ring.com/support/articles/ul24r/Spotlight-Cam-Pro-Information' },
+      { key: 'ring-floodlight-cam-pro', brand: 'Ring', model: 'Floodlight Cam Pro', form: 'floodlight', hfov: 140, pan_tilt: false, source: 'https://ring.com/support/products/cameras/floodlight-cam-pro' },
+      { key: 'ring-indoor-cam-2', brand: 'Ring', model: 'Indoor Cam (2nd Gen)', form: 'cube', hfov: 115, pan_tilt: false, source: 'https://ring.com/us/en/support/articles/et42e/Indoor-Cam-Information' },
+      // Google Nest — spec gives a diagonal FOV; aspect follows the published resolution.
+      { key: 'nest-cam-indoor-wired', brand: 'Google Nest', model: 'Nest Cam (indoor, wired)', form: 'cube', diag: 135, aspect: '16:9', ir_range_ft: 15, pan_tilt: false, source: 'https://store.google.com/us/product/nest_cam_indoor_specs' },
+      { key: 'nest-cam-battery', brand: 'Google Nest', model: 'Nest Cam (battery)', form: 'bullet', diag: 130, aspect: '16:9', ir_range_ft: 20, pan_tilt: false, source: 'https://store.google.com/us/product/nest_cam_battery_specs' },
+      { key: 'nest-cam-floodlight', brand: 'Google Nest', model: 'Nest Cam with floodlight', form: 'floodlight', diag: 130, aspect: '16:9', ir_range_ft: 20, pan_tilt: false, source: 'https://store.google.com/us/product/nest_cam_floodlight_specs' },
+      { key: 'nest-doorbell-battery', brand: 'Google Nest', model: 'Nest Doorbell (battery)', form: 'doorbell', diag: 145, aspect: '3:4', ir_range_ft: 10, pan_tilt: false, source: 'https://store.google.com/us/product/nest_doorbell_battery_specs' },
+      // Blink
+      { key: 'blink-mini-2', brand: 'Blink', model: 'Mini 2', form: 'cube', hfov: 115, pan_tilt: false, source: 'https://support.blinkforhome.com/en_US/mini-2-tech-specs' },
+      { key: 'blink-outdoor-4', brand: 'Blink', model: 'Outdoor 4', form: 'cube', diag: 143, aspect: '16:9', pan_tilt: false, source: 'https://support.blinkforhome.com/en_US/outdoor4-camera-tech-specs' },
+      { key: 'blink-video-doorbell', brand: 'Blink', model: 'Video Doorbell', form: 'doorbell', hfov: 135, pan_tilt: false, source: 'https://support.blinkforhome.com/en_US/blink-video-doorbell-technical-specifications' },
+      // Arlo — datasheets give a diagonal FOV; aspect follows the video resolution (16:9).
+      { key: 'arlo-pro-4', brand: 'Arlo', model: 'Pro 4 Spotlight', form: 'bullet', diag: 160, aspect: '16:9', ir_range_ft: 25, pan_tilt: false, source: 'https://cdn.shopify.com/s/files/1/0543/3996/1021/files/Arlo_Pro4_Data_Sheet_110920_75973.pdf' },
+      { key: 'arlo-pro-5s', brand: 'Arlo', model: 'Pro 5S 2K', form: 'bullet', diag: 160, aspect: '16:9', ir_range_ft: 25, pan_tilt: false, source: 'https://downloads.arlo.com/en-us/support/docs/arlopro5/Arlo_Pro5S_DS_TM_191022.pdf' },
+      // Wyze
+      { key: 'wyze-cam-v3', brand: 'Wyze', model: 'Cam v3', form: 'cube', diag: 121, aspect: '16:9', pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/360051119371-Wyze-Cam-v3-Tech-Specs' },
+      { key: 'wyze-cam-v4', brand: 'Wyze', model: 'Cam v4', form: 'cube', hfov: 98.5, pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/23746258989851-Wyze-Cam-v4-Tech-Specs' },
+      { key: 'wyze-cam-og', brand: 'Wyze', model: 'Cam OG', form: 'cube', diag: 121.4, aspect: '16:9', pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/18607971695003-Wyze-Cam-OG-Tech-Specs' },
+      { key: 'wyze-video-doorbell-pro', brand: 'Wyze', model: 'Video Doorbell Pro', form: 'doorbell', hfov: 150, pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/4408384651931-What-is-the-field-of-view-for-Wyze-Video-Doorbell-Pro' },
+      { key: 'wyze-battery-video-doorbell', brand: 'Wyze', model: 'Battery Video Doorbell', form: 'doorbell', hfov: 148, pan_tilt: false, source: 'https://support.wyze.com/hc/en-us/articles/42474680967835-Wyze-Battery-Video-Doorbell-Tech-Specs' },
+      // TP-Link Tapo — horizontal FOV.
+      { key: 'tapo-c100', brand: 'TP-Link Tapo', model: 'C100', form: 'cube', hfov: 98.8, ir_range_ft: 40, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2024/202404/20240410/Tapo%20C100%205.0&5.6&5.8_Datasheet.pdf' },
+      { key: 'tapo-c110', brand: 'TP-Link Tapo', model: 'C110', form: 'cube', hfov: 112, ir_range_ft: 30, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2023/202308/20230804/Tapo%20C110%202.0_Datasheet.pdf' },
+      { key: 'tapo-c120', brand: 'TP-Link Tapo', model: 'C120', form: 'cube', hfov: 103, ir_range_ft: 30, pan_tilt: false, source: 'https://www.tapo.com/vn/product/tapo-c120-security-camera/specs/' },
+      { key: 'tapo-c200', brand: 'TP-Link Tapo', model: 'C200', form: 'ptz', hfov: 75.2, ir_range_ft: 30, pan_tilt: true, source: 'https://tapo.com/uk/product/tapo-c200-security-camera/v3.20/1-pack/specs' },
+      { key: 'tapo-c210', brand: 'TP-Link Tapo', model: 'C210', form: 'ptz', hfov: 83, ir_range_ft: 40, pan_tilt: true, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260813/Tapo%20C210%203.0_Datasheet.pdf' },
+      { key: 'tapo-c220', brand: 'TP-Link Tapo', model: 'C220', form: 'ptz', hfov: 76.2, ir_range_ft: 40, pan_tilt: true, source: 'https://tapo.com/us/product/tapo-c220-security-camera/v2/1-pack/specs/' },
+      { key: 'tapo-c225', brand: 'TP-Link Tapo', model: 'C225', form: 'ptz', hfov: 83, ir_range_ft: 30, pan_tilt: true, source: 'https://tapo.com/us/product/tapo-c225-security-camera/specs/' },
+      { key: 'tapo-c310', brand: 'TP-Link Tapo', model: 'C310', form: 'bullet', hfov: 84, ir_range_ft: 98, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260813/Tapo%20C310%202.0&2.20&2.26&2.28&2.40_Datasheet%20(for%20EG).pdf' },
+      { key: 'tapo-c320ws', brand: 'TP-Link Tapo', model: 'C320WS', form: 'bullet', hfov: 97, ir_range_ft: 98, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260814/Tapo%20C320WS%202.0&2.20&2.6&2.28_Datasheet%20(for%20EG).pdf' },
+      { key: 'tapo-c325wb', brand: 'TP-Link Tapo', model: 'C325WB', form: 'bullet', hfov: 105, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2026/202608/20260814/Tapo%20C325WB%202.0&2.6&2.8_Datasheet%20(for%20EG).pdf' },
+      { key: 'tapo-d130', brand: 'TP-Link Tapo', model: 'Video Doorbell D130', form: 'doorbell', hfov: 172, ir_range_ft: 30, pan_tilt: false, source: 'https://www.tapo.com/uk/product/tapo-d130-smart-doorbell/specs' },
+      { key: 'tapo-d230', brand: 'TP-Link Tapo', model: 'Video Doorbell D230', form: 'doorbell', hfov: 135, ir_range_ft: 25, pan_tilt: false, source: 'https://www.tp-link.com/uk/products/details/tapo-d230s1.html' },
+      // TP-Link Kasa
+      { key: 'kasa-kc410s', brand: 'TP-Link Kasa', model: 'Spot Pan Tilt KC410S', form: 'ptz', hfov: 85.4, ir_range_ft: 30, pan_tilt: true, source: 'https://static.tp-link.com/upload/product-overview/2024/202403/20240318/KC410S%201.6_Datasheet.pdf' },
+      { key: 'kasa-kc420ws', brand: 'TP-Link Kasa', model: 'Cam Outdoor KC420WS', form: 'bullet', hfov: 97, ir_range_ft: 98, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2024/202403/20240318/KC420WS%201.6_Datasheet.pdf' },
+      { key: 'kasa-kd110', brand: 'TP-Link Kasa', model: 'Video Doorbell KD110', form: 'doorbell', diag: 160, aspect: '16:9', ir_range_ft: 30, pan_tilt: false, source: 'https://static.tp-link.com/upload/product-overview/2024/202409/20240904/KD110(US)3.0%20&%204.0_Datasheet.pdf' },
+      // Reolink — horizontal FOV unless noted; varifocal models give a wide..tele range.
+      { key: 'reolink-rlc-510a', brand: 'Reolink', model: 'RLC-510A', form: 'dome', hfov: 80, ir_range_ft: 100, pan_tilt: false, source: 'https://reolink.com/us/product/rlc-510a/' },
+      { key: 'reolink-rlc-520a', brand: 'Reolink', model: 'RLC-520A', form: 'dome', hfov: 80, ir_range_ft: 100, pan_tilt: false, source: 'https://reolink.com/product/rlc-520a/' },
+      { key: 'reolink-rlc-810a', brand: 'Reolink', model: 'RLC-810A', form: 'bullet', hfov: 87, ir_range_ft: 100, pan_tilt: false, source: 'https://reolink.com/us/product/rlc-810a/' },
+      { key: 'reolink-rlc-811a', brand: 'Reolink', model: 'RLC-811A', form: 'bullet', hfov: 105, hfov_tele: 31, ir_range_ft: 98, pan_tilt: false, source: 'https://reolink.com/product/rlc-811a/' },
+      { key: 'reolink-rlc-823a', brand: 'Reolink', model: 'RLC-823A', form: 'ptz', hfov: 105, hfov_tele: 31, ir_range_ft: 190, pan_tilt: true, source: 'https://reolink.com/product/rlc-823a/' },
+      { key: 'reolink-argus-3-pro', brand: 'Reolink', model: 'Argus 3 Pro', form: 'bullet', hfov: 105, ir_range_ft: 33, pan_tilt: false, source: 'https://reolink.com/product/argus-3-pro/' },
+      { key: 'reolink-doorbell-wifi', brand: 'Reolink', model: 'Video Doorbell WiFi', form: 'doorbell', hfov: 135, pan_tilt: false, source: 'https://reolink.com/product/reolink-video-doorbell-wifi/' },
+      { key: 'reolink-trackmix-wifi', brand: 'Reolink', model: 'TrackMix WiFi', form: 'ptz', hfov: 104, hfov_tele: 38, ir_range_ft: 100, pan_tilt: true, source: 'https://reolink.com/us/product/reolink-trackmix-wifi/' },
+      { key: 'reolink-duo-2', brand: 'Reolink', model: 'Duo 2', form: 'bullet', hfov: 170, ir_range_ft: 98, pan_tilt: false, source: 'https://reolink.com/product/reolink-duo/' },
+      { key: 'reolink-e1-pro', brand: 'Reolink', model: 'E1 Pro', form: 'ptz', hfov: 82, ir_range_ft: 40, pan_tilt: true, source: 'https://cdn.reolink.com/files/docs/specs/E1-Pro-IP-Camera-Specifications.pdf' },
+      // Amcrest
+      { key: 'amcrest-ip5m-1176e', brand: 'Amcrest', model: 'IP5M-1176E (2.8 mm)', form: 'bullet', hfov: 96, ir_range_ft: 98, pan_tilt: false, source: 'https://s3.amazonaws.com/amcrest-files/Documentation/IP5M-1176E%20Technical%20Specification.pdf' },
+      // Swann — SwannBuddy 4K publishes a 165 deg VERTICAL FOV at a 1:1 (square) aspect, so horizontal == vertical.
+      { key: 'swann-swannbuddy-4k', brand: 'Swann', model: 'SwannBuddy 4K', form: 'doorbell', hfov: 165, aspect: '1:1', ir_range_ft: 16, pan_tilt: false, source: 'https://au.swann.com/products/swifi-4kbuddy-gl' },
+      // Ubiquiti UniFi Protect — horizontal FOV; varifocal models give a wide..tele range.
+      { key: 'unifi-g4-pro', brand: 'Ubiquiti UniFi Protect', model: 'G4 Pro', form: 'bullet', hfov: 109.9, hfov_tele: 35, ir_range_ft: 50, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-pro' },
+      { key: 'unifi-g4-bullet', brand: 'Ubiquiti UniFi Protect', model: 'G4 Bullet', form: 'bullet', hfov: 86, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-bullet' },
+      { key: 'unifi-g4-dome', brand: 'Ubiquiti UniFi Protect', model: 'G4 Dome', form: 'dome', hfov: 102.4, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-dome' },
+      { key: 'unifi-g4-doorbell', brand: 'Ubiquiti UniFi Protect', model: 'G4 Doorbell', form: 'doorbell', hfov: 138, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g4-doorbell' },
+      { key: 'unifi-g4-doorbell-pro', brand: 'Ubiquiti UniFi Protect', model: 'G4 Doorbell Pro', form: 'doorbell', hfov: 138, pan_tilt: false, source: 'https://dl.ui.com/ds/g4-doorbell-pro-ds' },
+      { key: 'unifi-g5-bullet', brand: 'Ubiquiti UniFi Protect', model: 'G5 Bullet', form: 'bullet', hfov: 84.4, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g5-bullet' },
+      { key: 'unifi-g5-pro', brand: 'Ubiquiti UniFi Protect', model: 'G5 Pro', form: 'bullet', hfov: 109.9, hfov_tele: 35, ir_range_ft: 82, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g5-pro' },
+      { key: 'unifi-g5-dome', brand: 'Ubiquiti UniFi Protect', model: 'G5 Dome', form: 'dome', hfov: 102.4, ir_range_ft: 30, pan_tilt: false, source: 'https://techspecs.ui.com/unifi/physical-security/uvc-g5-dome' },
+      // Hikvision — horizontal FOV at the listed fixed lens (2.8 mm = the common wide option); IR max range.
+      { key: 'hikvision-ds-2cd2143g2-i', brand: 'Hikvision', model: 'DS-2CD2143G2-I (2.8 mm)', form: 'turret', hfov: 103, ir_range_ft: 98, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/sm000058937/DS-2CD2143G2-I-Black_Datasheet_20251021.pdf' },
+      { key: 'hikvision-ds-2cd2083g2-iu', brand: 'Hikvision', model: 'DS-2CD2083G2-IU (2.8 mm)', form: 'bullet', hfov: 107, ir_range_ft: 131, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/sm000058951/DS-2CD2083G2-IU-Black_Datasheet_20260105.pdf' },
+      { key: 'hikvision-ds-2cd2t83g2-2i', brand: 'Hikvision', model: 'DS-2CD2T83G2-2I (2.8 mm)', form: 'bullet', hfov: 107, ir_range_ft: 197, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/m000037911/DS-2CD2T83G2-2I_4I_Datasheet_20260210.pdf' },
+      { key: 'hikvision-ds-2cd3743g2-izs', brand: 'Hikvision', model: 'DS-2CD3743G2-IZS (varifocal)', form: 'dome', hfov: 102, hfov_tele: 31, ir_range_ft: 131, pan_tilt: false, source: 'https://assets.hikvision.com/prd/normal/all/doc/m000050314/DS-2CD3743G2-IZS_Datasheet_20250910.pdf' },
+      // Dahua — horizontal FOV; IR max range.
+      { key: 'dahua-ipc-hdw2431t-as-s2', brand: 'Dahua', model: 'IPC-HDW2431T-AS-S2 (2.8 mm)', form: 'turret', hfov: 102, ir_range_ft: 98, pan_tilt: false, source: 'https://material.dahuasecurity.com/uploads/soft/20210705/IPC-HDW2431T-AS-S2_datasheet_ITA.pdf' },
+      { key: 'dahua-ipc-hfw2431t-zs-s2', brand: 'Dahua', model: 'IPC-HFW2431T-ZS-S2 (varifocal)', form: 'bullet', hfov: 104, hfov_tele: 27, ir_range_ft: 197, pan_tilt: false, source: 'https://dahuasecurity.com/asset/upload/uploads/soft/20191206/DH-IPC-HFW2431T-ZS-S2-datasheet-191205.pdf' },
+      { key: 'dahua-ipc-hdbw2431f-as-s2', brand: 'Dahua', model: 'IPC-HDBW2431F-AS-S2 (2.8 mm)', form: 'dome', hfov: 108, ir_range_ft: 98, pan_tilt: false, source: 'https://www.dahuasecurity.com/asset/upload/uploads/cpq/prm-os-srv-res/smart/datasheetzipfiles/IPC-HDBW2431F-AS-S2_S2_datasheet_20230110.pdf' },
+      // Axis — horizontal FOV; M-series mini-domes have no IR illuminator (range left blank).
+      { key: 'axis-p3245-lve', brand: 'Axis', model: 'P3245-LVE (varifocal)', form: 'dome', hfov: 100, hfov_tele: 36, ir_range_ft: 130, pan_tilt: false, source: 'https://www.axis.com/dam/public/52/dc/fa/datasheet-axis-p3245-lve-network-camera-en-US-411899.pdf' },
+      { key: 'axis-m3085-v', brand: 'Axis', model: 'M3085-V', form: 'dome', hfov: 102, pan_tilt: false, source: 'https://www.axis.com/dam/public/a4/0b/24/datasheet-axis-m3085-v-dome-camera-en-US-555391.pdf' },
+      { key: 'axis-m3086-v', brand: 'Axis', model: 'M3086-V', form: 'dome', hfov: 130, pan_tilt: false, source: 'https://www.axis.com/dam/public/b2/9f/e9/datasheet-axis-m3086-v-dome-camera-en-US-555390.pdf' },
+    ];
+  }
+  // Horizontal FOV to fill for a model: the stored horizontal, or the
+  // published diagonal converted via its aspect ratio. null if neither.
+  _cameraModelHfov(m) {
+    if (!m) return null;
+    if (m.hfov != null && isFinite(m.hfov)) return m.hfov;
+    if (m.diag != null && isFinite(m.diag)) {
+      const a = String(m.aspect || '16:9').split(':').map(Number);
+      return this._camFovDiagToHorizontal(m.diag, a[0], a[1]);
+    }
+    return null;
+  }
+  _cameraModelName(m) { return m ? (m.brand + ' ' + m.model) : ''; }
+  // One-line spec detail shown beside a model in the picker list.
+  _cameraModelDetail(m) {
+    const d = [];
+    if (m.form) d.push(m.form);
+    const hw = this._cameraModelHfov(m);
+    if (hw != null) {
+      if (m.hfov_tele != null) d.push(Math.round(Math.min(hw, m.hfov_tele)) + '\u2013' + Math.round(Math.max(hw, m.hfov_tele)) + '\u00b0 varifocal');
+      else d.push(Math.round(hw) + '\u00b0' + (m.diag != null && m.hfov == null ? ' (diag ' + m.diag + '\u00b0)' : ''));
+    }
+    if (m.pan_tilt) d.push('pan/tilt');
+    if (m.ir_range_ft != null) d.push(Math.round(m.ir_range_ft) + ' ft IR');
+    return d.join(' \u00b7 ');
+  }
+  // Caveats shown under the picker once a model is applied.
+  _cameraModelNote(m) {
+    const bits = [];
+    const hw = this._cameraModelHfov(m);
+    if (m.hfov_tele != null && hw != null)
+      bits.push('Varifocal ' + Math.round(Math.min(hw, m.hfov_tele)) + '\u2013' + Math.round(Math.max(hw, m.hfov_tele)) + '\u00b0 \u2014 filled at the widest setting; set your zoom\u2019s angle by hand if different.');
+    if (m.pan_tilt)
+      bits.push('\u27f3 Pans/tilts \u2014 the angle covers only its current facing; aim it where it usually rests.');
+    if (m.diag != null && m.hfov == null)
+      bits.push('From the published ' + m.diag + '\u00b0 diagonal (' + (m.aspect || '16:9') + '), converted to horizontal.');
+    if (m.ir_range_ft == null)
+      bits.push('No night-vision range published \u2014 FOV filled, range left as it was.');
+    else
+      bits.push('Range = ' + Math.round(m.ir_range_ft) + ' ft infrared night reach (dark worst case); raise it for daytime.');
+    return bits.join(' ');
+  }
+  // Feet \u2192 internal plan units (0.2 ft/unit), independent of the display unit
+  // system \u2014 model specs are published in feet. Mirrors _fpFromReal's floor
+  // so a seeded range is never below the cone minimum.
+  _fpUnitsFromFeet(ft) {
+    return Math.max(8, Math.round((ft || 0) / 0.2));
+  }
   _renderCameras(floor) {
     const cams = this._camsFor(floor), uL = this._fpUnitLabel();
     const geo = cams.length ? this._planGeometry(floor) : null;
     const zoneNames = new Set((((this._getEditingPlan()[floor] || {}).rooms) || []).filter(r => r.type === 'outdoor').map(r => r.name));
     const rows = cams.map((c, i) => {
       const cov = geo ? this._computeCoverage(floor, c, geo) : {};
+      const selModel = c.model ? this._cameraModels().find(m => m.key === c.model) : null;
       const order = Object.keys(cov).sort((a, b) => cov[b] - cov[a]);
       const covLine = order.length
         ? '<div class="cam-cov">sees: ' + order.map(rn => '<span class="cam-cov-room' + (cov[rn] >= 0.7 ? ' full' : '') + (zoneNames.has(rn) ? ' zone' : '') + '">' + this._esc(rn) + ' ' + Math.round(cov[rn] * 100) + '%</span>').join(' \u00b7 ') + '</div>'
@@ -6443,8 +9726,13 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         + ' <select class="cam-field" data-cam="entity" data-ci="' + i + '" title="camera entity">' + this._cameraEntityOptions(c.entity || '') + '</select>'
         + ' <label class="cam-lbl">aim <input class="cam-field" data-cam="angle" data-ci="' + i + '" type="range" min="0" max="359" step="1" value="' + (c.angle != null ? c.angle : 270) + '" title="facing direction"></label>'
         + ' <label class="cam-lbl">FOV <input class="cam-field" data-cam="fov" data-ci="' + i + '" type="range" min="5" max="170" step="1" value="' + (c.fov != null ? c.fov : 90) + '" title="field-of-view width"></label>'
-        + (c.fov_src && c.fov_src !== 'manual' ? ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') — cones are advisory approximations">~est</span>' : '')
-        + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="FOV without a manual: lens calculator + presets">\ud83d\udccc FOV help</button>'
+        + (c.fov_src && c.fov_src !== 'manual'
+            ? (c.fov_src === 'model'
+                ? ' <span class="cam-fov-src spec" title="FOV' + (selModel && selModel.ir_range_ft != null ? ' + range' : '') + ' from the camera model\u2019s published spec \u2014 cones are advisory approximations">spec</span>'
+                : ' <span class="cam-fov-src" title="FOV estimated (from ' + c.fov_src + ') \u2014 cones are advisory approximations">~est</span>')
+            : '')
+        + (selModel && selModel.pan_tilt ? ' <span class="cam-ptz" title="Pan/tilt camera \u2014 this angle is only its current facing">\u27f3 PTZ</span>' : '')
+        + ' <button class="ctrl cam-fh-toggle" data-ci="' + i + '" title="Pick your camera model to fill FOV + range, or estimate FOV from the lens">\ud83d\udccc Model &amp; FOV</button>'
         + ' <label class="cam-lbl">range <input class="cam-field cam-num fp-num" data-cam="range" data-ci="' + i + '" type="number" min="5" step="5" value="' + this._fpToReal(c.range != null ? c.range : 55) + '" title="how far it sees (outdoor)"> ' + uL + '</label>'
         + ' <label class="cam-lbl">height <input class="cam-field cam-num fp-num" data-cam="height" data-ci="' + i + '" type="number" min="1" step="0.5" value="' + this._fpToReal(c.height != null ? c.height : 43) + '" title="mounting height above this floor (3D cone)"> ' + uL + '</label>'
         + ' <label class="cam-lbl">tilt <input class="cam-field cam-num fp-num" data-cam="tilt" data-ci="' + i + '" type="number" min="-60" max="30" step="1" value="' + (c.tilt != null ? c.tilt : 0) + '" title="down-tilt in degrees (negative = looking down)">°</label>'
@@ -6463,9 +9751,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + (rows || '<div class="op-empty">No cameras placed on this floor yet \u2014 add one above.</div>')
       + '</div>';
   }
-  // FOV helper (no manual needed): lens calculator, presets, and a
-  // diagonal->horizontal converter for manual quotes. Collapsed by default;
-  // which camera's panel is open survives re-renders via _camFovHelpOpen.
+  // Camera setup helper: a type-to-search camera-model picker (fills FOV +
+  // night range from the manufacturer's published spec), plus a lens
+  // calculator, presets, and a diagonal->horizontal converter for manual
+  // quotes. Collapsed by default; which camera's panel is open survives
+  // re-renders via _camFovHelpOpen.
   _renderCamFovHelp(c, i) {
     const sensors = [
       { k: '5.6', label: '1/2.8\u2033 \u00b7 5.6 mm' },
@@ -6477,8 +9767,20 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const lens = (c.fov_lens != null && isFinite(c.fov_lens)) ? c.fov_lens : 2.8;
     const sensor = (c.fov_sensor != null && isFinite(c.fov_sensor)) ? String(c.fov_sensor) : '7.7';
     const hLens = this._camFovFromLens(lens, parseFloat(sensor));
-    const hDiag = this._camFovDiagToHorizontal(110, 16, 9);
+    const _asp = c.fov_aspect || '16:9';
+    const hDiag = this._camFovDiagToHorizontal(110, ..._asp.split(':').map(Number));
+    const _models = this._cameraModels().sort((a, b) => this._cameraModelName(a).localeCompare(this._cameraModelName(b)));
+    const _selM = c.model ? _models.find(m => m.key === c.model) : null;
+    const _dlId = 'cam-models-' + i;
+    const _modelOpts = _models.map(m => '<option value="' + this._esc(this._cameraModelName(m)) + '" label="' + this._esc(this._cameraModelDetail(m)) + '"></option>').join('');
     return '<div class="cam-fovhelp" data-ci="' + i + '"' + (this._camFovHelpOpen === i ? '' : ' hidden') + '>'
+      + '<div class="fp-bg-row cam-fh-modelrow"><span class="cam-lbl">Camera model</span>'
+      + '<input class="cam-fh-model" data-ci="' + i + '" list="' + _dlId + '" type="text" autocomplete="off" placeholder="type a camera or doorbell model\u2026" value="' + (_selM ? this._esc(this._cameraModelName(_selM)) : '') + '" title="Fills the field-of-view (and night range, when the spec gives one) from the manufacturer\u2019s published figures. Range = infrared night reach; raise it for daytime. Manual entry still works.">'
+      + '<datalist id="' + _dlId + '">' + _modelOpts + '</datalist>'
+      + (_selM ? '<button class="ctrl cam-fh-model-clear" data-ci="' + i + '" title="forget the model label (keeps the filled values)">\u00d7</button>' : '')
+      + '</div>'
+      + (_selM ? '<div class="cam-fh-model-note">' + this._esc(this._cameraModelNote(_selM)) + '</div>' : '')
+      + '<div class="op-hint" style="margin:3px 0 7px;">Pick your exact model to fill its field-of-view and night range. No match in the list? Use the lens calculator or presets below.</div>'
       + '<div class="op-hint" style="margin-bottom:6px;">No manual? The lens focal length is printed on the lens (e.g. \u201c2.8mm\u201d). Cones are advisory approximations \u2014 close is fine.</div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Lens <input class="cam-fh-lens fp-num" data-ci="' + i + '" type="number" step="0.1" min="1" value="' + lens + '"> mm</label>'
       + '<label class="cam-lbl">Sensor <select class="cam-fh-sensor" data-ci="' + i + '">' + sensors.map(s => '<option value="' + s.k + '"' + (s.k === sensor ? ' selected' : '') + '>' + s.label + '</option>').join('') + '</select></label>'
@@ -6488,7 +9790,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl cam-fh-preset" data-mm="3.6" data-ci="' + i + '">Standard 3.6mm</button>'
       + '<button class="ctrl cam-fh-preset" data-mm="6" data-ci="' + i + '">Tele 6mm</button></div>'
       + '<div class="fp-bg-row"><label class="cam-lbl">Manual says diagonal <input class="cam-fh-diag fp-num" data-ci="' + i + '" type="number" step="1" min="20" max="170" value="110">\u00b0</label>'
-      + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9">16:9</option><option value="4:3">4:3</option></select></label>'
+      + '<label class="cam-lbl">Aspect <select class="cam-fh-aspect" data-ci="' + i + '"><option value="16:9"' + (_asp === '16:9' ? ' selected' : '') + '>16:9</option><option value="4:3"' + (_asp === '4:3' ? ' selected' : '') + '>4:3</option></select></label>'
       + '<span class="cam-fh-diag-out">\u2192 <b>' + (hDiag != null ? Math.round(hDiag * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
       + '<button class="ctrl cam-fh-apply-diag" data-ci="' + i + '">Apply</button></div>'
       + '<div class="fp-bg-row"><button class="ctrl cam-fh-default" data-ci="' + i + '">No idea? Use default 100\u00b0 (estimated)</button></div>'
@@ -6537,7 +9839,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_bg_transform = map;
   }
 
-  // ---- Satellite background (Esri World Imagery, XYZ tiles) ----
+  // ---- Satellite background (open-licensed XYZ/TMS imagery) ----
   // Additive and opt-in (default OFF). Tiles are <image> elements in plan
   // units, so pan/zoom moves them for free like the imported background.
   // Display only: room/lot m² still come from the fixed 0.2 ft/unit plan
@@ -6556,6 +9858,15 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : null; };
     const rot = num(s.rot), mpu = num(s.mpu), op = num(s.opacity);
     const zoom = parseInt(s.zoom, 10);
+    const cmz = parseInt(s.custom_maxzoom, 10);
+    // `src` chooses the imagery provider. 'auto' (default) = keyless
+    // open-licensed orthophotos resolved for the home's coordinates (OSM
+    // Editor Layer Index). 'wms' = strictly GetMap: German state DOP20
+    // presets (the Autogarden preset list) plus ELI WMS layers, rendered
+    // as per-tile EPSG:3857 requests like Auto's WMS path. 'custom' = a
+    // user-supplied XYZ/TMS/{bbox} tile URL template. Legacy settings
+    // saved before this field default to 'auto'. No built-in proprietary
+    // provider (e.g. Esri) — open data only.
     return {
       enabled: s.enabled === true,
       lat: num(s.lat), lon: num(s.lon),
@@ -6564,6 +9875,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       zoom: (zoom >= 12 && zoom <= 19) ? zoom : 17,
       opacity: (op != null && op >= 0.1 && op <= 1) ? op : 0.85,
       ox: num(s.ox), oy: num(s.oy),
+      src: (['auto', 'wms', 'custom'].includes(s.src) ? s.src : 'auto'),
+      custom_url: (typeof s.custom_url === 'string') ? s.custom_url.trim() : '',
+      custom_maxzoom: (cmz >= 12 && cmz <= 23) ? cmz : 19,
+      wms_preset: (typeof s.wms_preset === 'string') ? s.wms_preset.trim() : '',
     };
   }
   async _saveSatSettings(s) {
@@ -6571,6 +9886,283 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const val = JSON.stringify(s);
     await this._hass.callWS({ type: 'jarvis/update_config', key: 'floor_plan_sat', value: val });
     if (this._liveData && this._liveData.config) this._liveData.config.floor_plan_sat = s;
+  }
+  // The active tile template for the current source, or null when none is
+  // usable yet (auto not resolved / invalid custom URL). Pure + synchronous so
+  // the tile builder can call it on every pan. Returns {template, scheme,
+  // maxzoom}; `scheme === 'tms'` means the row (y) is flipped.
+  // The German-state DOP20 WMS presets (Autogarden's preset list, verbatim
+  // url/layers/attribution/bbox). Rendered through the same per-tile
+  // EPSG:3857 GetMap path as Auto's WMS layers — no single-image special
+  // case. `bbox` is [minLon, minLat, maxLon, maxLat] for the auto-pick.
+  _satWmsPresets() {
+    return [
+      { key: 'bb', name: 'Berlin/Brandenburg (DOP20)', url: 'https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms', layers: 'bebb_dop20c', attribution: '© GeoBasis-DE/LGB, © Geoportal Berlin, dl-de/by-2-0', bbox: [11.229, 51.306, 14.77, 53.573] },
+      { key: 'by', name: 'Bayern (DOP20)', url: 'https://geoservices.bayern.de/od/wms/dop/v1/dop20', layers: 'by_dop20c', attribution: '© Bayerische Vermessungsverwaltung, CC BY 4.0', bbox: [8.958, 47.163, 14.033, 50.588] },
+      { key: 'bw', name: 'Baden-Württemberg (DOP20)', url: 'https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C', layers: 'IMAGES_DOP_20_RGB', attribution: 'LGL-BW ({year}) Datenlizenz Deutschland – Namensnennung – Version 2.0, www.lgl-bw.de', bbox: [7.5, 47.5, 10.5, 49.8] },
+      { key: 'hb', name: 'Bremen (DOP20)', url: 'https://geodienste.bremen.de/wms_dop20_2023', layers: 'DOP20_2023_HB,DOP20_2023_BHV', attribution: '© Landesamt GeoInformation Bremen, CC BY', bbox: [8.46, 53.006, 9.014, 53.613] },
+      { key: 'he', name: 'Hessen (DOP)', url: 'https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows', layers: 'he_dop_rgb', attribution: 'Geobasisdaten © HVBG', bbox: [7.419, 49.25, 10.5, 51.76] },
+      { key: 'mv', name: 'Mecklenburg-Vorpommern (DOP)', url: 'https://www.geodaten-mv.de/dienste/adv_dop', layers: 'mv_dop', attribution: '© GeoBasis-DE/M-V {year}', bbox: [10.339, 53.039, 14.477, 54.821] },
+      { key: 'ni', name: 'Niedersachsen (DOP20)', url: 'https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms', layers: 'ni_dop20', attribution: '© LGLN ({year}), CC BY 4.0', bbox: [6.506, 51.153, 11.754, 54.148] },
+      { key: 'nw', name: 'Nordrhein-Westfalen (DOP)', url: 'https://www.wms.nrw.de/geobasis/wms_nw_dop', layers: 'nw_dop_rgb', attribution: '© Geobasis NRW, dl-de/zero-2-0', bbox: [5.593, 50.058, 9.742, 52.8] },
+      { key: 'rp', name: 'Rheinland-Pfalz (DOP20)', url: 'https://geo4.service24.rlp.de/wms/rp_dop20.fcgi', layers: 'rp_dop20', attribution: '© GeoBasis-DE / LVermGeoRP ({year}), dl-de/by-2-0, www.lvermgeo.rlp.de', bbox: [6.038, 48.898, 8.618, 51.001] },
+      { key: 'sl', name: 'Saarland (DOP20)', url: 'https://geoportal.saarland.de/freewms/dop2023', layers: 'sl_dop20_rgb', attribution: '© LVGL Saarland', bbox: [6.341, 49.083, 7.438, 49.66] },
+      { key: 'sh', name: 'Schleswig-Holstein (DOP20)', url: 'https://service.gdi-sh.de/WMS_SH_DOP20col_OpenGBD', layers: 'sh_dop20_rgb', attribution: '© GeoBasis-DE/LVermGeo SH/CC BY 4.0', bbox: [7.823, 53.299, 11.416, 55.154] },
+      { key: 'th', name: 'Thüringen (DOP)', url: 'https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP', layers: 'th_dop', attribution: '© GDI-Th, CC BY 4.0', bbox: [9.855, 50.154, 12.712, 51.664] },
+    ];
+  }
+  // The preset for a point: a stored manual pick wins; otherwise the
+  // smallest state bbox containing (lat, lon) (Autogarden's rule). Pure
+  // except for the preset table, so it is unit-testable by extraction.
+  _satWmsPresetFor(lat, lon) {
+    const presets = this._satWmsPresets();
+    const s = this._satSettings();
+    if (s.wms_preset) { const hit = presets.find((p) => p.key === s.wms_preset); if (hit) return hit; }
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const area = (p) => (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]);
+    return presets.slice().sort((a, b) => area(a) - area(b))
+      .find((p) => lon >= p.bbox[0] && lon <= p.bbox[2] && lat >= p.bbox[1] && lat <= p.bbox[3]) || null;
+  }
+  _satWmsTemplate(p) {
+    // GetMap template the per-tile {bbox}/{proj}/{width}/{height} filler
+    // understands — the same shape ELI's DOP20 URL takes, built from the
+    // preset's own url + layers.
+    return p.url + (p.url.includes('?') ? '&' : '?')
+      + 'SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=' + encodeURIComponent(p.layers)
+      + '&STYLES=&CRS={proj}&WIDTH={width}&HEIGHT={height}&BBOX={bbox}&FORMAT=image/png';
+  }
+  // German preset by coordinates only (smallest containing bbox) — the
+  // worldwide auto-pick's German half. Pure.
+  _satGermanPresetFor(lat, lon) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const area = (p) => (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]);
+    return this._satWmsPresets().slice().sort((a, b) => area(a) - area(b))
+      .find((p) => lon >= p.bbox[0] && lon <= p.bbox[2] && lat >= p.bbox[1] && lat <= p.bbox[3]) || null;
+  }
+  // ELI layers for the WMS picker — strictly WMS (GetMap), so this source
+  // is genuinely different from Auto (which may pick XYZ/TMS tile caches
+  // and probes for the sharpest working layer). Duplicates of the German
+  // presets are dropped: the ELI resolver returns the same state DOP20
+  // service (e.g. Niedersachsen DOP20) that the Autogarden preset already
+  // lists, so showing both was a confusing double entry. Match by service
+  // hostname — the same host means the same WMS endpoint.
+  _satWmsEliLayers() {
+    const hosts = new Set(this._satWmsPresets().map((p) => { try { return new URL(p.url).hostname; } catch (_) { return null; } }));
+    return (this._satWmsLayers || []).filter((l) => {
+      if (!l || !l.url || (l.tile_scheme !== 'wms' && l.tile_scheme !== 'wms_endpoint')) return false;
+      try { return !hosts.has(new URL(l.url).hostname); } catch (_) { return true; }
+    });
+  }
+  // One ELI layer as an active source, with display name/attribution.
+  _satLayerAct(L) {
+    // Defense-in-depth: the ELI resolver only ever yields http(s) URLs, but
+    // never promote a non-http(s) string to a tile template (mirrors the
+    // Custom-URL guard). A bad URL returns null so the caller fails closed.
+    if (!L || typeof L.url !== 'string' || !/^https?:/i.test(L.url)) return null;
+    return {
+      template: L.url,
+      scheme: (L.tile_scheme === 'tms') ? 'tms' : ((L.tile_scheme === 'wms' || L.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz'),
+      maxzoom: (L.max_zoom >= 12 && L.max_zoom <= 23) ? L.max_zoom : 19,
+      name: L.name || L.id || 'open layer',
+      attribution: L.attribution_text || '',
+    };
+  }
+  // The active WMS/open-data choice, worldwide: a stored manual pick wins
+  // (German preset key, or 'eli:<id>' for a resolved ELI layer); otherwise
+  // auto-pick — German preset when the coordinates are in a state bbox,
+  // else the best ELI layer for the coordinates (WMS first, else the
+  // resolver's top-ranked layer). Returns null when nothing is resolved yet
+  // (the caller shows the finding hint instead of rendering blank).
+  _satWmsChoice() {
+    const s = this._satSettings();
+    const layers = this._satWmsLayers || [];
+    // A stored manual pick only counts while it still fits the current
+    // coordinates: a German preset whose bbox no longer contains the point,
+    // or an 'eli:' layer no longer resolved for the location, falls back to
+    // the auto-pick — so the active map always matches what the picker shows
+    // for the detected area (German presets in Germany, ELI layers elsewhere).
+    if (s.wms_preset && s.wms_preset.startsWith('eli:')) {
+      const L = layers.find((l) => l && ('eli:' + l.id) === s.wms_preset);
+      if (L) { const a = this._satLayerAct(L); if (a) return a; }
+    } else if (s.wms_preset) {
+      const p = this._satWmsPresets().find((pr) => pr.key === s.wms_preset);
+      if (p && Number.isFinite(s.lat) && Number.isFinite(s.lon)
+          && s.lon >= p.bbox[0] && s.lon <= p.bbox[2] && s.lat >= p.bbox[1] && s.lat <= p.bbox[3]) {
+        return { template: this._satWmsTemplate(p), scheme: 'wms', maxzoom: 19, name: p.name, attribution: p.attribution };
+      }
+    }
+    const de = this._satGermanPresetFor(s.lat, s.lon);
+    if (de) return { template: this._satWmsTemplate(de), scheme: 'wms', maxzoom: 19, name: de.name, attribution: de.attribution };
+    // Strictly WMS: no XYZ/TMS fallback — if no WMS layer covers the
+    // location, return null so the UI hints instead of silently using Auto's
+    // tile-cache path (that is what Auto is for).
+    const L = layers.find((l) => l && (l.tile_scheme === 'wms' || l.tile_scheme === 'wms_endpoint'));
+    return L ? this._satLayerAct(L) : null;
+  }
+  // Resolve the open-licensed ELI layers covering the coordinates for the
+  // WMS source (worldwide). Same WS call as Auto, but keeps the raw layer
+  // list (no working-layer probe) so the user can pick any of them.
+  async _ensureSatWmsResolved(force) {
+    const s = this._satSettings();
+    if (!s.enabled || s.src !== 'wms') return;
+    if (!force && (this._satWmsLayers || this._satWmsResolveInflight || this._satWmsResolveFailed)) return;
+    this._satWmsResolveInflight = true;
+    try {
+      const res = await this._hass.callWS({ type: 'jarvis/floorplan/resolve_imagery', force_refresh: !!force, limit: 25 });
+      this._satWmsLayers = (res && res.layers) || [];
+      this._satWmsResolveFailed = !this._satWmsLayers.length;
+    } catch (_) {
+      this._satWmsLayers = [];
+      this._satWmsResolveFailed = true;
+    } finally {
+      this._satWmsResolveInflight = false;
+      this._satTileKeyCache = null;
+      try { this._rerenderFloorEditor(); } catch (_) {}
+    }
+  }
+  _satActiveSource() {
+    const s = this._satSettings();
+    if (s.src === 'wms') return this._satWmsChoice();
+    if (s.src === 'custom') {
+      const u = (s.custom_url || '').trim();
+      if (!/^https?:\/\//i.test(u)) return null;
+      // A {bbox} template is an OGC-WMS / ArcGIS-export source: each tile is a
+      // GetMap/export request for that tile's EPSG:3857 extent (built in
+      // _satFillTileUrl). Otherwise require {z}/{x}/{y} (or {-y} for TMS) — a
+      // token-less URL would 404 every tile, so reject it.
+      if (/\{bbox(-epsg-3857)?\}/i.test(u)) return { template: u, scheme: 'wms', maxzoom: s.custom_maxzoom || 19 };
+      if (!/\{z\}/.test(u) || !/\{x\}/.test(u) || !/\{-?y\}/.test(u)) return null;
+      return { template: u, scheme: /\{-y\}/.test(u) ? 'tms' : 'xyz', maxzoom: s.custom_maxzoom || 19 };
+    }
+    const r = this._satResolved;
+    if (r && r.url) {
+      const scheme = (r.tile_scheme === 'tms') ? 'tms' : ((r.tile_scheme === 'wms' || r.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz');
+      // _eff_maxzoom is the zoom the layer was PROVED to serve at these
+      // coordinates (_satPickWorkingLayer). It overrides ELI's advertised
+      // max_zoom, which over-promises often enough to blank the layer (USGS
+      // advertises z20 but its tile cache 404s above z16 in rural areas — the
+      // original "no image on auto" bug).
+      const mz = (r._eff_maxzoom >= 12 && r._eff_maxzoom <= 23) ? r._eff_maxzoom
+               : ((r.max_zoom >= 12 && r.max_zoom <= 23) ? r.max_zoom : 19);
+      return { template: r.url, scheme, maxzoom: mz };
+    }
+    return null;
+  }
+  // Substitute {z}/{x}/{y} (and {-y}) in a tile template. XYZ keeps the row as
+  // computed; TMS flips it (y = 2^z - 1 - y), matching normalize_tile_url.
+  _satFillTileUrl(act, z, tx, ty) {
+    const n = Math.pow(2, z);
+    // WMS / ArcGIS-export: the template has no {z}/{x}/{y}. Request this slippy
+    // tile's exact EPSG:3857 extent as a 256px image — it drops into the same
+    // grid slot the XYZ path uses (the renderer stretches every tile with
+    // preserveAspectRatio="none", so a per-tile bbox request aligns tile-for-
+    // tile). Pure math (no `this`) so the unit test can extract this by name.
+    if (act.scheme === 'wms') {
+      const d2r = Math.PI / 180, R = 6378137;
+      const lon = (X) => X / n * 360 - 180;
+      const lat = (Y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / n))) * 180 / Math.PI;
+      const mx = (lo) => R * lo * d2r;
+      const my = (la) => { const c = Math.max(-85.05112878, Math.min(85.05112878, la)); return R * Math.log(Math.tan(Math.PI / 4 + c * d2r / 2)); };
+      const w = mx(lon(tx)), e = mx(lon(tx + 1)), north = my(lat(ty)), south = my(lat(ty + 1));
+      const bbox = w.toFixed(3) + ',' + south.toFixed(3) + ',' + e.toFixed(3) + ',' + north.toFixed(3);
+      return String(act.template)
+        .replace(/\{bbox-epsg-3857\}/gi, bbox)
+        .replace(/\{bbox\}/gi, bbox)
+        .replace(/\{proj\}/gi, 'EPSG:3857')
+        .replace(/\{(wkid|bboxsr|imagesr|srs|crs)\}/gi, '3857')
+        .replace(/\{width\}/gi, '256')
+        .replace(/\{height\}/gi, '256');
+    }
+    const flip = n - 1 - ty;
+    const yy = (act.scheme === 'tms') ? flip : ty;
+    return String(act.template)
+      .replace(/\{z\}/g, z)
+      .replace(/\{x\}/g, tx)
+      .replace(/\{-y\}/g, flip)
+      .replace(/\{y\}/g, yy);
+  }
+  // Fire-and-forget resolve of the best open-licensed layer for the home's
+  // coordinates, cached on the element. Guarded so a single in-flight call /
+  // a prior failure doesn't re-fire on every render; `force` re-queries.
+  async _ensureSatResolved(force) {
+    const s = this._satSettings();
+    if (!s.enabled || s.src !== 'auto') return;
+    if (!force && (this._satResolved || this._satResolveInflight || this._satResolveFailed)) return;
+    this._satResolveInflight = true;
+    try {
+      const res = await this._hass.callWS({ type: 'jarvis/floorplan/resolve_imagery', force_refresh: !!force });
+      const layers = (res && res.layers) || [];
+      // Don't blindly take layers[0]: ELI's advertised max_zoom over-promises,
+      // and some providers 404 at the detail zoom for a given location (the
+      // "no image" bug). Probe candidates in the browser and keep the sharpest
+      // one whose tiles actually load here.
+      const picked = await this._satPickWorkingLayer(layers, s);
+      this._satResolved = picked;
+      this._satResolveMeta = { count: layers.length, error: (res && res.error) || ((layers.length && !picked) ? 'imagery found but its tiles did not load' : null), layers, picked_id: picked && picked.id };
+      this._satResolveFailed = !picked;
+    } catch (e) {
+      this._satResolved = null;
+      this._satResolveFailed = true;
+      this._satResolveMeta = { error: (e && (e.message || e.code)) || String(e) };
+    } finally {
+      this._satResolveInflight = false;
+      this._satTileKeyCache = null;
+      try { this._rerenderFloorEditor(); } catch (_) {}
+    }
+  }
+  // Choose the sharpest open layer whose imagery ACTUALLY loads at the home
+  // coordinates, probing in the browser (same host the tiles come from, so no
+  // new data leaves). ELI ranks by metadata, but advertised zoom/coverage lie
+  // often enough that layers[0] can be blank (USGS advertises z20, serves z16).
+  // Pass 1: probe every candidate at the detail zoom IN PARALLEL — nothing beats
+  // the detail zoom, so the earliest loader is optimal. Pass 2 (none did): the
+  // deepest-serving tiled layer, a bounded parallel sweep. Both passes are
+  // bounded so a total provider outage gives up in one timeout window, not
+  // minutes of sequential probes. `_eff_maxzoom` records the proven ceiling so
+  // the tile builder never asks for a zoom the provider 404s.
+  async _satPickWorkingLayer(layers, s) {
+    if (!Array.isArray(layers) || !layers.length) return null;
+    if (!Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return null;
+    const zT = (s.zoom >= 12 && s.zoom <= 19) ? s.zoom : 17;
+    const cand = layers.slice(0, 6).filter((L) => L && L.url);
+    if (!cand.length) return null;
+    const actFor = (L) => ({ template: L.url, scheme: (L.tile_scheme === 'tms') ? 'tms' : ((L.tile_scheme === 'wms' || L.tile_scheme === 'wms_endpoint') ? 'wms' : 'xyz'), maxzoom: 23 });
+    const homeUrl = (act, z) => { const t = this._satTileXY(s.lat, s.lon, z); return this._satFillTileUrl(act, z, t.x, t.y); };
+    const p1 = await Promise.all(cand.map((L) => this._probeTile(homeUrl(actFor(L), zT))));
+    for (let i = 0; i < cand.length; i++) {
+      if (p1[i]) {
+        const L = cand[i], act = actFor(L);
+        const eff = (act.scheme === 'wms') ? Math.min(Math.max(L.max_zoom || 20, zT), 21) : zT;
+        return Object.assign({}, L, { _eff_maxzoom: eff });
+      }
+    }
+    // Degenerate path: nothing served the detail zoom. WMS export serves any
+    // zoom, so a zT miss means it is unreachable — only tiled layers can have a
+    // shallower ceiling. Probe a bounded set of lower zooms across them at once.
+    const tiled = cand.filter((L) => actFor(L).scheme !== 'wms');
+    const steps = [zT - 1, zT - 2, zT - 4, 12].filter((z, i, a) => z >= 12 && z < zT && a.indexOf(z) === i);
+    const jobs = [];
+    tiled.forEach((L, li) => steps.forEach((z) => jobs.push(this._probeTile(homeUrl(actFor(L), z)).then((ok) => ({ li, z, ok })))));
+    const res = await Promise.all(jobs);
+    let best = null;
+    res.forEach((r) => { if (r.ok && (!best || r.z > best.z || (r.z === best.z && r.li < best.li))) best = { li: r.li, z: r.z }; });
+    return best ? Object.assign({}, tiled[best.li], { _eff_maxzoom: best.z }) : null;
+  }
+  // Does this tile URL return a usable image in the browser? Resolves false on
+  // 404 / network error / timeout, so a dead provider is skipped (not left
+  // blank). No crossOrigin — display-only, so no CORS round-trip is needed.
+  _probeTile(url, timeoutMs) {
+    return new Promise((resolve) => {
+      try {
+        const img = new Image();
+        let done = false;
+        const fin = (v) => { if (!done) { done = true; resolve(v); } };
+        img.onload = () => fin((img.naturalWidth || 0) > 0);
+        img.onerror = () => fin(false);
+        setTimeout(() => fin(false), timeoutMs || 5000);
+        img.src = url;
+      } catch (_) { resolve(false); }
+    });
   }
   // Robust house centre: median of the room centres. A bounding-box centre
   // is dragged off the house by huge lot/outdoor rooms (Garten, Strasse,
@@ -6655,6 +10247,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // Global geo-context switch off: no satellite layer at all.
     if (!this._geoContextEnabled()) return { tiles: [], key: '' };
     if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || !vb || !(vb.w > 0) || !(vb.h > 0)) return { tiles: [], key: '' };
+    const act = this._satActiveSource();
+    if (!act) return { tiles: [], key: '' };   // auto not resolved yet, or no/invalid custom URL
     const org = this._satOrigin(floor);
     // All four viewBox corners in lat/lon: with rotation the extremes are
     // NOT at the NW/SE plan corners — using only two left black triangles
@@ -6675,6 +10269,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       rooms.forEach(r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + (r.w || 0)); y1 = Math.max(y1, r.y + (r.h || r.d || 0)); });
       if (isFinite(x0) && isFinite(x1) && vb.w * vb.h < (x1 - x0) * (y1 - y0)) zMax = 19;
     }
+    // Never request above what the provider actually serves (else blank/404).
+    zMax = Math.min(zMax, act.maxzoom || 19);
+    if (zMax < 12) zMax = 12;
     let z = zMax, a, b;
     do {
       const xs = [], ys = [];
@@ -6685,6 +10282,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       z--;
     } while (z > 12);
     // Final normalization (also covers the z-floor exit above).
+    if (!a || !b) return { tiles: [], key: '' };
     a = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) };
     b = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) };
     const tiles = [];
@@ -6704,20 +10302,26 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           x: p.x + org.x, y: p.y + org.y,
           w: Math.hypot(pE.x - p.x, pE.y - p.y),
           h: Math.hypot(pS.x - p.x, pS.y - p.y),
-          // Esri REST API tile order is level/row/column (z/ty/tx) — NOT the
-          // OGC XYZ z/x/y order. z/x/y loads a tile near lat -10, lon -61
-          // (Amazon rainforest) instead of the house.
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + ty + '/' + tx
+          // Fill {z}/{x}/{y} (TMS flips the row) for the active provider — the
+          // resolved open-licensed layer or the user's custom tile URL. Many
+          // GIS tile caches (incl. ArcGIS-style) use z/y/x order, which the
+          // template itself encodes; _satFillTileUrl substitutes by token.
+          url: this._satFillTileUrl(act, z, tx, ty)
         });
       }
     }
-    return { tiles, key: z + ':' + a.x + ',' + a.y + ':' + b.x + ',' + b.y + ':' + s.rot + ':' + org.x + ',' + org.y + ':' + s.mpu };
+    return { tiles, key: z + ':' + a.x + ',' + a.y + ':' + b.x + ',' + b.y + ':' + s.rot + ':' + org.x + ',' + org.y + ':' + s.mpu + ':' + s.src + '|' + act.template };
   }
   _satTilesInner(tiles, s) {
     let h = '';
     tiles.forEach(t => {
+      // Escape the tile URL before it goes into the SVG href. Required both for
+      // safety (a custom URL is user input) and for correctness — WMS/export
+      // URLs carry &-separated query strings, and a raw & in an SVG attribute
+      // is an entity reference the parser would mangle. _esc turns & into
+      // &amp;, which the parser decodes back to & for the fetched src.
       h += '<g transform="translate(' + t.x.toFixed(2) + ' ' + t.y.toFixed(2) + ') rotate(' + (-s.rot).toFixed(2) + ')">'
-        + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + t.url + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
+        + '<image class="fp-sat-tile" x="0" y="0" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" href="' + this._esc(t.url) + '" opacity="' + s.opacity + '" preserveAspectRatio="none"/></g>';
     });
     return h;
   }
@@ -6785,10 +10389,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const org = this._satOrigin(floor);
     const dis = s.enabled ? '' : ' disabled';
     const needGeo = s.enabled && (!Number.isFinite(s.lat) || !Number.isFinite(s.lon));
-    return '<div class="op-hint" style="margin-bottom:8px;">Esri World Imagery satellite background under the plan — align lat/lon/rotation so the house matches the plan. Display only: room sizes stay exactly as drawn.</div>'
+    return '<div class="op-hint" style="margin-bottom:8px;">Open-data satellite imagery under the plan — align lat/lon/rotation so the house matches the plan. Display only: room sizes stay exactly as drawn.</div>'
       + '<div class="fp-bg-row"><label class="cam-lbl"><input type="checkbox" id="fp-geo-context"' + (this._geoContextEnabled() ? ' checked' : '') + '> \u{1F30D} Geo context — satellite layer &amp; geo-derived hints (global)</label></div>'
       + (this._geoContextEnabled() ? '' : '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Geo context is off — the satellite layer is hidden and the plan uses the relative grid until you re-enable it here. Your calibration stays saved.</div>')
       + '<div class="fp-bg-row"><label class="cam-lbl"><input type="checkbox" id="fp-sat-on"' + (s.enabled ? ' checked' : '') + '> Show satellite background</label></div>'
+      + this._renderSatImagerySource(s)
       + '<div class="fp-bg-coord-grid">'
       + '<label class="cam-lbl">Lat <input id="fp-sat-lat" class="op-field" type="number" step="0.0001" value="' + (s.lat != null ? s.lat : '') + '"></label>'
       + '<label class="cam-lbl">Lon <input id="fp-sat-lon" class="op-field" type="number" step="0.0001" value="' + (s.lon != null ? s.lon : '') + '"></label>'
@@ -6808,7 +10413,73 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<button class="ctrl" id="fp-sat-mpu-reset" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Reset to the plan scale (0.2 ft per unit)">Plan scale 0.06096</button></div>'
       + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">The plan itself is drawn at 0.06096 m/unit (0.2 ft) — only change this if your plan was drawn off-scale. A value ~14× larger zooms the satellite layer way out (forest instead of house).</div>'
       + (needGeo ? '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Enter lat/lon — or use HA home coordinates — then the satellite layer appears.</div>' : '')
-      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from Esri — no data goes to JARVIS. Attribution: Esri, Maxar, Earthstar Geographics.</div>';
+      + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Origin at plan (' + org.x.toFixed(0) + ', ' + org.y.toFixed(0) + ') · Tiles load directly in your browser from the imagery provider — no data goes to JARVIS, but your approximate coordinates reach the provider. On Auto, a quick check of a few open sources picks the sharpest that works, so the coordinates briefly reach those too.</div>';
+  }
+  // Imagery-source picker: Auto (keyless open-licensed layer resolved for the
+  // home coordinates) or a user-supplied custom tile URL. Shows the resolved
+  // layer's name + attribution/licence (required by CC-BY/OGL etc.), all
+  // escaped — the layer metadata comes from the external OSM Editor Layer Index.
+  _renderSatImagerySource(s) {
+    const dis = s.enabled ? '' : ' disabled';
+    const r = this._satResolved, meta = this._satResolveMeta || {};
+    // Privacy, on hover: tiles are fetched by the browser directly from the
+    // provider, so the provider sees the browser's IP and can infer the
+    // approximate location from the tiles requested. Shown as a hover
+    // tooltip on the ⓘ next to the source picker.
+    const privacy = 'Privacy: tiles are loaded directly by your browser from the imagery provider — the provider sees your IP address and can work out your approximate location from the tiles requested. Nothing goes to JARVIS. All built-in sources are open data (CC-BY / dl-de).';
+    let h = '<div class="fp-bg-row"><label class="cam-lbl">Imagery source <select id="fp-sat-src" class="op-field"' + dis + '>'
+      + '<option value="auto"' + (s.src === 'auto' ? ' selected' : '') + '>Auto \u2014 open data</option>'
+      + '<option value="wms"' + (s.src === 'wms' ? ' selected' : '') + '>WMS \u2014 open data (all countries)</option>'
+      + '<option value="custom"' + (s.src === 'custom' ? ' selected' : '') + '>Custom tile URL</option>'
+      + '</select></label>'
+      + '<span title="' + privacy + '" style="cursor:help;color:var(--text-dim);font-size:11px;">\u24d8</span>'
+      + ((s.src === 'auto' || s.src === 'wms') ? '<button class="ctrl" id="fp-sat-refresh" style="padding:5px 10px;font-size:9px;"' + dis + ' title="Re-check for open imagery at your coordinates">\u21bb Refresh sources</button>' : '')
+      + '</div>';
+    if (s.src === 'wms') {
+      // Contextual picker: only the areas the coordinates detect. German
+      // presets appear only inside a state bbox; ELI layers (already
+      // coordinate-resolved, German-preset duplicates removed) are grouped
+      // by country. Outside Germany the German group is hidden entirely.
+      const inDE = !!this._satGermanPresetFor(s.lat, s.lon);
+      const layers = this._satWmsEliLayers();
+      const byCountry = new Map();
+      layers.forEach((l) => { const cc = l.country_code || 'Other'; if (!byCountry.has(cc)) byCountry.set(cc, []); byCountry.get(cc).push(l); });
+      h += '<div class="fp-bg-row"><label class="cam-lbl">Preset <select id="fp-sat-wms-preset" class="op-field"' + dis + '>'
+        + '<option value=""' + (!s.wms_preset ? ' selected' : '') + '>Auto \u2014 by coordinates</option>'
+        + (inDE ? '<optgroup label="German states (DOP20, Autogarden)">' + this._satWmsPresets().map((pr) => '<option value="' + pr.key + '"' + (s.wms_preset === pr.key ? ' selected' : '') + '>' + this._esc(pr.name) + '</option>').join('') + '</optgroup>' : '')
+        + Array.from(byCountry.entries()).map(([cc, ls]) => '<optgroup label="Open data \u2014 ' + this._esc(cc) + '">' + ls.map((l) => '<option value="eli:' + this._esc(l.id) + '"' + (s.wms_preset === 'eli:' + l.id ? ' selected' : '') + '>' + this._esc(l.name || l.id) + '</option>').join('') + '</optgroup>').join('')
+        + '</select></label></div>';
+      const choice = this._satWmsChoice();
+      if (choice) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Using <b>' + this._esc(choice.name) + '</b>' + (choice.attribution ? ' \u00b7 \u00a9 ' + this._esc(String(choice.attribution).replace('{year}', String(new Date().getFullYear()))) : '') + '</div>';
+      else if (this._satWmsResolveInflight) h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Finding open imagery for your coordinates\u2026</div>';
+      else if (this._satWmsResolveFailed) h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">No open imagery found for your location \u2014 pick a German state preset manually or use Custom.</div>';
+      else if ((this._satWmsLayers || []).length) h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Open imagery exists here, but no WMS (GetMap) layer \u2014 WMS is strictly GetMap; switch to Auto for tile-cache layers.</div>';
+    }
+    if (s.src === 'custom') {
+      h += '<div class="fp-bg-row"><label class="cam-lbl" style="flex:1 1 100%;min-width:0;">Tile URL template '
+        + '<input id="fp-sat-custom-url" class="op-field" type="text" placeholder="https://.../{z}/{x}/{y}.jpg" value="' + this._esc(s.custom_url || '') + '"' + dis + ' style="width:100%;"></label></div>'
+        + '<div class="fp-bg-row"><label class="cam-lbl">Max zoom <input id="fp-sat-custom-mz" class="op-field" type="number" min="12" max="23" step="1" value="' + s.custom_maxzoom + '"' + dis + '></label></div>'
+        + '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Use {z}/{x}/{y} for standard XYZ, or {-y} for TMS row order. For an ArcGIS/WMS server, paste its export URL with a {bbox} token \u2014 e.g. \u2026/MapServer/export?f=image&format=jpg&bbox={bbox}&bboxSR=3857&imageSR=3857&size={width},{height} \u2014 and each tile is requested in EPSG:3857. Only your browser fetches these tiles \u2014 make sure the source permits your use.</div>';
+    } else if (s.enabled && s.src === 'auto') {
+      if (r && r.url) {
+        const yr = String(r.end_date || r.start_date || '').slice(0, 4);
+        const attr = r.attribution_text || r.name || '';
+        const licOk = r.license_url && /^https?:\/\//i.test(r.license_url);
+        h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Using <b>' + this._esc(r.name || r.id || 'open layer') + '</b>'
+          + (r.max_zoom ? ' \u00b7 z' + r.max_zoom : '') + (yr ? ' \u00b7 ' + this._esc(yr) : '')
+          + (meta.count > 1 ? ' \u00b7 ' + (meta.count - 1) + ' more available' : '') + '</div>';
+        if (attr) {
+          h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">\u00a9 ' + this._esc(attr)
+            + (licOk ? ' \u00b7 <a href="' + this._esc(r.license_url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">licence</a>' : '') + '</div>';
+        }
+      } else if (this._satResolveInflight) {
+        h += '<div class="fp-bg-row" style="font-size:9px;color:var(--text-dim);font-family:var(--font-mono);">Finding open imagery for your coordinates\u2026</div>';
+      } else if (this._satResolveFailed) {
+        h += '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">No open-licensed imagery found for your location'
+          + (meta.error ? ' (' + this._esc(String(meta.error)) + ')' : '') + '. Switch to <b>Custom tile URL</b> to use your own source.</div>';
+      }
+    }
+    return h;
   }
   // Solved transform for the current calibration picks, or null while
   // incomplete / degenerate. Shared by the review UI and the APPLY handler.
@@ -7002,12 +10673,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const sel = String(selected || '');
     if (keyType === 'satellite') {
       const sats = (this._data()?.config?.satellites) || [];
+      const ids = [];
       const opts = sats.map(s => {
         const id = (s && (s.entity_id || s.id)) || s;
         const name = (s && (s.name || s.area)) || id;
+        ids.push(String(id));
         return '<option value="' + this._esc(id) + '"' + (String(id) === sel ? ' selected' : '') + '>' + this._esc(name) + '</option>';
       }).join('');
-      return '<select class="jx-mk">' + '<option value="">\u2014 satellite \u2014</option>' + opts + '</select>';
+      // Keep a stored-but-absent satellite (renamed/removed in HA) as its own
+      // selected option, like the entity option helpers do. Otherwise this row
+      // renders blank and editing any other row makes collect() drop this
+      // mapping silently (satellite_audio_out / satellite_start_action loss).
+      const extra = (sel && !ids.includes(sel))
+        ? '<option value="' + this._esc(sel) + '" selected>' + this._esc(sel) + '</option>'
+        : '';
+      return '<select class="jx-mk">' + '<option value="">\u2014 satellite \u2014</option>' + extra + opts + '</select>';
     }
     if (keyType === 'camera') return '<select class="jx-mk">' + this._cameraEntityOptions(sel) + '</select>';
     if (String(keyType).startsWith('entity:')) {
@@ -7100,6 +10780,58 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     }).join('');
     return '<option value="">All announcement speakers (broadcast)</option>' + opts;
   }
+
+  // Chat-tab "Call & Text" box: place a call or send a text right from the Chat
+  // tab, using the same sip_call / sms_link backends the agent tools use (M16).
+  // Shows only the halves that are set up: calling needs sip_enabled, texting
+  // needs the Google Voice send service (sms_transport_ready). When neither is
+  // on, a one-line hint points at Settings. Nothing here changes config — the
+  // buttons fire jarvis/place_call and jarvis/send_text one-shot.
+  _callTextPanel(cfg) {
+    cfg = cfg || {};
+    const canCall = !!cfg.sip_enabled;
+    const canText = !!cfg.sms_transport_ready;
+    if (!canCall && !canText) {
+      return `
+    <div class="panel chat-comms-panel" style="margin-top:14px;">
+      <div class="head"><span>Call &amp; Text</span><span class="side">REACH OUT</span></div>
+      <div class="comms-hint">Set up calling or texting in <button class="link-btn" data-goto-section="voice">Settings → Voice</button> to place a call or send a text from here.</div>
+    </div>`;
+    }
+    const contacts = (cfg.sip_contacts && typeof cfg.sip_contacts === 'object') ? cfg.sip_contacts : {};
+    const names = Object.keys(contacts);
+    const contactOpts = names.map(n => `<option value="${this._esc(n)}">${this._esc(n)}</option>`).join('');
+    const contactDatalist = names.map(n => `<option value="${this._esc(n)}"></option>`).join('');
+    const callBlock = canCall ? `
+      <div class="comms-block">
+        <label>Place a call <span class="mode-bind-sub">ring a saved contact, or type a number</span></label>
+        <div class="comms-row">
+          <select class="cfg-field" id="call-contact">
+            <option value="">— saved contact —</option>${contactOpts}
+          </select>
+          <input class="cfg-field cfg-text" id="call-number" type="tel" inputmode="tel" placeholder="or a number" autocomplete="off">
+        </div>
+        <input class="cfg-field cfg-text" id="call-message" type="text" placeholder="(optional) a line to speak when it connects" autocomplete="off">
+        <div class="announce-send-row"><button class="btn" id="call-send">Call</button></div>
+      </div>` : '';
+    const textBlock = canText ? `
+      <div class="comms-block">
+        <label>Send a text <span class="mode-bind-sub">a saved contact, or a number you've added</span></label>
+        <input class="cfg-field cfg-text" id="text-to" type="text" list="comms-contacts" placeholder="contact or number" autocomplete="off">
+        <datalist id="comms-contacts">${contactDatalist}</datalist>
+        <textarea class="cfg-field cfg-text" id="text-message" rows="2" placeholder="Type a text message&hellip;"></textarea>
+        <div class="announce-send-row"><button class="btn" id="text-send">Send</button></div>
+      </div>` : '';
+    return `
+    <div class="panel chat-comms-panel" style="margin-top:14px;">
+      <div class="head"><span>Call &amp; Text</span><span class="side">REACH OUT</span></div>
+      <div class="rule-list">
+        ${callBlock}
+        ${textBlock}
+      </div>
+    </div>`;
+  }
+
   _renderModeBindings(d) {
     const areas = d.areasGrid || [];
     const labAreas = Array.isArray(d.config?.lab_areas) ? d.config.lab_areas : [];
@@ -7258,7 +10990,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-sm)"/>';
     svg += '<rect class="fp-grid-rect" x="' + _gx + '" y="' + _gy + '" width="' + _gw + '" height="' + _gh + '" fill="url(#fp-grid-lg)"/>';
 
-    // Satellite background (Esri World Imagery) — under the imported plan,
+    // Satellite background (open-licensed imagery) — under the imported plan,
     // rooms and cones. Display only; no effect on plan geometry or m² math.
     try { svg += this._satLayerHTML({ x: _gx, y: _gy, w: _gw, h: _gh }, floor); } catch (_) {}
     // Two-point calibration markers (plan points picked so far).
@@ -7305,30 +11037,36 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       }
     }
 
-    // Ghosts of neighbouring floors — dashed footprint references so this floor's
-    // rooms can be kept aligned with the floor below (red) and/or above (orange)
-    // while drawing walls (v7.94.0 below; above/both toggle added later).
-    // Enclosed rooms only (not outdoor zones). Drawn above first, below on top.
-    var _ghostList = [];
-    if (['below', 'above', 'both', 'off'].indexOf(this._fpGhost) < 0) this._fpGhost = 'below';
-    if (this._fpGhost !== 'off') {
-      var _gAbove = this._floorAbove(floor), _gBelow = this._floorBelow(floor);
-      if ((this._fpGhost === 'above' || this._fpGhost === 'both') && _gAbove) _ghostList.push({ key: _gAbove, dir: 'above' });
-      if ((this._fpGhost === 'below' || this._fpGhost === 'both') && _gBelow) _ghostList.push({ key: _gBelow, dir: 'below' });
+    // Ghosts of the OTHER storeys — dashed footprint references so this floor's
+    // rooms can be kept within / aligned to the floors around them. Red = the
+    // floor directly below; yellow = every floor above. Opt-in via the
+    // "Floors \u2191\u2193" toggle (default ON, matching the old always-on below ghost).
+    // Enclosed rooms only (not outdoor zones).
+    if (this._fpGhostFloors !== false) {
+      const _placedLabels = []; // {x1, x2, y} — ghost labels must not stack when storeys share a top-left corner
+      const _ghostDraw = (fk, stroke, label, labelFill) => {
+        var rooms = [];
+        try { rooms = ((this._getEditingPlan()[fk] || {}).rooms || []).filter(function (r) { return r.type !== 'outdoor'; }); } catch (_) { rooms = []; }
+        if (!rooms.length) return;
+        var _gbx = 1e9, _gby = 1e9;
+        rooms.forEach(function (r) {
+          const x = r.x || 0, y = r.y || 0, w = r.w || 0, h = r.h || r.d || 0;
+          var gp = (r.points && r.points.length >= 3) ? r.points : [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+          gp.forEach(function (p) { if (p[0] < _gbx) _gbx = p[0]; if (p[1] < _gby) _gby = p[1]; });
+          svg += '<path d="' + gp.map(function (p, k) { return (k ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + ' Z" fill="none" stroke="' + stroke + '" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"/>';
+        });
+        // Label above the footprint's top-left corner; step up while it
+        // collides with a previously placed ghost label (aligned storeys).
+        const estW = label.length * 2.6;
+        var lx = _gbx, ly = _gby - 3;
+        while (_placedLabels.some(p => Math.abs(p.y - ly) < 6 && lx < p.x2 && lx + estW > p.x1)) ly -= 7;
+        _placedLabels.push({ x1: lx, x2: lx + estW, y: ly });
+        svg += '<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" fill="' + labelFill + '" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">' + label + '</text>';
+      };
+      var _belowGhost = this._floorBelow(floor);
+      if (_belowGhost) _ghostDraw(_belowGhost, 'rgba(255,90,90,0.45)', '\u2193 ' + _belowGhost.toUpperCase() + ' BELOW (stay within)', 'rgba(255,120,120,0.85)');
+      this._floorsAbove(floor).forEach(function (afk) { _ghostDraw(afk, 'rgba(255,207,90,0.55)', '\u2191 ' + afk.toUpperCase() + ' ABOVE', 'rgba(255,220,120,0.9)'); });
     }
-    _ghostList.forEach(function (g) {
-      var _gRooms = [];
-      try { _gRooms = ((this._getEditingPlan()[g.key] || {}).rooms || []).filter(function (r) { return r.type !== 'outdoor'; }); } catch (_) { _gRooms = []; }
-      if (!_gRooms.length) return;
-      var _gbx = 1e9, _gby = 1e9;
-      _gRooms.forEach(function (r) {
-        var gp = (r.points && r.points.length >= 3) ? r.points : [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
-        gp.forEach(function (p) { if (p[0] < _gbx) _gbx = p[0]; if (p[1] < _gby) _gby = p[1]; });
-        svg += '<path d="' + gp.map(function (p, k) { return (k ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + ' Z" fill="none" stroke="' + (g.dir === 'above' ? 'rgba(255,170,60,0.45)' : 'rgba(255,90,90,0.45)') + '" stroke-width="1" stroke-dasharray="' + (g.dir === 'above' ? '6 3' : '4 3') + '" pointer-events="none"/>';
-      });
-      var _gly = (g.dir === 'above' && _ghostList.length > 1) ? _gby - 10 : _gby - 3;
-      svg += '<text x="' + _gbx.toFixed(1) + '" y="' + _gly.toFixed(1) + '" fill="' + (g.dir === 'above' ? 'rgba(255,190,90,0.9)' : 'rgba(255,120,120,0.85)') + '" font-size="5" font-family="JetBrains Mono, monospace" pointer-events="none">' + (g.dir === 'above' ? '\u2191 ' : '\u2193 ') + g.key.toUpperCase() + (g.dir === 'above' ? ' ABOVE' : ' BELOW (stay within)') + '</text>';
-    }.bind(this));
 
     // Rooms
     for (let i = 0; i < (floorData.rooms || []).length; i++) {
@@ -7474,7 +11212,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const statusRow = (key, stateObj) => `
       <div class="status-row ${stateObj.level}">
         <span class="k"><span class="dot ${stateObj.level}"></span>${key}</span>
-        <span class="v">${stateObj.state}</span>
+        <span class="v">${this._esc(stateObj.state)}</span>
       </div>`;
 
     // Capability icons + labels — option C: icons above text codes
@@ -7554,6 +11292,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <div class="time" id="clock-time">${hh}:${mm}:${ss}</div>
         <div class="date" id="clock-date">${days[now.getDay()]} · ${String(now.getDate()).padStart(2,"0")} · ${mons[now.getMonth()]} · ${now.getFullYear()}</div>
       </div>
+      <button class="kiosk-launch-btn" id="kiosk-btn" type="button" title="Open full-screen Kiosk view (/jarvis-kiosk)" aria-label="Open Kiosk view">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
+        <span>KIOSK</span>
+      </button>
       <button class="lockdown-toggle ${this._liveData?.lockdown?.active ? 'on' : ''}" id="lockdown-btn"
         role="switch" aria-checked="${this._liveData?.lockdown?.active ? 'true' : 'false'}" aria-label="Lockdown"
         title="${this._liveData?.lockdown?.active ? 'Lockdown engaged — tap to lift' : 'Tap to engage lockdown'}">
@@ -7701,6 +11443,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <div class="res-overlays" title="Overlay live floor-plan layers on the 3D model">
           <button class="res-overlay-tog ${this._house3dShowDevices ? 'active' : ''}" data-overlay="devices" title="Show device pins (live state) on the model">◉ Devices</button>
           <button class="res-overlay-tog ${this._house3dShowCameras ? 'active' : ''}" data-overlay="cameras" title="Show camera coverage cones on the model">▲ Cameras</button>
+          <button class="res-overlay-tog ${this._house3dShowWeather ? 'active' : ''}" data-overlay="weather" title="Show live atmospheric weather overlay on the 3D model">☁ Weather</button>
         </div>
       </div>
 
@@ -7714,7 +11457,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <div class="res-banner-s">SATELLITE + ARCHITECTURAL DATA MERGE</div>
           </div>
           <div class="res-stat">
-            <div class="res-stat-i"><label>EST SQ FT</label><b id="res-sqft">—</b></div>
+            <div class="res-stat-i"><label id="res-sqft-label">EST SQ FT</label><b id="res-sqft">—</b></div>
             <div class="res-stat-i"><label>BED / BATH</label><b id="res-bb">—</b></div>
             <div class="res-stat-i"><label>STYLE</label><b id="res-style-tag">—</b></div>
             <div class="res-stat-i"><label>OCCUPIED</label><b id="res-occ">—</b></div>
@@ -7722,10 +11465,16 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         </div>
       </div>
 
+      <div class="house3d-scrub" id="house3d-scrub" hidden>
+        <button class="house3d-scrub-now" id="house3d-scrub-now" title="Back to now">Now</button>
+        <input class="house3d-scrub-range" id="house3d-scrub-range" type="range" min="0" max="0" value="0" step="1" aria-label="Forecast hour">
+        <span class="house3d-scrub-label" id="house3d-scrub-label">Now</span>
+      </div>
+
       <div class="dom-info">
         <div class="dom-left">
-          <div class="dom-name" id="dom-name">${d.dominantRoom.name}</div>
-          <div class="dom-sub" id="dom-sub">${d.dominantRoom.subtitle}</div>
+          <div class="dom-name" id="dom-name">${this._esc(d.dominantRoom.name)}</div>
+          <div class="dom-sub" id="dom-sub">${this._esc(d.dominantRoom.subtitle)}</div>
         </div>
         <div class="dom-gauges">
           ${this._domGauges(d.dominantRoom)}
@@ -7774,12 +11523,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
         <label>Best-effort face recognition <span class="faces-exp">EXPERIMENTAL</span></label>
         <button class="toggle-btn ${d.config?.llm_face_recognition ? 'on' : 'off'}" data-cfg-key="llm_face_recognition" data-cfg-val="${d.config?.llm_face_recognition ? 'false' : 'true'}">${d.config?.llm_face_recognition ? 'ON' : 'OFF'}</button>
       </div>
-      <div class="mem-sub faces-llm-note">No dedicated face backend? With this on, JARVIS asks its own local vision model whether a camera frame matches a resident's <b>reference photo</b> (set one on each resident card below). It's a rough guess — results are clearly marked <b>LLM GUESS</b>, and this never disables intrusion alerts. For reliable recognition, use Frigate's native face recognition instead.</div>
+      <div class="mem-sub faces-llm-note">No dedicated face backend? With this on, JARVIS asks your vision model whether a camera frame matches the <b>photos you've added</b> for residents and known guests. Teach it under Recently Seen: confirm a guess, or type the right name. Clear, close-up faces in different light work best. The photos are sent to whichever vision provider you've set, so with a cloud provider they leave your home. It's a rough guess — results are clearly marked <b>LLM GUESS</b>, and this never disables intrusion alerts. For reliable recognition, use Frigate's native face recognition instead.</div>
       <div class="faces-llm-row">
         <label>Train from Frigate / Double Take <span class="faces-exp">EXPERIMENTAL</span></label>
         <button class="toggle-btn ${d.config?.llm_face_autotrain ? 'on' : 'off'}" data-cfg-key="llm_face_autotrain" data-cfg-val="${d.config?.llm_face_autotrain ? 'false' : 'true'}">${d.config?.llm_face_autotrain ? 'ON' : 'OFF'}</button>
       </div>
-      <div class="mem-sub faces-llm-note">When Frigate or Double Take recognizes a resident with high confidence, JARVIS can auto-save that frame as their reference photo — so the best-effort matcher learns residents with no manual upload. Auto-saved photos are tagged <b>auto</b> and never overwrite one you set yourself; this feeds only the guess path above and never affects intrusion alerts.</div>
+      <div class="mem-sub faces-llm-note">When Frigate or Double Take recognizes a resident with high confidence, JARVIS can add that frame to their photos, so the best-effort matcher learns residents with no manual upload. Auto-saved photos are tagged <b>auto</b> and never overwrite one you set yourself; this feeds only the guess path above and never affects intrusion alerts.</div>
       <div class="faces-body" id="faces-body"><div class="mmwave-empty">Loading recognized faces…</div></div>
       <div class="voices-body" id="voices-body"></div>
     </div>
@@ -7863,8 +11612,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <input class="cfg-field cfg-num" type="number" min="0" max="12" step="0.5" data-cfg-key="home_bathrooms" value="${d.config?.home_bathrooms ?? ''}" placeholder="2">
           </div>
           <div class="cfg-row">
-            <label>Square feet</label>
-            <input class="cfg-field cfg-num" type="number" min="0" max="20000" step="50" data-cfg-key="floor_plan_sqft" value="${d.config?.floor_plan_sqft ?? ''}" placeholder="1800">
+            <label>${this._fpUnits() === 'metric' ? 'Square meters' : 'Square feet'}</label>
+            <input class="cfg-field cfg-num" type="number" min="0" ${this._fpUnits() === 'metric'
+              ? 'max="1860" step="5" data-cfg-scale="10.7639" placeholder="167"'
+              : 'max="20000" step="50" placeholder="1800"'} data-cfg-key="floor_plan_sqft" value="${this._fpDisplaySq()}">
           </div>
           <div class="home-cfg-hint">Drives the Residence 3D model + property stats. Detailed room layout is edited in the floor-plan editor.</div>
         </div>
@@ -7925,6 +11676,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           </div>
           ${this._escalationRows(d.config || {})}
           ${this._wellnessRows(d.config || {})}
+          ${this._homeAdminRows(d.config || {})}
           <div class="toggle-row">
             <span class="toggle-label">Observer</span>
             <span class="toggle-desc">AI event awareness (uses API)</span>
@@ -8119,6 +11871,39 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             </button>
           </div>
         </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>Antigravity delegated backend<span class="cfg-hint cfg-warn">⚠ High-risk, advanced. Off by default. When enabled and you delegate a task, a remote Google Antigravity agent runs with ALL built-in tools and an allow-all policy — it can run arbitrary commands, read/write files, and use the network on this Home Assistant host, with this process's privileges. The workspace is NOT a security sandbox. Enable only if you fully understand and accept that this is privileged remote code execution on your server.</span></label>
+            <button class="toggle-btn ${d.config?.antigravity_enabled ? 'on' : 'off'}" data-cfg-key="antigravity_enabled" data-cfg-val="${d.config?.antigravity_enabled ? 'false' : 'true'}">${d.config?.antigravity_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="antigravity-model">Model</label><select id="antigravity-model" class="cfg-field model-select" data-current="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}"><option value="${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}" selected>${this._esc(d.config?.antigravity_model || 'gemini-4-hydrogen')}</option><option value="" disabled>loading models…</option><option value="__custom__">✎ Custom…</option></select><input id="antigravity-model-custom" class="cfg-field model-custom" type="text" maxlength="200" value="" placeholder="Enter model ID" style="display:none"></div>
+          <div class="cfg-row"><label for="antigravity-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="antigravity-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.antigravity_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="antigravity-api-key">Gemini Developer API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="antigravity-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="antigravity-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-row"><button id="antigravity-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="antigravity-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
+          <div class="cfg-hint">The delegated agent runs with the SDK's full built-in toolset (shell, file read/write, web, subagents) in the workspace, but receives no JARVIS Home Assistant entity or service tools, so it cannot control your devices directly.</div>
+        </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>Claude (Anthropic) delegated backend<span class="cfg-hint cfg-warn">⚠ High-risk, advanced. Off by default. When enabled and you delegate a task, a Claude Agent SDK agent runs with bypass-permissions and its full built-in toolset — it can run arbitrary commands, read/write files, and use the network on this Home Assistant host, with this process's privileges. The workspace is NOT a security sandbox. Enable only if you fully understand and accept that this is privileged code execution on your server.</span></label>
+            <button class="toggle-btn ${d.config?.claude_backend_enabled ? 'on' : 'off'}" data-cfg-key="claude_backend_enabled" data-cfg-val="${d.config?.claude_backend_enabled ? 'false' : 'true'}">${d.config?.claude_backend_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="claude-backend-model">Model</label><input id="claude-backend-model" class="cfg-field" type="text" maxlength="200" list="claude-backend-model-list" value="${this._esc(d.config?.claude_backend_model || 'sonnet')}" placeholder="sonnet"><datalist id="claude-backend-model-list"><option value="sonnet"></option><option value="opus"></option><option value="haiku"></option></datalist></div>
+          <div class="cfg-row"><label for="claude-backend-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="claude-backend-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.claude_backend_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="claude-backend-api-key">Anthropic API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="claude-backend-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="claude-backend-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-row"><button id="claude-backend-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="claude-backend-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
+          <div class="cfg-hint">Runs the Claude Agent SDK (needs a Node.js runtime and the Claude Code CLI on the host). The agent receives no JARVIS Home Assistant device tools.</div>
+        </div>
+        <div class="home-cfg" style="margin-top:12px">
+          <div class="cfg-row">
+            <label>OpenAI delegated backend<span class="cfg-hint cfg-warn">⚠ High-risk, advanced. Off by default. When enabled and you delegate a task, an OpenAI Agents SDK agent runs with a workspace-scoped shell tool — it can run arbitrary commands, read/write files, and use the network on this Home Assistant host, with this process's privileges. The workspace is NOT a security sandbox. Enable only if you fully understand and accept that this is privileged code execution on your server.</span></label>
+            <button class="toggle-btn ${d.config?.openai_backend_enabled ? 'on' : 'off'}" data-cfg-key="openai_backend_enabled" data-cfg-val="${d.config?.openai_backend_enabled ? 'false' : 'true'}">${d.config?.openai_backend_enabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row"><label for="openai-backend-model">Model</label><input id="openai-backend-model" class="cfg-field" type="text" maxlength="200" list="openai-backend-model-list" value="${this._esc(d.config?.openai_backend_model || 'gpt-5.1')}" placeholder="gpt-5.1"><datalist id="openai-backend-model-list"><option value="gpt-5.1"></option><option value="gpt-5"></option></datalist></div>
+          <div class="cfg-row"><label for="openai-backend-workspace">Workspace directory<span class="cfg-hint">The agent's working directory (one existing path). This is NOT a security boundary — the agent's command and file tools are not confined to it.</span></label><input id="openai-backend-workspace" class="cfg-field" type="text" maxlength="1024" value="${this._esc(d.config?.openai_backend_workspace || '')}" placeholder="/config/jarvis/workspace"></div>
+          <div class="cfg-row"><label for="openai-backend-api-key">OpenAI API key<span class="cfg-hint">Stored in secrets.yaml; never returned to the panel.</span></label><input id="openai-backend-api-key" class="cfg-field" type="password" autocomplete="new-password" placeholder="Enter key to save; blank keeps current key"><button id="openai-backend-save-key" class="cam-diag-btn">Save key</button></div>
+          <div class="cfg-row"><button id="openai-backend-test" class="cam-diag-btn">Test connection &amp; JARVIS pipeline</button><span id="openai-backend-test-result" class="cfg-hint" role="status" aria-live="polite"></span></div>
+          <div class="cfg-hint">Runs the OpenAI Agents SDK with a workspace-scoped shell tool. The agent receives no JARVIS Home Assistant device tools.</div>
+        </div>
       </div>
 
       <!-- ANTICIPATION & MEMORY (v7.94.0) -->
@@ -8135,6 +11920,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <div class="cfg-row">
             <label>&nbsp;&nbsp;↳ Only for events with a location<span class="cfg-hint">skip "time to head out" for online meetings &amp; events with no place set</span></label>
             <button class="toggle-btn ${(d.config?.departure_require_location !== false) ? 'on' : 'off'}" data-cfg-key="departure_require_location" data-cfg-val="${(d.config?.departure_require_location !== false) ? 'false' : 'true'}">${(d.config?.departure_require_location !== false) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
+            <label>Routine commute ETA<span class="cfg-hint">when you're out near the time you usually get home, estimate the drive home from where you are now and when to set off. Uses your learned arrival routine and a GPS tracker; open-source routing only (no Google/Waze/HERE). Times are estimates — no live traffic. Opt-in.</span></label>
+            <button class="toggle-btn ${(d.config?.commute_travel_enabled) ? 'on' : 'off'}" data-cfg-key="commute_travel_enabled" data-cfg-val="${(d.config?.commute_travel_enabled) ? 'false' : 'true'}">${(d.config?.commute_travel_enabled) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">
             <label>Routine alerts</label>
@@ -8177,6 +11966,10 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <input class="cfg-field cfg-num" type="number" min="2" max="300" step="1" data-cfg-key="presence_follow_interval" value="${d.config?.presence_follow_interval ?? ''}" placeholder="3">
           </div>
           <div class="cfg-row">
+            <label>Keep lights off while away<span class="cfg-hint">while everyone is away, keep re-checking (about once a minute) and turn off any interior light that comes on &mdash; not just once when you leave. Leaves outdoor/porch/security lights on, leaves any room a presence sensor still sees someone in, and yields to an automation that turns a light back on. OFF by default; needs the follow-you enforce flip.</span></label>
+            <button class="toggle-btn ${(d.config?.presence_follow_away_sweep) ? 'on' : 'off'}" data-cfg-key="presence_follow_away_sweep" data-cfg-val="${(d.config?.presence_follow_away_sweep) ? 'false' : 'true'}">${(d.config?.presence_follow_away_sweep) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
             <label>Use Home Assistant's TTS voice<span class="cfg-hint">briefings &amp; announcements use the voice selected in your HA Assist pipeline instead of JARVIS's built-in Piper voice &mdash; change voices in HA &rarr; Settings &rarr; Voice assistants, no config editing needed</span></label>
             <button class="toggle-btn ${(d.config?.tts_use_ha_voice) ? 'on' : 'off'}" data-cfg-key="tts_use_ha_voice" data-cfg-val="${(d.config?.tts_use_ha_voice) ? 'false' : 'true'}">${(d.config?.tts_use_ha_voice) ? 'ON' : 'OFF'}</button>
           </div>
@@ -8185,7 +11978,11 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <button class="toggle-btn ${(d.config?.narrate_whereabouts) ? 'on' : 'off'}" data-cfg-key="narrate_whereabouts" data-cfg-val="${(d.config?.narrate_whereabouts) ? 'false' : 'true'}">${(d.config?.narrate_whereabouts) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row" style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">
-            <label>Arrival greeting <span class="cfg-hint">greet a resident by name when they come through a chosen door &mdash; identified by face (if the door has a camera) or by their phone/tracker arriving home; stays silent if it can't tell who. Opt-in.</span></label>
+            <label>Arrival briefing <span class="cfg-hint">when a resident arrives home, speak a short proactive briefing (weather, who&rsquo;s home, anything noteworthy), opening with &ldquo;Welcome home&rdquo; &mdash; not just a name greeting. Non-resident person entities (e.g. a Home Assistant system account) are skipped. Separate from the brief Arrival greeting below; OFF by default on new setups.</span></label>
+            <button class="toggle-btn ${(d.config?.proactive_arrival_briefing_enabled) ? 'on' : 'off'}" data-cfg-key="proactive_arrival_briefing_enabled" data-cfg-val="${(d.config?.proactive_arrival_briefing_enabled) ? 'false' : 'true'}">${(d.config?.proactive_arrival_briefing_enabled) ? 'ON' : 'OFF'}</button>
+          </div>
+          <div class="cfg-row">
+            <label>Arrival greeting <span class="cfg-hint">a brief spoken &ldquo;Welcome home, &lt;name&gt;&rdquo; when a resident comes through a chosen door &mdash; identified by face (if the door has a camera) or by their phone/tracker arriving home; stays silent if it can&rsquo;t tell who. Just the name-only welcome, separate from the fuller Arrival briefing above. Opt-in.</span></label>
             <button class="toggle-btn ${(d.config?.arrival_greeting_enabled) ? 'on' : 'off'}" data-cfg-key="arrival_greeting_enabled" data-cfg-val="${(d.config?.arrival_greeting_enabled) ? 'false' : 'true'}">${(d.config?.arrival_greeting_enabled) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">
@@ -8229,6 +12026,14 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <div class="cfg-row">
             <label>OSRM URL <span class="cfg-hint">optional self-hosted routing server (OSRM); blank uses the free public router</span></label>
             <input class="cfg-field cfg-text" type="text" data-cfg-key="departure_osrm_url" value="${this._esc(d.config?.departure_osrm_url || '')}" placeholder="self-host (optional)">
+          </div>
+          <div class="cfg-row">
+            <label>Geocoder URL <span class="cfg-hint">optional self-hosted address lookup (Nominatim base URL, e.g. http://nominatim.lan:8080); blank uses the free public OpenStreetMap geocoder. Not needed for the commute-home ETA, which routes straight to home.</span></label>
+            <input class="cfg-field cfg-text" type="text" data-cfg-key="departure_nominatim_url" value="${this._esc(d.config?.departure_nominatim_url || '')}" placeholder="self-host (optional)">
+          </div>
+          <div class="cfg-row">
+            <label>Local-only routing <span class="cfg-hint">never contact the public OSM/OSRM servers — use only your self-hosted URLs above. If a trip needs a server you haven't self-hosted, JARVIS falls back to the fixed departure lead instead of reaching out. Fully offline/no-external-API.</span></label>
+            <button class="toggle-btn ${(d.config?.departure_local_only) ? 'on' : 'off'}" data-cfg-key="departure_local_only" data-cfg-val="${(d.config?.departure_local_only) ? 'false' : 'true'}">${(d.config?.departure_local_only) ? 'ON' : 'OFF'}</button>
           </div>
           <div class="cfg-row">
             <label>Travel sensor <span class="cfg-hint">optional override &mdash; a sensor that already reports drive-time in minutes (Waze, Google/HERE Maps&hellip;); blank computes it from your origin via OSRM</span></label>
@@ -8304,6 +12109,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             title="How long Ollama keeps the model in VRAM between turns: a duration (30m, 1h), seconds, 0 to unload immediately, or -1 to keep it loaded indefinitely. Default 30m."/>
         </div>
       </div>
+
+      ${this._featurePanels(d.config || {})}
 
       <!-- NOTIFICATIONS -->
       <div class="panel">
@@ -8423,8 +12230,8 @@ ${this._renderExcludedEntities(d)}
           </div>
           ${(d.config?.observer_stats?.presence || []).map(p => `
           <div class="status-row live">
-            <span class="k">${p.name}${p.gps ? ' 📍' : ''}</span>
-            <span class="v">${p.zone}${p.distance_km != null ? ' · ' + p.distance_km + ' km' : ''}</span>
+            <span class="k">${this._esc(p.name)}${p.gps ? ' 📍' : ''}</span>
+            <span class="v">${this._esc(p.zone)}${p.distance_km != null ? ' · ' + p.distance_km + ' km' : ''}</span>
           </div>`).join('')}
           <div class="status-row live">
             <span class="k">Cog Escalated</span>
@@ -8522,6 +12329,15 @@ ${this._renderExcludedEntities(d)}
           <button class="cam-diag-btn" id="diag-refresh">⟳ RUN CHECK</button>
           <button class="cam-diag-btn" id="diag-download" title="Download JARVIS's full diagnostics as a JSON file (credential-redacted) — for sharing when reporting an issue.">⬇ DOWNLOAD DIAG</button>
           <button class="cam-diag-btn" id="soak-export" title="Export MCU certification soak evidence as one JSON file (metrics-only, credential- and PII-scrubbed) — for an M23 certification soak and sign-off.">⬇ EXPORT SOAK</button>
+        </div>
+        <div class="toggle-row">
+          <span class="toggle-label">Restart-tolerant soak</span>
+          <span class="toggle-desc">Accrue certification-soak uptime across restarts instead of resetting on every reboot. Qualifying hours add up on one frozen build, so an install without multi-hour backup power can still reach the 72h soak. Switching builds or a crash-loop still restarts the window.</span>
+          <button class="toggle-btn ${(d.config?.soak_restart_tolerant !== false) ? 'on' : 'off'}"
+            data-cfg-key="soak_restart_tolerant"
+            data-cfg-val="${(d.config?.soak_restart_tolerant !== false) ? 'false' : 'true'}">
+            ${(d.config?.soak_restart_tolerant !== false) ? 'ON' : 'OFF'}
+          </button>
         </div>
         <div class="diag-body" id="diag-body">
           <div class="mmwave-empty">Loading…</div>
@@ -8955,7 +12771,9 @@ ${this._renderExcludedEntities(d)}
         <span class="side">${this._chatAgentLabel()}</span>
       </div>
       <div id="chat-log" class="chat-log">${this._renderChatMessages()}</div>
+      <div id="chat-attach-preview" class="chat-attach-preview" style="display:none"></div>
       <div class="chat-compose">
+        ${this._chatAttachControls()}
         <textarea id="chat-input" class="chat-input" rows="1" placeholder="Type a message — Enter to send, Shift+Enter for a new line" ${this._chatBusy ? 'disabled' : ''} autocomplete="off"></textarea>
         <button id="chat-send" class="chat-send" ${this._chatBusy ? 'disabled' : ''} title="Send">${this._chatBusy ? '…' : 'SEND'}</button>
       </div>
@@ -8981,6 +12799,8 @@ ${this._renderExcludedEntities(d)}
         <div class="announce-send-row"><button class="btn" id="announce-send">Speak</button></div>
       </div>
     </div>
+
+    ${this._callTextPanel(d.config || {})}
   </div>
   ` : ''}
 
@@ -9365,6 +13185,14 @@ ${this._renderExcludedEntities(d)}
       "Document Embeddings": "home",
       "Goals, Wellbeing & Modes": "general",
       "Camera Audio (Two-Way)": "cameras",
+      // ── #827: feature areas lifted out of the AI-models row into their own
+      // panels (literal '&' because textContent decodes the HTML entity).
+      "Conversation": "voice",
+      "Calls & Door": "voice",
+      "Household": "home",
+      "Awareness": "cameras",
+      "Devices": "home",
+      "3D Weather": "home",
     };
     // Inline stroke icons per sub-section (stroke:currentColor so they inherit
     // the button's active/hover colour). floorplan/governance have no grid cards
@@ -9473,6 +13301,15 @@ ${this._renderExcludedEntities(d)}
       });
     }
 
+    // Kiosk launch button — navigates to the hidden /jarvis-kiosk route
+    const kioskBtn = this.shadowRoot.querySelector("#kiosk-btn");
+    if (kioskBtn) {
+      kioskBtn.addEventListener("click", () => {
+        window.history.pushState(null, "", "/jarvis-kiosk");
+        window.dispatchEvent(new CustomEvent("location-changed"));
+      });
+    }
+
     // Lockdown toggle
     const ldBtn = this.shadowRoot.querySelector("#lockdown-btn");
     if (ldBtn) {
@@ -9512,6 +13349,19 @@ ${this._renderExcludedEntities(d)}
     // Chat tab (issue #322) — send on button click or Enter (Shift+Enter = newline).
     const chatSend = this.shadowRoot.querySelector("#chat-send");
     if (chatSend) chatSend.addEventListener("click", () => this._sendChat());
+    // Photo input (M18 gap 10): the paperclip opens a file picker; the picked
+    // image is staged for the next send and shown in a preview strip.
+    const chatAttach = this.shadowRoot.querySelector("#chat-attach");
+    const chatImageFile = this.shadowRoot.querySelector("#chat-image-file");
+    if (chatAttach && chatImageFile) {
+      chatAttach.addEventListener("click", () => chatImageFile.click());
+      chatImageFile.addEventListener("change", (e) => {
+        const f = e.target.files && e.target.files[0];
+        this._onChatImagePick(f);
+        e.target.value = "";   // allow re-picking the same file
+      });
+      this._renderPendingImage();
+    }
     const chatInput = this.shadowRoot.querySelector("#chat-input");
     if (chatInput) {
       chatInput.addEventListener("keydown", (e) => {
@@ -9962,15 +13812,41 @@ ${this._renderExcludedEntities(d)}
     // Goals: write in a new goal from the panel
     const goalInput = this.shadowRoot.querySelector(".goal-new-input");
     const goalBtn = this.shadowRoot.querySelector(".goal-new-btn");
+    const goalCount = this.shadowRoot.querySelector(".goal-new-count");
+    const goalAdvTitle = this.shadowRoot.querySelector(".goal-adv-title");
+    const goalAdvInterval = this.shadowRoot.querySelector(".goal-adv-interval");
+    const goalAdvDeadline = this.shadowRoot.querySelector(".goal-adv-deadline");
+    const goalAdvSteps = this.shadowRoot.querySelector(".goal-adv-steps");
+    const updateGoalCount = () => {
+      if (goalCount) goalCount.textContent = String((goalInput?.value || "").length);
+    };
+    updateGoalCount();
     const submitGoal = async () => {
       const outcome = (goalInput?.value || "").trim();
       if (!this._hass || !outcome) return;
+      // #909: send the structured fields the engine already supports, so a
+      // panel goal isn't cut to 240 chars and can carry steps/deadline/interval.
+      const msg = { type: "jarvis/goal_action", action: "create", outcome };
+      const title = (goalAdvTitle?.value || "").trim();
+      if (title) msg.title = title;
+      const iv = parseFloat(goalAdvInterval?.value);
+      if (!isNaN(iv) && iv > 0) msg.interval_min = iv;
+      const dl = parseFloat(goalAdvDeadline?.value);
+      if (!isNaN(dl) && dl > 0) msg.deadline_minutes = dl;
+      const steps = (goalAdvSteps?.value || "")
+        .split("\n").map((s) => s.trim()).filter(Boolean);
+      if (steps.length) msg.steps = steps;
       if (goalBtn) goalBtn.disabled = true;
       if (goalInput) goalInput.disabled = true;
       try {
-        await this._hass.callWS({ type: "jarvis/goal_action", action: "create", outcome });
+        await this._hass.callWS(msg);
         this._toast("✓ goal added", "ok");
         if (goalInput) goalInput.value = "";
+        if (goalAdvTitle) goalAdvTitle.value = "";
+        if (goalAdvInterval) goalAdvInterval.value = "";
+        if (goalAdvDeadline) goalAdvDeadline.value = "";
+        if (goalAdvSteps) goalAdvSteps.value = "";
+        updateGoalCount();
         // #643: the create succeeds but _fetchLiveData() only patches the DOM (no
         // Goals-card refresh unless the area count changed), so the card kept
         // showing "No goals yet" with the input/button stuck disabled. Force a
@@ -9982,9 +13858,14 @@ ${this._renderExcludedEntities(d)}
         if (goalInput) goalInput.disabled = false;
       }
     };
+    goalInput?.addEventListener("input", updateGoalCount);
     goalBtn?.addEventListener("click", submitGoal);
     goalInput?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); submitGoal(); }
+      // Textarea: plain Enter adds a newline; Ctrl/Cmd+Enter submits.
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        submitGoal();
+      }
     });
 
     // Local LLM base URL (Ollama / GPU server endpoint)
@@ -10101,6 +13982,8 @@ ${this._renderExcludedEntities(d)}
     this._wirePickers();
 
     this._wireConfigToggles(this.shadowRoot);
+    this._wireAntigravityControls();
+    this._wireDelegatedBackendControls();
 
     this._wireSip(this.shadowRoot);
 
@@ -10275,6 +14158,13 @@ ${this._renderExcludedEntities(d)}
           catch (_) { this._toast(`✗ ${key} — invalid JSON, not saved`, "err"); return; }
         } else if (el.type === "number") {
           value = (value === "" ? null : Number(value));
+          // #886: optional unit transform — a field may display a converted
+          // unit (e.g. m²) while storing a canonical one (sq ft). data-cfg-scale
+          // is the multiplier back to the stored unit, applied on save only.
+          const scale = parseFloat(el.getAttribute("data-cfg-scale"));
+          if (value != null && Number.isFinite(scale) && scale > 0) {
+            value = Math.round(value * scale);
+          }
         }
         await this._saveConfig(key, value);
         // #639: a native type="time" picker must NOT trigger a full panel
@@ -10568,6 +14458,60 @@ ${this._renderExcludedEntities(d)}
       }
     });
 
+    // Chat-tab "Call & Text" (M16): place a call / send a text from the Chat tab
+    // via the same sip_call / sms_link backends the agent tools use. One-shot ws
+    // commands; nothing here changes config. The "set it up" hint jumps to the
+    // Voice settings where calling/texting live.
+    this.shadowRoot.querySelectorAll("[data-goto-section]").forEach(b =>
+      b.addEventListener("click", () =>
+        this._navigateTo("settings", b.getAttribute("data-goto-section"))));
+
+    const _callBtn = this.shadowRoot.getElementById("call-send");
+    if (_callBtn) _callBtn.addEventListener("click", async () => {
+      if (!this._hass) return;
+      const contactEl = this.shadowRoot.getElementById("call-contact");
+      const numEl = this.shadowRoot.getElementById("call-number");
+      const msgEl = this.shadowRoot.getElementById("call-message");
+      const to = ((contactEl && contactEl.value) || (numEl && numEl.value) || "").trim();
+      if (!to) { this._toast("Pick a contact or type a number", "err"); return; }
+      _callBtn.disabled = true;
+      try {
+        const payload = { type: "jarvis/place_call", to };
+        const message = (msgEl && msgEl.value || "").trim();
+        if (message) payload.message = message;
+        await this._hass.callWS(payload);
+        this._toast("✓ calling", "ok");
+        if (numEl) numEl.value = "";
+        if (msgEl) msgEl.value = "";
+        if (contactEl) contactEl.value = "";
+      } catch (err) {
+        this._toast(`✗ ${err?.message || err}`, "err");
+      } finally {
+        _callBtn.disabled = false;
+      }
+    });
+
+    const _textBtn = this.shadowRoot.getElementById("text-send");
+    if (_textBtn) _textBtn.addEventListener("click", async () => {
+      if (!this._hass) return;
+      const toEl = this.shadowRoot.getElementById("text-to");
+      const msgEl = this.shadowRoot.getElementById("text-message");
+      const to = (toEl && toEl.value || "").trim();
+      const message = (msgEl && msgEl.value || "").trim();
+      if (!to) { this._toast("Who should I text?", "err"); return; }
+      if (!message) { this._toast("Type a message first", "err"); return; }
+      _textBtn.disabled = true;
+      try {
+        await this._hass.callWS({ type: "jarvis/send_text", to, message });
+        this._toast("✓ sent", "ok");
+        if (msgEl) msgEl.value = "";
+      } catch (err) {
+        this._toast(`✗ ${err?.message || err}`, "err");
+      } finally {
+        _textBtn.disabled = false;
+      }
+    });
+
     // Arrival-greeting doors: a dropdown of door / entry / lock / cover entities
     // + removable chips, saved as a JSON list (#60). The toggle / hours / cooldown
     // use the generic data-cfg-key path.
@@ -10858,12 +14802,12 @@ ${this._renderExcludedEntities(d)}
       this._rerenderFloorEditor();
       this._toast(this._fpEditMode ? 'Edit mode: drag moves objects' : 'Pan mode: drag pans the map, click selects', 'ok');
     });
-    // Ghost-floor reference (below red / above orange / both / off) — persisted.
-    const fpGhost = this.shadowRoot.querySelector("#fp-ghost-mode");
-    if (fpGhost) fpGhost.addEventListener("change", () => {
-      this._fpGhost = fpGhost.value;
-      try { window.localStorage.setItem('jarvis_fp_ghost', this._fpGhost); } catch (_) {}
+    const fpGhost = this.shadowRoot.querySelector("#fp-ghost-floors");
+    if (fpGhost) fpGhost.addEventListener("click", () => {
+      this._fpGhostFloors = !(this._fpGhostFloors !== false);
+      try { window.localStorage.setItem('jarvis_fp_ghost_floors', this._fpGhostFloors ? '1' : '0'); } catch (_) {}
       this._rerenderFloorEditor();
+      this._toast(this._fpGhostFloors ? this._t('Other storeys shown as dashed outlines (red below / yellow above)') : this._t('Other-storey outlines hidden'), 'ok');
     });
     // Collapsible side sections persist their open state.
     this.shadowRoot.querySelectorAll('.fp-side-sec').forEach(d => {
@@ -10924,11 +14868,17 @@ ${this._renderExcludedEntities(d)}
       });
     });
 
-    // Satellite background (Esri World Imagery) — display-only overlay.
+    // Satellite background (open-licensed imagery) — display-only overlay.
     const _satReadForm = () => {
       const q = (id) => this.shadowRoot.querySelector('#' + id);
       const _pf = (el) => { const n = el ? parseFloat(el.value) : NaN; return isFinite(n) ? n : null; };
       const org = this._satOrigin(this._editorFloor || '1f');
+      // Fall back to the stored values for any field not currently in the DOM
+      // (the custom-URL inputs only exist when src === 'custom'), so a save
+      // from the auto view never wipes a saved custom URL, and vice-versa.
+      const cur = this._satSettings();
+      const _srcVal = q('fp-sat-src') ? q('fp-sat-src').value : cur.src;
+      const _src = ['auto', 'wms', 'custom'].includes(_srcVal) ? _srcVal : cur.src;
       return {
         enabled: !!(q('fp-sat-on') && q('fp-sat-on').checked),
         lat: _pf(q('fp-sat-lat')), lon: _pf(q('fp-sat-lon')),
@@ -10937,6 +14887,10 @@ ${this._renderExcludedEntities(d)}
         opacity: _pf(q('fp-sat-op')) || 0.85,
         mpu: _pf(q('fp-sat-mpu')) || 0.06096,
         ox: org.x, oy: org.y,
+        src: _src,
+        custom_url: q('fp-sat-custom-url') ? q('fp-sat-custom-url').value.trim() : cur.custom_url,
+        custom_maxzoom: q('fp-sat-custom-mz') ? (parseInt(q('fp-sat-custom-mz').value, 10) || cur.custom_maxzoom) : cur.custom_maxzoom,
+        wms_preset: q('fp-sat-wms-preset') ? q('fp-sat-wms-preset').value : cur.wms_preset,
       };
     };
     const _satSave = async () => {
@@ -10952,10 +14906,31 @@ ${this._renderExcludedEntities(d)}
       try { await this._saveConfig('geo_context', _geoCtx.checked); if (this._liveData && this._liveData.config) this._liveData.config.geo_context = _geoCtx.checked; this._rerenderFloorEditor(); }
       catch (err) { this._toast('\u2717 ' + (err && (err.message || 'Could not save geo-context switch')), 'err'); }
     });
-    ['fp-sat-lat', 'fp-sat-lon', 'fp-sat-mpu'].forEach(id => {
+    // Coordinate changes re-resolve imagery: the Auto/WMS pick depends on
+    // lat/lon (German preset inside a state bbox, else the best ELI layer
+    // for the new location), so a stale resolved list must not survive a move.
+    const _satCoordsChanged = async () => { await _satSave(); this._ensureSatResolved(true); this._ensureSatWmsResolved(true); };
+    ['fp-sat-lat', 'fp-sat-lon'].forEach(id => {
       const el = this.shadowRoot.querySelector('#' + id);
-      if (el) el.addEventListener('change', _satSave);
+      if (el) el.addEventListener('change', _satCoordsChanged);
     });
+    const _satMpu = this.shadowRoot.querySelector('#fp-sat-mpu');
+    if (_satMpu) _satMpu.addEventListener('change', _satSave);
+    // Imagery source picker, custom tile URL, and manual re-resolve.
+    const _satSrc = this.shadowRoot.querySelector('#fp-sat-src');
+    if (_satSrc) _satSrc.addEventListener('change', async () => { await _satSave(); this._ensureSatResolved(); this._ensureSatWmsResolved(); });
+    const _satCustomUrl = this.shadowRoot.querySelector('#fp-sat-custom-url');
+    if (_satCustomUrl) _satCustomUrl.addEventListener('change', _satSave);
+    const _satCustomMz = this.shadowRoot.querySelector('#fp-sat-custom-mz');
+    if (_satCustomMz) _satCustomMz.addEventListener('change', _satSave);
+    const _satWmsPreset = this.shadowRoot.querySelector('#fp-sat-wms-preset');
+    if (_satWmsPreset) _satWmsPreset.addEventListener('change', _satSave);
+    const _satRefresh = this.shadowRoot.querySelector('#fp-sat-refresh');
+    if (_satRefresh) _satRefresh.addEventListener('click', () => { this._ensureSatResolved(true); this._ensureSatWmsResolved(true); });
+    // When the layer is on and set to auto, make sure a layer is resolved.
+    // Guarded: a no-op unless enabled+auto and not already resolved/in-flight.
+    this._ensureSatResolved();
+    this._ensureSatWmsResolved();
     const _satRot = this.shadowRoot.querySelector('#fp-sat-rot');
     if (_satRot) {
       const _rv = this.shadowRoot.querySelector('#fp-sat-rot-val');
@@ -10985,6 +14960,8 @@ ${this._renderExcludedEntities(d)}
         await this._saveSatSettings(s);
         this._satCalib = null;
         this._rerenderFloorEditor();
+        // Calibration moves the geo anchor — re-resolve imagery for it.
+        this._ensureSatResolved(true); this._ensureSatWmsResolved(true);
         this._toast('Satellite calibrated — map aligned to the house', 'ok');
       } catch (err) { this._toast('\u2717 Could not save calibration', 'err'); }
     });
@@ -11005,7 +14982,7 @@ ${this._renderExcludedEntities(d)}
       const la = this.shadowRoot.querySelector('#fp-sat-lat'), lo = this.shadowRoot.querySelector('#fp-sat-lon');
       if (la) la.value = Number(hc.latitude).toFixed(5);
       if (lo) lo.value = Number(hc.longitude).toFixed(5);
-      await _satSave();
+      await _satCoordsChanged();
     });
     const _satCenter = this.shadowRoot.querySelector('#fp-sat-center');
     if (_satCenter) _satCenter.addEventListener('click', async () => {
@@ -11424,7 +15401,9 @@ ${this._renderExcludedEntities(d)}
       const parts = aEl.value.split(':').map(Number);
       const h = this._camFovDiagToHorizontal(parseFloat(dEl.value), parts[0], parts[1]);
       out.innerHTML = '\u2192 <b>' + (h != null ? Math.round(h * 10) / 10 : '\u2014') + '\u00b0</b> horizontal';
-      _fhLive(ci, h, 'diagonal');
+      // Persist the aspect so non-16:9 sensors take effect in the 3D
+      // cone's vertical-FOV derivation (_house3dCameraCones).
+      _fhLive(ci, h, 'diagonal', { fov_aspect: aEl.value });
     };
     this.shadowRoot.querySelectorAll('.cam-fh-lens, .cam-fh-sensor').forEach(el => el.addEventListener('input', () => _fhLensOut(el.getAttribute('data-ci'))));
     this.shadowRoot.querySelectorAll('.cam-fh-diag, .cam-fh-aspect').forEach(el => el.addEventListener('input', () => _fhDiagOut(el.getAttribute('data-ci'))));
@@ -11454,6 +15433,36 @@ ${this._renderExcludedEntities(d)}
     }));
     this.shadowRoot.querySelectorAll('.cam-fh-default').forEach(b => b.addEventListener('click', () => {
       _fhApply(_fhCam(b.getAttribute('data-ci')), 100, 'default');
+    }));
+    // Camera-model picker (type-to-search): fill FOV + night range from the
+    // manufacturer's published spec. Leaves manual entry untouched otherwise.
+    this.shadowRoot.querySelectorAll('.cam-fh-model').forEach(inp => inp.addEventListener('change', () => {
+      const ci = inp.getAttribute('data-ci'), cam = _fhCam(ci);
+      if (!cam) return;
+      const v = (inp.value || '').trim();
+      if (!v) return;   // empty — leave as-is; the \u00d7 button forgets a stored model
+      const m = this._cameraModels().find(mm => this._cameraModelName(mm).toLowerCase() === v.toLowerCase());
+      if (!m) { this._toast('No camera model \u201c' + v + '\u201d \u2014 pick from the list, or set FOV + range by hand', 'err'); return; }
+      const hw = this._cameraModelHfov(m);
+      if (hw == null || !isFinite(hw)) { this._toast('That model has no usable FOV figure', 'err'); return; }
+      cam.fov = _fhSnap(hw);
+      cam.fov_src = 'model';
+      cam.model = m.key;
+      // Carry the model's sensor aspect so the 3D cone's VERTICAL FOV is right
+      // for non-16:9 bodies (e.g. the portrait 3:4 Nest Doorbell, the square 1:1
+      // SwannBuddy), and so a stale aspect left by the diagonal calculator can't
+      // skew a 16:9 model. hfov entries without an explicit aspect are 16:9.
+      cam.fov_aspect = m.aspect || '16:9';
+      let rngTxt = '';
+      if (m.ir_range_ft != null) { cam.range = this._fpUnitsFromFeet(m.ir_range_ft); rngTxt = ', ' + this._fpToReal(cam.range) + ' ' + this._fpUnitLabel() + ' range'; }
+      this._toast('\u2713 ' + this._cameraModelName(m) + ': ' + cam.fov + '\u00b0 FOV' + rngTxt + (m.pan_tilt ? ' (pans \u2014 current facing only)' : ''), 'ok');
+      this._rerenderFloorEditor();
+    }));
+    this.shadowRoot.querySelectorAll('.cam-fh-model-clear').forEach(b => b.addEventListener('click', () => {
+      const cam = _fhCam(b.getAttribute('data-ci'));
+      if (!cam) return;
+      delete cam.model;   // forget the label; the filled fov/range stay as-is
+      this._rerenderFloorEditor();
     }));
 
     // Devices on plan: add / remove (positions saved with the plan) + bg opacity (saved immediately)
@@ -13060,6 +17069,9 @@ ${this._renderExcludedEntities(d)}
     if (!this._hass) return;
     try {
       this._faces = await this._hass.callWS({ type: "jarvis/faces", action: "list", limit: 24 });
+      // Snapshot keys are reused per camera and per person, so a kept picture could
+      // be from an earlier sighting, and a label would teach from the wrong one.
+      this._facePinnedSnaps = {};
     } catch (_) {
       this._faces = { error: true };
     }
@@ -13086,9 +17098,12 @@ ${this._renderExcludedEntities(d)}
     const profiles = Array.isArray(v.profiles) ? v.profiles : [];
     const cur = v.current;
     const backend = !!v.backend_available;
+    const present = !!v.model_present;
     const statusLine = backend
-      ? `<span class="voices-ok">● speaker-ID backend ready</span>`
-      : `<span class="voices-off">○ backend not installed — add onnxruntime + a model to enable</span>`;
+      ? `<span class="voices-ok">● speaker-ID engine ready (local · numpy)</span>`
+      : present
+        ? `<span class="voices-off">○ model on disk, engine not active yet — reload JARVIS</span>`
+        : `<span class="voices-off">○ speaker model not installed</span>`;
     const curLine = cur && cur.name
       ? `Speaking now: <b>${esc(cur.name)}</b> ${cur.trusted ? "" : "<span class='voices-guess'>(guess)</span>"} · ${esc(Math.round(cur.score || 0))}%`
       : "Speaking now: —";
@@ -13109,7 +17124,8 @@ ${this._renderExcludedEntities(d)}
         </div>
         ${localOn ? `<div class="voices-cfg">
           <input class="cfg-field voices-delegate" type="text" placeholder="Delegate STT entity (e.g. stt.whisper)" value="${esc(v.delegate_stt || '')}"/>
-          <input class="cfg-field voices-model" type="text" placeholder="Model path (…/jarvis/models/speaker.onnx)" value="${esc(v.model_path || '')}"/>
+          <input class="cfg-field voices-model" type="text" placeholder="Model folder (default: …/jarvis/models)" value="${esc(v.model_path || '')}"/>
+          ${backend ? '' : `<button class="btn voices-download" data-voice-download="1" title="Download the speaker model (~12 MB, one time)">⬇ Download model (~12 MB)</button>`}
         </div>` : ''}
         <div class="voices-status">${statusLine} · ${curLine}</div>
         <div class="voices-list">${rows}</div>
@@ -13118,7 +17134,7 @@ ${this._renderExcludedEntities(d)}
           <button class="btn voices-rec" data-voice-rec="enroll" ${backend ? "" : "disabled"} title="Record ~4s and enroll">🎤 Record &amp; enroll</button>
           <button class="btn voices-rec" data-voice-rec="identify" ${backend ? "" : "disabled"} title="Record ~4s and identify">🎤 Identify</button>
         </div>
-        <div class="mem-sub">Voiceprints are stored as embeddings, never audio. A match only identifies a resident above a confidence threshold; weaker matches are shown as a guess and never stand security alerts down.</div>
+        <div class="mem-sub">Runs entirely inside Home Assistant on numpy — no ONNX runtime to install. Voiceprints are stored as embeddings, never audio. A match only identifies a resident above a confidence threshold; weaker matches are shown as a guess and never stand security alerts down.</div>
       </div>`;
     body.querySelectorAll("[data-voice-forget]").forEach(el =>
       el.addEventListener("click", () => this._voicesForget(el.getAttribute("data-voice-forget"))));
@@ -13142,6 +17158,20 @@ ${this._renderExcludedEntities(d)}
     };
     saveField(".voices-delegate", "voice_recognition_delegate_stt");
     saveField(".voices-model", "voice_embedding_model_path");
+    const dl = body.querySelector("[data-voice-download]");
+    if (dl) dl.addEventListener("click", () => this._voicesDownload());
+  }
+
+  async _voicesDownload() {
+    if (!this._hass) return;
+    this._toast("Downloading speaker model…", "ok");
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/voices", action: "download" });
+      const p = (res && res.provision) || {};
+      if (p.present) this._toast("✓ model installed — activating speaker-ID", "ok");
+      else this._toast(`✗ ${p.error || "download failed"}`, "err");
+      await this._fetchVoices();
+    } catch (err) { this._toast(`✗ ${err?.message || err}`, "err"); }
   }
 
   async _voicesSetCfg(key, value) {
@@ -13355,7 +17385,9 @@ ${this._renderExcludedEntities(d)}
     // A recognized face that isn't a resident is a GUEST (issue #388); an
     // unidentified face is UNKNOWN. Promoting a guest to resident = "+ Resident";
     // removing a resident (Section 1) drops them back to a guest.
-    const others = recent.filter(r => !r.is_resident);
+    // A best-effort guess that names a resident shows here too, so it can be
+    // confirmed or corrected: that is what the matcher learns from.
+    const others = recent.filter(r => !r.is_resident || r.is_low_confidence);
     html += `<div class="faces-section">
       <div class="faces-section-head"><span>Recently Seen</span><span class="faces-section-sub">guests &amp; unknown faces</span></div>`;
     if (others.length) {
@@ -13370,7 +17402,8 @@ ${this._renderExcludedEntities(d)}
         relation: r.relationship || (r.is_unknown ? "unknown" : "guest"),
         low_conf: !!r.is_low_confidence,
         source: r.source,
-        actions: r.is_unknown ? [] : [{ label: "+ Resident", kind: "add", name: r.name }],
+        actions: (r.is_unknown || r.is_resident) ? [] : [{ label: "+ Resident", kind: "add", name: r.name }],
+        guessed: r.is_low_confidence ? r.name : "",
         // Free-text "Name this face" field (residents offered as suggestions).
         labelable: true,
       })).join("") + `</div>`;
@@ -13476,6 +17509,10 @@ ${this._renderExcludedEntities(d)}
     body.querySelectorAll("input[type=file][data-faces-ref]").forEach(inp =>
       inp.addEventListener("change", (e) => this._uploadFaceReference(
         inp.getAttribute("data-faces-ref"), e.target.files && e.target.files[0])));
+    // Clear a resident's entire training set (primary photo + gallery).
+    body.querySelectorAll("[data-faces-refdel-res]").forEach(el =>
+      el.addEventListener("click", () => this._facesAction(
+        "clear_references", el.getAttribute("data-faces-refdel-res"))));
     // On-the-fly labeling (#140 / #388 follow-up): enroll a Recently-Seen frame
     // under a typed name (a new person, or an existing resident from the
     // suggestions) as that name's reference photo.
@@ -13487,6 +17524,11 @@ ${this._renderExcludedEntities(d)}
     };
     body.querySelectorAll("button[data-faces-label]").forEach(btn =>
       btn.addEventListener("click", () => labelFromCard(btn)));
+    body.querySelectorAll("button[data-faces-right]").forEach(btn =>
+      btn.addEventListener("click", () => {
+        const card = btn.closest(".faces-card");
+        if (card) this._labelFaceAs(card, btn.getAttribute("data-faces-right"));
+      }));
     body.querySelectorAll(".faces-label-input").forEach(inp =>
       inp.addEventListener("keydown", (e) => { if (e.key === "Enter") labelFromCard(inp); }));
     // Click any snapshot to enlarge it for identification (#388 follow-up).
@@ -13549,7 +17591,20 @@ ${this._renderExcludedEntities(d)}
   async _captureFaceImage(cardEl) {
     if (!cardEl) return null;
     const img = cardEl.querySelector("img.faces-thumb-img");
-    const src = img && img.getAttribute("src");
+    let src = img && img.getAttribute("src");
+    const snapKey = img && img.getAttribute("data-faces-snapkey");
+    if (snapKey && img.dataset.facesPinned !== "1") {
+      // Not loaded yet, or the card fell back to some other picture: get the real one.
+      src = null;
+      try {
+        const res = await this._hass.callWS({ type: "jarvis/face_snapshot", key: snapKey });
+        if (res?.image) return res.image;
+      } catch (_) { /* handled below */ }
+    }
+    // Only the judged frame may answer a guess: the room could be empty by now.
+    if (!src && cardEl.dataset.guessed) return null;
+    // The photo they already have isn't a new sighting.
+    if (img && img.hasAttribute("data-faces-refimg")) src = null;
     // A live frame already loaded into the card is a base64 data URL — use as-is.
     if (src && src.startsWith("data:")) return src;
     // A pinned snapshot is a same-origin URL (served by HA) — read its bytes.
@@ -13580,9 +17635,12 @@ ${this._renderExcludedEntities(d)}
     try {
       const image = await this._captureFaceImage(cardEl);
       if (!image) { this._toast("✗ no snapshot available to assign", "err"); return; }
-      await this._hass.callWS({ type: "jarvis/faces", action: "set_reference", name, image });
+      const msg = { type: "jarvis/faces", action: "set_reference", name, image };
+      if (cardEl.dataset.cam) msg.camera_entity = cardEl.dataset.cam;
+      if (cardEl.dataset.guessed) msg.guessed = cardEl.dataset.guessed;
+      await this._hass.callWS(msg);
       if (this._faceRefs) delete this._faceRefs[name];
-      this._toast(`✓ reference photo set for ${name} from this sighting`, "ok");
+      this._toast(`✓ added this photo to ${name}'s training`, "ok");
       await this._fetchFaces();
     } catch (err) {
       this._toast(`✗ ${err?.message || err}`, "err");
@@ -13601,9 +17659,9 @@ ${this._renderExcludedEntities(d)}
       const res = await this._hass.callWS({ type: "jarvis/camera_snapshot", entity_id: cameraEntity });
       if (!res?.image) { this._toast("✗ no frame from that camera", "err"); return; }
       const image = `data:image/jpeg;base64,${res.image}`;
-      await this._hass.callWS({ type: "jarvis/faces", action: "set_reference", name, image });
+      await this._hass.callWS({ type: "jarvis/faces", action: "set_reference", name, image, camera_entity: cameraEntity });
       if (this._faceRefs) delete this._faceRefs[name];
-      this._toast(`✓ reference photo set for ${name} from ${String(cameraEntity).replace(/^camera\./, "")}`, "ok");
+      this._toast(`✓ added a photo of ${name} from ${String(cameraEntity).replace(/^camera\./, "")}`, "ok");
       await this._fetchFaces();
     } catch (err) {
       this._toast(`✗ ${err?.message || err}`, "err");
@@ -13657,7 +17715,7 @@ ${this._renderExcludedEntities(d)}
   // One face card: snapshot (or an initial placeholder) with the name under it.
   _faceCard({ name, camera_entity, camera, confidence, age_seconds, relation, actions,
               snapshot_key, snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
-              labelable, can_capture, training, img_count }) {
+              labelable, can_capture, training, img_count, guessed }) {
     const safe = this._esc(name || "Unknown");
     const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
     let badge = relation === "resident" ? `<span class="faces-badge resident">RESIDENT</span>`
@@ -13700,19 +17758,28 @@ ${this._renderExcludedEntities(d)}
     // Reference-photo control for resident cards (enrollment for the LLM matcher).
     let refCtl = "";
     if (ref_name) {
-      const lbl = has_ref ? "📷 Change photo" : "📷 Set photo";
-      refCtl = `<label class="faces-ref ${has_ref ? "set" : ""}"${ref_hint && !has_ref ? ' title="Add a reference photo to let best-effort recognition match this resident"' : ""}>${lbl}`
+      // Uploads ACCUMULATE into a training set (they no longer overwrite), so the
+      // label invites adding more — more angles/lighting train the matcher better.
+      const lbl = has_ref ? "📷 Add photo" : "📷 Set photo";
+      const lblTitle = has_ref
+        ? ' title="Upload another photo to train best-effort recognition — several varied photos (angles, day/night) work best"'
+        : (ref_hint ? ' title="Add a reference photo to let best-effort recognition match this resident"' : "");
+      refCtl = `<label class="faces-ref ${has_ref ? "set" : ""}"${lblTitle}>${lbl}`
         + `<input type="file" accept="image/*" data-faces-ref="${this._esc(ref_name)}" style="display:none"/></label>`;
       // An auto-enrolled reference (captured from a confident backend recognition)
       // is marked so the user can tell it from one they set — and knows a manual
-      // "Change photo" will make it sticky.
+      // "Add photo" will make it sticky.
       if (has_ref && auto_ref) {
-        refCtl += `<span class="faces-ref-auto" title="Auto-saved from a confident Frigate / Double Take recognition. Set your own photo to override.">auto</span>`;
+        refCtl += `<span class="faces-ref-auto" title="Auto-saved from a confident Frigate / Double Take recognition. Add your own photo to override.">auto</span>`;
+      }
+      // Clear the whole training set (primary photo + gallery) for this resident.
+      if (has_ref) {
+        refCtl += `<button class="faces-ref faces-refdel-res" data-faces-refdel-res="${this._esc(ref_name)}" title="Remove all of this resident's training photos">✕ photos</button>`;
       }
       // On-the-fly: enroll this resident's reference straight from the frame that
       // last saw them, no file upload needed (#140).
       if (can_capture) {
-        refCtl += `<button class="faces-ref faces-cap" data-faces-capture="${this._esc(ref_name)}" title="Use this sighting as the reference photo">📷 From sighting</button>`;
+        refCtl += `<button class="faces-ref faces-cap" data-faces-capture="${this._esc(ref_name)}" title="Add this sighting to their training photos">📷 From sighting</button>`;
       }
     }
     // Snapshot-from-camera-now (#140): enroll a reference from a live frame off
@@ -13727,7 +17794,7 @@ ${this._renderExcludedEntities(d)}
       if (camOpts.includes('value="camera.')) {
         snapCtl = `<div class="faces-card-snap">`
           + `<select class="faces-assign-sel faces-snap-cam" aria-label="Camera to snapshot ${safe} from">${camOpts}</select>`
-          + `<button class="faces-ref faces-cap faces-snapnow" data-faces-snapshot="${this._esc(ref_name)}" title="Grab a frame from the selected camera now and use it as the reference photo">📷 Snapshot now</button>`
+          + `<button class="faces-ref faces-cap faces-snapnow" data-faces-snapshot="${this._esc(ref_name)}" title="Grab a frame from the selected camera now and add it to their training photos">📷 Snapshot now</button>`
           + `</div>`;
       }
     }
@@ -13742,6 +17809,9 @@ ${this._renderExcludedEntities(d)}
         + `<input class="faces-label-input" type="text" list="faces-names-dl" placeholder="Name this face…" aria-label="Name this face"/>`
         + `<button class="btn faces-mark faces-label-btn" data-faces-label="1">Label</button>`
         + `</div>`;
+      if (guessed) {
+        labelCtl += `<button class="faces-ref" data-faces-right="${this._esc(guessed)}" title="Adds this photo to ${safe}'s training. If it's someone else, type their name above.">✓ Yes, that's ${safe}</button>`;
+      }
     }
     // Per-resident best-effort-matcher training progress (#41 §9). Only shown when
     // the LLM matcher is enabled (ref_hint) and we have calibration for this
@@ -13756,9 +17826,9 @@ ${this._renderExcludedEntities(d)}
       const col = grad ? "#36d399" : "#9aa7b4";
       trainChip = `<div class="faces-train" title="Best-effort LLM face matcher training for this resident — it assists camera narration only once GRADUATED, and never affects intrusion alerts." `
         + `style="font-size:10px;letter-spacing:.3px;margin-top:4px;color:${col}">`
-        + `Refs ${refs}/4 · Shadow ${samples}/15${samples ? ` (${pct}%)` : ""} · <b>${grad ? "GRADUATED" : "TRAINING"}</b></div>`;
+        + `Photos ${refs} · Checks ${samples}/10${samples ? ` (${pct}%)` : ""} · <b>${grad ? "GRADUATED" : "TRAINING"}</b></div>`;
     }
-    return `<div class="faces-card" data-cam="${this._esc(camera_entity || "")}">
+    return `<div class="faces-card" data-cam="${this._esc(camera_entity || "")}" data-guessed="${this._esc(guessed || "")}">
       <div class="faces-thumb" title="Click to enlarge">${thumb}${badge}${srcChip}</div>
       ${labelCtl}
       <div class="faces-card-name">${safe}</div>
@@ -13797,6 +17867,7 @@ ${this._renderExcludedEntities(d)}
     const show = (dataUrl) => {
       if (!dataUrl || !img.isConnected) return;
       img.src = dataUrl;
+      img.dataset.facesPinned = "1";
       img.style.display = "";
       const ph = img.parentElement?.querySelector(".faces-thumb-ph");
       if (ph) ph.style.display = "none";
@@ -14865,7 +18936,11 @@ ${this._renderExcludedEntities(d)}
   /* MASTHEAD */
   .masthead {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    /* minmax(0, 1fr) lets the brand column shrink BELOW its content's
+       min-width — without it the "J·A·R·V·I·S // v… [ STATUS ]" row (the
+       status badge is nowrap) forces the grid wider than a phone and the
+       app's overflow:hidden clips the version + badge off the right edge. */
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 24px;
     padding: 16px 20px;
@@ -14932,6 +19007,7 @@ ${this._renderExcludedEntities(d)}
     font-size: 19px;
     letter-spacing: 0.35em;
     color: var(--text);
+    min-width: 0;   /* allow the brand column to shrink + wrap on narrow screens */
   }
   .brand > span:not(.status-badge) {
     color: var(--cyan);
@@ -14946,6 +19022,20 @@ ${this._renderExcludedEntities(d)}
     box-shadow: 0 0 16px var(--cyan-glow);
   }
   .brand span { color: var(--text-dim); font-weight: 400; }
+
+  /* Kiosk screen launch pill */
+  .kiosk-launch-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(0,242,254,0.08);
+    border: 1px solid rgba(0,242,254,0.32);
+    color: var(--cyan, #00f2fe);
+    font-family: var(--font-mono, monospace); font-size: 11px; font-weight: 600; letter-spacing: 0.14em;
+    padding: 6px 11px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+    transition: border-color .2s ease, background .2s ease, box-shadow .2s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .kiosk-launch-btn:hover { background: rgba(0,242,254,0.16); border-color: var(--cyan, #00f2fe); box-shadow: 0 0 12px rgba(0,242,254,0.22); }
+  .kiosk-launch-btn:focus-visible { outline: none; border-color: var(--cyan, #00f2fe); box-shadow: 0 0 0 2px rgba(0,242,254,0.35); }
 
   /* Lockdown toggle switch */
   .lockdown-toggle {
@@ -15471,11 +19561,45 @@ ${this._renderExcludedEntities(d)}
     box-shadow: 0 6px 18px rgba(0,0,0,0.4); pointer-events: auto; }
   .nav-b { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: rgba(160,235,250,0.85); cursor: pointer; transition: background .15s, color .15s; }
   .nav-b:hover { background: rgba(0,242,254,0.14); color: var(--cyan, #00f2fe); }
+  .nav-b.on { background: rgba(255,170,60,0.18); color: #ffaa3c; }   /* pan mode active */
   .nav-b:active { transform: scale(0.94); }
   .nav-b.off { color: rgba(160,235,250,0.3); }
   .nav-b.off svg { stroke-dasharray: 2 2; }
   .nav-sep { width: 1px; height: 18px; background: rgba(0,242,254,0.2); margin: 0 4px; }
   .fp-3d-preview + .nav3d .viewcube { width: 72px; height: 72px; bottom: 50px; }
+  .house3d-scrub {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 2px 0;
+  }
+  .house3d-scrub[hidden] { display: none; }
+  .house3d-scrub-now {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    color: var(--text-2);
+    background: rgba(5, 12, 24, 0.8);
+    border: 1px solid rgba(120, 160, 210, 0.25);
+    border-radius: 6px;
+    padding: 3px 9px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .house3d-scrub-now:hover { color: #e8f0fb; }
+  .house3d-scrub-range {
+    flex: 1 1 auto;
+    min-width: 80px;
+    accent-color: #6ab6ff;
+    cursor: pointer;
+  }
+  .house3d-scrub-label {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+    min-width: 46px;
+    text-align: right;
+  }
   .house3d-scene {
     width: 100%;
     height: 450px;
@@ -15522,6 +19646,7 @@ ${this._renderExcludedEntities(d)}
   .res-iso {
     position: absolute;
     inset: 0;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -16021,7 +20146,14 @@ ${this._renderExcludedEntities(d)}
   .fp-cameras { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .cam-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0; }
   .cam-fov-src { font-family: var(--font-mono); font-size: 8px; color: #ffb85a; border: 1px solid rgba(255,184,90,0.5); border-radius: 4px; padding: 1px 4px; }
+  .cam-fov-src.spec { color: #7cffb2; border-color: rgba(124,255,178,0.5); }
+  .cam-ptz { font-family: var(--font-mono); font-size: 8px; color: #8fd0ff; border: 1px solid rgba(143,208,255,0.5); border-radius: 4px; padding: 1px 4px; }
   .cam-fovhelp { border: 1px dashed rgba(255,209,102,0.45); border-radius: 6px; padding: 8px 10px; margin: 4px 0; font-size: 10px; }
+  .cam-fh-modelrow { align-items: center; gap: 6px; flex-wrap: wrap; }
+  .cam-fh-model { min-width: 240px; max-width: 320px; background: rgba(3,9,15,0.92); border: 1px solid rgba(0,242,254,0.26); border-radius: 4px; color: #daf8ff; font-family: var(--font-mono); font-size: 11.5px; padding: 6px 10px; }
+  .cam-fh-model:focus { border-color: #00f2fe; box-shadow: 0 0 10px rgba(0,242,254,0.26); outline: none; }
+  .cam-fh-model-note { font-size: 9.5px; color: #ffd166; margin: 2px 0 4px; line-height: 1.4; }
+  .ctrl.cam-fh-model-clear { padding: 3px 8px; font-size: 11px; }
   .ctrl.cam-fh-toggle { padding: 3px 8px; font-size: 9px; letter-spacing: 0.08em; }
   .cam-fovhelp select { font-size: 11.5px; box-sizing: border-box; padding: 6px 10px; min-width: 0; max-width: 160px; }
   .cam-fh-lens, .cam-fh-diag { width: 72px; }
@@ -16272,7 +20404,17 @@ ${this._renderExcludedEntities(d)}
     gap: 2px;
     border-bottom: 1px solid var(--line);
     padding: 0 4px;
+    /* The nine tabs are wider than a phone or portrait-tablet viewport. Contain
+       them in a single horizontally-scrollable row at EVERY width (not only the
+       ≤600px rule below) so they never push the whole page sideways — the
+       tablet-width horizontal-scroll regression. On desktop they fit, so no
+       scrollbar shows. */
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
   }
+  .tab-bar::-webkit-scrollbar { display: none; }
   .tab {
     padding: 10px 24px;
     background: transparent;
@@ -16286,6 +20428,8 @@ ${this._renderExcludedEntities(d)}
     text-transform: uppercase;
     cursor: pointer;
     transition: all 0.25s;
+    flex: 0 0 auto;        /* don't let tabs shrink/squish; scroll the row instead */
+    white-space: nowrap;
   }
   .tab:hover {
     color: var(--text);
@@ -16842,11 +20986,12 @@ ${this._renderExcludedEntities(d)}
     font-size: 11px; padding: 1px 7px; line-height: 1.4;
   }
   .goal-delete:hover { border-color: var(--red); color: var(--red); }
-  .goal-new { display: flex; gap: 6px; margin: 8px 0; }
+  .goal-new { display: flex; gap: 6px; margin: 8px 0 4px; align-items: flex-start; }
   .goal-new-input {
     flex: 1; background: rgba(0,0,0,0.25); border: 1px solid var(--line);
     border-radius: 5px; color: var(--text); font-size: 12px; padding: 7px 10px;
     font-family: var(--font-display); outline: none;
+    resize: vertical; min-height: 34px; line-height: 1.4;
   }
   .goal-new-input:focus { border-color: var(--cyan); }
   .goal-new-btn {
@@ -16856,6 +21001,35 @@ ${this._renderExcludedEntities(d)}
   }
   .goal-new-btn:hover { background: rgba(0,242,254,0.2); }
   .goal-new-btn:disabled { opacity: 0.5; cursor: default; }
+  .goal-new-meta { margin: 0 0 8px; }
+  .goal-new-count {
+    font-family: var(--font-mono); font-size: 9px; color: var(--muted);
+  }
+  .goal-new-count::after { content: " chars"; }
+  .goal-new-adv { margin-top: 4px; }
+  .goal-new-adv > summary {
+    font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em;
+    color: var(--muted); cursor: pointer; list-style: revert;
+  }
+  .goal-new-adv[open] > summary { color: var(--cyan); }
+  .goal-new-adv input, .goal-adv-steps {
+    width: 100%; box-sizing: border-box; margin-top: 5px;
+    background: rgba(0,0,0,0.25); border: 1px solid var(--line);
+    border-radius: 5px; color: var(--text); font-size: 12px; padding: 6px 9px;
+    font-family: var(--font-display); outline: none;
+  }
+  .goal-new-adv input:focus, .goal-adv-steps:focus { border-color: var(--cyan); }
+  .goal-adv-steps { resize: vertical; line-height: 1.4; }
+  .goal-adv-row { display: flex; gap: 8px; }
+  .goal-adv-row label {
+    flex: 1; font-family: var(--font-mono); font-size: 9px; color: var(--muted);
+    display: flex; align-items: center; gap: 4px;
+  }
+  .goal-adv-row input { width: 64px; margin-top: 0; }
+  .goal-adv-hint {
+    font-family: var(--font-mono); font-size: 9px; color: var(--muted);
+    margin-top: 6px; line-height: 1.4;
+  }
   .goal-empty { color: var(--text-dim); font-size: 11px; padding: 8px 4px; }
   .vc-test-result { font-size: 10.5px; color: var(--text-dim); margin-top: 8px; line-height: 1.5; min-height: 14px; }
   .vc-sat { color: var(--text-faint); font-family: var(--font-mono); font-size: 9px; }
@@ -16921,6 +21095,14 @@ ${this._renderExcludedEntities(d)}
   .announce-send-row { margin-top: 8px; display: flex; justify-content: flex-end; }
   #announce-msg { width: 100%; box-sizing: border-box; margin-top: 8px; }
   #announce-to { width: 100%; box-sizing: border-box; }
+  /* Chat-tab Call & Text (M16): one block per channel, call inputs on a row */
+  .chat-comms-panel .comms-block { display: flex; flex-direction: column; gap: 6px; }
+  .chat-comms-panel .comms-block + .comms-block { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color, rgba(255,255,255,0.08)); }
+  .chat-comms-panel .comms-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chat-comms-panel .comms-row > * { flex: 1; min-width: 120px; box-sizing: border-box; }
+  .chat-comms-panel #call-message, .chat-comms-panel #text-to, .chat-comms-panel #text-message { width: 100%; box-sizing: border-box; }
+  .chat-comms-panel .comms-hint { opacity: 0.7; font-size: 0.9em; line-height: 1.4; }
+  .chat-comms-panel .link-btn { background: none; border: none; padding: 0; color: var(--primary-color, #7cc1ff); cursor: pointer; font: inherit; text-decoration: underline; }
   /* Phase 3: best-effort LLM recognition controls */
   .faces-llm-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 2px; }
   .faces-llm-row label { font-size: 12px; color: var(--text, #cfe); display: flex; align-items: center; gap: 6px; }
@@ -17256,15 +21438,33 @@ ${this._renderExcludedEntities(d)}
     /* the search box wraps to the left edge here; a right-aligned dropdown
        would hang off the left side of the screen */
     .gsearch-results { right: auto; left: 0; }
-    .app { padding: 12px; gap: 12px; }
+    /* Belt-and-braces for portrait tablets (601–900px): a stray unbreakable
+       child (long log line, wide settings row) must clip inside the panel
+       instead of pushing the whole page sideways. The ≤600px rule below
+       already did this; extend it to the whole MOBILE range. */
+    .app { padding: 12px; gap: 12px; overflow-x: hidden; }
     .grid { grid-template-columns: 1fr; }
+    /* On mobile the hamburger appears, so the masthead would have four grid
+       children fighting over three columns — the brand (the flexible middle
+       track) got starved to 0 and its title/version spilled off-screen. Use a
+       simple wrapping flex row instead: menu + brand share row 1 (brand takes
+       priority and may wrap its badge to a second line), the greeting shrinks,
+       and the clock/kiosk/lockdown cluster wraps to its own full-width row. */
     .masthead {
-      grid-template-columns: auto 1fr auto;
-      gap: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
       padding: 10px 12px;
     }
-    .brand { font-size: 14px; letter-spacing: 0.25em; }
-    .greeting { font-size: 11px; letter-spacing: 0.15em; }
+    .menu-btn { order: 0; flex: 0 0 auto; }
+    .brand { order: 1; flex: 1 1 auto; min-width: 0; font-size: 14px; letter-spacing: 0.25em; }
+    .greeting { order: 2; flex: 0 1 auto; min-width: 0; font-size: 11px; letter-spacing: 0.15em; }
+    /* Own full-width row; let it wrap and let the search shrink so a narrow
+       phone can't clip the lockdown toggle off the right edge. */
+    .masthead-right { order: 3; flex: 1 0 100%; justify-content: flex-start; flex-wrap: wrap; }
+    .masthead-right .gsearch { flex: 1 1 auto; min-width: 0; }
+    .masthead-right .gsearch-input { width: 100%; max-width: 100%; min-width: 0; }
     .clock .time { font-size: 18px; }
     .clock .date { display: none; }
     .room-name { font-size: 28px; }
@@ -17504,13 +21704,19 @@ ${this._renderExcludedEntities(d)}
     .tab { padding: 11px 13px; font-size: 10px; letter-spacing: 0.1em; white-space: nowrap; flex: 0 0 auto; }
 
     /* masthead compact */
-    .masthead { padding: 9px 10px; gap: 8px; }
+    .masthead { padding: 9px 10px; gap: 6px 8px; }
     .ld-state { display: none; }
+    /* hide the secondary greeting on phones — the brand title + version need the
+       whole top row; the clock already conveys time-of-day context. */
+    .greeting { display: none; }
     /* Let the brand row wrap and ellipsize instead of spilling the version badge
-       off the right edge on a phone (#717 "version doesn't fit the screen"). */
-    .brand { font-size: 13px; letter-spacing: 0.2em; gap: 8px; flex-wrap: wrap; row-gap: 2px; }
+       off the right edge on a phone (#717 "version doesn't fit the screen"; the
+       masthead grid's middle track is minmax(0,1fr) so this column can shrink). */
+    .brand { font-size: 13px; letter-spacing: 0.2em; gap: 8px; flex-wrap: wrap; row-gap: 2px; min-width: 0; }
+    .brand-logo { width: 30px; height: 30px; }
     .brand > span:not(.status-badge) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .status-badge { margin-left: 0; padding: 2px 6px; font-size: 0.58rem; letter-spacing: 0.5px; }
+    /* the status badge keeps its own text intact but may wrap to its own line */
+    .status-badge { margin-left: 0; padding: 2px 6px; font-size: 0.58rem; letter-spacing: 0.5px; flex: 0 1 auto; }
     .greeting { font-size: 10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .clock .time { font-size: 16px; }
     /* hide the search box on phones — too little room beside the clock/lockdown */
@@ -17612,9 +21818,25 @@ ${this._renderExcludedEntities(d)}
     /* residence controls stack full-width; floor pills wrap with bigger tap targets */
     .res-controls { flex-direction: column; align-items: stretch; gap: 8px; }
     .res-style { width: 100%; }
-    .res-style-sel { flex: 1 1 auto; }
+    /* min-width:0 + max-width:100% keep the Home Style <select> inside the card
+       instead of poking past its right padding (its longest option used to set
+       an intrinsic min-width wider than the column). */
+    .res-style-sel { flex: 1 1 auto; min-width: 0; max-width: 100%; width: 100%; }
     .floor-tabs { flex-wrap: wrap; gap: 6px; }
     .floor-tab { padding: 8px 14px; font-size: 9px; }
+
+    /* 3D nav toolbar: the full button row is wider than a phone scene, so it
+       used to be clipped at both ends. Shrink the buttons and let the pill wrap
+       within the scene width so every control stays reachable. */
+    .nav3d .navbar { max-width: calc(100% - 16px); flex-wrap: nowrap; justify-content: flex-start;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+      padding: 3px 6px; gap: 1px; bottom: 10px; }
+    .nav3d .navbar::-webkit-scrollbar { display: none; }
+    .nav3d .nav-b { width: 28px; height: 28px; flex: 0 0 auto; }
+    .nav3d .nav-sep { margin: 0 2px; flex: 0 0 auto; }
+    /* view cube: the 124px cube buried the house on a narrow scene; shrink it
+       and lift it clear of the single-row toolbar. */
+    .nav3d .viewcube { width: 72px; height: 72px; right: 8px; bottom: 54px; }
 
     /* let dense settings rows shrink within the viewport instead of overflowing */
     .model-row > *, .dbt-row > *, .ar-line2 > * { min-width: 0; }
@@ -17814,6 +22036,34 @@ ${this._renderExcludedEntities(d)}
     background: var(--cyan); color: var(--bg); border-color: var(--cyan);
   }
   .chat-send:disabled { opacity: 0.5; cursor: default; }
+  .chat-attach-btn {
+    flex: 0 0 auto;
+    background: rgba(0, 0, 0, 0.4);
+    border: 1px solid var(--line-hot);
+    border-radius: var(--radius);
+    height: 40px; width: 40px; padding: 0;
+    font-size: 16px; cursor: pointer; transition: all 0.18s;
+  }
+  .chat-attach-btn:hover:not(:disabled) { border-color: var(--cyan); }
+  .chat-attach-btn:disabled { opacity: 0.5; cursor: default; }
+  .chat-attach-preview {
+    display: flex; align-items: center; gap: 8px;
+    margin-top: 8px; padding: 6px 8px;
+    background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .chat-attach-thumb { height: 40px; width: 40px; object-fit: cover; border-radius: 4px; }
+  .chat-attach-name { flex: 1 1 auto; font-size: 11px; color: var(--text-dim);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-attach-clear {
+    flex: 0 0 auto; background: none; border: none; color: var(--text-faint);
+    font-size: 16px; cursor: pointer; padding: 0 4px;
+  }
+  .chat-attach-clear:hover { color: var(--text); }
+  .chat-img {
+    display: block; max-width: 220px; max-height: 220px;
+    border-radius: 6px; margin: 4px 0;
+  }
   .chat-hint {
     margin-top: 8px; font-size: 10px; color: var(--text-dim);
     display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -18001,6 +22251,11 @@ ${this._renderExcludedEntities(d)}
     display: block; font-size: 11px; font-weight: 400; line-height: 1.4;
     color: rgba(140,180,200,0.78); grid-column: 1; margin-top: 2px;
   }
+  .settings-page .cfg-row > label .cfg-hint.cfg-warn {
+    color: #ffb4a2; font-weight: 600; font-size: 11.5px;
+    border-left: 3px solid #ff5c5c; padding: 4px 8px; margin-top: 4px;
+    background: rgba(120,20,20,0.22); border-radius: 0 4px 4px 0;
+  }
   .settings-page .toggle-row > .toggle-btn,
   .settings-page .toggle-row > .cfg-field,
   .settings-page .toggle-row > .notify-select,
@@ -18083,6 +22338,23 @@ ${this._renderExcludedEntities(d)}
   }
   .settings-page .haz-feeds .toggle-btn::before { content: none; }
 
+  /* #827 Settings layout fix: the Conversation / Calls & Door / Household /
+     Awareness / Devices panels hold rows that were written for the AI-models
+     grid (label + control, flex space-between). In a normal, narrower settings
+     card the control must be allowed to drop under the label and shrink instead
+     of overflowing and being clipped at the card edge. */
+  .settings-page .feature-panel .model-thinking-row {
+    flex-wrap: wrap; row-gap: 4px;
+  }
+  .settings-page .feature-panel .model-thinking-row > * { min-width: 0; }
+  .settings-page .feature-panel .model-thinking-row > label,
+  .settings-page .feature-panel .model-thinking-row > span:first-child { flex: 1 1 auto; }
+  .settings-page .feature-panel .cfg-field,
+  .settings-page .feature-panel .notify-select,
+  .settings-page .feature-panel .op-field { max-width: 100%; }
+  .settings-page .feature-panel .cfg-num { flex: 0 0 auto; }
+
+  ${typeof JARVISWeather3D !== 'undefined' ? JARVISWeather3D.styles() : ''}
 </style>
     `;
   }
@@ -18091,6 +22363,9 @@ ${this._renderExcludedEntities(d)}
 // Register the custom element — must match webcomponent_name in panel registration
 if (!customElements.get("jarvis-panel")) {
   customElements.define("jarvis-panel", JarvisPanel);
+}
+if (typeof window !== "undefined") {
+  window.JarvisPanel = JarvisPanel;
 }
 
 console.info(

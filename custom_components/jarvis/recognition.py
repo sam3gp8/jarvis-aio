@@ -816,27 +816,26 @@ async def capture_face_snapshot(hass, camera: str, name: str,
         _FACE_SNAPSHOTS[key] = rec
         await _persist_async(hass)   # keep the pinned-snapshot index across restarts (#331)
         _LOGGER.info("JARVIS: pinned face snapshot for %s from %s", name, camera_entity)
-        # Phase 3 "training": let a confident backend recognition bootstrap the
-        # best-effort LLM matcher's reference set (opt-in; never overwrites a
-        # manual reference; never feeds intrusion). Reuses this same frame.
+        # Phase 3 training, in this order: first test the LLM matcher on this frame,
+        # then enroll it. The other way round the matcher is shown its own answer.
         try:
-            await _maybe_auto_enroll_reference(hass, name, confidence, content,
-                                               camera=camera_entity)
-        except Exception:
-            pass
-        # Shadow-calibrate the best-effort LLM matcher against this confident
-        # backend recognition (opt-in, throttled, never touches intrusion). #41 §7B
-        try:
-            from . import llm_recognition
             hass.async_create_task(
-                llm_recognition.shadow_calibrate(hass, camera_entity, name,
-                                                 confidence, content))
+                _calibrate_then_enroll(hass, camera_entity, name, confidence, content))
         except Exception:
             pass
         return rec
     except Exception as exc:
         _LOGGER.debug("face snapshot capture failed for %s: %s", name, exc)
         return None
+
+
+async def _calibrate_then_enroll(hass, camera_entity: str, name: str,
+                                 confidence: float, jpeg: bytes) -> None:
+    """Both steps are opt-in, never touch intrusion, and never raise (#41 §7B)."""
+    from . import llm_recognition
+    await llm_recognition.shadow_calibrate(hass, camera_entity, name, confidence, jpeg)
+    await _maybe_auto_enroll_reference(hass, name, confidence, jpeg,
+                                       camera=camera_entity)
 
 
 def _schedule_face_capture(hass, camera: str, name: str, confidence: float) -> None:
@@ -945,6 +944,12 @@ _AUTO_REF_MIN_CONFIDENCE = 85.0   # higher bar than the 60% stand-down threshold
 # identical frames from one walk-by (#41 §6A).
 _MAX_AUTO_REFS = 4
 _AUTO_REF_MIN_SPACING = 1800.0    # ≥30 min between auto frames of the same camera+bucket
+# User-uploaded ("manual") training photos a resident may accumulate. The first
+# upload is the sticky primary reference (<norm>.jpg); further uploads build a
+# multi-photo, lighting-diverse set in the gallery so a household can TRAIN the
+# best-effort matcher with no face backend at all (#140 Phase 3 training). Manual
+# frames are sticky — the auto path never evicts them — and capped here (FIFO).
+_MAX_MANUAL_REFS = 6
 
 
 def _auto_ref_marker_path(name: str) -> Optional[str]:
@@ -1014,38 +1019,55 @@ def _legacy_auto_reference(name: str) -> Optional[str]:
     return p if (p and is_auto_reference(name)) else None
 
 
-def _parse_auto_frame(fname: str) -> Optional[dict]:
-    """`auto-<ts>-<bucket>-<cam>.jpg` → {ts, bucket, camera}; None if it doesn't fit."""
-    if not fname.startswith("auto-") or not fname.endswith(".jpg"):
-        return None
-    core = fname[len("auto-"):-len(".jpg")]
-    parts = core.split("-", 2)   # ts, bucket, cam (cam may be empty)
-    if len(parts) < 2:
-        return None
-    try:
-        ts = float(parts[0])
-    except (TypeError, ValueError):
-        return None
-    bucket = parts[1] if parts[1] in ("day", "night") else "day"
-    camera = parts[2] if len(parts) > 2 else ""
-    return {"ts": ts, "bucket": bucket, "camera": camera}
+def _parse_gallery_frame(fname: str) -> Optional[dict]:
+    """`<src>-<ts>-<bucket>-<cam>.jpg` → {ts, bucket, camera, source}, where ``src``
+    is 'auto' (captured from a confident backend recognition) or 'manual' (a photo
+    the user uploaded). None if it doesn't fit."""
+    for src in ("auto", "manual"):
+        prefix = src + "-"
+        if fname.startswith(prefix) and fname.endswith(".jpg"):
+            core = fname[len(prefix):-len(".jpg")]
+            parts = core.split("-", 2)   # ts, bucket, cam (cam may be empty)
+            if len(parts) < 2:
+                return None
+            try:
+                ts = float(parts[0])
+            except (TypeError, ValueError):
+                return None
+            bucket = parts[1] if parts[1] in ("day", "night") else "day"
+            camera = parts[2] if len(parts) > 2 else ""
+            return {"ts": ts, "bucket": bucket, "camera": camera, "source": src}
+    return None
 
 
-def _gallery_auto_frames(name: str) -> list[dict]:
-    """Auto frames in the per-resident gallery dir, each {path, ts, bucket, camera},
-    oldest first. Excludes the legacy single-file reference. Never raises."""
+def _gallery_frames(name: str) -> list[dict]:
+    """Every gallery frame (auto + manual) for ``name``, each {path, ts, bucket,
+    camera, source}, oldest first. Excludes the legacy single-file reference.
+    Never raises."""
     gdir = _gallery_dir(name)
     out: list[dict] = []
     try:
         if gdir and os.path.isdir(gdir):
             for f in os.listdir(gdir):
-                meta = _parse_auto_frame(f)
+                meta = _parse_gallery_frame(f)
                 if meta is not None:
                     out.append({**meta, "path": os.path.join(gdir, f)})
     except Exception:
         return []
     out.sort(key=lambda m: m["ts"])
     return out
+
+
+def _gallery_auto_frames(name: str) -> list[dict]:
+    """Auto gallery frames only (captured from a confident backend recognition),
+    oldest first. Diversity-spacing, FIFO eviction and the legacy-auto logic
+    operate on these; a user's manual uploads are sticky and excluded here."""
+    return [f for f in _gallery_frames(name) if f.get("source") == "auto"]
+
+
+def _gallery_manual_frames(name: str) -> list[dict]:
+    """Manual gallery frames only (user-uploaded training photos), oldest first."""
+    return [f for f in _gallery_frames(name) if f.get("source") == "manual"]
 
 
 def _last_auto_meta(name: str) -> Optional[dict]:
@@ -1066,36 +1088,36 @@ def _last_auto_meta(name: str) -> Optional[dict]:
 
 def _reference_count(name: str) -> int:
     """How many enrolled reference photos exist for ``name`` — the manual/legacy
-    single file (if any) plus gallery auto frames. Resolves a backend alias to the
+    single file (if any) plus gallery frames. Resolves a backend alias to the
     canonical resident so split spellings count as one. Used by graduation (§6B)."""
     name = _canonical_name(name) or name
     base = 1 if face_reference_path(name) else 0
-    return base + len(_gallery_auto_frames(name))
+    return base + len(_gallery_frames(name))
 
 
 def face_reference_paths(name: str, *, prefer_night: Optional[bool] = None,
                          limit: int = 3) -> list[str]:
-    """Up to ``limit`` reference-photo paths for ``name``: the manual/legacy single
-    file first, then auto gallery frames. When ``prefer_night`` is set, auto frames
-    whose lighting bucket matches (night when True, day when False) are ordered
-    first, so the LLM matcher is shown lighting-appropriate references. Newest auto
-    frames win within a bucket. Never raises."""
+    """Up to ``limit`` reference-photo paths for ``name``, best first: the photo the
+    household set, then ones it added, then auto frames. Within each group, frames
+    whose lighting matches ``prefer_night`` lead, then the newest. When auto frames
+    exist one always gets a place, since they come from the household's own cameras.
+    Never raises."""
     try:
         name = _canonical_name(name) or name   # unify a backend alias's references
-        paths: list[str] = []
+        want = None if prefer_night is None else ("night" if prefer_night else "day")
+
+        def _ranked(frames):
+            return [m["path"] for m in sorted(frames, key=lambda m: (
+                0 if want is None or m["bucket"] == want else 1, -m["ts"]))]
+
         base = face_reference_path(name)
-        if base:
-            paths.append(base)
-        frames = _gallery_auto_frames(name)
-        if prefer_night is not None:
-            want = "night" if prefer_night else "day"
-            frames.sort(key=lambda m: (0 if m["bucket"] == want else 1, -m["ts"]))
-        else:
-            frames.sort(key=lambda m: -m["ts"])
-        for m in frames:
-            if m["path"] not in paths:
-                paths.append(m["path"])
-        return paths[:max(1, int(limit or 1))] if paths else []
+        is_auto = bool(base and is_auto_reference(name))
+        auto = _ranked(_gallery_auto_frames(name)) + ([base] if is_auto else [])
+        user = ([base] if base and not is_auto else []) + _ranked(
+            _gallery_manual_frames(name))
+        limit = max(1, int(limit or 1))
+        room = limit - 1 if auto and limit > 1 else limit
+        return (user[:room] + auto)[:limit]
     except Exception:
         return [p] if (p := face_reference_path(name)) else []
 
@@ -1238,6 +1260,81 @@ def reference_counts(names) -> dict:
     return out
 
 
+def has_manual_photo(name: str, jpeg: bytes) -> bool:
+    """True when this exact photo was already added for ``name``. Executor only."""
+    name = _canonical_name(name) or name
+    paths = [m["path"] for m in _gallery_manual_frames(name)]
+    if _has_manual_reference(name):
+        paths.append(face_reference_path(name))
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                if f.read() == jpeg:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def add_manual_reference_sync(name: str, jpeg: bytes, *, bucket: str = "day",
+                              camera: str = "", evict: bool = True) -> bool:
+    """ADD a photo the household labelled as ``name``, keeping the ones already
+    there. The oldest added photo makes room once there are ``_MAX_MANUAL_REFS``,
+    unless ``evict`` is off. A photo already stored isn't stored twice. Executor
+    only (file I/O); never raises."""
+    try:
+        name = _canonical_name(name) or name
+        if not _face_norm(name) or not jpeg:
+            return False
+        if has_manual_photo(name, jpeg):
+            return True
+        frames = _gallery_manual_frames(name)
+        if not _has_manual_reference(name):
+            # The single-file slot is free, or holds an auto frame: keep that frame
+            # by moving it into the gallery, and make this the main photo.
+            legacy = _legacy_auto_reference(name)
+            if legacy:
+                gdir = _gallery_dir(name)
+                os.makedirs(gdir, exist_ok=True)
+                os.replace(legacy, os.path.join(
+                    gdir, f"auto-{int(os.path.getmtime(legacy))}-day-first.jpg"))
+            return set_face_reference(name, jpeg)
+        gdir = _gallery_dir(name)
+        os.makedirs(gdir, exist_ok=True)
+        # Whole-second names: never overwrite one added a moment ago.
+        ts = max([int(_time.time())] + [int(m["ts"]) + 1 for m in frames])
+        path = os.path.join(gdir, f"manual-{ts}-{bucket}-{_face_norm(camera) or 'cam'}.jpg")
+        with open(path + ".tmp", "wb") as f:
+            f.write(jpeg)
+        os.replace(path + ".tmp", path)
+        if evict and len(frames) >= _MAX_MANUAL_REFS:
+            os.remove(frames[0]["path"])
+        return True
+    except Exception as exc:
+        _LOGGER.debug("add_manual_reference_sync failed for %s: %s", name, exc)
+        return False
+
+
+def clear_all_references(name: str) -> bool:
+    """Remove EVERY stored reference photo for ``name`` — the sticky primary slot,
+    the whole per-resident gallery (manual + auto frames) and the auto marker — and
+    reset its calibration window. Returns True if anything was removed. Executor /
+    sync (file I/O). Never raises."""
+    import shutil
+    removed = False
+    try:
+        if remove_face_reference(name):
+            removed = True
+        gdir = _gallery_dir(name)
+        if gdir and os.path.isdir(gdir):
+            shutil.rmtree(gdir, ignore_errors=True)
+            removed = True
+        _forget_calibration(name)
+    except Exception:
+        pass
+    return removed
+
+
 def _forget_calibration(name: str) -> None:
     """Drop a name's shadow-calibration window — used on a re-assign, because its
     samples were accrued against the wrong identity. Never raises."""
@@ -1264,8 +1361,9 @@ def reassign_references(from_name: str, to_name: str) -> dict:
     - Target has NO reference yet → the source's photos are moved wholesale
       (manual/auto nature preserved): the clean sibling-mislabel case.
     - Target already has references → the source's photos are folded into the
-      target's gallery as auto frames (gallery cap honoured, oldest evicted) and
-      the target's own manual reference stays sticky.
+      target's gallery. Hand-labelled ones are all kept, whatever the cap; the
+      rest become auto frames (capped, oldest evicted). The target's main photo
+      stays.
     The source is then left with no references and its stale calibration window is
     dropped. A backend alias is folded onto its canonical name first."""
     import shutil
@@ -1279,12 +1377,12 @@ def reassign_references(from_name: str, to_name: str) -> dict:
 
         src_manual = _has_manual_reference(src)
         src_single = face_reference_path(src)          # <src>.jpg (manual or auto)
-        src_frames = _gallery_auto_frames(src)
+        src_frames = _gallery_frames(src)              # every gallery frame (auto + manual)
         if not src_single and not src_frames:
             return {"moved": 0, "mode": "none"}
 
         os.makedirs(FACE_REF_DIR, exist_ok=True)
-        target_has_ref = bool(face_reference_path(dst)) or bool(_gallery_auto_frames(dst))
+        target_has_ref = _reference_count(dst) > 0
         moved = 0
 
         if not target_has_ref:
@@ -1324,6 +1422,9 @@ def reassign_references(from_name: str, to_name: str) -> dict:
             src_paths = ([src_single] if src_single else []) + \
                         [fr["path"] for fr in src_frames]
             base_ts = int(_time.time())
+            by_hand = {fr["path"] for fr in _gallery_manual_frames(src)}
+            if src_manual:
+                by_hand.add(src_single)
             for i, p in enumerate(src_paths):
                 try:
                     with open(p, "rb") as fh:
@@ -1331,6 +1432,9 @@ def reassign_references(from_name: str, to_name: str) -> dict:
                 except Exception:
                     continue
                 if not jpeg or not gdst:
+                    continue
+                if p in by_hand:
+                    moved += bool(add_manual_reference_sync(dst, jpeg, evict=False))
                     continue
                 frames = _gallery_auto_frames(dst)
                 legacy_auto = _legacy_auto_reference(dst)
@@ -1386,7 +1490,11 @@ def reassign_references(from_name: str, to_name: str) -> dict:
 CALIBRATION_PATH = config_path_str("jarvis", "faces_ref", "calibration.json")
 _CALIBRATION_WINDOW = 30
 _GRAD_MIN_REFS = 3
-_GRAD_MIN_SAMPLES = 15
+# Lowered 15→10 (v9.329.0): with measurement no longer gated on a backend
+# (shadow calibration runs under llm_face_recognition, and each enrolled photo is
+# cross-checked as a sample), 10 samples at ≥90% agreement is a reachable yet
+# still-meaningful bar, so the training panel actually progresses (#140 Phase 3).
+_GRAD_MIN_SAMPLES = 10
 _GRAD_MIN_AGREEMENT = 0.90
 _GRAD_MAX_WRONG = 1
 _CALIBRATION_OUTCOMES = ("agreed", "wrong_person", "abstained")
@@ -1426,8 +1534,12 @@ def _calibration_load() -> None:
                 if isinstance(raw, dict):
                     for k, recs in raw.items():
                         if isinstance(recs, list):
-                            data[str(k)] = [r for r in recs
-                                            if isinstance(r, dict)][-_CALIBRATION_WINDOW:]
+                            # Shadow results saved before 9.330.0 compared a frame
+                            # with itself, so their agreement means nothing.
+                            data[str(k)] = [
+                                r for r in recs if isinstance(r, dict)
+                                and (r.get("held_out") or r.get("source") != "shadow")
+                            ][-_CALIBRATION_WINDOW:]
         except Exception as exc:
             _LOGGER.debug("calibration load failed: %s", exc)
             data = {}
@@ -1465,6 +1577,7 @@ def record_llm_calibration(name, outcome: str, backend_conf: float = 0.0,
             "backend_conf": float(backend_conf or 0.0),
             "llm_conf": float(llm_conf or 0.0),
             "source": str(source or "shadow"),
+            "held_out": True,
         }
         with _calibration_lock:
             lst = _CALIBRATION.setdefault(key, [])
@@ -1500,7 +1613,7 @@ def _calibration_counts(records) -> dict:
 def is_llm_graduated(name) -> bool:
     """Whether the best-effort LLM matcher is trustworthy enough for ``name`` to
     ASSIST camera narration / chat context (Tier 2) — evaluated LIVE over the
-    rolling window, so drift auto-demotes. Requires ≥3 enrolled refs, ≥15 shadow
+    rolling window, so drift auto-demotes. Requires ≥3 enrolled refs, ≥10 shadow
     comparisons, ≥90% agreement and ≤1 wrong-person error in the window. It never
     stands intrusion monitoring down (that stays strictly Tier-1). Never raises."""
     try:
@@ -1737,7 +1850,31 @@ def corroborated_identity(hass, camera_entity: str,
         return None
 
 
-def remember_llm_guess(camera_name: str, name: str, confidence: float) -> None:
+def answer_llm_guess(camera_entity: str, guessed: str) -> bool:
+    """The household has judged this guess, so drop it. False when it was already
+    judged or replaced: each guess counts once, however often a button is pressed."""
+    rec = _LLM_GUESS_CACHE.get(camera_entity)
+    if not rec or rec.get("name", "").strip().lower() != guessed.strip().lower():
+        return False
+    del _LLM_GUESS_CACHE[camera_entity]
+    return True
+
+
+async def store_guess_snapshot(hass, camera_entity: str, jpeg: bytes) -> Optional[str]:
+    """Keep the frame a guess was made from (one per camera, private), so labelling
+    the card teaches from that frame. Returns its key, or None. Never raises."""
+    try:
+        key = f"guess_{_face_norm(camera_entity.split('.', 1)[-1])}"
+        path = os.path.join(_face_snap_dir(), f"{key}.jpg")
+        await hass.async_add_executor_job(_store_face_snapshot, path, jpeg)
+        return key
+    except Exception:
+        return None
+
+
+def remember_llm_guess(camera_name: str, name: str, confidence: float,
+                       snapshot_key: Optional[str] = None,
+                       seen_at: Optional[datetime] = None) -> None:
     """Record a BEST-EFFORT LLM resident guess (#140 Phase 3) in a cache kept
     strictly separate from the trusted recognition cache. This is deliberately
     NOT stored via remember_recognition and NEVER consulted by resident_present,
@@ -1748,7 +1885,9 @@ def remember_llm_guess(camera_name: str, name: str, confidence: float) -> None:
         _LLM_GUESS_CACHE[entity_id] = {
             "name": name,
             "confidence": float(confidence or 0.0),
-            "ts": datetime.now(timezone.utc).replace(tzinfo=None),
+            # When the person was seen, not when a slow model answered.
+            "ts": seen_at or datetime.now(timezone.utc).replace(tzinfo=None),
+            "snapshot_key": snapshot_key,
         }
     except Exception:
         pass
@@ -1801,7 +1940,7 @@ async def capture_unknown_snapshot(hass, camera: str, image_b64: str) -> Optiona
         content = base64.b64decode(image_b64)
         try:
             from .camera import _downscale_jpeg
-            content = _downscale_jpeg(content, 480)
+            content = _downscale_jpeg(content, 1024)   # labels teach from this
         except Exception:
             pass
         from .paths import config_path_str as _cps
@@ -1988,7 +2127,8 @@ def recent_faces(hass: HomeAssistant, limit: int = 20) -> list[dict]:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     rows: dict[tuple, dict] = {}
 
-    def _add(name, cam_entity, conf, age_seconds, source, low_conf=False):
+    def _add(name, cam_entity, conf, age_seconds, source, low_conf=False,
+             snapshot_key=None):
         name = (name or "").strip()
         if not name:
             return
@@ -2022,7 +2162,10 @@ def recent_faces(hass: HomeAssistant, limit: int = 20) -> list[dict]:
             # Pinned recognition-time snapshot key (#140 Phase 2, #751) — fetched
             # over the authenticated jarvis/face_snapshot websocket as a data URL
             # (never exposed at an unauthenticated /local URL).
-            "snapshot_key": (snap.get("key") or norm_key) if snap else None,
+            # A guess shows the frame it was made from, never an older photo of
+            # the person it named: that is the frame a label gets attached to.
+            "snapshot_key": (snapshot_key if low_conf
+                             else (snap.get("key") or norm_key) if snap else None),
             "snapshot_url": None,
             # Phase 3: a best-effort LLM guess, not a backend recognition. The
             # panel badges these distinctly and they never drive intrusion.
@@ -2071,7 +2214,7 @@ def recent_faces(hass: HomeAssistant, limit: int = 20) -> list[dict]:
             if ts and (now - ts) > CACHE_MAX_AGE:
                 continue
             _add(rec.get("name"), cam, rec.get("confidence", 0.0), age,
-                 "llm_guess", low_conf=True)
+                 "llm_guess", low_conf=True, snapshot_key=rec.get("snapshot_key"))
     except Exception:
         pass
 
@@ -2200,14 +2343,26 @@ def resident_standdown_reason(hass: HomeAssistant, within_secs: int = 180) -> st
         return "stand-down diagnostic failed"
 
 
-def recognition_context_string(hass: HomeAssistant) -> str:
+def recognition_context_string(hass: HomeAssistant, *,
+                               include_guesses: bool = True) -> str:
     """One-line summary for the conversation agent's system prompt, merging the
     MQTT-driven recognition cache with Frigate's last_recognized_face sensors —
-    so JARVIS can answer "can you see me" from whichever source has data."""
+    so JARVIS can answer "can you see me" from whichever source has data.
+
+    ``include_guesses`` (default True) controls the soft LLM-match / Frigate+LLM
+    tier. A caller that must not let a best-effort guess colour its output —
+    notably the camera scene-reasoning path when the home is armed away — passes
+    False to keep only trusted recognitions (MQTT cache + Frigate face sensors)."""
+    from . import prompt_safety
+
     bits = []
     seen_names = set()
     recognized_display: dict[str, str] = {}   # lower -> display, for #549 notes
 
+    # A recognised-person name is a label that can come from an untrusted source
+    # (a face backend, a guest-enrolled name), so declaw it before it reaches the
+    # agent's system prompt — it must not smuggle newlines or a fake "system:"
+    # turn into the recent-faces line (prompt-injection hardening, GHSA review).
     # MQTT/DoubleTake cache
     current = who_is_where(hass)
     for entity_id, name in (current or {}).items():
@@ -2220,7 +2375,8 @@ def recognition_context_string(hass: HomeAssistant) -> str:
         else:
             when = f"{age // 3600}h ago"
         friendly_cam = entity_id.replace("camera.", "").replace("_", " ")
-        bits.append(f"{name} ({_roster_role(name)}) seen at {friendly_cam} ({when})")
+        safe_name = prompt_safety.safe_label(name, limit=80)
+        bits.append(f"{safe_name} ({_roster_role(name)}) seen at {friendly_cam} ({when})")
         seen_names.add(name.lower())
         recognized_display.setdefault(name.lower(), name)
 
@@ -2232,7 +2388,8 @@ def recognition_context_string(hass: HomeAssistant) -> str:
                 friendly_cam = f["camera"].replace("_", " ")
                 conf = f.get("confidence", 0)
                 tail = f" ~{conf:.0f}%" if conf else ""
-                bits.append(f"{nm} ({_roster_role(nm)}) recognized at {friendly_cam}{tail}")
+                bits.append(f"{prompt_safety.safe_label(nm, limit=80)} "
+                            f"({_roster_role(nm)}) recognized at {friendly_cam}{tail}")
                 seen_names.add(nm.lower())
                 recognized_display.setdefault(nm.lower(), nm)
     except Exception:
@@ -2242,8 +2399,10 @@ def recognition_context_string(hass: HomeAssistant) -> str:
     # missed, clearly tagged `LLM match` so the model treats it as softer than a
     # backend recognition. Skipped where a backend already named the same person.
     # Never from the intrusion path — resident_present ignores the guess cache.
+    # Omitted entirely when include_guesses is False (e.g. an armed-away camera
+    # reasoning turn must not have a stranger call softened by a guess).
     try:
-        for cam in list(_LLM_GUESS_CACHE.keys()):
+        for cam in (list(_LLM_GUESS_CACHE.keys()) if include_guesses else []):
             g = _graduated_llm_guess(hass, cam)
             tag = "LLM match"
             if not g:
@@ -2258,7 +2417,8 @@ def recognition_context_string(hass: HomeAssistant) -> str:
                 continue
             friendly_cam = cam.replace("camera.", "").replace("_", " ")
             conf = float(g.get("confidence", 0.0) or 0.0)
-            bits.append(f"{nm} ({_roster_role(nm)}, {tag} ~{conf:.0f}%) "
+            bits.append(f"{prompt_safety.safe_label(nm, limit=80)} "
+                        f"({_roster_role(nm)}, {tag} ~{conf:.0f}%) "
                         f"seen at {friendly_cam}")
             seen_names.add(nm.lower())
             recognized_display.setdefault(nm.lower(), nm)
@@ -2291,7 +2451,8 @@ def recognition_context_string(hass: HomeAssistant) -> str:
             for display in recognized_display.values():
                 note = guest_roster.note_for(display)
                 if note:
-                    guest_bits.append(f"{display}: {json.dumps(str(note), ensure_ascii=False)}")
+                    guest_bits.append(f"{prompt_safety.safe_label(display, limit=80)}: "
+                                      f"{json.dumps(str(note), ensure_ascii=False)}")
             if guest_bits:
                 out += (
                     " Known guests present — the household's own notes on these "

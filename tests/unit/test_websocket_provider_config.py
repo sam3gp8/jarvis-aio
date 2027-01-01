@@ -845,6 +845,13 @@ async def test_ws_get_panel_data_returns_status_and_full_config_payload(
     # issue #210: the configured honorific is surfaced to the panel (so the
     # home-view greeting can address the user by name instead of "sir").
     assert payload["config"]["honorific"] == "Tony"
+    # Snap-back fix: DB retention/storage + document watch folders are panel-
+    # writable AND read back here, so the controls keep their saved value instead
+    # of blanking on every ~5s re-render. Defaults match the backend (90/0/""/"").
+    assert payload["config"]["db_retention_days"] == 90
+    assert payload["config"]["db_source_retention_days"] == 0
+    assert payload["config"]["db_storage_path"] == ""
+    assert payload["config"]["document_watch_folders"] == ""
 
 
 async def test_ws_get_panel_data_populates_area_and_dominant_room(fake_hass, monkeypatch):
@@ -1419,6 +1426,33 @@ async def test_suggestion_goal_memory_and_appliance_commands(fake_hass, monkeypa
     await websocket.ws_reload_appliances(fake_hass, connection, {"id": 119})
     assert connection.result == (119, {"ok": True, "appliances": {"running": True}})
     assert start_args == [{"runtime": {"watts": 5}}]
+
+
+async def test_goal_action_create_forwards_steps_and_deadline(fake_hass, monkeypatch):
+    # #909: the panel can now send structured fields; ws_goal_action must pass
+    # steps and deadline_minutes through to goals.create (previously dropped, so
+    # panel goals silently lost steps/deadline and truncated a long outcome).
+    websocket = _load_websocket_module()
+    connection = _Conn()
+    monkeypatch.setattr(websocket, "jarvis_log", lambda *args: None)
+    monkeypatch.setattr(websocket, "_get_goals", lambda: [{"id": 7}])
+    calls = []
+    goals = _install_jc_module(monkeypatch, "goals", types.SimpleNamespace(
+        create=lambda title, outcome, **kwargs: calls.append((title, outcome, kwargs)) or {"id": 7},
+    ))
+    del goals
+    await websocket.ws_goal_action(fake_hass, connection, {
+        "id": 200, "action": "create",
+        "outcome": "drive the robot to the kitchen at 6pm",
+        "title": "robot errand", "interval_min": 360, "deadline_minutes": 600,
+        "steps": [" navigate to kitchen ", "", "take a photo"],
+    })
+    assert connection.error is None
+    assert calls == [("robot errand", "drive the robot to the kitchen at 6pm", {
+        "check_interval_min": 360.0,
+        "deadline_minutes": 600.0,
+        "steps": ["navigate to kitchen", "take a photo"],
+    })]
 
 
 def test_websocket_data_adapters_shape_and_filter_rows(monkeypatch):
@@ -2660,10 +2694,13 @@ def _install_voice_stubs(monkeypatch, *, enrolled, enroll_ok=True, backend=False
         backend_available=lambda: backend,
         embed_wav=lambda raw: [0.1] * 32,
         identify=lambda emb: {"name": "Sam", "score": 90.0, "trusted": True},
+        model_dir=lambda: "/config/jarvis/models",
     )
+    snn = types.SimpleNamespace(model_present=lambda md: bool(backend))
     vrec = types.SimpleNamespace(current_local_speaker=lambda: None)
     _install_jc_module(monkeypatch, "voice_roster", vr)
     _install_jc_module(monkeypatch, "speaker_id", sid)
+    _install_jc_module(monkeypatch, "speaker_nn", snn)
     _install_jc_module(monkeypatch, "voice_recognition", vrec)
     return enroll_calls
 

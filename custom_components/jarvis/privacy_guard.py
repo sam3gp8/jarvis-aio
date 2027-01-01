@@ -164,7 +164,7 @@ def _reset_consent_cache_for_tests() -> None:
         _CONSENT_CACHE_PATH = None
 
 
-def _load_consents_unlocked(path: str) -> dict[str, list[dict[str, Any]]]:
+def _load_consents_unlocked(path: str, *, strict: bool = False) -> dict[str, list[dict[str, Any]]]:
     global _CONSENT_CACHE, _CONSENT_CACHE_PATH
     if _CONSENT_CACHE is not None and _CONSENT_CACHE_PATH == path:
         return {k: list(v) for k, v in _CONSENT_CACHE.items()}
@@ -198,8 +198,13 @@ def _load_consents_unlocked(path: str) -> dict[str, list[dict[str, Any]]]:
         _CONSENT_CACHE_PATH = path
         return {}
     except Exception as exc:
-        # Transient I/O / parse error: do NOT poison cache with {}.
+        # Transient I/O / parse error: do NOT poison cache with {}. Read callers
+        # fail closed (deny access) on {}, which is safe; write callers pass
+        # strict=True so they can abort rather than persist {} over other
+        # subjects' grants (data loss).
         _LOGGER.debug("privacy_guard: consent load failed: %s", exc)
+        if strict:
+            raise
         return {}
 
 
@@ -233,7 +238,15 @@ def grant_consent(
         return {}
     path = _consent_file(hass=hass)
     with _CONSENT_LOCK:
-        data = _load_consents_unlocked(path)
+        try:
+            data = _load_consents_unlocked(path, strict=True)
+        except Exception as exc:
+            # The store exists but could not be read. Persisting now would write a
+            # near-empty set over every other subject's grants. Refuse the write.
+            _LOGGER.warning(
+                "privacy_guard: consent grant for %r aborted; store unreadable (%s)",
+                s, exc)
+            return {}
         entries = [
             e for e in data.get(s, [])
             if not (e["audience"] == a and e["purpose"] == p)
@@ -265,7 +278,16 @@ def revoke_consent(
         return 0
     path = _consent_file(hass=hass)
     with _CONSENT_LOCK:
-        data = _load_consents_unlocked(path)
+        try:
+            data = _load_consents_unlocked(path, strict=True)
+        except Exception as exc:
+            # Store unreadable: aborting keeps every subject's grants intact rather
+            # than persisting a wrongly-empty set (a revoke that silently wipes
+            # others, or no-ops while reporting a count).
+            _LOGGER.warning(
+                "privacy_guard: consent revoke for %r aborted; store unreadable (%s)",
+                s, exc)
+            return 0
         existing = data.get(s, [])
         kept = []
         removed = 0

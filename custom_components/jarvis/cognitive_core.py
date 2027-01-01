@@ -28,6 +28,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import tempfile
 import threading
 import time
@@ -379,6 +380,13 @@ class SafetyManager:
         self._last_intrusion_alert = 0.0
         self._investigation = None   # active intrusion investigation, or None
         self._freeze_warned = False
+        # Per-opening intrusion de-dup (false-alarm fix).
+        # _alerted_breaches: openings already alerted on while open — cleared the
+        #   moment the opening AFFIRMATIVELY closes, so one sustained open alerts
+        #   once (not every 5 min) yet a genuine close→reopen re-alerts. An
+        #   unavailable/unknown dropout is non-committal (neither open nor a
+        #   close), so it neither seeds a new alert nor clears the de-dup.
+        self._alerted_breaches: set[str] = set()
 
     async def tick(self, sleeping: bool, anyone_home: bool) -> list[dict]:
         """Run all safety checks. Returns list of actions taken."""
@@ -591,6 +599,86 @@ class SafetyManager:
         st = self.hass.states.get(eid)
         return ((st.attributes.get("friendly_name") if st else None) or eid)
 
+    @staticmethod
+    def _breach_stable_state(st) -> Optional[str]:
+        """'open' or 'closed' for a perimeter-opening entity (a door/window/
+        garage contact binary_sensor, or a door/garage cover), or None when the
+        entity is in a non-committal state — unavailable, unknown, or anything
+        that is neither a confident open nor a confident closed. A sensor that
+        drops to unavailable/unknown is NOT 'open'; returning None here is what
+        stops a comms/battery dropout from being read as a door opening."""
+        dc = st.attributes.get("device_class")
+        s = str(st.state).lower()
+        eid = st.entity_id
+        if eid.startswith("binary_sensor.") and dc in (
+                "door", "window", "garage_door", "opening"):
+            if s == "on":
+                return "open"
+            if s == "off":
+                return "closed"
+            return None
+        if eid.startswith("cover.") and dc in (
+                "door", "garage", "garage_door", "gate"):
+            if s in ("open", "opening"):
+                return "open"
+            if s in ("closed", "closing"):
+                return "closed"
+            return None
+        return None
+
+    def _refresh_breach_tracking(self) -> list:
+        """Scan perimeter openings once and return the entity_ids that are
+        confidently OPEN and have not already been alerted on — a genuine new
+        opening, the only thing that seeds a brand-new intrusion alert.
+
+        The two things that make a flaky sensor stop crying wolf, both via
+        ``_alerted_breaches``:
+
+        * A confident ``open`` seeds at most ONCE. Once alerted, the opening is
+          held in ``_alerted_breaches`` and does not re-seed on every tick/
+          cooldown — this ends the "every five minutes" storm from one sensor.
+        * The de-dup clears only on an AFFIRMATIVE ``closed`` read, so a genuine
+          close→reopen re-alerts, but an ``unavailable``/``unknown`` dropout —
+          which is neither a confident open nor a confident close — changes
+          nothing: it never seeds an alert, and it never re-arms one.
+
+        A sensor that actually reads ``open`` alerts immediately, dropout or not
+        (no settle/hold delay) — so a real door opening is never delayed, and a
+        door opened while the sensor was briefly offline is not missed. A contact
+        that only ever flaps closed→unknown→closed (never ``open``) can never
+        seed, which is the reported false-alarm case. Never raises."""
+        new_openings: list = []
+        try:
+            from . import outdoor
+            for domain in ("binary_sensor", "cover"):
+                for st in self.hass.states.async_all(domain):
+                    dc = st.attributes.get("device_class")
+                    if dc not in ("door", "window", "garage_door", "opening",
+                                  "garage", "gate"):
+                        continue
+                    eid = st.entity_id
+                    stable = self._breach_stable_state(st)
+                    if stable is None:
+                        # Dropout / non-committal (unavailable/unknown): not an
+                        # opening and not a close — leave the de-dup untouched.
+                        continue
+                    if stable == "closed":
+                        # A real, confident close re-arms the alert for the next
+                        # opening (so a genuine close→reopen re-alerts).
+                        self._alerted_breaches.discard(eid)
+                        continue
+                    # stable == "open": only the house envelope seeds an intrusion.
+                    fname = st.attributes.get("friendly_name") or ""
+                    if not ("garage" in (eid + " " + fname).lower()
+                            or not outdoor.is_outdoor(self.hass, eid, fname)):
+                        continue
+                    if eid not in self._alerted_breaches:
+                        # A confident open we have not alerted on yet → seed now.
+                        new_openings.append(eid)
+        except Exception:   # pragma: no cover - defensive, never blocks detection
+            pass
+        return new_openings
+
     def _open_entry(self) -> Optional[str]:
         """The entity_id of an exterior door/window that's currently open — the
         breach point a real entry would come through. None if all are shut.
@@ -756,6 +844,27 @@ class SafetyManager:
         except Exception:
             pass
 
+    def _log_intrusion_trigger(self, eid: Optional[str], where: str,
+                               anchor: Optional[str], *,
+                               armed: bool = False) -> None:
+        """Diagnostic only: name the exact entity that triggered an intrusion
+        alert, its current state and device_class, and how it anchored (breach /
+        motion / person). A flaky sensor that fires a false alarm is then
+        provable from the LOGS tab — the triggering entity and its state, not a
+        guess. Never affects the decision; never raises."""
+        try:
+            from .websocket import jarvis_log
+            st = self.hass.states.get(eid) if eid else None
+            state = st.state if st else "?"
+            dc = (st.attributes.get("device_class") if st else None) or "—"
+            jarvis_log(
+                "SECURITY",
+                f"intrusion alert triggered by {eid or '?'} "
+                f"(state={state}, class={dc}, anchor={anchor or '?'}"
+                f"{', armed' if armed else ''}) at {where}")
+        except Exception:
+            pass
+
     def _resident_tracked_home(self) -> bool:
         """A household resident is POSITIVELY tracked home — a person or
         device_tracker reading ``home`` (never motion/occupancy, which is what
@@ -903,17 +1012,31 @@ class SafetyManager:
                     and self._confinement_is_home_posture()):
                 away = True
 
-        # A recent user "false alarm" call-off suppresses new intrusion alerts.
+        # Refresh per-opening breach tracking EVERY tick (before any early return)
+        # so the alerted-already de-dup stays live through investigations and
+        # call-off windows (a close re-arms even while we're busy elsewhere).
+        # Returns the openings that are a GENUINE new entry this tick — a
+        # confident 'open' we haven't alerted on yet — as opposed to a still-open
+        # opening we already alerted on, or a sensor sitting at unavailable/
+        # unknown, neither of which is a new event.
+        new_breaches = self._refresh_breach_tracking()
+
+        # A recent user "false alarm" call-off suppresses new intrusion alerts —
+        # EXCEPT a genuinely new opening. The owner dismissing a nuisance alert
+        # must not blind the house to a real door being opened minutes later, so
+        # the call-off silences the still-open / flapping case, never a fresh
+        # entry (coordinator: a real entry must always alert).
         try:
             from . import intrusion as _intr
-            if _intr.is_called_off():
+            if _intr.is_called_off() and not new_breaches:
                 return None
             # R3c — durable call-off: the in-memory window above is lost on a
             # reload, so also honour a recent false-alarm dismissal recorded in the
             # kernel situation store (a BENIGN intrusion episode). Additive and
             # fail-safe: a None/error read suppresses nothing (never over-suppresses
-            # a real intrusion); kill-switch INTRUSION_SITUATION_ENFORCE.
-            if INTRUSION_SITUATION_ENFORCE:
+            # a real intrusion); kill-switch INTRUSION_SITUATION_ENFORCE. A
+            # genuinely new opening pierces this too.
+            if INTRUSION_SITUATION_ENFORCE and not new_breaches:
                 if await self.hass.async_add_executor_job(
                         _intr.kernel_calloff_active_sync, self.hass, now):
                     return None
@@ -942,25 +1065,41 @@ class SafetyManager:
         # the legacy motion-seeded behavior. Once a genuine breach/person IS the
         # trigger, the existing investigation + vision veto are unchanged — tracking
         # movement after a real breach is sound, so this does NOT blind a break-in.
+        # new_breaches (the genuinely-new openings this tick) was computed above,
+        # before the call-off check, so a fresh entry pierces a nuisance call-off.
+        _anchor = None
+        _breach = None
         if self.config.get("intrusion_breach_only", True):
-            _breach = self._open_entry()
+            _open_now = self._open_entry()
             _person_cam = self._person_camera_entity(indoor_only=True)
-            if not (_breach or _person_cam):
+            if not (_open_now or _person_cam):
                 return None
             # Anchor on the motion zone when there IS qualifying indoor motion, so
-            # the investigation's route tracking is unchanged from the legacy path;
-            # only when there's no motion do we anchor on the breach entity, then on
-            # the camera showing the person.
+            # the investigation's route tracking is unchanged from the legacy path.
+            # Otherwise a GENUINELY NEW opening anchors it, then a person on camera.
+            # A breach that is merely still-open (already alerted), or a sensor
+            # sitting at unavailable/unknown (never a confident open), is NOT a new
+            # event — with no motion and no person, stay silent. This is the fix
+            # for a flaky contact crying wolf every few minutes all day: one
+            # opening → one alert, and a real close→reopen still alerts.
             if motion:
                 eid, where = motion[0]
-            elif _breach:
+                _anchor = "motion"
+                _breach = _open_now
+            elif new_breaches:
+                _breach = new_breaches[0]
                 eid, where = _breach, (self._friendly(_breach) or "an entry point")
-            else:
+                _anchor = "breach"
+            elif _person_cam:
                 eid, where = _person_cam, (self._friendly(_person_cam) or "inside the house")
+                _anchor = "person"
+            else:
+                return None
         else:
             if not motion:
                 return None
             eid, where = motion[0]
+            _anchor = "motion"
         honorific = self.config.get("honorific", "sir")
 
         if away:
@@ -970,7 +1109,10 @@ class SafetyManager:
             _breach_only = self.config.get("intrusion_breach_only", True)
             if _require_corr or _breach_only:
                 armed = self._alarm_armed()
-                entry = self._open_entry()
+                # Point the breach at the opening we're actually alerting on (a
+                # genuinely new one under breach-only), falling back to any open
+                # entry for corroboration/area on the motion/person anchors.
+                entry = _breach or self._open_entry()
             # MCU Phase R (R3b) — the kernel intrusion entry-gate is authoritative.
             # The legacy precondition would open iff corroboration is satisfied;
             # the kernel gate adds the residents-tracked-home veto that stops a
@@ -1024,6 +1166,15 @@ class SafetyManager:
             # ONE alert, then investigate. An intentionally-open window is still
             # a valid entry point — alert once and watch, rather than ignore it.
             self._last_intrusion_alert = now
+            # Record the opening we alerted on so a sustained open doesn't re-fire
+            # a fresh alert every tick/cooldown — it stays suppressed until it
+            # affirmatively closes (then a real reopen re-alerts).
+            if _breach:
+                self._alerted_breaches.add(_breach)
+            # Diagnostic: name the exact triggering entity, its current state and
+            # device_class, and how it anchored the alert — so a future false
+            # alarm is provable from the LOGS tab, not guessed.
+            self._log_intrusion_trigger(eid, where, _anchor, armed=armed)
             start_zone = self._motion_key(eid)
             # deepest room motion has reached so far (breach itself = 0)
             start_depth = hops.get(start_zone, 0) if hops else 0
@@ -1036,15 +1187,29 @@ class SafetyManager:
             }
             _i18n = _notify_i18n()
             _lang = _hass_lang(self.hass)
-            if breach_name:
-                ctx = _i18n.message("intrusion_ctx_open", _lang, name=breach_name)
-            elif armed:
-                ctx = _i18n.message("intrusion_ctx_armed", _lang)
+            # Word the alert by what actually triggered it. Only a genuine motion
+            # sensor says "motion at …"; a breach (a door/window/garage opening)
+            # or a person on camera says "a possible entry at …" — a door contact
+            # must never be reported as "motion" (Sam's report). Mirrors the
+            # night-watch wording, which already draws this distinction.
+            if _anchor == "motion":
+                if breach_name:
+                    ctx = _i18n.message("intrusion_ctx_open", _lang, name=breach_name)
+                elif armed:
+                    ctx = _i18n.message("intrusion_ctx_armed", _lang)
+                else:
+                    ctx = ""
+                msg = _i18n.message(
+                    "intrusion_alert", _lang, honorific=honorific.title(),
+                    where=where, ctx=ctx)
             else:
-                ctx = ""
-            msg = _i18n.message(
-                "intrusion_alert", _lang, honorific=honorific.title(),
-                where=where, ctx=ctx)
+                # Breach/person anchor: the opening IS the `where`, so the
+                # "({name} open)" context would be redundant — keep only the
+                # armed context, if any.
+                ctx = _i18n.message("intrusion_ctx_armed", _lang) if armed else ""
+                msg = _i18n.message(
+                    "intrusion_alert_entry", _lang, honorific=honorific.title(),
+                    where=where, ctx=ctx)
             # Decision Record (v7.39.0): log the proactive intrusion judgement. Best-effort;
             # a logging failure must never affect the alert. The generation is
             # captured before the executor job so a stale call-off cannot publish an
@@ -1108,9 +1273,25 @@ class SafetyManager:
             if self.config.get("intrusion_vision_veto", True):
                 try:
                     _bcam = self._breach_camera(breach_area)
+                    _verdict = None
                     if _bcam:
-                        vision_clear = (
-                            await self._confirm_person_with_vision(_bcam)) is False
+                        _verdict = await self._confirm_person_with_vision(_bcam)
+                        vision_clear = _verdict is False
+                    # Diagnostic: did JARVIS get eyes on the breach, and what did
+                    # vision say? Makes "it didn't look at the camera" provable —
+                    # no camera covering the breach vs. an inconclusive look (which
+                    # fails toward alerting, by design) read very differently.
+                    try:
+                        from .websocket import jarvis_log
+                        _vtxt = ("no person" if _verdict is False
+                                 else "person" if _verdict is True
+                                 else "inconclusive")
+                        jarvis_log(
+                            "SECURITY",
+                            f"intrusion vision veto: camera={_bcam or 'none covering breach'}"
+                            f" area={breach_area or '—'} verdict={_vtxt}")
+                    except Exception:
+                        pass
                 except Exception:
                     vision_clear = False
             # Learned damping (v6.76.0): if this location/time pattern has been
@@ -1146,18 +1327,20 @@ class SafetyManager:
 
         if sleeping:
             self._last_intrusion_alert = now
+            if _breach:
+                self._alerted_breaches.add(_breach)
             # Localize the body (#633): the away path above already routes through
             # notify_i18n, but the sleep path hardcoded English. `_lang`/`_i18n`
             # are bound in the away branch, which doesn't run when sleeping, so
-            # resolve them here. Under breach-only the seed is a real breach/person,
-            # not bare motion, so phrase it as a possible entry rather than motion.
+            # resolve them here. Phrase by the real anchor: a breach/person is a
+            # possible entry, only a motion sensor is "motion".
             _i18n = _notify_i18n()
             _lang = _hass_lang(self.hass)
-            _sleep_key = ("intrusion_sleep_entry"
-                          if self.config.get("intrusion_breach_only", True)
-                          else "intrusion_sleep_motion")
+            _sleep_key = ("intrusion_sleep_motion" if _anchor == "motion"
+                          else "intrusion_sleep_entry")
             msg = _i18n.message(_sleep_key, _lang,
                                 honorific=honorific.title(), where=where)
+            self._log_intrusion_trigger(eid, where, _anchor)
             self._log_standdown_reason(where)
             return {
                 "type": "intrusion_sleep", "urgency": "high",
@@ -2267,13 +2450,28 @@ class LockdownManager:
 
     async def tick(self) -> list[dict]:
         """Alarm-driven auto engage/disengage. Breach enforcement is event-driven
-        (handle_state_change), so it isn't repeated here."""
-        actions = []
-        armed = self._alarm_armed()
-        auto_on_arm = self.config.get("lockdown_auto_on_arm", True)
+        (handle_state_change), so it isn't repeated here.
 
-        # Clear a manual-exit suppression once the alarm is disarmed again.
-        if not armed and self._auto_suppressed:
+        Reads the three-way alarm view (armed / disarm-confirmed / indeterminate)
+        exactly like the event-driven ``_sync_lockdown_to_alarm``: an unreadable
+        panel (``unavailable``/``unknown`` — the Cove/Alula cloud dropout,
+        v6.47.2) HOLDS an auto-engaged lockdown instead of lifting it as a false
+        "alarm disarmed". Only a confirmed ``disarmed`` lifts an auto lockdown.
+        (Previously this periodic path used the raw ``_alarm_armed()`` boolean,
+        which treated an unreadable panel as disarmed and re-broke the dropout
+        fix in a second code path.)"""
+        actions: list[dict] = []
+        auto_on_arm = self.config.get("lockdown_auto_on_arm", True)
+        try:
+            armed, disarm_confirmed, indeterminate = _alarm_state_view(self.hass)
+        except Exception:  # noqa: BLE001 — safety read must never raise; hold on error
+            return actions
+        if indeterminate:
+            _log_alarm_indeterminate("lockdown tick", lockdown_active=self.active)
+            return actions  # hold — no engage, no lift, no suppression reset
+
+        # Clear a manual-exit suppression once the alarm is CONFIRMED disarmed.
+        if disarm_confirmed and self._auto_suppressed:
             self._auto_suppressed = False
             await self._persist()
 
@@ -2281,7 +2479,7 @@ class LockdownManager:
             a = await self.engage("alarm armed", auto=True)
             if a:
                 actions.append(a)
-        elif self.active and self.auto and not armed:
+        elif self.active and self.auto and disarm_confirmed:
             a = await self.disengage("alarm disarmed")
             if a:
                 actions.append(a)
@@ -3810,6 +4008,8 @@ async def _tick_body(cycle_id: str):
                     # wait for a later tick (their cooldown isn't marked, so they
                     # re-surface naturally next cycle).
                     _CORE.offers_made += 1
+                    offer["offer_token"] = _new_offer_token()
+                    offer["asked_at"] = time.monotonic()
                     _CORE.pending_offer = offer
                     okey = offer.get("offer_key")
                     if okey:
@@ -3892,6 +4092,17 @@ async def _tick_body(cycle_id: str):
                          + cognition.predict_proximity(hass, now_t)
                          + await cognition.async_predict_routine_start(hass, now_t))
                 preds += await cognition.predict_departure(hass, now_t)
+                preds += await cognition.async_predict_commute(hass, now_t)
+                try:
+                    from . import car as _car
+                    preds += await _car.precondition_suggestion(hass, now_t)
+                except Exception:
+                    pass
+                try:
+                    from . import robots as _robots
+                    preds += _robots.clean_when_away_suggestion(hass, now_t)
+                except Exception:
+                    pass
                 for pred in preds:
                     actions.append(pred)
                     from .websocket import jarvis_log
@@ -4590,6 +4801,47 @@ def _provider_api_key(config: dict, provider_name: str) -> str:
     return ha_secrets.get_provider_key_sync(provider_name)
 
 
+async def _followup_hass_api(hass, config):
+    """Give self-scheduled follow-ups (and goals) the same merged HA LLM API a
+    live conversation turn gets — the built-in ``assist`` plus any Extra HA LLM
+    APIs the user selected (e.g. the MCP Client). Without this the headless run
+    only has JARVIS's own tools, so a follow-up like "verify the robot arrived"
+    reports the tool "was not available" and does nothing. Returns None on any
+    failure so follow-ups still run chat-only. (#910)"""
+    try:
+        from homeassistant.core import Context
+        from homeassistant.helpers import llm
+        from homeassistant.components import conversation
+        from .agent import _ha_kwargs
+        from .const import CONF_EXTRA_LLM_APIS, DOMAIN
+        extras = config.get(CONF_EXTRA_LLM_APIS, []) or []
+        # Options flow stores a list; the panel stores a comma string.
+        if isinstance(extras, str):
+            extras = extras.split(",")
+        ids, seen = ["assist"], {"assist"}
+        for e in extras or []:
+            s = str(e).strip()
+            if s and s not in seen:
+                seen.add(s)
+                ids.append(s)
+        ctx = llm.LLMContext(**_ha_kwargs(
+            llm.LLMContext,
+            platform=DOMAIN,
+            context=Context(),
+            user_prompt="",
+            language="en",
+            assistant=conversation.HOME_ASSISTANT_AGENT,
+            device_id=None,
+        ))
+        api = await llm.async_get_api(
+            hass, ids[0] if len(ids) == 1 else ids, ctx)
+        _LOGGER.debug("JARVIS follow-up: %d HA tools available", len(api.tools))
+        return api
+    except Exception as exc:  # pylint: disable=broad-except
+        _LOGGER.warning("JARVIS follow-up: HA tools unavailable (%s)", exc)
+        return None
+
+
 def _make_followup_runner(hass, config):
     """A headless agent invocation for self-scheduled follow-ups: same brain,
     same tools, no user turn. The persona tells the model it queued this work
@@ -4622,6 +4874,7 @@ def _make_followup_runner(hass, config):
             temperature=0.4,
             config=config,
             interactive=False,   # scheduled follow-up → long-form budget (#725)
+            hass_api=await _followup_hass_api(hass, config),  # #910: HA/MCP tools
         )
     return _run
 
@@ -4646,6 +4899,21 @@ async def _emit_action(hass, config, action, sleeping):
     urgency = action.get("urgency", "medium")
     action_type = action.get("type", "unknown")
     notify_all = bool(action.get("notify_all", False))
+    offer_actions = _offer_actions(action, hass=hass, config=config)
+
+    async def _send_push(snap_url):
+        if offer_actions:
+            action["_pushed_with_actions"] = True
+        if notify_all:
+            await _notify_all_devices(
+                hass, config, message, action_type, snap_url,
+                notify_actions=offer_actions,
+            )
+        else:
+            await _push_notification(
+                hass, config, message, action_type, snap_url,
+                notify_actions=offer_actions,
+            )
 
     _LOGGER.info(
         "Cognitive action [%s] urgency=%s: %s",
@@ -4664,11 +4932,7 @@ async def _emit_action(hass, config, action, sleeping):
         from . import driving_mode
         if driving_mode.should_route(hass, config, driving_mode.category_for(action_type)):
             _routed = True
-            _snap = action.get("snapshot_url")
-            if notify_all:
-                await _notify_all_devices(hass, config, message, action_type, _snap)
-            else:
-                await _push_notification(hass, config, message, action_type, _snap)
+            await _send_push(action.get("snapshot_url"))
             _pushed = True
             if driving_mode.suppress_home_audio(config):
                 return
@@ -4694,11 +4958,7 @@ async def _emit_action(hass, config, action, sleeping):
 
         if (sleeping or in_quiet) and urgency != "critical" and not _routed:
             # Push to phone only (no spoken announcement)
-            _snap_url = action.get("snapshot_url")
-            if notify_all:
-                await _notify_all_devices(hass, config, message, action_type, _snap_url)
-            else:
-                await _push_notification(hass, config, message, action_type, _snap_url)
+            await _send_push(action.get("snapshot_url"))
             _pushed = True
         else:
             # Get announcement speakers from config
@@ -4741,11 +5001,7 @@ async def _emit_action(hass, config, action, sleeping):
             # Also push critical/high alerts to phones (unless Driving Mode
             # already pushed this one to the car screen above).
             if urgency in ("critical", "high") and not _routed:
-                _snap_url = action.get("snapshot_url")
-                if notify_all:
-                    await _notify_all_devices(hass, config, message, action_type, _snap_url)
-                else:
-                    await _push_notification(hass, config, message, action_type, _snap_url)
+                await _send_push(action.get("snapshot_url"))
                 _pushed = True
 
         # ── Opt-in awareness push (issue #265) ──────────────────────────────
@@ -4761,11 +5017,7 @@ async def _emit_action(hass, config, action, sleeping):
             _arrival_on = False
         if _awareness_push_wanted(action, pushed=_pushed, routed=_routed,
                                   enabled=_arrival_on):
-            _snap_url = action.get("snapshot_url")
-            if notify_all:
-                await _notify_all_devices(hass, config, message, action_type, _snap_url)
-            else:
-                await _push_notification(hass, config, message, action_type, _snap_url)
+            await _send_push(action.get("snapshot_url"))
 
     except Exception as exc:
         _LOGGER.warning("Cognitive: action routing failed: %s", exc)
@@ -5012,15 +5264,26 @@ async def request_lockdown(on: bool, reason: str = "requested", hass: HomeAssist
     return True
 
 
+def _attach_notify_actions(merged: Optional[dict], notify_actions) -> dict:
+    """Return a fresh mobile_app notification ``data`` dict with offer actions/tag."""
+    extra = dict(merged) if merged else {}
+    if isinstance(extra.get("push"), dict):
+        extra["push"] = dict(extra["push"])
+    if notify_actions:
+        extra["actions"] = list(notify_actions)
+        extra["tag"] = OFFER_TAG
+    return extra
+
+
 async def _push_notification(hass, config, message, action_type, snapshot_url=None,
-                             sms=True):
+                             sms=True, notify_actions=None):
     """Push notification to phone, with an optional snapshot image (v6.69.0).
     Also texts the owner through Google Voice when that switch is on (sms_link);
     ``sms=False`` when a caller already texted this alert."""
     if sms:
         await _text_owner_copy(hass, message, action_type)
-    notify_svc = config.get("notify_service", "")
-    if not notify_svc:
+    notify_svc = _resolve_notify_service(hass=hass, config=config)
+    if not notify_svc or "." not in notify_svc:
         return
     try:
         svc_domain, svc_name = notify_svc.split(".", 1)
@@ -5032,8 +5295,9 @@ async def _push_notification(hass, config, message, action_type, snapshot_url=No
             merged = driving_mode.augment_data(hass, config, action_type, img_data)
         except Exception:
             merged = img_data
-        if merged:
-            data["data"] = merged
+        extra = _attach_notify_actions(merged, notify_actions)
+        if extra:
+            data["data"] = extra
         await hass.services.async_call(svc_domain, svc_name, data, blocking=False)
     except Exception as exc:
         _LOGGER.debug("Cognitive: push notification failed: %s", exc)
@@ -5088,7 +5352,8 @@ def _notification_image_data(hass, snapshot_url):
     }
 
 
-async def _notify_all_devices(hass, config, message, action_type, snapshot_url=None):
+async def _notify_all_devices(hass, config, message, action_type, snapshot_url=None,
+                              notify_actions=None):
     """Push to EVERY connected device — every `notify.mobile_app_*` service the
     HA companion app registered — plus a persistent notification for confirmed
     intrusions. Attaches a snapshot image when provided (v6.69.0). Falls back to
@@ -5108,8 +5373,9 @@ async def _notify_all_devices(hass, config, message, action_type, snapshot_url=N
                 continue
             try:
                 payload = {"message": message, "title": title}
-                if merged:
-                    payload["data"] = merged
+                extra = _attach_notify_actions(merged, notify_actions)
+                if extra:
+                    payload["data"] = extra
                 await hass.services.async_call("notify", name, payload, blocking=False)
                 sent += 1
             except Exception as exc:
@@ -5121,8 +5387,10 @@ async def _notify_all_devices(hass, config, message, action_type, snapshot_url=N
 
     # Fall back to the configured single service if nothing device-specific fired.
     if sent == 0:
-        await _push_notification(hass, config, message, action_type, snapshot_url,
-                                 sms=False)
+        await _push_notification(
+            hass, config, message, action_type, snapshot_url,
+            sms=False, notify_actions=notify_actions,
+        )
 
     # Always-visible catch-all for a confirmed intrusion.
     if action_type == "intrusion_confirmed":
@@ -5649,25 +5917,298 @@ async def run_analysis_now(hass: HomeAssistant) -> dict:
     return res
 
 
-# ── Proactive offer API (v5.9.07) ───────────────────────────────────────────
+# ── Proactive offer API (v5.9.07, actionable push buttons #867) ─────────────
+
+OFFER_YES = "JARVIS_OFFER_YES:"
+OFFER_NO = "JARVIS_OFFER_NO:"
+OFFER_TAG = "jarvis_offer_confirm"
+
+
+def _as_bool(value, default: bool = False) -> bool:
+    """Fail-closed boolean coercion (strings like ``"false"`` / ``"0"`` / ``"off"`` -> False)."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in ("1", "true", "yes", "on"):
+            return True
+        if s in ("0", "false", "no", "off", ""):
+            return False
+        return default
+    return bool(value)
+
+
+def _new_offer_token() -> str:
+    return secrets.token_urlsafe(18)
+
+
+def offer_action_name(verdict: str, token: str) -> str:
+    return (OFFER_YES if verdict == "yes" else OFFER_NO) + str(token or "")
+
+
+def parse_offer_action(action) -> tuple[str, str]:
+    action = str(action or "")
+    if action.startswith(OFFER_YES):
+        tok = action[len(OFFER_YES):]
+        return ("yes", tok) if tok else ("", "")
+    if action.startswith(OFFER_NO):
+        tok = action[len(OFFER_NO):]
+        return ("no", tok) if tok else ("", "")
+    return "", ""
+
+
+def _offer_tokens_match(offer: Optional[dict], token: Optional[str]) -> bool:
+    """Constant-time non-empty token check (never matches empty/untokenized offers)."""
+    expected = str((offer or {}).get("offer_token") or "")
+    provided = str(token or "")
+    return bool(expected and provided) and secrets.compare_digest(expected, provided)
+
+
+def _live_runtime_opt(hass, key: str):
+    """Read a meaningful live runtime_config value from ``hass.data``, or ``None``."""
+    if hass is None:
+        return None
+    try:
+        from .const import DOMAIN
+        for data in (getattr(hass, "data", None) or {}).get(DOMAIN, {}).values():
+            if isinstance(data, dict):
+                rc = data.get("runtime_config")
+                if isinstance(rc, dict) and key in rc:
+                    val = rc[key]
+                    if val is not None and val != "":
+                        return val
+    except Exception:
+        pass
+    return None
+
+
+def _confirm_push_actions_enabled(hass=None, entry=None, config=None) -> bool:
+    """Live check for the shared ``confirm_push_actions`` toggle (#857, #867)."""
+    try:
+        from . import jarvis_config
+        if hass is not None and entry is not None:
+            return _as_bool(
+                jarvis_config.runtime_get(hass, entry, "confirm_push_actions", False),
+                False,
+            )
+        live = _live_runtime_opt(hass, "confirm_push_actions")
+        if live is not None:
+            return _as_bool(live, False)
+        val = jarvis_config.get("confirm_push_actions", None)
+        if val is not None and val != "":
+            return _as_bool(val, False)
+        cfg = config if config is not None else (_CORE.config or {})
+        if isinstance(cfg, dict) and "confirm_push_actions" in cfg:
+            return _as_bool(cfg.get("confirm_push_actions"), False)
+    except Exception:
+        pass
+    return False
+
+
+def _resolve_notify_service(hass=None, config=None) -> str:
+    """Resolve ``notify_service``: live ``runtime_config`` override -> explicit
+    caller ``config`` -> ``jarvis_config`` fallback."""
+    live = _live_runtime_opt(hass, "notify_service")
+    if live:
+        return str(live).strip()
+    cfg_svc = str((config or {}).get("notify_service", "") or "").strip()
+    if cfg_svc:
+        return cfg_svc
+    try:
+        from . import jarvis_config
+        return str(jarvis_config.get("notify_service", "") or "").strip()
+    except Exception:
+        return ""
+
+
+def _offer_actions(action: dict, hass=None, config=None) -> list[dict]:
+    """Yes/No actions for a proactive offer, only when ``confirm_push_actions`` is on."""
+    if not (action or {}).get("offer") or not (action or {}).get("offer_token"):
+        return []
+    if not _confirm_push_actions_enabled(hass=hass, config=config):
+        return []
+    token = str(action.get("offer_token") or "")
+    return [
+        {"action": offer_action_name("yes", token), "title": "Yes"},
+        {"action": offer_action_name("no", token), "title": "No"},
+    ]
+
+
+def _offer_result_text(action_type: str, ok: bool, reason: Optional[str] = None) -> str:
+    """Generic, action-aware ack for a push-resolved proactive offer (#867)."""
+    if not ok:
+        if reason == "stale_state":
+            return "That's already taken care of."
+        if reason == "expired":
+            return "That question has expired."
+        return "I couldn't do that."
+    if action_type == "proactive_stale_light":
+        return "Done — I turned the light off."
+    if action_type == "proactive_lights":
+        return "Done — I turned the lights on."
+    if action_type == "proactive_hvac":
+        return "Done — I set it to eco."
+    return "Done."
+
+
+async def _clear_offer_notification(hass, config=None) -> None:
+    """Best-effort: clear a stale proactive-offer notification on mobile_app_* only (#867).
+
+    In Home Assistant, ``message: clear_notification`` is only interpreted as a
+    command by ``notify.mobile_app_*``; on Telegram/Pushover/email/etc. it would
+    send a literal visible message saying ``clear_notification``.
+    """
+    if hass is None:
+        return
+    notify_svc = _resolve_notify_service(hass=hass, config=config)
+    if not notify_svc or "." not in notify_svc:
+        return
+    domain, service = notify_svc.split(".", 1)
+    if domain != "notify" or not service.startswith("mobile_app_"):
+        return
+    try:
+        await hass.services.async_call(
+            domain, service,
+            {"message": "clear_notification", "data": {"tag": OFFER_TAG}},
+            blocking=False,
+        )
+    except Exception:
+        pass
+
+
+def _should_clear_offer_notification(offer: Optional[dict], clear_notification: bool) -> bool:
+    """True only when an offer was actually pushed with buttons and no newer
+    pending offer has replaced it."""
+    return (
+        bool(clear_notification)
+        and bool((offer or {}).get("_pushed_with_actions"))
+        and _CORE.hass is not None
+        and _CORE.pending_offer is None
+    )
+
+
+def _schedule_clear_offer_notification(hass, config) -> None:
+    """Schedule ``_clear_offer_notification`` from sync code without leaking coroutines."""
+    if hass is None:
+        return
+    coro = _clear_offer_notification(hass, config)
+    try:
+        hass.async_create_task(coro)
+    except Exception:
+        coro.close()
+
+
+def _offer_expired(offer: dict) -> bool:
+    asked_at = (offer or {}).get("asked_at")
+    if asked_at is None:
+        return False  # legacy/untimestamped offers keep previous behavior
+    try:
+        return (time.monotonic() - float(asked_at)) > float(PROACTIVE_OFFER_COOLDOWN)
+    except Exception:
+        return False
+
 
 def get_pending_offer() -> Optional[dict]:
-    """Return the offer currently awaiting a yes/no, if any."""
+    """Return the offer currently awaiting a yes/no, if any (clears expired offers)."""
+    if _CORE.pending_offer and _offer_expired(_CORE.pending_offer):
+        expired = _CORE.pending_offer
+        _CORE.pending_offer = None
+        if expired.get("_pushed_with_actions") and _CORE.hass is not None:
+            _schedule_clear_offer_notification(_CORE.hass, _CORE.config or {})
     return _CORE.pending_offer
 
 
-async def accept_pending_offer() -> dict:
+def pending_offer_for(token: str) -> Optional[dict]:
+    """Return the current pending offer only if ``token`` matches and it isn't expired.
+
+    If ``token`` matches an expired pending offer, clears ``_CORE.pending_offer``
+    immediately so it does not linger.
     """
-    User said yes to the pending proactive offer. Execute it and record the
-    acceptance toward graduated autonomy. Returns a result dict.
+    offer = _CORE.pending_offer
+    if not _offer_tokens_match(offer, token):
+        return None
+    if _offer_expired(offer):
+        _CORE.pending_offer = None
+        return None
+    return offer
+
+
+def _offer_state_still_valid(hass, offer: dict) -> bool:
+    """Best-effort guard: don't act on a stale offer whose state no longer holds (#867)."""
+    try:
+        ad = dict((offer or {}).get("action_data") or {})
+        otype = str((offer or {}).get("type") or "")
+        domain = str(ad.get("domain") or "")
+        service = str(ad.get("service") or "")
+        eids = [str(e) for e in (ad.get("entity_ids") or []) if e]
+        if not eids:
+            return True
+        if domain == "light" and service == "turn_off" and otype == "proactive_stale_light":
+            return any(
+                (st := hass.states.get(e)) is not None and st.state == "on"
+                for e in eids
+            )
+        if domain == "light" and service == "turn_on" and otype == "proactive_lights":
+            states = [hass.states.get(e) for e in eids]
+            if any(st is not None and st.state == "on" for st in states):
+                return False
+            return any(st is not None and st.state == "off" for st in states)
+        if domain == "climate" and otype == "proactive_hvac":
+            for e in eids:
+                st = hass.states.get(e)
+                if st is None:
+                    continue
+                if str(st.attributes.get("preset_mode") or "").lower() == "eco":
+                    continue
+                if (
+                    st.attributes.get("hvac_action") in ("heating", "cooling")
+                    or st.state in ("heat", "cool", "heat_cool", "auto")
+                ):
+                    return True
+            return False
+        return True
+    except Exception:
+        return True  # fail open to avoid blocking a legitimate action
+
+
+async def accept_pending_offer(
+    *,
+    token: Optional[str] = None,
+    count_autonomy: bool = True,
+    clear_notification: bool = True,
+) -> dict:
+    """
+    User said yes to the pending proactive offer. Execute it.
+
+    By default records acceptance toward graduated autonomy (chat path); pass
+    ``count_autonomy=False`` for notification-tap accepts so a tap is treated
+    as a convenience response rather than a trust signal (#867). When ``token``
+    is provided, validates the per-offer token atomically before consuming so a
+    stale tap can never consume a newer offer.
     """
     offer = _CORE.pending_offer
     if not offer:
-        return {"ok": False, "reason": "no pending offer"}
+        return {"ok": False, "reason": "expired" if token is not None else "no pending offer"}
+    if token is not None and not _offer_tokens_match(offer, token):
+        return {"ok": False, "reason": "expired"}
+    otype = str(offer.get("type", "") or "")
+    if _offer_expired(offer):
+        _CORE.pending_offer = None
+        if _should_clear_offer_notification(offer, clear_notification):
+            await _clear_offer_notification(_CORE.hass, _CORE.config or {})
+        return {"ok": False, "reason": "expired", "action_type": otype}
     _CORE.pending_offer = None
+    if _CORE.hass and not _offer_state_still_valid(_CORE.hass, offer):
+        if _should_clear_offer_notification(offer, clear_notification):
+            await _clear_offer_notification(_CORE.hass, _CORE.config or {})
+        return {"ok": False, "reason": "stale_state", "action_type": otype}
     ok = await _execute_action_data(_CORE.hass, offer.get("action_data", {}))
     pkey = offer.get("pattern_key", "")
-    if ok and pkey and _CORE.autonomy_mgr:
+    if _should_clear_offer_notification(offer, clear_notification):
+        await _clear_offer_notification(_CORE.hass, _CORE.config or {})
+    if count_autonomy and ok and pkey and _CORE.autonomy_mgr:
         grant = await _CORE.autonomy_mgr.async_record_acceptance(
             _CORE.hass, pkey, 0.9
         )
@@ -5676,30 +6217,108 @@ async def accept_pending_offer() -> dict:
             "ok": True, "pattern_key": pkey,
             "approvals": grant.get("approvals", 0),
             "now_autonomous": grant.get("granted", False),
+            "action_type": otype,
         }
-    return {"ok": ok}
+    if ok:
+        _CORE.actions_taken += 1
+    return {"ok": ok, "action_type": otype}
 
 
 def decline_pending_offer() -> dict:
     """User said no. Clear the offer and reset trust toward that pattern."""
     offer = _CORE.pending_offer
     _CORE.pending_offer = None
-    if offer and _CORE.autonomy_mgr:
+    if offer and not _offer_expired(offer) and _CORE.autonomy_mgr:
         pkey = offer.get("pattern_key", "")
         if pkey:
             _CORE.autonomy_mgr.record_rejection(pkey)
+    if _should_clear_offer_notification(offer, True):
+        _schedule_clear_offer_notification(_CORE.hass, _CORE.config or {})
     return {"ok": True}
 
 
-async def async_decline_pending_offer() -> dict:
-    """Clear the offer on the loop and persist autonomy changes off-loop."""
+async def async_decline_pending_offer(
+    *,
+    token: Optional[str] = None,
+    clear_notification: bool = True,
+) -> dict:
+    """Clear the offer on the loop and persist autonomy changes off-loop.
+
+    When ``token`` is provided, validates it atomically before consuming so a
+    stale tap never declines or clears a newer offer (#867).
+    """
     offer = _CORE.pending_offer
+    if token is not None and not _offer_tokens_match(offer, token):
+        return {"ok": False, "reason": "expired"}
+    otype = str((offer or {}).get("type", "") or "")
+    if offer and _offer_expired(offer):
+        _CORE.pending_offer = None
+        if _should_clear_offer_notification(offer, clear_notification):
+            await _clear_offer_notification(_CORE.hass, _CORE.config or {})
+        return {"ok": False, "reason": "expired", "action_type": otype}
     _CORE.pending_offer = None
     if offer and _CORE.autonomy_mgr:
         pkey = offer.get("pattern_key", "")
         if pkey:
             await _CORE.autonomy_mgr.async_record_rejection(_CORE.hass, pkey)
-    return {"ok": True}
+    if _should_clear_offer_notification(offer, clear_notification):
+        await _clear_offer_notification(_CORE.hass, _CORE.config or {})
+    return {"ok": True, "action_type": otype}
+
+
+async def handle_offer_push_action(
+    hass,
+    raw_action,
+    *,
+    user_id: str = "",
+    entry=None,
+) -> Optional[str]:
+    """Handle a ``mobile_app_notification_action`` tap for a proactive offer (#867).
+
+    Returns the replacement acknowledgement text to push on ``OFFER_TAG``, or
+    ``None`` when the event is not a proactive offer action, the feature toggle
+    is off, the tap lacks an authenticated HA ``user_id``, or a *newer* live
+    offer currently owns ``OFFER_TAG`` (so a stale tap never overwrites a live
+    offer's buttons).
+    """
+    verdict, token = parse_offer_action(raw_action)
+    if not verdict or not token:
+        return None
+    if not _confirm_push_actions_enabled(hass=hass, entry=entry):
+        return None
+    if not str(user_id or "").strip():
+        return None
+    pending = pending_offer_for(token)
+    if pending is None:
+        # If a DIFFERENT unexpired offer is currently live on OFFER_TAG, do not
+        # overwrite its Yes/No buttons with an expiry notice from an older tap.
+        live = _CORE.pending_offer
+        if live is not None and not _offer_expired(live):
+            return None
+        return "That question has expired."
+    otype = str(pending.get("type") or "")
+    if verdict == "yes":
+        res = await accept_pending_offer(
+            token=token, count_autonomy=False, clear_notification=False
+        )
+        ok = bool((res or {}).get("ok"))
+        msg = _offer_result_text(
+            str((res or {}).get("action_type") or otype), ok,
+            (res or {}).get("reason"),
+        )
+    else:
+        res = await async_decline_pending_offer(token=token, clear_notification=False)
+        ok = bool((res or {}).get("ok"))
+        msg = "Alright, I'll leave it as is." if ok else "That question has expired."
+    try:
+        from .websocket import jarvis_log
+        jarvis_log(
+            "OFFER",
+            "push %s offer %s (%s)" % (verdict, otype[:60], "done" if ok else "failed"),
+        )
+    except Exception:
+        pass
+    return msg
 
 
 def revoke_autonomy(pattern_key: str) -> dict:

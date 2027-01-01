@@ -51,6 +51,16 @@ def test_retries_cap(bud):
     assert not v.allowed and v.reason == bud.RETRIES_EXCEEDED
 
 
+def test_unlimited_retries_when_cap_zero(bud):
+    # BudgetLimits docstring: 0 (or negative) means *unlimited*, like every
+    # other cap. retries_ok used `< 0`, which wrongly blocked every retry at 0.
+    b = bud.AgencyBudget(bud.BudgetLimits(retries_per_action=0))
+    for attempt in range(1, 1000):
+        assert b.retries_ok(attempt).allowed, attempt
+    bneg = bud.AgencyBudget(bud.BudgetLimits(retries_per_action=-1))
+    assert bneg.retries_ok(500).allowed
+
+
 def test_delegation_depth_cap(bud):
     b = bud.AgencyBudget(bud.BudgetLimits(max_delegation_depth=2))
     assert b.depth_ok(2).allowed

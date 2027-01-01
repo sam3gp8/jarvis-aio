@@ -41,6 +41,8 @@ import sqlite3
 from datetime import datetime, timedelta
 from typing import Optional
 
+from homeassistant.core import callback
+
 from .paths import config_path
 from .sqlite_utils import ClosingConnection
 
@@ -314,7 +316,7 @@ def default_ack_check(hass, kind: str, alert_key: str) -> bool:
             return bool(intrusion.is_acknowledged())
         if kind == "hazard":
             from . import hazard_situation
-            mgr = hazard_situation._get_manager(hass)
+            mgr = hazard_situation._get_lifecycle_manager(hass)
             if mgr is None:
                 return False
             _, hk, sensor = parse_alert_key(alert_key)
@@ -510,6 +512,7 @@ class EscalationWatcher:
             self.hass, cb, timedelta(seconds=self.INTERVAL_S))
 
     async def async_start(self) -> None:
+        @callback
         def _cb(now=None):
             return self.hass.async_create_task(self._check_async())
         self._unsub = (self._tracker or self._default_tracker)(_cb)

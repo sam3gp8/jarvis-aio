@@ -517,6 +517,7 @@ setTimeout(async () => {
     ["operational mode has AUTO occupancy toggle", (() => { try { const prev = el._currentTab; el._currentTab = 'settings'; const h = el._html(); el._currentTab = prev; return /data-cfg-key="operational_mode_auto"/.test(h) && /mode-auto-row/.test(h); } catch (e) { return false; } })()],
     ["openings entity list includes window sensors", (() => { const st = el._hass.states; st['binary_sensor.test_kitchen_window'] = { state: 'off', attributes: { device_class: 'window', friendly_name: 'Kitchen Window' } }; const html = el._doorEntityOptions(''); delete st['binary_sensor.test_kitchen_window']; return /test_kitchen_window/.test(html); })()],
     ["mode bindings: lab rooms + movie room/player/dim", (() => { try { const prev = el._currentTab; el._currentTab = 'settings'; const h = el._html(); el._currentTab = prev; return /class="mode-bindings"/.test(h) && /data-lab-area/.test(h) && /data-cfg-key="movie_area"/.test(h) && /data-cfg-key="movie_media_player"/.test(h) && /data-cfg-key="movie_dim_pct"/.test(h); } catch (e) { return false; } })()],
+    ["#885 settings expose split arrival-briefing + arrival-greeting toggles", (() => { try { const prev = el._currentTab; el._currentTab = 'settings'; const h = el._html(); el._currentTab = prev; return /data-cfg-key="proactive_arrival_briefing_enabled"/.test(h) && /data-cfg-key="arrival_greeting_enabled"/.test(h) && /Arrival briefing/.test(h) && /Arrival greeting/.test(h); } catch (e) { return false; } })()],
     ["exterior All view draws lit windows + garage doors (clean shell)", (() => { const s = el._build3DHouse ? "" : ""; const svg = r.querySelector("#res-iso")?.innerHTML || ""; return /class="gdoor"/.test(svg) || /gdoor/.test(svg); })()],
     ["occupied stat wired (n / total)", /\d+\s*\/\s*\d+/.test((r.getElementById("res-occ") || {}).textContent || "")],
     ["home-style selector with options", !!r.querySelector("#res-style-sel") && r.querySelectorAll("#res-style-sel option").length >= 6],
@@ -525,11 +526,79 @@ setTimeout(async () => {
     ["floor editor: place windows/exterior/cellar/interior openings", (() => { const h = el._renderOpenings("1f"); return /id="op-add-window"/.test(h) && /id="op-add-extdoor"/.test(h) && /id="op-add-cellar"/.test(h) && /id="op-add-intdoor"/.test(h); })()],
     ["cased openings: add button + room-scoped no-sensor row", (() => { try { const h = el._renderOpenings("1f"); if (!/id="op-add-cased"/.test(h)) return false; const arr = el._elemsFor("1f"); const n0 = arr.length; arr.push({ id: 'ec', type: 'door', kind: 'cased', wall: 'front', room: '', pos: 0.5, w: 20 }); const h2 = el._renderOpenings("1f"); const entBefore = (h.match(/data-op="entity"/g) || []).length; const entAfter = (h2.match(/data-op="entity"/g) || []).length; arr.length = n0; return /CASED OPENING/.test(h2) && /open passage/.test(h2) && /data-op="room"/.test(h2) && entAfter === entBefore; } catch (e) { return false; } })()],
     ["camera FOV: add button + placement + cone", (() => { try { if (!/id="cam-add"/.test(el._renderCameras("1f"))) return false; const arr = el._camsFor("1f"); const n0 = arr.length; arr.push({ id: 'ct', x: 100, y: 80, angle: 270, fov: 90, range: 55, entity: '', indoor: true }); const h2 = el._renderCameras("1f"); const coneOk = /^M 100 80 L .* A 55 55 .* Z$/.test(el._coneD(arr[arr.length - 1])); const svg = el._renderEditableSVG({ '1f': { rooms: [{ name: 'Dining', x: 50, y: 50, w: 80, h: 60 }] } }, "1f"); arr.length = n0; return /CAM 1/.test(h2) && /INDOOR/.test(h2) && coneOk && /class="fp-cam"/.test(svg) && /fp-cam-cone/.test(svg) && /fp-cam-dot/.test(svg); } catch (e) { return false; } })()],
+    ["camera model picker: fov_aspect gives the right 3D cone vertical FOV per sensor", (() => { try {
+      const models = el._cameraModels();
+      const byKey = k => models.find(m => m.key === k);
+      // Mirror the model-apply handler: cam.fov_aspect = m.aspect || '16:9',
+      // and the 3D cone derives vertical FOV from that aspect + horizontal FOV.
+      const vfovOf = m => { const hw = el._cameraModelHfov(m); const a = (m.aspect || '16:9').split(':').map(Number); return el._camVfov(hw, a[0], a[1]); };
+      const swann = byKey('swann-swannbuddy-4k');      // 1:1 square  → vertical == horizontal
+      const nest = byKey('nest-doorbell-battery');     // 3:4 portrait → vertical > horizontal
+      const ring = byKey('ring-stick-up-cam-pro');     // 16:9 default → vertical < horizontal
+      const swannOk = swann && swann.aspect === '1:1' && Math.abs(vfovOf(swann) - el._cameraModelHfov(swann)) < 0.01;
+      const nestOk = nest && vfovOf(nest) > el._cameraModelHfov(nest) + 1;
+      const ringOk = ring && vfovOf(ring) < el._cameraModelHfov(ring) - 1;
+      // Every diagonal-spec model must carry an explicit aspect — the picker and
+      // the diag→horizontal conversion both rely on it.
+      const diagAllAspect = models.filter(m => m.diag != null).every(m => typeof m.aspect === 'string' && /^\d+:\d+$/.test(m.aspect));
+      return swannOk && nestOk && ringOk && diagAllAspect;
+    } catch (e) { return false; } })()],
     ["camera coverage: LOS through openings, walls block", (() => { try { const sp = el._editingPlan, se = el._editingElements; el._editingPlan = { '1f': { rooms: [ { name: 'Dining', x: 0, y: 0, w: 40, h: 40, type: 'room' }, { name: 'Kitchen', x: 40, y: 0, w: 40, h: 40, type: 'room' } ] } }; el._editingElements = { '1f': [ { id: 'o1', type: 'door', kind: 'cased', room: 'Dining', wall: 'right', pos: 0.5, w: 20 } ] }; const cam = { x: 20, y: 20, angle: 0, fov: 170, range: 120, indoor: true }; const withOpen = el._computeCoverage('1f', cam); el._editingElements = { '1f': [] }; const noOpen = el._computeCoverage('1f', cam); el._editingPlan = sp; el._editingElements = se; return withOpen.Kitchen > 0 && !noOpen.Kitchen && withOpen.Dining > 0; } catch (e) { return false; } })()],
     ["editor zoom/pan: viewBox override + grid follows + live apply", (() => { try { const sp = el._editingPlan, sv = el._editVB; el._editingPlan = { '1f': { rooms: [ { name: 'House', x: 0, y: 0, w: 200, h: 150, type: 'room' } ] } }; el._editVB = { x: 50, y: 50, w: 100, h: 80 }; const svg = el._renderEditableSVG({ '1f': { rooms: el._editingPlan['1f'].rooms } }, '1f'); const mock = { _a: {}, setAttribute: (k, v) => mock._a[k] = v, querySelectorAll: () => [] }; el._applyEditVB(mock); el._editingPlan = sp; el._editVB = sv; return /viewBox="50 50 100 80"/.test(svg) && /class="fp-grid-rect" x="50" y="50"/.test(svg) && mock._a.viewBox === '50 50 100 80'; } catch (e) { return false; } })()],
     ["3D wall snap: nearly-touching rooms align in feet plan (seamless walls)", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'A', type: 'room', x: 0, y: 0, w: 50, h: 40 }, { name: 'B', type: 'room', x: 52.5, y: 0, w: 50, h: 40 } ] } }; const feet = el._planToFeet(el._getEditingPlan()); const a = feet['1f'][0], b = feet['1f'][1]; const closed = Math.abs((a.x + a.w) - b.x) < 0.001; el._editingPlan = { '1f': { rooms: [ { name: 'A', type: 'room', x: 0, y: 0, w: 50, h: 40 }, { name: 'C', type: 'room', x: 110, y: 0, w: 50, h: 40 } ] } }; const f2 = el._planToFeet(el._getEditingPlan()); const apart = Math.abs((f2['1f'][0].x + f2['1f'][0].w) - f2['1f'][1].x) > 5; el._editingPlan = sp; return closed && apart; } catch (e) { return false; } })()],
     ["i18n swap: translates standalone labels, leaves mixed/dynamic strings", (() => { try { const save = el._uiStrings; el._uiStrings = { "General": "Général", "Settings": "Paramètres", "Satellite → Speaker": "Satellite → Enceinte" }; const div = document.createElement("div"); div.innerHTML = '<span>General</span><button>Settings</button><span>Satellite → Speaker</span><span>Occupied 5/14</span>'; el._localizeDOM(div); const sp = div.querySelectorAll("span"); const ok = sp[0].textContent === "Général" && div.querySelector("button").textContent === "Paramètres" && sp[1].textContent === "Satellite → Enceinte" && sp[2].textContent === "Occupied 5/14"; el._uiStrings = save; return ok; } catch (e) { return false; } })()],
     ["floor-below ghost: 2f editor shows 1f footprint outline (red), zones excluded", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'Living', type: 'room', x: 0, y: 0, w: 120, h: 80 }, { name: 'Garage', type: 'room', x: 120, y: 0, w: 60, h: 80 }, { name: 'Yard', type: 'outdoor', x: 0, y: 100, w: 180, h: 100 } ] }, '2f': { rooms: [ { name: 'Master', type: 'room', x: 10, y: 10, w: 80, h: 60 } ] } }; const svg = el._renderEditableSVG({ '2f': el._editingPlan['2f'] }, '2f'); const ghosts = (svg.match(/stroke="rgba\(255,90,90,0\.45\)"/g) || []).length; const fb = el._floorBelow('2f') === '1f' && el._floorBelow('bsmt') === null; el._editingPlan = sp; return ghosts === 2 && /1F BELOW/.test(svg) && fb; } catch (e) { return false; } })()],
+    ["ghost above-floors: _floorsAbove ordering + yellow 2f/attic ghosts, outdoor excluded", (() => { try {
+      const sp = el._editingPlan, prev = el._fpGhostFloors;
+      el._editingPlan = {
+        '1f': { rooms: [{ name: 'Living', type: 'room', x: 10, y: 10, w: 80, h: 60 }] },
+        '2f': { rooms: [{ name: 'Master', type: 'room', x: 0, y: 0, w: 120, h: 80 }, { name: 'Yard', type: 'outdoor', x: 0, y: 100, w: 180, h: 100 }] },
+        'attic': { rooms: [{ name: 'Loft', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+      };
+      el._fpGhostFloors = true;
+      const svg = el._renderEditableSVG({ '1f': el._editingPlan['1f'] }, '1f');
+      const yellow = (svg.match(/stroke="rgba\(255,207,90,0\.55\)"/g) || []).length;
+      el._fpGhostFloors = prev; el._editingPlan = sp;
+      return JSON.stringify(el._floorsAbove('1f')) === '["2f","attic"]' && el._floorsAbove('attic').length === 0
+        && yellow === 2 && /↑ 2F ABOVE/.test(svg) && /↑ ATTIC ABOVE/.test(svg);
+    } catch (e) { return false; } })()],
+    ["ghost labels: aligned storeys get non-overlapping label y coords", (() => { try {
+      const sp = el._editingPlan, prev = el._fpGhostFloors;
+      el._editingPlan = {
+        'bsmt': { rooms: [{ name: 'Cellar', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+        '1f': { rooms: [{ name: 'Living', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+        '2f': { rooms: [{ name: 'Master', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+        'attic': { rooms: [{ name: 'Loft', type: 'room', x: 0, y: 0, w: 120, h: 80 }] },
+      };
+      el._fpGhostFloors = true;
+      const svg = el._renderEditableSVG({ '1f': el._editingPlan['1f'] }, '1f');
+      const ys = [...svg.matchAll(/<text[^>]*y="(-?[\d.]+)"[^>]*>(?:↑|↓)/g)].map(m => parseFloat(m[1]));
+      el._fpGhostFloors = prev; el._editingPlan = sp;
+      return ys.length === 3 && ys.every((y, i) => ys.slice(i + 1).every(o => Math.abs(o - y) >= 6));
+    } catch (e) { return false; } })()],
+    ["ghost toggle: clicking #fp-ghost-floors hides red + yellow ghosts, persists to localStorage", (() => { try {
+      // Mount the editor in a scratch container (append, don't clobber the
+      // live shadowRoot — that would drop drag wiring on existing nodes).
+      const prevState = el._fpGhostFloors;
+      try { window.localStorage.removeItem('jarvis_fp_ghost_floors'); } catch (_) {}
+      el._fpGhostFloors = true;
+      const host = document.createElement('div');
+      host.innerHTML = '<div class="fp-editor" id="fp-editor-wrap">' + el._renderFloorPlanEditor(el._data()) + '</div>';
+      el.shadowRoot.appendChild(host);
+      el._wireFloorPlanControls();
+      const btn = host.querySelector('#fp-ghost-floors');
+      if (!btn) throw new Error('no ghost toggle button');
+      btn.click();
+      const flipped = el._fpGhostFloors === false;
+      const wrap = host.querySelector('#fp-editor-wrap');
+      const hidden = !/rgba\(255,90,90,0\.45\)/.test(wrap.innerHTML)
+        && !/rgba\(255,207,90,0\.55\)/.test(wrap.innerHTML);
+      const stored = window.localStorage.getItem('jarvis_fp_ghost_floors');
+      host.remove();
+      el._fpGhostFloors = prevState;
+      try { window.localStorage.removeItem('jarvis_fp_ghost_floors'); } catch (_) {}
+      return flipped && stored === '0' && hidden;
+    } catch (e) { return false; } })()],
     ["3b-1 polygon room in 3D: points carried to feet + preview renders", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'LRoom', type: 'room', x: 0, y: 0, w: 60, h: 60, points: [[0, 0], [60, 0], [60, 30], [30, 30], [30, 60], [0, 60]] } ] } }; const feet = el._planToFeet(el._getEditingPlan()); const r = feet['1f'][0]; const carried = Array.isArray(r.points) && r.points.length === 6 && r.points[1][0] === 12; const svg = el._renderEditorPreview(); el._editingPlan = sp; return carried && svg.length > 100; } catch (e) { return false; } })()],
     ["polygon rooms (3a): reshape materializes points + renders polygon + bbox syncs", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'Den', type: 'room', x: 10, y: 20, w: 40, h: 30 } ] } }; const rm = el._editingPlan['1f'].rooms[0]; el._ensureZonePoints(rm); const mat = rm.points.length === 4; rm.points[2] = [80, 80]; el._syncRoomBBox(rm); const bbox = rm.x === 10 && rm.y === 20 && rm.w === 70 && rm.h === 60; const svg = el._renderEditableSVG({ '1f': { rooms: el._editingPlan['1f'].rooms } }, '1f'); const poly = /class="fp-zone-path"/.test(svg) && (svg.match(/fp-zone-vtx/g) || []).length === 4; el._editingPlan = sp; return mat && bbox && poly; } catch (e) { return false; } })()],
     ["polygonal outdoor zones: render, point-in-poly, coverage", (() => { try { const sp = el._editingPlan; el._editingPlan = { '1f': { rooms: [ { name: 'House', x: 0, y: 0, w: 100, h: 80, type: 'room' }, { name: 'Yard', type: 'outdoor', points: [[0, 100], [200, 100], [200, 200], [100, 200], [100, 300], [0, 300]] } ] } }; const svg = el._renderEditableSVG({ '1f': { rooms: el._editingPlan['1f'].rooms } }, '1f'); const polyOk = /class="fp-zone-path"/.test(svg) && (svg.match(/fp-zone-vtx/g) || []).length === 6; const pipOk = el._pointInPoly(50, 150, el._editingPlan['1f'].rooms[1].points) && !el._pointInPoly(150, 250, el._editingPlan['1f'].rooms[1].points); const cov = el._computeCoverage('1f', { x: 50, y: 150, angle: 90, fov: 170, range: 300, indoor: false }); const ez = el._ensureZonePoints({ x: 10, y: 10, w: 20, h: 20, type: 'outdoor' }); el._editingPlan = sp; return polyOk && pipOk && (cov.Yard || 0) > 0 && ez.length === 4; } catch (e) { return false; } })()],
@@ -556,13 +625,17 @@ setTimeout(async () => {
     ["floor editor: dormers placeable on the 2nd floor", (() => { const h = el._renderOpenings("2f"); const h1 = el._renderOpenings("1f"); return /id="op-add-fdormer"/.test(h) && /id="op-add-rdormer"/.test(h) && !/op-add-fdormer/.test(h1); })()],
     ["garage bay open/closed resolves per-bay from its sensor", (() => { const cfg = el._liveData.config; el._hass.states["binary_sensor._g1"] = { state: "open", attributes: {} }; cfg.garage_bays = 2; cfg.door_mapping = { garage_1: "binary_sensor._g1" }; const g = el._house3dGarage(); const ok = !!(g.length === 2 && g[0].open === true && g[1].open === false); delete cfg.garage_bays; delete cfg.door_mapping; delete el._hass.states["binary_sensor._g1"]; return ok; })()],
     ["placed door resolves open/closed from its sensor", (() => { const cfg = el._liveData.config; el._hass.states["binary_sensor._t"] = { state: "on", attributes: {} }; cfg.floor_plan_elements = { "1f": [{ type: "door", kind: "exterior", wall: "front", pos: 0.5, w: 12, entity: "binary_sensor._t" }] }; const e = el._house3dElements()["1f"][0]; const ok = !!(e && e.open === true && e.type === "door" && e.w > 0); delete cfg.floor_plan_elements; delete el._hass.states["binary_sensor._t"]; return ok; })()],
+    ["#886 has_basement:false strips bsmt from _getFloorPlan without mutating the saved plan", (() => { try { const cfg = el._liveData.config; const sr = cfg.floor_plan_rooms, sb = cfg.has_basement; cfg.floor_plan_rooms = JSON.stringify({ "1f": { rooms: [] }, bsmt: { rooms: [{ name: "Basement", x: 0, y: 0, w: 10, h: 10 }] } }); cfg.has_basement = false; const planOff = el._getFloorPlan(); const strippedOff = !planOff.bsmt && !planOff.basement; const savedIntact = JSON.parse(cfg.floor_plan_rooms).bsmt != null; cfg.has_basement = true; const keptOn = el._getFloorPlan().bsmt != null; cfg.floor_plan_rooms = sr; cfg.has_basement = sb; return strippedOff && savedIntact && keptOn; } catch (e) { return false; } })()],
+    ["#886 default plan drops basement when has_basement:false", (() => { try { const cfg = el._liveData.config; const sr = cfg.floor_plan_rooms, sb = cfg.has_basement; delete cfg.floor_plan_rooms; cfg.has_basement = false; const plan = el._getFloorPlan(); cfg.floor_plan_rooms = sr; cfg.has_basement = sb; return !plan.bsmt && plan["1f"] != null; } catch (e) { return false; } })()],
+    ["#886 _fpDisplaySq shows m² under metric and sq ft otherwise", (() => { try { const cfg = el._liveData.config; const su = cfg.floor_plan_units, ss = cfg.floor_plan_sqft; cfg.floor_plan_sqft = 1800; cfg.floor_plan_units = "imperial"; const imp = el._fpDisplaySq(); cfg.floor_plan_units = "metric"; const met = el._fpDisplaySq(); cfg.floor_plan_units = su; cfg.floor_plan_sqft = ss; return imp === 1800 && met === Math.round(1800 * 0.092903); } catch (e) { return false; } })()],
+    ["#886 Square-feet input switches to m² label + scale under metric units", (() => { try { const cfg = el._liveData.config, prev = el._currentTab; const su = cfg.floor_plan_units, ss = cfg.floor_plan_sqft; el._currentTab = 'settings'; cfg.floor_plan_sqft = 1800; cfg.floor_plan_units = "metric"; const html = el._html(); cfg.floor_plan_units = "imperial"; const himp = el._html(); el._currentTab = prev; cfg.floor_plan_units = su; cfg.floor_plan_sqft = ss; return /Square meters/.test(html) && /data-cfg-scale="10\.7639"/.test(html) && /value="167"/.test(html) && /Square feet/.test(himp) && !/data-cfg-scale="10\.7639"/.test(himp); } catch (e) { return false; } })()],
     ["banner stats populated (sqft + bed/bath)", /\d/.test(r.querySelector("#res-sqft")?.textContent || "") && /\d/.test(r.querySelector("#res-bb")?.textContent || "")],
     ["sqft estimate sane (<= 5000)", (() => { const m = (r.querySelector("#res-sqft")?.textContent || "").replace(/[^\d]/g, ""); return m && Number(m) <= 5000; })()],
     ["style tag reflects template", /CAPE COD/.test(r.querySelector("#res-style-tag")?.textContent || "")],
     ["3D residence is rotatable (drag wired)", r.querySelector("#house3d-scene")?._house3dWired === true],
     ["#676 Residence overlay toggles present (Devices / Cameras)", /res-overlay-tog/.test(rhtml) && /data-overlay="devices"/.test(rhtml) && /data-overlay="cameras"/.test(rhtml)],
     ["#676 device pins convert editor units → feet with live state", (() => { try { const sc = el._liveData.config.floor_plan_entities; el._liveData.config.floor_plan_entities = JSON.stringify({ "1f": [{ e: "light._ov", x: 50, y: 40 }] }); el._hass.states["light._ov"] = { state: "on", attributes: { friendly_name: "Ov Lamp" } }; const pins = el._house3dDevicePins("all"); el._liveData.config.floor_plan_entities = sc; delete el._hass.states["light._ov"]; return Array.isArray(pins) && pins.length === 1 && Math.abs(pins[0].x - 10) < 0.001 && Math.abs(pins[0].y - 8) < 0.001 && pins[0].val === "ON" && pins[0].floor === "1f"; } catch (e) { return false; } })()],
-    ["#676 camera cones ray-cast to feet point fans", (() => { try { const sc = el._liveData.config.floor_plan_cameras; el._liveData.config.floor_plan_cameras = JSON.stringify({ "1f": [{ x: 60, y: 40, angle: 270, fov: 90, range: 40 }] }); const cones = el._house3dCameraCones("all"); el._liveData.config.floor_plan_cameras = sc; return Array.isArray(cones) && cones.length === 1 && cones[0].pts.length >= 3 && cones[0].floor === "1f" && Math.abs(cones[0].pts[0][0] - 12) < 0.001; } catch (e) { return false; } })()],
+    ["#676 camera cones ray-cast to feet frustums", (() => { try { const sc = el._liveData.config.floor_plan_cameras; el._liveData.config.floor_plan_cameras = JSON.stringify({ "1f": [{ x: 60, y: 40, angle: 270, fov: 90, range: 40 }] }); const cones = el._house3dCameraCones("all"); el._liveData.config.floor_plan_cameras = sc; return Array.isArray(cones) && cones.length === 1 && cones[0].base.length >= 3 && cones[0].surf.length > 0 && Math.abs(cones[0].apex[0] - 12) < 0.001; } catch (e) { return false; } })()],
     ["#676 overlay draws iso-dev-pin + iso-cam-cone on the model ONLY when toggled on", (() => { try { const scE = el._liveData.config.floor_plan_entities, scC = el._liveData.config.floor_plan_cameras, sf = el._currentFloor, sd = el._house3dShowDevices, scm = el._house3dShowCameras; el._liveData.config.floor_plan_entities = JSON.stringify({ "1f": [{ e: "light._ov", x: 50, y: 40 }] }); el._liveData.config.floor_plan_cameras = JSON.stringify({ "1f": [{ x: 60, y: 40, angle: 270, fov: 90, range: 40 }] }); el._hass.states["light._ov"] = { state: "on", attributes: { friendly_name: "Ov Lamp" } }; el._currentFloor = "all"; el._house3dShowDevices = false; el._house3dShowCameras = false; el._renderHouse3d(); const off = el.shadowRoot.querySelector("#res-iso svg").innerHTML; el._house3dShowDevices = true; el._house3dShowCameras = true; el._renderHouse3d(); const on = el.shadowRoot.querySelector("#res-iso svg").innerHTML; el._liveData.config.floor_plan_entities = scE; el._liveData.config.floor_plan_cameras = scC; el._currentFloor = sf; el._house3dShowDevices = sd; el._house3dShowCameras = scm; delete el._hass.states["light._ov"]; el._renderHouse3d(); return !/iso-dev-pin/.test(off) && !/iso-cam-cone/.test(off) && /iso-dev-pin/.test(on) && /iso-cam-cone/.test(on); } catch (e) { return false; } })()]
   );
 
@@ -890,6 +963,52 @@ setTimeout(async () => {
       /No entries match/.test(el.shadowRoot.getElementById("debug-log-entries")?.textContent || "")],
   );
 
+  // ── audit #2 panel regressions ───────────────────────────────────────────
+  // F1 (stored XSS): a log entry carrying markup must be escaped, never parsed
+  // into a live element or script when the Logs tab renders it.
+  {
+    const _cwLog = el._hass.callWS.bind(el._hass);
+    el._hass.callWS = async (m) => {
+      if (m.type === "jarvis/get_debug_log") return { entries: [
+        { ts: "<b>09:10</b>", cat: '"><img src=x onerror=alert(1)>',
+          msg: "<script>alert('xss')</script> boom" },
+      ] };
+      return _cwLog(m);
+    };
+    el._logSearch = "";
+    el._logFilter = "all";
+    el._lastLogSig = null;                 // force a rebuild past the no-change skip
+    await el._fetchDebugLog();
+    el._hass.callWS = _cwLog;
+    const box = el.shadowRoot.getElementById("debug-log-entries");
+    const row = box.querySelector(".log-entry");
+    const msgEl = box.querySelector(".log-msg");
+    checks.push(
+      ["Logs tab: injected <script>/<img> markup is NOT parsed into live elements",
+        box.querySelectorAll("img, script").length === 0],
+      ["Logs tab: the message is shown as escaped text, not HTML",
+        !!msgEl && msgEl.textContent === "<script>alert('xss')</script> boom"],
+      ["Logs tab: a markup-bearing category is escaped in the data-cat attribute",
+        !!row && row.getAttribute("data-cat") === '"><img src=x onerror=alert(1)>'],
+    );
+  }
+
+  // F2 (data loss): a stored-but-absent satellite mapping key (renamed/offline
+  // satellite) must survive as its own selected option so collect() can't drop it.
+  checks.push(
+    ["Settings: a renamed/absent satellite mapping key survives a save", (() => {
+      const cfg = el._liveData.config;
+      const prev = cfg.satellites;
+      cfg.satellites = [{ entity_id: "assist_satellite.kitchen", name: "Kitchen" }];
+      const known = el._mapKeyControl("satellite", "assist_satellite.kitchen");
+      const ghost = el._mapKeyControl("satellite", "assist_satellite.ghost");
+      cfg.satellites = prev;
+      const knownOnce = (known.match(/assist_satellite\.kitchen/g) || []).length === 1;
+      const ghostKept = /<option value="assist_satellite\.ghost" selected>assist_satellite\.ghost<\/option>/.test(ghost);
+      return knownOnce && ghostKept;
+    })()],
+  );
+
   // ── pattern-engine suggestion: approve installs the automation (v6.52.0) ──
   // v7.81.0: suggestions live on their own tab now, not the dashboard.
   el._currentTab = "suggestions";
@@ -1198,6 +1317,32 @@ setTimeout(async () => {
       !!el.shadowRoot.querySelector('select[data-cfg-key="driving_car_sensor"]')],
     ["driving car-sensor builder tolerates a stale selected entity",
       (() => { try { el._carSensorOptions("binary_sensor.gone_xyz"); return true; } catch (_e) { return false; } })()],
+    ["driving car-sensor builder surfaces CarPlay, driving, and car input_boolean entities (#872)",
+      (() => {
+        const orig = el._hass.states;
+        try {
+          el._hass.states = {
+            "binary_sensor.pixel_android_auto": { state: "off", attributes: { friendly_name: "Pixel Android Auto" } },
+            "binary_sensor.iphone_carplay": { state: "on", attributes: { friendly_name: "iPhone CarPlay" } },
+            "binary_sensor.phone_driving": { state: "on", attributes: { friendly_name: "Phone Driving" } },
+            "binary_sensor.hyphen_link": { state: "off", attributes: { friendly_name: "iPhone Car-Play" } },
+            "input_boolean.carplay_active": { state: "on", attributes: { friendly_name: "CarPlay Active" } },
+            "input_boolean.in_car": { state: "off", attributes: { friendly_name: "In Car" } },
+            "input_boolean.card_reader": { state: "off", attributes: { friendly_name: "Card Reader" } },
+            "input_boolean.guest_mode": { state: "off", attributes: { friendly_name: "Guest Mode" } },
+          };
+          const html = el._carSensorOptions("");
+          return /binary_sensor\.pixel_android_auto/.test(html)
+            && /binary_sensor\.iphone_carplay/.test(html)
+            && /binary_sensor\.phone_driving/.test(html)
+            && /binary_sensor\.hyphen_link/.test(html)
+            && /input_boolean\.carplay_active/.test(html)
+            && /input_boolean\.in_car/.test(html)
+            && !/input_boolean\.card_reader/.test(html)
+            && !/input_boolean\.guest_mode/.test(html);
+        } catch (_e) { return false; }
+        finally { el._hass.states = orig; }
+      })()],
     ["hazard card has three feed toggles",
       !!el.shadowRoot.querySelector('[data-cfg-key="hazard_quakes_on"]') &&
       !!el.shadowRoot.querySelector('[data-cfg-key="hazard_weather_on"]') &&
@@ -1435,8 +1580,15 @@ setTimeout(async () => {
     return _origCallWS(m);
   };
   // Quentin's card shows a live camera frame (a data: URL), so labeling it as a
-  // resident should enroll that exact frame via set_reference.
+  // resident should add that exact frame to Sam's photos.
   await el._labelFaceAs(_quentinCard, "Sam");
+  // Correcting a best-effort guess says who was guessed, so the matcher learns.
+  const _leeCard = _cardByName("Lee");
+  const _leeYes = _leeCard?.querySelector('button[data-faces-right="Lee"]');
+  const _quentinAssign = _assignCall;
+  if (_leeCard) await el._labelFaceAs(_leeCard, "Sam");
+  const _leeAssign = _assignCall;
+  _assignCall = _quentinAssign;
   el._hass.callWS = _origCallWS;
   checks.push(
     ["recently-seen card offers a free-text 'Name this face' field (not a residents-only dropdown)",
@@ -1445,6 +1597,9 @@ setTimeout(async () => {
       /<option value="Sam"/.test(_namesDatalist?.innerHTML || "")],
     ["resident card can enroll a reference from the last sighting",
       !!_samCapBtn],
+    ["an LLM guess can be confirmed, and a correction names the guess",
+      !!_leeYes && _leeAssign?.guessed === "Lee" && _leeAssign.name === "Sam"
+      && _leeAssign.camera_entity === "camera.back" && !_quentinAssign?.guessed],
     ["labeling a sighting enrolls that frame as the typed name's reference",
       !!_assignCall && _assignCall.name === "Sam"
       && /^data:image\//.test(String(_assignCall.image || ""))],
@@ -1852,7 +2007,7 @@ setTimeout(async () => {
       ["M13 barge_in toggle renders", /data-cfg-key="barge_in"/.test(offHtml)],
       ["M13 reflex toggles default OFF", /data-cfg-key="streaming_reply"[^>]*>OFF</.test(offHtml) && /data-cfg-key="barge_in"[^>]*>OFF</.test(offHtml)],
       ["M13 reflex toggles reflect ON state", /data-cfg-key="streaming_reply"[^>]*>ON</.test(onHtml) && /data-cfg-key="barge_in"[^>]*>ON</.test(onHtml)],
-      ["M13 reflex toggles are inside Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="streaming_reply"')],
+      ["M13 reflex toggles render in their feature panel", el._featurePanels({}).includes('data-cfg-key="streaming_reply"')],
     );
   }
 
@@ -1905,6 +2060,21 @@ setTimeout(async () => {
       ["M16 call payload fields are comboboxes", /data-cfg-key="sip_call_number_field"[^>]*list="jx-dl-sip-number"/.test(offHtml) && /data-cfg-key="sip_call_message_field"[^>]*list="jx-dl-sip-message"/.test(offHtml) && /data-cfg-key="sip_call_caller_id_field"[^>]*list="jx-dl-sip-callerid"/.test(offHtml)],
       ["M16 voice payload fields are comboboxes", /data-cfg-key="sip_call_tts_entity_field"[^>]*list="jx-dl-sip-tts"/.test(offHtml) && /data-cfg-key="sip_call_voice_field"[^>]*list="jx-dl-sip-voice"/.test(offHtml) && /data-cfg-key="sip_call_language_field"[^>]*list="jx-dl-sip-language"/.test(offHtml)],
       ["M16 payload menus suggest common field names", /<datalist id="jx-dl-sip-number">[\s\S]*?value="to"/.test(offHtml) && /<datalist id="jx-dl-sip-tts">[\s\S]*?value="tts_entity"/.test(offHtml)],
+      ["Call voice pickers render engine, language and voice selects", /data-sip-voice="engine"/.test(offHtml) && /data-sip-voice="language"/.test(offHtml) && /data-sip-voice="voice"/.test(offHtml)],
+      ["Call voice engine defaults to Same as JARVIS, with language and voice disabled", /data-sip-voice="engine"[\s\S]*?<option value="" selected>Same as JARVIS</.test(offHtml) && /data-sip-voice="language"[^>]*disabled/.test(offHtml) && /data-sip-voice="voice"[^>]*disabled/.test(offHtml)],
+      ["Call voice pickers are not generic cfg-key fields", !/data-cfg-key="sip_call_tts_(engine|language|voice)"/.test(offHtml)],
+      ["Call voice lists languages and voices from Home Assistant", (() => {
+        el._sipTtsLangs = { "tts.cloud": ["en-GB", "en-US"] };
+        el._sipTtsVoices = { "tts.cloud|en-GB": [{ voice_id: "RyanNeural", name: "Ryan" }] };
+        const h = el._sipRows({ sip_call_tts_engine: "tts.cloud", sip_call_tts_language: "en-GB", sip_call_tts_voice: "RyanNeural" });
+        el._sipTtsLangs = undefined; el._sipTtsVoices = undefined;
+        return /<option value="en-GB" selected>en-GB</.test(h) && /<option value="en-US">en-US</.test(h)
+          && /<option value="RyanNeural" selected>Ryan</.test(h) && !/data-sip-voice="voice"[^>]*disabled/.test(h);
+      })()],
+      ["Call voice keeps a saved voice visible before its list loads", (() => {
+        const h = el._sipRows({ sip_call_tts_engine: "tts.cloud", sip_call_tts_language: "en-GB", sip_call_tts_voice: "RyanNeural" });
+        return /Loading voices/.test(h) && /<option value="RyanNeural" selected>RyanNeural</.test(h);
+      })()],
       ["M16 payload fields still accept a custom value (free-type input, not a locked select)", /<input[^>]*type="text"[^>]*data-cfg-key="sip_call_number_field"[^>]*list="jx-dl-sip-number"/.test(offHtml) && !/<select[^>]*data-cfg-key="sip_call_number_field"/.test(offHtml)],
     );
   }
@@ -1917,7 +2087,7 @@ setTimeout(async () => {
       ["M14 visual_output toggle renders", /data-cfg-key="visual_output"/.test(offHtml)],
       ["M14 visual_output defaults OFF", /data-cfg-key="visual_output"[^>]*>OFF</.test(offHtml)],
       ["M14 visual_output reflects ON", /data-cfg-key="visual_output"[^>]*>ON</.test(onHtml)],
-      ["M14 visual_output is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="visual_output"')],
+      ["M14 visual_output renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="visual_output"')],
     );
   }
 
@@ -1929,7 +2099,7 @@ setTimeout(async () => {
       ["M15 lists toggle renders", /data-cfg-key="lists_enabled"/.test(defHtml)],
       ["M15 lists defaults ON", /data-cfg-key="lists_enabled"[^>]*>ON</.test(defHtml)],
       ["M15 lists reflects OFF", /data-cfg-key="lists_enabled"[^>]*>OFF</.test(offHtml)],
-      ["M15 lists toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="lists_enabled"')],
+      ["M15 lists toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="lists_enabled"')],
     );
   }
 
@@ -1941,7 +2111,7 @@ setTimeout(async () => {
       ["M15 timers toggle renders", /data-cfg-key="timers_enabled"/.test(defHtml)],
       ["M15 timers defaults ON", /data-cfg-key="timers_enabled"[^>]*>ON</.test(defHtml)],
       ["M15 timers reflects OFF", /data-cfg-key="timers_enabled"[^>]*>OFF</.test(offHtml)],
-      ["M15 timers toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="timers_enabled"')],
+      ["M15 timers toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="timers_enabled"')],
     );
   }
 
@@ -1958,7 +2128,7 @@ setTimeout(async () => {
       ["M15 upkeep unavailable-hours control", /data-cfg-key="upkeep_unavailable_hours"/.test(defHtml)],
       ["M15 upkeep backup-days control", /data-cfg-key="upkeep_backup_max_days"/.test(defHtml)],
       ["M15 upkeep thresholds reflect config", setHtml.includes('value="15"') && setHtml.includes('value="48"') && setHtml.includes('value="3"')],
-      ["M15 upkeep toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="upkeep_watch"')],
+      ["M15 upkeep toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="upkeep_watch"')],
     );
   }
 
@@ -1973,7 +2143,7 @@ setTimeout(async () => {
       ["M16 call announcer has urgent-callers field", /data-cfg-key="call_announce_urgent"/.test(defHtml)],
       ["M16 call announcer has sensors picker", defHtml.includes("call_announce_sensors")],
       ["M16 call announcer has caller-attr field", /data-cfg-key="call_announce_caller_attribute"/.test(defHtml)],
-      ["M16 call announcer toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="call_announcer_enabled"')],
+      ["M16 call announcer toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="call_announcer_enabled"')],
     );
   }
 
@@ -1985,7 +2155,7 @@ setTimeout(async () => {
       ["M16 visitor dialogue toggle renders", /data-cfg-key="visitor_dialogue_enabled"/.test(defHtml)],
       ["M16 visitor dialogue defaults OFF", /data-cfg-key="visitor_dialogue_enabled"[^>]*>OFF</.test(defHtml)],
       ["M16 visitor dialogue reflects ON", /data-cfg-key="visitor_dialogue_enabled"[^>]*>ON</.test(onHtml)],
-      ["M16 visitor dialogue toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="visitor_dialogue_enabled"')],
+      ["M16 visitor dialogue toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="visitor_dialogue_enabled"')],
     );
   }
 
@@ -1999,7 +2169,136 @@ setTimeout(async () => {
       ["M16 interpreter reflects ON", /data-cfg-key="interpreter_enabled"[^>]*>ON</.test(onHtml)],
       ["M16 interpreter timeout control", /data-cfg-key="interpreter_timeout_s"/.test(defHtml)],
       ["M16 interpreter timeout reflects config", onHtml.includes('value="240"')],
-      ["M16 interpreter toggle is in Fast Chat rows", el._fastChatRows({}).includes('data-cfg-key="interpreter_enabled"')],
+      ["M16 interpreter toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="interpreter_enabled"')],
+    );
+  }
+
+  // ── M21 gap 19: AI Task provider toggle is in the UI, OFF by default, with a
+  //    cloud image-provider field, and renders in the Conversation feature panel.
+  {
+    const defHtml = el._aiTaskRows({});
+    const onHtml = el._aiTaskRows({ ai_task_enabled: true, ai_task_image_provider: "openai" });
+    checks.push(
+      ["M21 AI Task toggle renders", /data-cfg-key="ai_task_enabled"/.test(defHtml)],
+      ["M21 AI Task defaults OFF", /data-cfg-key="ai_task_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M21 AI Task reflects ON", /data-cfg-key="ai_task_enabled"[^>]*>ON</.test(onHtml)],
+      ["M21 AI Task image-provider control", /data-cfg-key="ai_task_image_provider"/.test(defHtml)],
+      ["M21 AI Task image-provider reflects config", onHtml.includes('value="openai"')],
+      ["M21 AI Task toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="ai_task_enabled"')],
+    );
+  }
+
+  // ── M18 gap 10: photo input toggle is in the UI, ON by default.
+  {
+    const defHtml = el._photoChatRows({});
+    const offHtml = el._photoChatRows({ photo_chat_enabled: false });
+    checks.push(
+      ["M18 photo-input toggle renders", /data-cfg-key="photo_chat_enabled"/.test(defHtml)],
+      ["M18 photo-input defaults ON", /data-cfg-key="photo_chat_enabled"[^>]*>ON</.test(defHtml)],
+      ["M18 photo-input reflects OFF", /data-cfg-key="photo_chat_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M18 photo-input toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="photo_chat_enabled"')],
+    );
+  }
+
+  // ── M18 gap 11: network awareness toggle + sources, OFF by default.
+  {
+    const defHtml = el._networkRows({});
+    const onHtml = el._networkRows({ network_awareness_enabled: true,
+      network_finding_entities: ["binary_sensor.sentinel_new_device"],
+      network_finding_prefix: "pihole" });
+    checks.push(
+      ["M18 network toggle renders", /data-cfg-key="network_awareness_enabled"/.test(defHtml)],
+      ["M18 network defaults OFF", /data-cfg-key="network_awareness_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M18 network reflects ON", /data-cfg-key="network_awareness_enabled"[^>]*>ON</.test(onHtml)],
+      ["M18 network finding-entities picker", /data-mkey="network_finding_entities"/.test(defHtml)],
+      ["M18 network prefix control", /data-cfg-key="network_finding_prefix"/.test(defHtml)],
+      ["M18 network prefix reflects config", onHtml.includes('value="pihole"')],
+      ["M18 network toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="network_awareness_enabled"')],
+    );
+  }
+
+  // ── M18 gap 21: camera-event perception toggle + sources + dedup, OFF by default.
+  {
+    const defHtml = el._cameraEventsRows({});
+    const onHtml = el._cameraEventsRows({ camera_events_enabled: true,
+      camera_event_entities: ["event.front_door_person"],
+      camera_event_dedup_seconds: 90 });
+    checks.push(
+      ["M18 camera-events toggle renders", /data-cfg-key="camera_events_enabled"/.test(defHtml)],
+      ["M18 camera-events defaults OFF", /data-cfg-key="camera_events_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M18 camera-events reflects ON", /data-cfg-key="camera_events_enabled"[^>]*>ON</.test(onHtml)],
+      ["M18 camera-events entities picker", /data-mkey="camera_event_entities"/.test(defHtml)],
+      ["M18 camera-events dedup control", /data-cfg-key="camera_event_dedup_seconds"/.test(defHtml)],
+      ["M18 camera-events dedup reflects config", onHtml.includes('value="90"')],
+      ["M18 camera-events toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="camera_events_enabled"')],
+    );
+  }
+
+  // ── M19 gap 12: robot fleet safety guard — toggle, ON by default.
+  {
+    const defHtml = el._robotsRows({});
+    const offHtml = el._robotsRows({ robot_area_guard_enabled: false });
+    checks.push(
+      ["M19 robot guard toggle renders", /data-cfg-key="robot_area_guard_enabled"/.test(defHtml)],
+      ["M19 robot guard defaults ON", /data-cfg-key="robot_area_guard_enabled"[^>]*>ON</.test(defHtml)],
+      ["M19 robot guard reflects OFF", /data-cfg-key="robot_area_guard_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M19 robot guard renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="robot_area_guard_enabled"')],
+      ["M19 robot alerts toggle renders", /data-cfg-key="robot_alerts_enabled"/.test(defHtml)],
+      ["M19 robot alerts defaults OFF", /data-cfg-key="robot_alerts_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M19 robot alerts reflects ON", /data-cfg-key="robot_alerts_enabled"[^>]*>ON</.test(el._robotsRows({ robot_alerts_enabled: true }))],
+      ["M19 robot alerts in Devices feature panel", el._featurePanels({}).includes('data-cfg-key="robot_alerts_enabled"')],
+      ["M19 clean-when-away toggle renders", /data-cfg-key="robot_clean_when_away"/.test(defHtml)],
+      ["M19 clean-when-away defaults OFF", /data-cfg-key="robot_clean_when_away"[^>]*>OFF</.test(defHtml)],
+      ["M19 clean-when-away reflects ON", /data-cfg-key="robot_clean_when_away"[^>]*>ON</.test(el._robotsRows({ robot_clean_when_away: true }))],
+      ["M19 clean-when-away in Devices feature panel", el._featurePanels({}).includes('data-cfg-key="robot_clean_when_away"')],
+    );
+  }
+
+  // ── M19 gap 12: workshop / 3D-printer alerts — toggle + camera-check + entities, OFF by default.
+  {
+    const defHtml = el._workshopRows({});
+    const onHtml = el._workshopRows({ workshop_alerts_enabled: true, workshop_camera_check: false });
+    checks.push(
+      ["M19 workshop toggle renders", /data-cfg-key="workshop_alerts_enabled"/.test(defHtml)],
+      ["M19 workshop defaults OFF", /data-cfg-key="workshop_alerts_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M19 workshop reflects ON", /data-cfg-key="workshop_alerts_enabled"[^>]*>ON</.test(onHtml)],
+      ["M19 workshop camera-check defaults ON", /data-cfg-key="workshop_camera_check"[^>]*>ON</.test(defHtml)],
+      ["M19 workshop camera-check reflects OFF", /data-cfg-key="workshop_camera_check"[^>]*>OFF</.test(onHtml)],
+      ["M19 workshop printer-entities picker", /data-mkey="workshop_printer_entities"/.test(defHtml)],
+      ["M19 workshop toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="workshop_alerts_enabled"')],
+    );
+  }
+
+  // ── M19 gap 12: car status (default ON) + pre-conditioning suggestion (default OFF) + lead + entities.
+  {
+    const defHtml = el._carRows({});
+    const onHtml = el._carRows({ car_status_enabled: false, car_preconditioning_enabled: true, car_precondition_lead_minutes: 20 });
+    checks.push(
+      ["M19 car status toggle renders", /data-cfg-key="car_status_enabled"/.test(defHtml)],
+      ["M19 car status defaults ON", /data-cfg-key="car_status_enabled"[^>]*>ON</.test(defHtml)],
+      ["M19 car status reflects OFF", /data-cfg-key="car_status_enabled"[^>]*>OFF</.test(onHtml)],
+      ["M19 car preconditioning defaults OFF", /data-cfg-key="car_preconditioning_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M19 car preconditioning reflects ON", /data-cfg-key="car_preconditioning_enabled"[^>]*>ON</.test(onHtml)],
+      ["M19 car precondition lead control", /data-cfg-key="car_precondition_lead_minutes"/.test(defHtml)],
+      ["M19 car precondition lead reflects config", onHtml.includes('value="20"')],
+      ["M19 car entities picker", /data-mkey="car_entities"/.test(defHtml)],
+      ["M19 car toggle renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="car_status_enabled"')],
+    );
+  }
+
+  // ── M20 gap 15: household what-if — toggle (ON by default) + entity pickers + min-history.
+  {
+    const defHtml = el._whatifRows({});
+    const offHtml = el._whatifRows({ whatif_enabled: false, whatif_min_hours: 72 });
+    checks.push(
+      ["M20 what-if toggle renders", /data-cfg-key="whatif_enabled"/.test(defHtml)],
+      ["M20 what-if defaults ON", /data-cfg-key="whatif_enabled"[^>]*>ON</.test(defHtml)],
+      ["M20 what-if reflects OFF", /data-cfg-key="whatif_enabled"[^>]*>OFF</.test(offHtml)],
+      ["M20 what-if thermostat picker", /data-mkey="whatif_indoor_entity"/.test(defHtml)],
+      ["M20 what-if outdoor picker", /data-mkey="whatif_outdoor_entity"/.test(defHtml)],
+      ["M20 what-if min-history control", /data-cfg-key="whatif_min_hours"/.test(defHtml)],
+      ["M20 what-if min-history reflects config", offHtml.includes('value="72"')],
+      ["M20 what-if renders in its feature panel", el._featurePanels({}).includes('data-cfg-key="whatif_enabled"')],
     );
   }
 
@@ -2061,6 +2360,18 @@ setTimeout(async () => {
     );
   }
 
+  // ── M22 gap 20: home-administration WRITE tier toggle — OFF by default, in the
+  //    Safety/Governance section, owner-gated.
+  {
+    const defHtml = el._homeAdminRows({});
+    const onHtml = el._homeAdminRows({ home_admin_write_enabled: true });
+    checks.push(
+      ["M22 admin write toggle renders", /data-cfg-key="home_admin_write_enabled"/.test(defHtml)],
+      ["M22 admin write defaults OFF", /data-cfg-key="home_admin_write_enabled"[^>]*>OFF</.test(defHtml)],
+      ["M22 admin write reflects ON", /data-cfg-key="home_admin_write_enabled"[^>]*>ON</.test(onHtml)],
+    );
+  }
+
   // ── Governance: the one-click "enable all ready & fail-safe shadows" control
   //    renders when ready shadows are OFF, and never offers the excluded two.
   {
@@ -2117,6 +2428,189 @@ setTimeout(async () => {
       ["#747 opening Z honors custom basement z_ft (floor dropped to -9)",
         Math.abs(cLo - (-8.7)) < 0.01],
     );
+  }
+
+  // ── garage bay-door wall placement (regression: doors drifted to the REAR) ──
+  // A back yard bordering the garage's rear wall used to drag the bay doors to
+  // the back of the house, because any outdoor room counted as "the driveway"
+  // and the rear edge was tested first. A yard must not vote; only a named
+  // driveway pins a wall, and the fallbacks prefer the front.
+  {
+    const J = window.JARVIS3D;
+    const gplan = { '1f': [ { name: 'Garage', x: 0, y: 0, w: 30, d: 24 }, { name: 'Kitchen', x: 30, y: 0, w: 33, d: 24 } ] };
+    const gside = (opts) => {
+      const res = J.build(Object.assign({ plan: gplan, elements: {}, floor: 'all', garage: {} }, opts));
+      const g = res.faces.filter(f => f.cls && /gdoor/.test(f.cls));
+      if (!g.length) return 'NONE';
+      let lo = 1e9, hi = -1e9;
+      g.forEach(f => (f.p || []).forEach(p => { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }));
+      return (lo + hi) / 2 > 12 ? 'REAR' : 'FRONT';
+    };
+    checks.push(
+      ["garage: driveway front + back yard rear -> doors on FRONT",
+        gside({ outdoorRects: [ { x: 0, y: -20, w: 30, d: 20, name: 'Driveway' }, { x: 0, y: 24, w: 63, d: 25, name: 'Backyard' } ] }) === 'FRONT'],
+      ["garage: a back yard alone never pulls the bay doors to the REAR",
+        gside({ outdoorRects: [ { x: 0, y: 24, w: 63, d: 25, name: 'Backyard' } ] }) === 'FRONT'],
+      ["garage: explicit rear bay-door element still renders on the REAR",
+        gside({ elements: { '1f': [ { type: 'door', kind: 'exterior', room: 'Garage', wall: 'back', pos: 0.5, w: 16 } ] }, outdoorRects: [ { x: 0, y: 24, w: 63, d: 25, name: 'Backyard' } ] }) === 'REAR'],
+      ["garage: a rear alley driveway still renders on the REAR",
+        gside({ outdoorRects: [ { x: 0, y: 24, w: 30, d: 20, name: 'Driveway' } ] }) === 'REAR'],
+    );
+  }
+
+  // ── Tier 1 & Tier 2: live 3D weather overlay + celestial backdrop + scene grading on Residence tab ──
+  {
+    const prevTab = el._currentTab;
+    const prevFloor = el._currentFloor;
+    const prevWx = el._hass.states["weather.home"];
+    const prevSun = el._hass.states["sun.sun"];
+    try { window.localStorage.removeItem("jarvis_house3d_wx"); } catch (_) {}
+    el._house3dShowWeather = true;
+    el._currentFloor = "all";
+    el._hass.states["weather.home"] = { state: "rainy", attributes: { cloud_coverage: 85, wind_speed: 20 } };
+    el._hass.states["sun.sun"] = { state: "above_horizon", attributes: { elevation: 30, azimuth: 160 } };
+    el._currentTab = "residence";
+    el._render();
+    const scene = el.shadowRoot.getElementById("house3d-scene");
+    const wxBtn = el.shadowRoot.querySelector('.res-overlay-tog[data-overlay="weather"]');
+    const mountedRain = !!(scene && scene.querySelector(".jwx3d-back") && scene.querySelector(".jwx3d-front") &&
+      scene.hasAttribute("data-jwx-on") && scene.getAttribute("data-jwx-cond") === "rainy");
+
+    el._hass.states["weather.home"] = { state: "snowy", attributes: { cloud_coverage: 90, wind_speed: 10 } };
+    el.hass = el._hass;
+    const updatedSnow = !!(scene && scene.getAttribute("data-jwx-cond") === "snowy");
+
+    // Orbiting camera azimuth must update --jwx-sun-x immediately without weather changing
+    const prevTheta = el._house3dTheta;
+    el._house3dTheta = 0;
+    el._renderHouse3d();
+    const sunX0 = scene ? scene.style.getPropertyValue("--jwx-sun-x") : "";
+    el._house3dTheta = 90;
+    el._renderHouse3d();
+    const sunX90 = scene ? scene.style.getPropertyValue("--jwx-sun-x") : "";
+    const orbitUpdatesSun = !!(sunX0 && sunX90 && sunX0 !== sunX90);
+    el._house3dTheta = prevTheta;
+
+    // Tier 2: celestial backdrop + baked architectural palette grading (golden hour vs off)
+    el._hass.states["weather.home"] = { state: "sunny", attributes: { cloud_coverage: 5 } };
+    el._hass.states["sun.sun"] = { state: "above_horizon", attributes: { elevation: 7, azimuth: 255 } };
+    el.hass = el._hass;
+    const celGoldenOk = !!(scene && scene.getAttribute("data-jwx-mood") === "golden" &&
+      scene.querySelector(".jwx3d-celestial .jwx3d-sun-disc"));
+    const svgGraded = el.shadowRoot.querySelector("#res-iso svg")?.innerHTML || "";
+
+    let toggleOffOk = false, toggleOnOk = false, ungradedDiffers = false;
+    if (wxBtn && scene) {
+      wxBtn.click();
+      const svgPlain = el.shadowRoot.querySelector("#res-iso svg")?.innerHTML || "";
+      ungradedDiffers = !!(svgGraded && svgPlain && svgGraded !== svgPlain);
+      toggleOffOk = !wxBtn.classList.contains("active") && !scene.hasAttribute("data-jwx-on") &&
+        window.localStorage.getItem("jarvis_house3d_wx") === "0";
+      wxBtn.click();
+      toggleOnOk = wxBtn.classList.contains("active") && scene.hasAttribute("data-jwx-on") &&
+        window.localStorage.getItem("jarvis_house3d_wx") === "1";
+    }
+
+    // Tier 4: /jarvis forecast scrubber — fetched hourly forecast → scrub frames
+    let scrubShows = false, scrubSpans = false, scrubToHour = false, scrubNowBack = false;
+    {
+      const prevCW = el._hass.callWS;
+      el._hass.callWS = async (m) => {
+        if (m && m.type === "call_service" && m.domain === "weather" && m.service === "get_forecasts") {
+          return { response: { "weather.home": { forecast: [
+            { datetime: "2026-12-31T19:00:00+00:00", condition: "partlycloudy", temperature: 4, cloud_coverage: 40, wind_speed: 12, wind_speed_unit: "km/h" },
+            { datetime: "2026-12-31T20:00:00+00:00", condition: "rainy", temperature: 3, precipitation: 1.4, precipitation_unit: "mm", wind_speed: 20, wind_speed_unit: "km/h" },
+            { datetime: "2026-12-31T21:00:00+00:00", condition: "snowy", temperature: 0, precipitation: 0.8, precipitation_unit: "mm", wind_speed: 8, wind_speed_unit: "km/h" },
+          ] } } };
+        }
+        return prevCW ? prevCW(m) : null;
+      };
+      el._liveData.config.weather3d_weather_entity = "weather.home";
+      el._house3dFcEntity = null; el._house3dFcAt = 0;   // bypass the 15-min throttle for the test
+      el._syncHouse3dWeather();
+      await new Promise(r => setTimeout(r, 40));          // let the forecast fetch resolve
+      const bar = el.shadowRoot.getElementById("house3d-scrub");
+      const range = el.shadowRoot.getElementById("house3d-scrub-range");
+      scrubShows = !!(bar && !bar.hidden);
+      scrubSpans = !!(range && Number(range.max) === 3);
+      if (range) {
+        range.value = "2";
+        range.dispatchEvent(new window.Event("input", { bubbles: true }));
+        scrubToHour = el._house3dWxCtl.getScrubState().index === 2 && el._house3dWxCtl.getState().sample.condition === "rainy";
+        const nowBtn = el.shadowRoot.getElementById("house3d-scrub-now");
+        if (nowBtn) nowBtn.click();
+        scrubNowBack = el._house3dWxCtl.getScrubState().index === 0;
+      }
+      delete el._liveData.config.weather3d_weather_entity;
+      el._hass.callWS = prevCW;
+    }
+
+    el._currentTab = "dashboard";
+    el._render();
+    const cleanedOffTab = el._house3dWxCtl === null;
+
+    if (prevWx === undefined) delete el._hass.states["weather.home"]; else el._hass.states["weather.home"] = prevWx;
+    if (prevSun === undefined) delete el._hass.states["sun.sun"]; else el._hass.states["sun.sun"] = prevSun;
+    el._currentFloor = prevFloor;
+    el._currentTab = prevTab;
+
+    checks.push(
+      ["3D weather: window.JARVISWeather3D exposed", !!(window.JARVISWeather3D && typeof window.JARVISWeather3D.createStageController === "function")],
+      ["3D weather: Residence overlay toggle button present & active by default", !!(wxBtn && wxBtn.classList.contains("active"))],
+      ["3D weather: #house3d-scene mounts back/front layers and tracks rainy HA state", mountedRain],
+      ["3D weather: hass state update switches condition to snowy without full re-render", updatedSnow],
+      ["3D weather: orbiting Residence updates --jwx-sun-x immediately", orbitUpdatesSun],
+      ["3D weather (Tier 2): golden-hour celestial arc + sun disc renders in backdrop", celGoldenOk],
+      ["3D weather (Tier 2): baked scene grading tints 3D house and resets when toggled off", ungradedDiffers],
+      ["3D weather: Weather toggle disables/re-enables overlay and persists localStorage", toggleOffOk && toggleOnOk],
+      ["3D weather (Tier 4): /jarvis forecast scrubber shows once the hourly forecast loads", scrubShows],
+      ["3D weather (Tier 4): panel scrubber range spans the fetched forecast hours", scrubSpans],
+      ["3D weather (Tier 4): scrubbing to hour 2 grades the forecast condition (rainy)", scrubToHour],
+      ["3D weather (Tier 4): the Now button returns the panel scrubber to live", scrubNowBack],
+      ["3D weather: leaving Residence tab cleans up stage controller", cleanedOffTab],
+    );
+  }
+
+  // ── XSS hardening regression ────────────────────────────────────────────────
+  // Area/room names, person names and status descriptors are user/integration/
+  // entity-supplied and are interpolated into innerHTML templates (dom-name,
+  // dom-sub, status rows, presence rows). A crafted name must be HTML-escaped, or
+  // a compromised integration/device could land stored XSS in the admin panel
+  // (same class as the Logs-tab finding). Poison the live data, re-render the
+  // dashboard, and assert the raw payload never reaches the DOM.
+  {
+    const XSS = '<img src=x onerror="window.__jarvis_pwned=1">';
+    const _sDom = el._liveData.dominant;
+    const _sStatus = el._liveData.status;
+    const _sObs = el._liveData.config.observer_stats;
+    const _sTab = el._currentTab;
+    try {
+      el._liveData.dominant = { ...el._liveData.dominant, name: XSS, subtitle: XSS };
+      el._liveData.status = {
+        ...el._liveData.status,
+        observer: { state: XSS, level: "live" },
+      };
+      el._liveData.config.observer_stats = {
+        cog_presence: 1,
+        presence: [{ name: XSS, zone: XSS, gps: false, distance_km: null }],
+      };
+      el._currentTab = "dashboard";
+      el._render();
+      const xhtml = el.shadowRoot.innerHTML;
+      const rawLeaked = xhtml.includes('<img src=x onerror=');
+      const escaped = xhtml.includes('&lt;img src=x onerror=');
+      checks.push(
+        ["XSS: untrusted names/states never reach the DOM unescaped", !rawLeaked],
+        ["XSS: the crafted value is present but HTML-escaped (test not vacuous)", escaped],
+      );
+    } finally {
+      el._liveData.dominant = _sDom;
+      el._liveData.status = _sStatus;
+      if (_sObs === undefined) delete el._liveData.config.observer_stats;
+      else el._liveData.config.observer_stats = _sObs;
+      el._currentTab = _sTab;
+      el._render();
+    }
   }
 
   let ok = true;

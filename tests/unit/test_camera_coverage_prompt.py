@@ -472,7 +472,8 @@ def test_frame_context_indoor_camera_is_unchanged(cam, monkeypatch):
     _with_geometry(cam, monkeypatch)
     assert cam._frame_context(None, "camera.kitchen", True) == {
         "areas": ["Kitchen"], "hint": " This camera's view covers the Kitchen.",
-        "boundary": "", "public": [], "offsite": [], "beyond_property": False}
+        "boundary": "", "boundary_advisory": "", "public": [],
+        "offsite": [], "beyond_property": False}
 
 
 def test_frame_context_camera_not_on_the_plan_gets_the_generic_scope(cam, monkeypatch):

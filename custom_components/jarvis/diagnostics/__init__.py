@@ -29,6 +29,10 @@ _REDACT_KEYS = {
     "floor_plan_address", "floor_plan_bg", "imap_user", "imap_host",
     "step_up_pin", "memory_pgvector_dsn", "camera_listen_source",
     "camera_streams", "hazard_lat", "hazard_lon",
+    # Contact PII (phone numbers / outside-contact addresses). Not credentials,
+    # but a downloadable diagnostics dump is easy to over-share, so strip them.
+    "sip_contacts", "emergency_contacts", "sms_owner_number",
+    "sms_allowed_numbers",
 }
 
 _VALUE_REDACT_PATTERNS = (

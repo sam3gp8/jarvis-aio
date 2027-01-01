@@ -35,6 +35,12 @@ CMD_ICON:             Final = "mdi:hexagon-multiple-outline"
 CMD_WEBCOMPONENT:     Final = "jarvis-command"
 CMD_JS_FILENAME:      Final = "jarvis-command.js"
 
+# Kiosk — full-screen wall-tablet view. Hidden from the sidebar (no title /
+# icon); opened from the panel's KIOSK button or by visiting /jarvis-kiosk.
+KIOSK_URL_PATH:       Final = "jarvis-kiosk"
+KIOSK_WEBCOMPONENT:   Final = "jarvis-kiosk"
+KIOSK_JS_FILENAME:    Final = "jarvis-kiosk.js"
+
 
 def _remove_panel_if_present(hass: HomeAssistant, url_path: str) -> None:
     """Remove a frontend panel only when it is actually registered.
@@ -59,7 +65,8 @@ def _hash_file(path: str) -> str:
     try:
         import hashlib
         with open(path, "rb") as f:
-            return hashlib.sha1(f.read()).hexdigest()[:10]
+            # Not a security hash — a cache-busting fingerprint of a static asset.
+            return hashlib.sha1(f.read(), usedforsecurity=False).hexdigest()[:10]
     except Exception:
         try:
             return str(int(os.path.getmtime(path)))
@@ -70,16 +77,23 @@ def _hash_file(path: str) -> str:
 
 async def _register_one(
     hass: HomeAssistant, panel_dir: str, *,
-    webcomponent: str, url_path: str, title: str, icon: str, js_filename: str,
-) -> bool:
-    """Register a single custom panel served from the shared static dir."""
+    webcomponent: str, url_path: str, title: str | None, icon: str | None,
+    js_filename: str, config: dict | None = None,
+) -> str | None:
+    """Register a single custom panel served from the shared static dir.
+
+    ``title=None`` hides the panel from the sidebar (still reachable by URL).
+    Returns the cache-busted module URL on success, ``None`` on failure."""
     js_path = os.path.join(panel_dir, js_filename)
     if not os.path.isfile(js_path):
         _LOGGER.error("JARVIS panel: JS file not found at %s", js_path)
-        return False
+        return None
     file_hash = await hass.async_add_executor_job(_hash_file, js_path)
     module_url = f"{PANEL_STATIC_URL}/{js_filename}?v={file_hash}"
     _remove_panel_if_present(hass, url_path)
+    kwargs = {}
+    if config is not None:
+        kwargs["config"] = config
     try:
         await panel_custom.async_register_panel(
             hass,
@@ -90,20 +104,21 @@ async def _register_one(
             module_url=module_url,
             embed_iframe=False,
             require_admin=False,
+            **kwargs,
         )
         _LOGGER.info("JARVIS panel registered: /%s", url_path)
-        return True
+        return module_url
     except ValueError:
         _LOGGER.debug("JARVIS panel /%s already registered (idempotent)", url_path)
-        return True
+        return module_url
     except Exception as exc:
         _LOGGER.error("JARVIS panel registration failed (/%s): %s", url_path, exc)
-        return False
+        return None
 
 
 async def async_register_panel(hass: HomeAssistant) -> bool:
     """
-    Register the JARVIS sidebar panel.
+    Register the JARVIS sidebar panel and hidden /jarvis-kiosk route.
 
     Returns True on success, False on error.
     Uses panel_custom.async_register_panel which handles idempotency
@@ -134,21 +149,34 @@ async def async_register_panel(hass: HomeAssistant) -> bool:
 
     # Single combined panel: the JARVIS Command Center (dashboard + cameras +
     # 3D residence + settings + logs all in one).
-    main_ok = await _register_one(
+    main_url = await _register_one(
         hass, panel_dir,
         webcomponent=PANEL_WEBCOMPONENT, url_path=PANEL_URL_PATH,
         title=PANEL_TITLE, icon=PANEL_ICON, js_filename=PANEL_JS_FILENAME,
     )
-    return main_ok
+    if main_url is None:
+        return False
+
+    # Kiosk: hidden full-screen wall-tablet view. It lazy-loads the main panel
+    # module (passed via config) for the shared 3D residence engine. A kiosk
+    # failure is logged inside _register_one but never fails the main panel.
+    await _register_one(
+        hass, panel_dir,
+        webcomponent=KIOSK_WEBCOMPONENT, url_path=KIOSK_URL_PATH,
+        title=None, icon=None, js_filename=KIOSK_JS_FILENAME,
+        config={"panel_module_url": main_url},
+    )
+    return True
 
 
 def async_unregister_panel(hass: HomeAssistant) -> None:
-    """Unregister the panel on entry unload. Best-effort, errors non-fatal."""
+    """Unregister the panels on entry unload. Best-effort, errors non-fatal."""
     panels = hass.data.get(getattr(frontend, "DATA_PANELS", "frontend_panels")) or {}
-    if PANEL_URL_PATH not in panels:
-        return
-    try:
-        frontend.async_remove_panel(hass, PANEL_URL_PATH)
-        _LOGGER.info("JARVIS panel unregistered")
-    except Exception as exc:
-        _LOGGER.debug("JARVIS panel /%s unregister note: %s", PANEL_URL_PATH, exc)
+    for url_path in (PANEL_URL_PATH, KIOSK_URL_PATH):
+        if url_path not in panels:
+            continue
+        try:
+            frontend.async_remove_panel(hass, url_path)
+            _LOGGER.info("JARVIS panel /%s unregistered", url_path)
+        except Exception as exc:
+            _LOGGER.debug("JARVIS panel /%s unregister note: %s", url_path, exc)

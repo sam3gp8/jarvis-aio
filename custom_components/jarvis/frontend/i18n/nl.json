@@ -1322,5 +1322,9 @@
   "Answer my texts": "Mijn sms'jes beantwoorden",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Beantwoordt sms'jes van mijn nummer en de goedgekeurde nummers hieronder. Alleen antwoorden: per sms verandert er niets in huis. Ongeveer eens per minuut gecontroleerd.",
   "Other approved numbers": "Andere goedgekeurde nummers",
-  "Comma-separated. Only these and my number get replies.": "Gescheiden door komma's. Alleen deze en mijn nummer krijgen antwoord."
+  "Comma-separated. Only these and my number get replies.": "Gescheiden door komma's. Alleen deze en mijn nummer krijgen antwoord.",
+  "↑↓ Floors": "↑↓ Verdiepingen",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Toon andere verdiepingen als gestippelde omlijningen (rood = onder, geel = boven) — klik om te wisselen",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Andere verdiepingen getoond als gestippelde omlijningen (rood onder / geel boven)",
+  "Other-storey outlines hidden": "Omlijningen van andere verdiepingen verborgen"
 }

@@ -85,7 +85,9 @@ def _load_secrets(path: Path) -> tuple[dict, str]:
     try:
         import yaml  # PyYAML ships with Home Assistant core
         with open(path) as f:
-            data = yaml.load(f, Loader=_secrets_loader())  # noqa: S506 — SafeLoader subclass
+            # _secrets_loader() is a SafeLoader subclass (it only adds HA's
+            # !secret/!include tags), so this is a safe load despite the API name.
+            data = yaml.load(f, Loader=_secrets_loader())  # noqa: S506  # nosec B506
     except Exception as exc:  # yaml.YAMLError, OSError, UnicodeDecodeError, …
         # Log the position and the problem only: str(exc) quotes the offending
         # line, and in this file that line may hold a credential.
@@ -465,12 +467,16 @@ def set_secret_sync(key: str, value, path: Path | None = None) -> bool:
         text = path.read_text() if path.exists() else ""
         new_text = _upsert_secret_line(text, key, value)
         if path.exists():
-            shutil.copy2(str(path), str(path) + ".jarvis.bak")
+            backup = str(path) + ".jarvis.bak"
+            shutil.copy2(str(path), backup)
+            os.chmod(backup, 0o600)
         fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".secrets-", suffix=".tmp")
         try:
+            os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w") as f:
                 f.write(new_text)
             os.replace(tmp, str(path))
+            os.chmod(path, 0o600)
             _reset_secrets_cache()   # written file — next read must be fresh
         finally:
             if os.path.exists(tmp):

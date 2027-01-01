@@ -118,6 +118,41 @@ def _match_camera(by_floor, area_name) -> Optional[str]:
     return None
 
 
+def _covered_rooms(by_floor, entity_id) -> list:
+    """Lowercased room names the floor plan says ``entity_id``'s FOV covers
+    (its ``coverage.covered``). Pure — no hass/config, for testability."""
+    ent = str(entity_id or "").strip().lower()
+    if not ent:
+        return []
+    for _floor, cams in (by_floor or {}).items():
+        for cam in (cams or []):
+            if str(cam.get("entity") or "").strip().lower() != ent:
+                continue
+            covered = (cam.get("coverage") or {}).get("covered") or []
+            return [str(r).strip().lower() for r in covered if str(r).strip()]
+    return []
+
+
+def covered_rooms_for_camera(hass, entity_id) -> list:
+    """The rooms the floor plan says this camera's field of view covers, lowercased
+    (from the saved ``floor_plan_cameras`` coverage). Lets presence attribution tell
+    an AMBIGUOUS camera — one whose FOV spans more than one room (e.g. a camera that
+    looks across an open doorway into the next room, like Sam's dining-room camera
+    that also sees the living room) — from a camera that frames a single room, so the
+    floor plan, not the camera's mounting area, decides which room a sighting counts
+    for. ``[]`` when the camera is not on the floor plan or nothing is configured.
+    Never raises."""
+    try:
+        if not entity_id:
+            return []
+        from . import jarvis_config
+        raw = jarvis_config.get("floor_plan_cameras", {})
+        by_floor = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        return _covered_rooms(by_floor, entity_id)
+    except Exception:
+        return []
+
+
 def camera_for_area(hass, area_name) -> Optional[str]:
     """The camera entity that best covers the given area/room, from the saved
     floor-plan camera coverage. Lets intrusion confirm a person via a camera in an

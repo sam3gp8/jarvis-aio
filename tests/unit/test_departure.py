@@ -121,7 +121,7 @@ async def test_uses_oss_travel_for_located_event(cog, cal, fake_hass, load, monk
     monkeypatch.setattr(cog, "_current_origin", lambda hass: (40.0, -75.0))
     travel = load("travel")
 
-    async def _tm(hass, origin, dest, osrm_url=None):
+    async def _tm(hass, origin, dest, osrm_url=None, nominatim_url=None, local_only=False):
         return 45.0                                # OSS says 45 min drive
     monkeypatch.setattr(travel, "travel_minutes", _tm)
     # lead = 45 + 5 = 50 → event in 40 → leave 10 min ago → alert via OSS routing
@@ -137,7 +137,7 @@ async def test_no_oss_call_without_location(cog, cal, fake_hass, load, monkeypat
     travel = load("travel")
     called = {"n": 0}
 
-    async def _tm(hass, origin, dest, osrm_url=None):
+    async def _tm(hass, origin, dest, osrm_url=None, nominatim_url=None, local_only=False):
         called["n"] += 1
         return 45.0
     monkeypatch.setattr(travel, "travel_minutes", _tm)

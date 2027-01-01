@@ -241,7 +241,7 @@ from fakes import FakeHass, FakeProvider  # noqa: E402
 # stub and `monkeypatch.setattr("jc.<name>.x", …)` re-imports and re-binds cleanly.
 # Deliberately narrow: a blanket unload of every `jc.*` sibling would reset modules
 # other tests rely on being cached across the session.
-_JC_PER_TEST_RESET = ("jarvis_config", "ha_secrets", "paths")
+_JC_PER_TEST_RESET = ("jarvis_config", "ha_secrets", "paths", "driving_mode")
 
 
 @pytest.fixture(autouse=True)

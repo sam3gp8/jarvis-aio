@@ -216,6 +216,9 @@ _TEMPLATES = {
         "goodnight_scene": "Goodnight, {h}. {name} activated. Rest well.",
         "goodnight_summary": ("Goodnight, {h}. {n} {noun} off, all locks secured. "
                               "Rest well."),
+        "goodnight_summary_lock_warn": ("Goodnight, {h}. {n} {noun} off, but I "
+                                        "couldn't secure every lock — please check "
+                                        "before sleeping."),
         "offline_notfound": ("I couldn't find a device matching '{name}', {h}, and "
                              "I'm offline so I can't do a deeper search right now. "
                              "Try the exact device name."),
@@ -302,6 +305,9 @@ _TEMPLATES = {
         "goodnight_scene": "Gute Nacht, {h}. {name} aktiviert. Schlafen Sie gut.",
         "goodnight_summary": ("Gute Nacht, {h}. {n} {noun} aus, alle Schlösser "
                               "gesichert. Schlafen Sie gut."),
+        "goodnight_summary_lock_warn": ("Gute Nacht, {h}. {n} {noun} aus, aber ich "
+                                        "konnte nicht alle Schlösser sichern — bitte "
+                                        "vor dem Schlafen prüfen."),
         "offline_notfound": ("Ich konnte kein Gerät finden, das zu '{name}' passt, "
                              "{h}, und ich bin offline, kann also gerade nicht "
                              "tiefer suchen. Versuchen Sie den genauen "

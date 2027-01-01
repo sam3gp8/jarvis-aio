@@ -42,3 +42,15 @@ def test_no_runtime_equals_effective_config(jc, load, monkeypatch):
     monkeypatch.setattr(jc, "get_all", lambda: {"a": "1"})
     entry = _Entry(options={"b": "2"})
     assert jc.effective_config_with_runtime(entry, None) == {"a": "1", "b": "2"}
+
+
+def test_cleared_directive_in_runtime_persists(jc, load, monkeypatch):
+    # issue #822: clearing the custom directive writes "" to the panel-live
+    # runtime_config; for a clearable key that must win over the stale entry
+    # value, so the merged config the subsystems act on sees the clear.
+    _passthrough_secrets(jc, load, monkeypatch)
+    monkeypatch.setattr(jc, "get_all", lambda: {})
+    entry = _Entry(options={"directive": "old directive"})
+    cfg = jc.effective_config_with_runtime(entry, {"directive": "", "blank": ""})
+    assert cfg["directive"] == ""             # cleared via runtime_config wins
+    assert "blank" not in cfg                 # a non-clearable blank is still skipped

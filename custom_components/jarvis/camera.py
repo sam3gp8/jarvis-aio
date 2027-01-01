@@ -932,6 +932,8 @@ async def _fetch_frigate_image(
         base_url = "http://127.0.0.1:8123"
 
     camera = _frigate_camera_name(entity_id)
+    if crop and (_EVENT_CACHE.get(entity_id) or {}).get("label", "person") != "person":
+        return None   # the last event was a car or a pet, not the person wanted
 
     async def _grab(url: str) -> Optional[bytes]:
         try:
@@ -1601,11 +1603,13 @@ def _frame_context(hass: HomeAssistant, entity_id: str, scoped: bool) -> dict:
             own, off = camera_view.areas_in_view(view)
             public = list(view.get("public") or [])
             boundary = camera_view.briefing(view)
+            advisory = camera_view.boundary_advisory(view)
             beyond = bool(view.get("beyond"))
             hint = " " + boundary
             if beyond:
                 hint += _VISION_SCOPE_HINT if scoped else _VISION_PLACE_HINT
             return {"areas": own + public, "hint": hint, "boundary": boundary,
+                    "boundary_advisory": advisory,
                     "public": public,
                     "offsite": [a for a in off if a not in public],
                     "beyond_property": beyond}
@@ -1617,7 +1621,8 @@ def _frame_context(hass: HomeAssistant, entity_id: str, scoped: bool) -> dict:
     # ask the model not to adopt the street's or a neighbour's contents.
     if scoped and _camera_is_indoor(hass, entity_id) is not True:
         hint += _VISION_SCOPE_GENERIC
-    return {"areas": covered, "hint": hint, "boundary": "", "public": public,
+    return {"areas": covered, "hint": hint, "boundary": "",
+            "boundary_advisory": "", "public": public,
             "offsite": [], "beyond_property": bool(public)}
 
 
@@ -1996,9 +2001,13 @@ def _recognition_hint(hass: HomeAssistant, entity_id: str) -> str:
         # best-effort LLM matcher does name a resident here: two independent signals
         # agree, so steer the model off a false stranger call. Narration only — it
         # never stands an intrusion alert down (resident_present ignores the guess
-        # cache). Gated on the opt-in llm_face_recognition flag.
+        # cache). Gated on the opt-in llm_face_recognition flag, AND never when the
+        # home is armed away: a declared-empty home must not have its stranger call
+        # softened by a best-effort guess that could mis-name an intruder as a
+        # resident (the trusted Tier 1/1b matches above may still name a confirmed
+        # resident; only this guess tier is suppressed, like the Tier-3 guard).
         try:
-            if _cfg_opt(hass, "llm_face_recognition", False):
+            if _cfg_opt(hass, "llm_face_recognition", False) and not _armed_away(hass):
                 live_person = None
                 try:
                     dets = _frigate_detections(hass, entity_id)
@@ -2171,6 +2180,12 @@ async def async_analyze_camera(
     _frame = _frame_context(hass, entity_id, _scoped)
     cov_rooms, cov_hint = _frame["areas"], _frame["hint"]
     beyond_property = _frame["beyond_property"]
+    # Advisory boundary note (static plan geometry) — prompt text only; it
+    # never gates or suppresses anything, it just helps the model place
+    # what it sees relative to the property line.
+    _adv = _frame.get("boundary_advisory") or ""
+    if _adv:
+        cov_hint = cov_hint + " " + _adv
     # Ground the vision pass against Frigate's actual detections + a low-light
     # caution, so IR shadows/objects aren't reported as people (v7.92.0).
     frigate_dets = _frigate_detections(hass, entity_id)
@@ -2265,20 +2280,26 @@ async def async_analyze_camera(
                         _frig_person = bool(frigate_dets.get("person"))
                 except Exception:
                     _frig_person = None
+                # A whole frame, not the clip's contact sheet: tiles shrink faces.
+                _face_b64 = (base64.b64encode(frame_bytes[len(frame_bytes) // 2]).decode()
+                             if is_clip else images_b64[0])
                 _run_inline = (not _has_tier1) and (
                     _rec2.has_graduated_llm_residents()
                     or _rec2.frigate_person_recent(hass, entity_id, live_hint=_frig_person))
                 if _run_inline:
                     try:
+                        # Shielded: a local model often needs longer than this
+                        # reply can wait, and its guess is still worth keeping.
                         _tier2_match = await asyncio.wait_for(
-                            llm_recognition.identify_and_store(
-                                hass, images_b64[0], entity_id),
+                            asyncio.shield(hass.async_create_task(
+                                llm_recognition.identify_and_store(
+                                    hass, _face_b64, entity_id))),
                             timeout=4.0)
                     except Exception:
                         _tier2_match = None   # fail open — never stall analysis
                 elif not _has_tier1:
                     hass.async_create_task(
-                        llm_recognition.identify_and_store(hass, images_b64[0], entity_id))
+                        llm_recognition.identify_and_store(hass, _face_b64, entity_id))
         except Exception:
             pass
     except Exception as exc:
@@ -2338,7 +2359,9 @@ async def async_analyze_camera(
                 and _mentions_person(analysis)):
             from . import recognition as _rec_unknown
             hass.async_create_task(
-                _rec_unknown.capture_unknown_snapshot(hass, entity_id, images_b64[0]))
+                _rec_unknown.capture_unknown_snapshot(
+                    hass, entity_id,
+                    base64.b64encode(frame_bytes[len(frame_bytes) // 2]).decode()))
     except Exception:
         pass
     rsn_provider = _cfg_opt(hass, "camera_reasoning_provider", "groq") or "groq"
@@ -2361,7 +2384,12 @@ async def async_analyze_camera(
     except Exception:
         _presence_line = ""
     try:
-        _recog_line = recognition_context_string(hass) if _RECOGNITION_AVAILABLE else ""
+        # Armed away ⇒ no LLM guesses in the reasoning context either (only
+        # trusted recognitions), so a declared-empty home's stranger call isn't
+        # softened by a best-effort match. Mirrors the _recognition_hint guard.
+        _recog_line = (recognition_context_string(
+            hass, include_guesses=not _armed_away(hass))
+            if _RECOGNITION_AVAILABLE else "")
     except Exception:
         _recog_line = ""
     # A soft, clearly-labelled LLM identity for the reasoning step so a known
@@ -2372,12 +2400,18 @@ async def async_analyze_camera(
     try:
         from . import recognition as _rec3
         _soft = None
-        if _tier2_match:
+        from . import face_roster as _roster3
+        # A guess must never soften the reasoning step when the home is armed away
+        # (declared empty) — the stranger call stands. Trusted recognition still
+        # flows via recognition_context_string above. Mirrors the _recognition_hint
+        # Tier-2 armed-away guard so both narration paths agree.
+        _armed = _armed_away(hass)
+        if (not _armed) and _tier2_match and _roster3.is_resident(_tier2_match.get("name", "")):
             _mc = float(_tier2_match.get("confidence", 0) or 0)
             if _mc >= 75.0 and _rec3.is_llm_graduated(_tier2_match.get("name", "")):
                 _soft = (f"LLM face matcher (graduated) identifies household resident "
                          f"'{_tier2_match.get('name', '')}' (~{_mc:.0f}%)")
-        if _soft is None:
+        if _soft is None and not _armed:
             _live = (bool(frigate_dets.get("person"))
                      if isinstance(frigate_dets, dict) else None)
             _corro = _rec3.corroborated_identity(hass, entity_id,
@@ -2613,6 +2647,7 @@ def _handle_frigate_event(hass: HomeAssistant, event: Event) -> None:
 
             _EVENT_CACHE[entity_id] = {
                 "event_id": event_id,
+                "label": str(after.get("label") or ""),
                 "device_id": camera_name,
                 "ts": datetime.now(timezone.utc).replace(tzinfo=None),
                 "source": "frigate",

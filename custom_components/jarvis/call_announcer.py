@@ -178,15 +178,22 @@ async def handle_ringing(hass, *, caller: Optional[str], honorific: str,
 
         if announce is None:
             from .tts_helper import async_announce as announce
-        await announce(hass, text, tts_entity, speakers)
+        # async_announce returns a delivery bool: False when there is no working
+        # speaker/TTS engine or every target failed, so nothing was played. Don't
+        # report a silent non-delivery as a success (cf. #595 in notify_queue;
+        # relay.py checks `if not delivered`).
+        spoke = bool(await announce(hass, text, tts_entity, speakers))
         try:
             from . import output_gate
             output_gate.record_announcement(
                 entity_id="call_announcer", category="call",
                 urgency=("critical" if urgent else "high"), message=text,
-                was_spoken=True)
+                was_spoken=spoke)
         except Exception:
             pass
+        if not spoke:
+            return {"announced": False, "caller": (caller or ""), "urgent": urgent,
+                    "reason": "not_delivered"}
         return {"announced": True, "caller": (caller or ""), "urgent": urgent,
                 "reason": reason}
     except Exception as exc:
@@ -224,6 +231,7 @@ def async_setup_listener(hass, *, honorific_getter, tts_getter, speakers_getter)
                      "(set call_announce_sensors).")
         return lambda: None
 
+    from homeassistant.core import callback
     from homeassistant.helpers.event import async_track_state_change_event
 
     async def _fire(new_state):
@@ -232,6 +240,11 @@ def async_setup_listener(hass, *, honorific_getter, tts_getter, speakers_getter)
             hass, caller=caller, honorific=honorific_getter(),
             tts_entity=tts_getter(), speakers=speakers_getter())
 
+    # @callback: a state-change listener that only schedules a coroutine
+    # (hass.async_create_task) must run on the event loop. A plain def is
+    # dispatched to an executor thread, where async_create_task trips HA's
+    # thread-safety guard and the announcement never fires (HA 2026.x).
+    @callback
     def _cb(event):
         try:
             new = event.data.get("new_state")

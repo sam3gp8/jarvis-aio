@@ -141,11 +141,53 @@ _COMMAND_VERBS = {
     # Italian
     "accendi", "spegni", "apri", "chiudi", "attiva", "disattiva", "suona",
     "blocca", "metti",
+    # #865: #554 added device-CONTROL verbs but not the REQUEST/INFO imperatives
+    # people use to ask for a briefing/status (the English set already has
+    # tell/show/give/list/check/read/announce/remind/ignore). Without their
+    # localized forms, a real request in another language carried no positive
+    # signal and was dropped by the STRICT gate (media nearby / quiet hours) as
+    # ambient — the reported "Gib mir … einen Briefing" / "Ignoriere die Uhrzeit".
+    # First-word only, like the rest of the set, so it stays bounded.
+    # German request/info
+    "gib", "ignoriere", "ignorier", "sag", "sage", "erzähle", "erzähl",
+    "zeig", "lies", "lese", "nenne", "nenn", "liste", "prüfe", "prüf",
+    "checke", "erinnere", "erinner", "wecke", "weck", "beende", "spiel",
+    "setze", "setz", "hol", "hole", "suche", "such", "finde", "melde",
+    "berichte", "fasse", "fass", "überprüfe", "gib's",
+    # French request/info (incl. common enclitic-pronoun imperatives)
+    "donne", "donne-moi", "dis", "dis-moi", "montre", "montre-moi", "liste",
+    "vérifie", "lis", "rappelle", "raconte", "raconte-moi", "cherche", "trouve",
+    # Spanish request/info (incl. enclitic forms)
+    "da", "dame", "di", "dime", "muestra", "muéstrame", "lista", "comprueba",
+    "revisa", "lee", "recuerda", "recuérdame", "cuenta", "cuéntame", "busca",
+    "encuentra", "ignora", "informa",
+    # Italian request/info (incl. enclitic forms)
+    "dai", "dammi", "dimmi", "mostra", "mostrami", "elenca", "controlla",
+    "verifica", "leggi", "ricorda", "ricordami", "racconta", "raccontami",
+    "cerca", "trova", "fammi",
 }
 _QUESTION_STARTS = {
     "what", "what's", "whats", "when", "when's", "where", "where's", "who",
     "who's", "why", "how", "how's", "is", "are", "can", "could", "would",
     "should", "do", "does", "did", "will", "whose", "which",
+    # #865: localized question words so a genuine non-English question (e.g.
+    # "Wie ist der Zustand des Hauses?") still passes the STRICT gate. First
+    # word only, like the English set.
+    # German
+    "was", "wann", "wo", "wer", "warum", "wieso", "weshalb", "wie", "ist",
+    "sind", "war", "kann", "kannst", "könnt", "könnte", "könntest", "soll",
+    "sollst", "sollte", "wird", "wirst", "würde", "würdest", "hast", "habt",
+    "hat", "gibt", "welche", "welcher", "welches", "wen", "wem",
+    # French
+    "que", "quoi", "quand", "où", "qui", "pourquoi", "comment", "quel",
+    "quelle", "quels", "quelles", "combien", "est", "sont", "peux", "peut",
+    "pourrais", "dois",
+    # Spanish
+    "qué", "cuándo", "dónde", "quién", "cómo", "cuál", "cuáles", "cuánto",
+    "cuánta", "cuántos", "está", "están", "puedes", "puede", "hay",
+    # Italian
+    "che", "cosa", "quando", "dove", "chi", "perché", "come", "quale",
+    "quali", "quanto", "qual", "è", "sono", "puoi", "può",
 }
 # Device/control nouns that signal a genuine home command. Deliberately EXCLUDES
 # bare room names (basement, kitchen…) — those appear in ambient speech too, and
@@ -156,6 +198,30 @@ _DOMAIN_KEYWORDS = {
     "cooling", "alarm", "scene", "fan", "blinds", "shades", "cover", "curtains",
     "volume", "plug", "outlet", "sensor", "camera", "climate", "brightness",
     "weather", "sump", "dehumidifier", "washer", "dryer", "thermostat",
+    # #865: localized device/control nouns (parity with the English set) so a
+    # non-English command that names a device anywhere in the sentence passes
+    # the STRICT gate, matching how the English nouns already behave.
+    # German
+    "licht", "lichter", "lampe", "lampen", "tür", "türen", "fenster",
+    "schloss", "schlösser", "heizung", "temperatur", "klima", "alarm",
+    "kamera", "kameras", "rollladen", "rollläden", "jalousie", "jalousien",
+    "steckdose", "steckdosen", "lüfter", "ventilator", "szene", "szenen",
+    "wetter", "helligkeit", "lautstärke", "thermostat",
+    # French
+    "lumière", "lumières", "lampe", "porte", "portes", "fenêtre", "fenêtres",
+    "serrure", "chauffage", "température", "climatisation", "alarme", "caméra",
+    "volet", "volets", "store", "stores", "prise", "ventilateur", "scène",
+    "météo", "luminosité",
+    # Spanish
+    "luz", "luces", "lámpara", "puerta", "puertas", "ventana", "ventanas",
+    "cerradura", "calefacción", "temperatura", "clima", "alarma", "cámara",
+    "persiana", "persianas", "enchufe", "ventilador", "escena", "tiempo",
+    "brillo", "volumen",
+    # Italian
+    "luce", "luci", "lampada", "porta", "porte", "finestra", "finestre",
+    "serratura", "riscaldamento", "temperatura", "allarme", "telecamera",
+    "tapparella", "tapparelle", "presa", "ventilatore", "scena", "meteo",
+    "luminosità",
 }
 _FILLER = {
     # Pure discourse markers / sentence fragments that are NEVER a valid
@@ -657,6 +723,84 @@ class JarvisAgent(conversation.ConversationEntity):
         except Exception as exc:
             _LOGGER.debug("JARVIS: satellite speaker lookup error: %s", exc)
         return None
+
+    def _routes_to_separate_speaker(self, device_id: str | None) -> bool:
+        """True when a voice turn from ``device_id`` would route its reply to a
+        SEPARATE, reachable speaker — a ``satellite_pairings`` target, or a real
+        speaker in the satellite's area that isn't the mic box itself (see
+        ``audio_routing.reply_target``).
+
+        When that's so, the reply must play the WHOLE answer on that speaker (the
+        Cast path in the reply block), NOT stream into HA's chat log. A streamed
+        reply is spoken by HA's pipeline on the MIC satellite, so on a
+        separate-speaker setup it comes out of the little ESP box instead of the
+        owner's paired room speaker — the reported "it routed to the satellite,
+        not the designated speaker" silence. Mirrors the reply block's pairing
+        lookup so the two agree. Never raises; False on any trouble (then the
+        normal streaming / pipeline delivery decides as before)."""
+        if not device_id:
+            return False
+        try:
+            from .audio_routing import reply_target
+            sat_pairings = None
+            try:
+                import json as _json
+                _data = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {})
+                _rc = _data.get("runtime_config", {}) if isinstance(_data, dict) else {}
+                _raw = _rc.get("satellite_pairings")
+                if _raw:
+                    _parsed = _json.loads(_raw) if isinstance(_raw, str) else _raw
+                    if isinstance(_parsed, dict) and _parsed:
+                        sat_pairings = _parsed
+            except Exception:
+                pass
+            speaker = reply_target(
+                self.hass, device_id=device_id, satellite_pairings=sat_pairings)
+            if not speaker or speaker.startswith("assist_satellite."):
+                return False
+            st = self.hass.states.get(speaker)
+            return st is not None and st.state not in ("unavailable", "unknown")
+        except Exception as exc:
+            _LOGGER.debug("reply-route probe failed: %s", exc)
+            return False
+
+    async def _push_confirm_prompt(self, proposal, text: str) -> None:
+        """Best-effort actionable Yes/No push for a pending owner confirmation
+        (#857). Off unless ``confirm_push_actions`` is on and a notify service is
+        configured. Never raises: the spoken/typed yes is always the fallback, so
+        any failure here just means the owner answers in the conversation."""
+        try:
+            if not bool(self._opt("confirm_push_actions", False)):
+                return
+            notify_svc = str(self._opt("notify_service", "") or "").strip()
+            if not notify_svc or "." not in notify_svc:
+                return
+            from . import owner_confirm
+            domain, service = notify_svc.split(".", 1)
+            await self.hass.services.async_call(
+                domain, service,
+                {
+                    "title": "JARVIS — confirm?",
+                    "message": str(text),
+                    "data": {
+                        "tag": owner_confirm.CONFIRM_TAG,
+                        "actions": [
+                            {"action": owner_confirm.action_name("yes", proposal.token),
+                             "title": "Yes"},
+                            {"action": owner_confirm.action_name("no", proposal.token),
+                             "title": "No"},
+                        ],
+                    },
+                },
+                blocking=False,
+            )
+            try:
+                from .websocket import jarvis_log
+                jarvis_log("CONFIRM", "actionable push sent: %s" % (proposal.label[:60],))
+            except Exception:
+                pass
+        except Exception as exc:
+            _LOGGER.debug("Owner-confirm push failed: %s", exc)
 
     def _tts_entity(self) -> str | None:
         return resolve_tts_entity(self.hass, self._opt(CONF_TTS_ENGINE, DEFAULT_TTS_ENGINE))
@@ -1247,7 +1391,12 @@ class JarvisAgent(conversation.ConversationEntity):
         await self._maybe_seed_history(cid, history)
 
         history.append({"role": "user", "content": user_input.text})
-        save_message("user", user_input.text, device_id=cid)
+        # Blocking SQLite write — off the event loop, like the assistant-message
+        # save below and the memory writes just after (HA flags sync DB I/O on the
+        # loop).
+        await self.hass.async_add_executor_job(
+            save_message, "user", user_input.text, cid,
+        )
 
         # #M2/#M3: resolve the standardized requester once before memory &
         # knowledge recall so unknown/contested speakers stay restricted to
@@ -1322,10 +1471,15 @@ class JarvisAgent(conversation.ConversationEntity):
 
         # v5.9.07: Proactive offer yes/no — resolved before main pipeline.
         offer_reply = None
+        from . import owner_confirm
+        _speaker = owner_confirm.Speaker.of(cid, user_input)
         try:
             from . import cognitive_core
             pending = cognitive_core.get_pending_offer()
             if pending:
+                # This message answers the offer, the newer question, so it can't
+                # also answer an action JARVIS asked about earlier.
+                owner_confirm.discard(_speaker)
                 low = user_input.text.strip().lower()
                 affirm = low in ("yes", "yes please", "yeah", "yep", "sure",
                                  "do it", "go ahead", "please do", "okay", "ok",
@@ -1349,6 +1503,8 @@ class JarvisAgent(conversation.ConversationEntity):
                                 " (A couple more times and I'll handle this "
                                 "automatically.)"
                             )
+                    elif res.get("reason") == "stale_state":
+                        offer_reply = f"That's already taken care of, {honorific}."
                     else:
                         offer_reply = f"I wasn't able to complete that, {honorific}."
                     jarvis_log("OFFER", f"accepted: {offer_reply[:60]}")
@@ -1457,6 +1613,34 @@ class JarvisAgent(conversation.ConversationEntity):
         except Exception as _bi_exc:
             _LOGGER.debug("barge-in check failed: %s", _bi_exc)
 
+        # ── Answer-the-phone safety ───────────────────────────────────────
+        # A VoIP/SIP call turn (#554) is a caller whose identity is NOT
+        # verified — anyone who dials the household's number reaches JARVIS.
+        # Gate what such a caller may do from the owner's switches (all default
+        # OFF, see call_policy): decline unless answering is enabled, then
+        # withhold household context AND tools unless the owner has opted a
+        # caller into hearing status / controlling devices. All of this is
+        # scoped to _is_call, so a normal in-home turn is byte-for-byte
+        # unchanged (the flags below stay at their no-op defaults).
+        _call_tools = None       # None = unrestricted (control / non-call)
+        _call_minimal = False    # True = withhold household context from the prompt
+        _call_skip_local = False # True = don't run the local engine on this turn
+        _call_directive = None   # extra agent directive for the call tier
+        if _is_call:
+            from . import call_policy
+            _cp = call_policy.resolve(self.hass)
+            if _cp.mode == "off":
+                jarvis_log("CALL", "answer_calls is off — declining the call turn")
+                ir = intent.IntentResponse(language=user_input.language)
+                ir.async_set_speech(call_policy.DECLINE_TEXT)
+                return conversation.ConversationResult(
+                    response=ir, conversation_id=cid)
+            _call_tools = _cp.allowed_tools
+            _call_minimal = _cp.minimal_context
+            _call_skip_local = _cp.skip_local
+            _call_directive = _cp.persona_note or None
+            jarvis_log("CALL", f"answering a call in '{_cp.mode}' mode")
+
         try:
             # v5.7.00: Local engine is PRIMARY. Complexity scoring decides
             # whether to escalate to LLM. Handles 95%+ of requests at zero
@@ -1477,11 +1661,26 @@ class JarvisAgent(conversation.ConversationEntity):
             # language resolution, so a German command is confirmed in German even
             # when JARVIS's output_language is Auto and the system is English.
             _req_lang = getattr(user_input, "language", None)
-            local_result = None if _direct else await try_local(
+            # The user's answer to "shall I go ahead?" from the previous turn. A
+            # plain yes runs the action exactly as it was described; the model has
+            # no part in it. Any other message drops it.
+            _agreed = owner_confirm.take_reply(
+                _speaker, user_input.text, _turn_requester)
+            # A restricted call (safe/info) never runs the local engine either: it
+            # can actuate a deterministic command or answer a household query, both
+            # off-limits to an unverified caller.
+            local_result = None if (_direct or _agreed or _call_skip_local) else await try_local(
                 self.hass, user_input.text, honorific, lang=_req_lang,
                 device_id=getattr(user_input, "device_id", None))
 
-            if local_result and local_result.handled:
+            if _agreed:
+                from .agent import requester_scope
+                with requester_scope(_turn_requester):
+                    _ok, response_text = await _agreed.run()
+                jarvis_log("CONFIRM", "%s agreed to: %s (%s)" % (
+                    _agreed.turn.subject or "unidentified speaker",
+                    _agreed.label[:80], "done" if _ok else "failed"))
+            elif local_result and local_result.handled:
                 response_text = local_result.text
                 _LOGGER.info("JARVIS local: %s", response_text[:100])
                 jarvis_log("LOCAL", f"handled: {response_text[:80]}")
@@ -1493,13 +1692,20 @@ class JarvisAgent(conversation.ConversationEntity):
                 from . import connectivity
                 if not connectivity.allow_request():
                     jarvis_log("OFFLINE", f"LLM down — local salvage: {user_input.text[:60]}")
-                    salvage = await try_local(
+                    salvage = None if _call_skip_local else await try_local(
                         self.hass, user_input.text, honorific, force=True,
                         lang=_req_lang
                     )
                     if salvage and salvage.handled:
                         response_text = salvage.text
                         _LOGGER.info("JARVIS offline-salvage: %s", response_text[:100])
+                    elif _call_skip_local:
+                        # A restricted caller must not be offered local control
+                        # even during an outage.
+                        response_text = (
+                            "I'm sorry, I can't help with that over the phone "
+                            "right now."
+                        )
                     else:
                         response_text = (
                             f"I'm offline at the moment, {honorific}, so I can't "
@@ -1576,6 +1782,28 @@ class JarvisAgent(conversation.ConversationEntity):
 
                     # _turn_requester was resolved before memory/knowledge recall above (#M2/#M3).
 
+                    async def _answer(bridge=None):
+                        """One agent run. Only a live turn like this lets a tool
+                        ask for a yes, and its question always gets asked."""
+                        turn = owner_confirm.begin_turn(_speaker, _turn_requester)
+                        kw = {"on_text_delta": bridge.on_delta} if bridge else {}
+                        reply = await run_agent(self.hass, **kw, **_agent_kwargs)
+                        if _is_connectivity_failure(reply):
+                            return reply
+                        asked = owner_confirm.ask(turn, reply)
+                        if bridge and bridge.received and asked != reply:
+                            # The reply is already being spoken: add the question.
+                            bridge.on_delta(asked[len(str(reply or "").rstrip()):])
+                        # #857: when a confirmation is now pending, also offer it as
+                        # an actionable Yes/No push (once — a retry/stream fallback
+                        # must not re-send). Best-effort; the spoken yes still works.
+                        if turn is not None:
+                            _pend = owner_confirm.pending(turn.speaker)
+                            if _pend is not None and not _pend.pushed:
+                                _pend.pushed = True
+                                await self._push_confirm_prompt(_pend, asked)
+                        return asked
+
                     try:
                         _agent_kwargs = dict(
                             messages=history,
@@ -1590,6 +1818,12 @@ class JarvisAgent(conversation.ConversationEntity):
                             config=eff_config,
                             turn_context=turn_context,
                             requester=_turn_requester,
+                            # Answer-the-phone tiers (no-op for non-call turns):
+                            # restrict tools, and for a safe call withhold all
+                            # household context from the prompt.
+                            allowed_tools=_call_tools,
+                            minimal_context=_call_minimal,
+                            extra_directive=_call_directive,
                         )
                         # M13 conversational reflex: when the owner has turned on
                         # streaming_reply and this HA exposes the chat-log delta
@@ -1601,6 +1835,22 @@ class JarvisAgent(conversation.ConversationEntity):
                         try:
                             from . import reply_streaming as _rs
                             _want_stream = _rs.wants_streaming(eff_config, chat_log)
+                            # A paired / area setup routes the whole reply to a
+                            # SEPARATE room speaker (the Cast path below). Streaming
+                            # into HA's chat log instead makes HA speak the reply on
+                            # the mic satellite (the ESP box), not that speaker — the
+                            # reported "it played on the satellite, not the
+                            # designated speaker". On a separate-speaker turn, don't
+                            # stream; let the Cast path play the whole answer where
+                            # the owner actually hears it.
+                            if _want_stream and self._routes_to_separate_speaker(
+                                    getattr(user_input, "device_id", None)):
+                                _want_stream = False
+                                try:
+                                    jarvis_log("REPLY", "stream skipped: reply routes "
+                                               "to a separate speaker (Cast path)")
+                                except Exception:
+                                    pass
                         except Exception:
                             _want_stream = False
                         if _want_stream:
@@ -1609,10 +1859,7 @@ class JarvisAgent(conversation.ConversationEntity):
                                 _agent_id = (getattr(self, "entity_id", None)
                                              or "conversation.jarvis")
                                 response_text = await _rs.run_streamed(
-                                    lambda: run_agent(
-                                        self.hass,
-                                        on_text_delta=_bridge.on_delta,
-                                        **_agent_kwargs),
+                                    lambda: _answer(_bridge),
                                     _bridge, chat_log, _agent_id)
                                 streamed_to_chat_log = bool(_bridge.spoke)
                             except Exception as _stream_exc:
@@ -1620,16 +1867,14 @@ class JarvisAgent(conversation.ConversationEntity):
                                     "Streaming reply failed, using whole answer: %s",
                                     _stream_exc)
                                 streamed_to_chat_log = False
-                                response_text = await run_agent(
-                                    self.hass, **_agent_kwargs)
+                                response_text = await _answer()
                         else:
-                            response_text = await run_agent(
-                                self.hass, **_agent_kwargs)
+                            response_text = await _answer()
                         # Agent returns a connectivity sentinel string on total
                         # failure; treat that as a breaker failure + salvage.
                         if _is_connectivity_failure(response_text):
                             connectivity.record_failure()
-                            salvage = await try_local(
+                            salvage = None if _call_skip_local else await try_local(
                                 self.hass, user_input.text, honorific, force=True,
                                 lang=_req_lang
                             )
@@ -1640,12 +1885,17 @@ class JarvisAgent(conversation.ConversationEntity):
                     except Exception as agent_exc:  # pylint: disable=broad-except
                         _LOGGER.warning("Agent call raised: %s", agent_exc)
                         connectivity.record_failure()
-                        salvage = await try_local(
+                        salvage = None if _call_skip_local else await try_local(
                             self.hass, user_input.text, honorific, force=True,
                             lang=_req_lang
                         )
                         if salvage and salvage.handled:
                             response_text = salvage.text
+                        elif _call_skip_local:
+                            response_text = (
+                                "I'm sorry, I can't help with that over the "
+                                "phone right now."
+                            )
                         else:
                             response_text = (
                                 f"I've lost connection to my reasoning systems, "
@@ -1839,16 +2089,23 @@ class JarvisAgent(conversation.ConversationEntity):
                 history.pop()
 
         ir = intent.IntentResponse(language=user_input.language)
-        # When Cast routing succeeded, suppress the pipeline's TTS to the
-        # satellite speaker — only the Cast device should talk. If Cast
-        # routing failed or wasn't attempted, let the pipeline play through
-        # the satellite as fallback.
-        if cast_routed or streamed_to_chat_log:
-            # Cast is speaking, or HA already streamed the reply through its chat
-            # log — either way, don't hand the pipeline the whole answer again.
+        # When JARVIS routed the whole reply to a Cast speaker itself, suppress
+        # the pipeline's TTS to the satellite — only the Cast device should talk,
+        # or the answer plays twice. If Cast routing failed or wasn't attempted,
+        # the response carries the full text so the satellite / chat shows it.
+        #
+        # A streamed reply (streamed_to_chat_log) MUST still carry its full text
+        # here. HA's own streaming conversation agents set the whole answer as the
+        # canonical IntentResponse speech even while streaming it into the chat log
+        # for early TTS — the voice pipeline plays the stream once, and this text
+        # is what the Assist text chat, the logbook, and any pipeline that does not
+        # consume the delta stream for TTS actually show/speak. Blanking it here
+        # (the earlier behaviour) left every text-chat turn, and voice turns whose
+        # pipeline does not stream TTS, with an empty reply (#blank-reply).
+        if cast_routed:
             ir.async_set_speech("")
         else:
-            ir.async_set_speech(response_text)  # fallback: satellite speaks
+            ir.async_set_speech(response_text)
         result = conversation.ConversationResult(response=ir, conversation_id=cid)
         # v6.88.0: keep listening for a follow-up when JARVIS invited one, so
         # natural turn-taking works without a new wake word. Set defensively —
@@ -1889,9 +2146,18 @@ class JarvisAgent(conversation.ConversationEntity):
                         # Satellite plays the reply itself (or no separate
                         # speaker) — HA's built-in reopen timing is correct here.
                         # Grace the follow-up so the strict gate won't drop it.
-                        _cc.note_followup_expected(reopen_device)
+                        # ``reopen_device`` is only set when a SEPARATE Cast speaker
+                        # handled the reply; it stays None when the reply streamed
+                        # (streaming_reply on) or the satellite spoke it itself —
+                        # the common case — so fall back to THIS turn's own
+                        # satellite device. Gracing None is a silent no-op, which
+                        # left the owner's answer to JARVIS's own follow-up question
+                        # dropped by the strict quiet-hours/media gate: JARVIS asked,
+                        # reopened the mic, then ignored the reply (no response).
+                        _reopen_dev = reopen_device or device_id
+                        _cc.note_followup_expected(_reopen_dev)
                         jarvis_log("CONT", "continue_conversation=True "
-                                   f"(sat plays; device={reopen_device})")
+                                   f"(sat plays; device={_reopen_dev})")
                         result.continue_conversation = True
             elif _cc.enabled():
                 jarvis_log("CONT", "no reopen: reply did not invite a follow-up "

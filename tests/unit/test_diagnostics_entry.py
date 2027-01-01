@@ -51,6 +51,27 @@ def test_redact_strips_tokens_and_address(diag):
         assert out[k] == "**REDACTED**", f"{k} was not redacted"
 
 
+def test_redact_strips_contact_pii(diag):
+    # v9.346.0: phone numbers / outside-contact addresses are PII; a downloadable
+    # diagnostics dump is easy to over-share, so these are stripped too.
+    src = {
+        "sip_contacts": {"mum": "+15551234567"},
+        "sms_owner_number": "+15557654321",
+        "sms_allowed_numbers": ["+15550001111"],
+        "emergency_contacts": [{"name": "Doc", "number": "+15559998888"}],
+        "no_contacts": True,          # a flag, NOT contact data — must pass through
+        "honorific": "sir",
+    }
+    out = diag._redact(src)
+    assert out["sip_contacts"] == "**REDACTED**"
+    assert out["sms_owner_number"] == "**REDACTED**"
+    assert out["sms_allowed_numbers"] == "**REDACTED**"
+    assert out["emergency_contacts"] == "**REDACTED**"
+    # the unrelated boolean flag and honorific are left intact
+    assert out["no_contacts"] is True
+    assert out["honorific"] == "sir"
+
+
 def test_redact_leaves_empty_values_alone(diag):
     # an unset key shouldn't become "**REDACTED**" (nothing to hide)
     out = diag._redact({"api_key": "", "token": None})

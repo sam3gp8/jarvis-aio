@@ -73,6 +73,30 @@ def _get_manager(hass):
     return _mgr
 
 
+_lifecycle_mgr = None   # lazily-built HazardLifecycleManager (M8/M17 lifecycle API)
+
+
+def _get_lifecycle_manager(hass):
+    """The durable hazard LIFECYCLE manager — ``report_reading`` / ``acknowledge``
+    / ``active_hazards`` for smoke/CO/gas/water (M8+M17).
+
+    This is DISTINCT from ``_get_manager`` above, which returns the bare
+    ``SituationManager`` the freeze-mirror parity path uses (``open`` /
+    ``transition`` / ``get`` / ``open_situations``). The lifecycle methods live
+    ONLY on ``HazardLifecycleManager``; calling them on a bare ``SituationManager``
+    raises ``AttributeError`` (which the hazard-watch / ack-check / owner-ack call
+    sites silently swallow) — so the hazard escalation ladder never armed and
+    acknowledgement no-op'd. The hazard watcher, the escalation ack-check and the
+    owner-acknowledge path must therefore go through THIS accessor. Both managers
+    share the same ``situations.db`` so freeze and smoke/CO/gas/water episodes live
+    in one store."""
+    global _lifecycle_mgr
+    if _lifecycle_mgr is None:
+        _lifecycle_mgr = HazardLifecycleManager(
+            config_path_str("jarvis", "situations.db", hass=hass))
+    return _lifecycle_mgr
+
+
 # ── Durable freeze de-duplication (MCU Phase R, R2c — situation enforce) ─────────
 # The in-memory ``_freeze_warned`` / ``_last_freeze_alert`` guards are lost on a
 # reload / restart, so a freeze that was already announced before the restart

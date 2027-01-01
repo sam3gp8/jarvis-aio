@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 from typing import Optional
 
 _LOGGER = logging.getLogger(__name__)
@@ -125,72 +126,44 @@ def enroll(name: str, embedding) -> bool:
         return False
 
 
-# ── embedding backend (Step 2) ───────────────────────────────────────────────
-# JARVIS does NOT force a speaker-embedding runtime on every install. The backend
-# is an OPTIONAL, lazily-imported dependency (``onnxruntime``) plus a model file
-# the maintainer supplies — so a default install carries no heavy wheel and the
-# whole in-process path stays inert (``backend_available() → False``) until both
-# are present. The model takes 16 kHz mono waveform and returns a speaker
-# embedding; that is the raw-waveform contract most compact speaker models use.
-# A feature-based model (fbank/x-vector) needs its own front-end — that front-end
-# is the one piece a maintainer may have to adapt, and it lives behind this seam.
+# ── embedding backend (pure numpy — no ONNX runtime) ──────────────────────────
+# JARVIS runs the speaker-embedding model with numpy alone (``speaker_nn``).
+# Home Assistant's container is Alpine/musl on Python 3.14 and installs wheels
+# binary-only against its own musl index, which carries NO onnxruntime/sherpa
+# wheel — so an in-process ONNX engine simply cannot be installed on a normal HA
+# install. numpy, however, is always present. The model is a frozen graph +
+# weights that auto-provision into ``<config>/jarvis/models/``; until they are
+# present the whole path stays inert (``backend_available() → False``), so a
+# default install is untouched.
 _TARGET_SR = 16000
 _MIN_VOICED_SAMPLES = _TARGET_SR  # ~1.0s of audio; shorter clips ID poorly
-_MAX_SAMPLES = _TARGET_SR * 30    # hard cap so a runaway stream can't blow memory
-
-_session = None           # cached onnxruntime InferenceSession
-_session_tried = False    # we attempt the load at most once per process
-_input_name = None
-_input_rank = 2           # how many dims the model's input tensor wants
+_MAX_SAMPLES = _TARGET_SR * 15    # cap so numpy inference cost stays bounded
 
 
-def _model_path() -> str:
-    """Where the speaker model lives: an explicit config override, else the
-    conventional ``<config>/jarvis/models/speaker.onnx``."""
+def model_dir() -> str:
+    """Directory holding the frozen speaker model (graph + weights). An explicit
+    ``voice_embedding_model_path`` override wins (a directory, or a weights/graph
+    file whose folder holds the pair); else ``<config>/jarvis/models``."""
     override = (_cfg("voice_embedding_model_path", "") or "").strip()
     if override:
+        if override.endswith((".npz", ".json", ".onnx")):
+            return os.path.dirname(override)
         return override
     try:
         from .paths import config_path_str
-        return config_path_str("jarvis", "models", "speaker.onnx")
+        return config_path_str("jarvis", "models")
     except Exception:
         return ""
 
 
-def _load_session():
-    """Lazily load the ONNX speaker model once. Returns the session or None.
-    Best-effort: a missing runtime or model just leaves the path inert."""
-    global _session, _session_tried, _input_name, _input_rank
-    if _session_tried:
-        return _session
-    _session_tried = True
-    try:
-        path = _model_path()
-        import os
-        if not path or not os.path.exists(path):
-            _LOGGER.debug("speaker model not found at %s — in-process voice ID inert", path)
-            return None
-        import onnxruntime  # optional dependency, not in manifest requirements
-        sess = onnxruntime.InferenceSession(
-            path, providers=["CPUExecutionProvider"])
-        inp = sess.get_inputs()[0]
-        _input_name = inp.name
-        # Waveform models want either [batch, samples] or [batch, 1, samples].
-        _input_rank = len([d for d in (inp.shape or [])]) or 2
-        _session = sess
-        _LOGGER.info("speaker-embedding model loaded (%s, input=%s rank=%d)",
-                     path, _input_name, _input_rank)
-    except Exception as exc:
-        _LOGGER.warning("speaker-embedding backend unavailable: %s", exc)
-        _session = None
-    return _session
-
-
 def backend_available() -> bool:
-    """Whether a speaker-embedding model is loaded and usable. False unless the
-    optional runtime + a model file are both present, so the in-process path is
-    a strict no-op on a default install."""
-    return _load_session() is not None
+    """Whether the numpy speaker engine is loaded and usable. False unless the
+    model files are present, so the in-process path is a strict no-op otherwise."""
+    try:
+        from . import speaker_nn
+        return speaker_nn.available(model_dir())
+    except Exception:
+        return False
 
 
 def _decode_wav(wav: bytes):
@@ -249,25 +222,6 @@ def _resample_to_target(samples: list[float], sr: int) -> list[float]:
     return out
 
 
-def _run_model(samples: list[float]) -> Optional[list[float]]:
-    """Feed 16 kHz mono float samples to the model and L2-normalize the output.
-    Imports numpy only if the backend is present (it ships with onnxruntime)."""
-    sess = _load_session()
-    if sess is None:
-        return None
-    try:
-        import numpy as np
-        arr = np.asarray(samples, dtype="float32")
-        feed = arr.reshape(1, 1, -1) if _input_rank >= 3 else arr.reshape(1, -1)
-        out = sess.run(None, {_input_name: feed})[0]
-        vec = [float(x) for x in np.asarray(out).reshape(-1)]
-        n = math.sqrt(sum(x * x for x in vec))
-        return [x / n for x in vec] if n > 0 else None
-    except Exception as exc:
-        _LOGGER.debug("speaker model inference failed: %s", exc)
-        return None
-
-
 def embed_pcm(pcm: bytes, sample_rate: int) -> Optional[list[float]]:
     """Turn raw 16-bit mono PCM into a speaker embedding (L2-normalized), or None
     if the backend is absent or the clip is too short. Runs the model — call on
@@ -288,8 +242,9 @@ def embed_wav(wav: bytes) -> Optional[list[float]]:
 
 
 def _embed_samples(samples: list[float], sr: int) -> Optional[list[float]]:
-    if not backend_available():
-        _LOGGER.debug("speaker embedding backend not available")
+    try:
+        from . import speaker_nn
+    except Exception:
         return None
     samples = _resample_to_target(samples, sr)
     if len(samples) < _MIN_VOICED_SAMPLES:
@@ -297,4 +252,4 @@ def _embed_samples(samples: list[float], sr: int) -> Optional[list[float]]:
         return None
     if len(samples) > _MAX_SAMPLES:
         samples = samples[:_MAX_SAMPLES]
-    return _run_model(samples)
+    return speaker_nn.embed(samples, model_dir())

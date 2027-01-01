@@ -1,4 +1,5 @@
 name: Validate
+# Keep validation aligned with the Python 3.14 Home Assistant test runtime.
 
 on:
   push:
@@ -14,32 +15,89 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect source and configuration changes
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect source and configuration changes
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.ref }}
+          filters: |
+            code:
+              - '**/*.py'
+              - '**/*.js'
+              - '**/*.ts'
+              - '**/*.jsx'
+              - '**/*.tsx'
+              - '**/*.json'
+              - '**/*.yaml'
+              - '**/*.yml'
+              - '**/*.toml'
+              - '**/*.sh'
+              - '**/*.html'
+              - '**/*.css'
+              - '**/Dockerfile*'
+              - '**/Makefile'
+              - 'requirements*.txt'
+              - 'setup.cfg'
+              - 'tox.ini'
+              - 'pytest.ini'
+              - '.github/workflows/**'
+
   hassfest:
     name: Hassfest (integration manifest)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Hassfest validation
-        # pinned to a commit (was floating @master); bump when updating
         uses: home-assistant/actions/hassfest@a7c616ce81ccda50150bf1595786c71b1883fabb
 
   hacs:
     name: HACS validation
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: HACS validation
-        # pinned to v22.5.0 (was floating @main)
         uses: hacs/action@d556e736723344f83838d08488c983a15381059a
         with:
           category: integration
 
   tests:
     name: Audit + tests (py ${{ matrix.python-version }})
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -53,9 +111,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
-        # numpy + pillow are Home Assistant core runtime deps; the room-shape
-        # detection (#405) uses them, and its unit tests need them to run (they
-        # skip gracefully otherwise).
         run: python -m pip install --upgrade pip pytest pytest-asyncio pyflakes pyyaml voluptuous numpy pillow
       - name: Audit (compile + imports + names)
         run: python scripts/audit.py
@@ -78,8 +133,14 @@ jobs:
       - name: Unit tests
         run: python -m pytest tests/ -q
 
-  integration:
-    name: Integration (real HA lifecycle)
+  antigravity-sdk:
+    name: Antigravity SDK contract (py 3.14)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -87,35 +148,136 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
+      - name: Install pinned official SDK
+        run: python -m pip install --upgrade pip google-antigravity==0.1.24
+      - name: Validate adapter against real SDK API
+        run: python scripts/check_antigravity_sdk.py
+
+  integration:
+    name: Integration (real HA lifecycle)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          # PHACC 0.13.375 requires Python 3.14.
+          python-version: "3.14"
       - name: Install integration-test dependencies
-        # PHACC provides the real `hass` fixture (and pulls in homeassistant +
-        # pytest-asyncio). home-assistant-frontend supplies the `hass_frontend`
-        # module that the frontend/panel_custom hard dependencies need during
-        # setup. The conversation backend (hassil/intents/gazetteer_matcher) is
-        # NOT needed: the smoke test mocks the platform forward.
+        # Keep PHACC pinned to the HA test fixture version used by this job.
         run: |
           python -m pip install --upgrade pip
           python -m pip install pytest-homeassistant-custom-component home-assistant-frontend
+          # The conversation and AI Task platforms only import with these, at the
+          # versions this Home Assistant pins.
+          python -m pip install $(python -c "import json, pathlib, homeassistant.components as c; print(*(r for n in ('conversation', 'camera') for r in json.loads((pathlib.Path(c.__path__[0]) / n / 'manifest.json').read_text())['requirements']))")
       - name: Integration smoke tests
-        # Invoked via `python -m pytest` so the repo root is on sys.path (the
-        # conftest merges custom_components into PHACC's package __path__).
         run: python -m pytest tests/integration/ -q
 
   frontend:
     name: Frontend (syntax + smoke)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
-      - name: Panel syntax check
-        run: node --check custom_components/jarvis/frontend/jarvis-panel.js
-      - name: Panel smoke test
+      - name: Panel & kiosk syntax check
+        run: |
+          node --check custom_components/jarvis/frontend/jarvis-panel.js
+          node --check custom_components/jarvis/frontend/jarvis-kiosk.js
+      - name: 3D cone unit tests (synthetic, household-agnostic)
+        # Extract the real geometry methods from jarvis-panel.js and assert
+        # wall clipping, window sill bands, chord splitting and that
+        # _house3dCameraCones builds outdoor-camera cones without throwing.
+        run: |
+          node tests/unit/cam-3d-cone.test.js
+          node tests/unit/cam-3d-chords.test.js
+          node tests/unit/cam-3d-outdoor-cones.test.js
+          node tests/unit/cam-3d-garage-door.test.js
+          node tests/unit/cam-3d-garage-render.test.js
+          node tests/unit/cam-fov.test.js
+          node tests/unit/cam-models.test.js
+          node tests/unit/sat-calib.test.js
+          node tests/unit/sat-source.test.js
+      - name: Panel & kiosk smoke tests
         run: |
           mkdir -p /tmp/jsdomtest && cd /tmp/jsdomtest
           npm init -y >/dev/null 2>&1
           npm install jsdom >/dev/null 2>&1
           cd "$GITHUB_WORKSPACE"
           NODE_PATH=/tmp/jsdomtest/node_modules node scripts/smoke_panel.js
+          NODE_PATH=/tmp/jsdomtest/node_modules node scripts/smoke_kiosk.js
+          NODE_PATH=/tmp/jsdomtest/node_modules node tests/unit/weather-3d.test.js
+
+  visual:
+    name: Visual regression (rendered panel widths)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+      - name: Install Playwright + Chromium
+        run: |
+          mkdir -p /tmp/pwtest && cd /tmp/pwtest
+          npm init -y >/dev/null 2>&1
+          npm install playwright >/dev/null 2>&1
+          npx --yes playwright install --with-deps chromium
+      - name: Rendered panel at phone / tablet / desktop widths
+        # jsdom computes no layout, so this is the only gate that catches a CSS
+        # clip/overflow at a given screen width (e.g. the cut-off version number).
+        run: NODE_PATH=/tmp/pwtest/node_modules node tests/visual/panel_widths.test.js
+      - name: Kiosk 3D-stage HUD does not collide (scrubber vs angle readout)
+        # Also layout-only: the forecast scrubber's "Now" button used to sit on
+        # top of the orbit-angle readout in the kiosk 3D view.
+        run: NODE_PATH=/tmp/pwtest/node_modules node tests/visual/kiosk_scrub_overlap.test.js
+
+  security-scan:
+    name: Security scan (bandit static analysis)
+    needs: changes
+    if: >-
+      always() &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.code == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install bandit
+        run: python -m pip install --upgrade pip bandit
+      - name: High-severity scan (blocking)
+        # Blocks on the dangerous class: unsafe extraction, shell injection,
+        # weak crypto used for security, etc. Known-safe sites are annotated
+        # with a justified `# nosec`.
+        run: python -m bandit -r custom_components/jarvis --severity-level high
+      - name: Medium-severity, high-confidence scan (blocking)
+        run: python -m bandit -r custom_components/jarvis --severity-level medium --confidence-level high
+      - name: Full report (informational)
+        if: always()
+        run: python -m bandit -r custom_components/jarvis -q || true

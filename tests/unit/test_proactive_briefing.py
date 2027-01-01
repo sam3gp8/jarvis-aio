@@ -118,6 +118,11 @@ async def test_arrival_triggers_named_welcome_once_after_cooldown(pb, fake_hass,
 
     async def trigger(*args, **kwargs):
         calls.append((args, kwargs))
+        # #885: the real _trigger_briefing consumes the arrival cooldown only
+        # after its eligibility re-check succeeds (the handler no longer sets it);
+        # mirror that here so the handler's cooldown check dedupes the second
+        # identical arrival exactly as it does in production.
+        pb._STATE.last_arrival_briefing = pb.time.time()
 
     monkeypatch.setattr(pb, "_trigger_briefing", trigger)
     # This test is about arrival→trigger wiring + the cooldown, not the
@@ -125,6 +130,9 @@ async def test_arrival_triggers_named_welcome_once_after_cooldown(pb, fake_hass,
     # hours via the real wall-clock, which makes the test flaky overnight; pin
     # it open so the assertion is deterministic at any hour / timezone.
     monkeypatch.setattr(pb, "_arrival_greeting_allowed", lambda *a, **k: True)
+    # This test is about the cooldown, not the resident gate; pin it open so it
+    # does not reach (and lazily load) the real face roster module.
+    monkeypatch.setattr(pb, "_arrival_person_is_eligible", lambda name: True)
     pb._STATE.hass = fake_hass
     pb._STATE.running = True
     event = _event(
@@ -151,6 +159,9 @@ async def test_arrival_uses_entity_name_and_ignores_non_arrival(pb, fake_hass, m
     # and the non-arrival filter, not the quiet-hours gate (whose real wall-clock
     # check otherwise fails this test overnight).
     monkeypatch.setattr(pb, "_arrival_greeting_allowed", lambda *a, **k: True)
+    # Pin the resident gate open — this test checks name extraction, not the
+    # face-roster filter, and must not lazily load the real roster module.
+    monkeypatch.setattr(pb, "_arrival_person_is_eligible", lambda name: True)
     pb._STATE.hass = fake_hass
     pb._STATE.running = True
     pb._on_state_changed(_event(
@@ -240,6 +251,9 @@ def _install_trigger_dependencies(pb, monkeypatch, *, provider=None, sleeping=Fa
     briefing._gather_calendar = lambda _hass: []
     briefing._gather_energy_anomalies = lambda _hass: []
     briefing._greeting_instruction = lambda _hass, name: f"Greet {name}. "
+    briefing._arrival_greeting_instruction = (
+        lambda _hass, honorific, person_name="": f"Welcome home, {person_name}. ")
+    briefing.UNIT_FIDELITY_INSTRUCTION = "Keep measurement units verbatim. "
     monkeypatch.setitem(sys.modules, "jc.briefing", briefing)
 
     tts = types.ModuleType("jc.tts_helper")
@@ -347,8 +361,48 @@ async def test_trigger_home_awake_announces_and_pushes(pb, fake_hass, monkeypatc
     assert len(announcements) == 1
     args, kwargs = announcements[0]
     assert args[1:4] == ("Hello", "tts.house", ["media_player.kitchen"])
-    assert kwargs == {"context": "briefing"}
+    assert kwargs.get("context") == "briefing"
+    assert (kwargs.get("provenance") or {}).get("subsystem") == "proactive_briefing"
     assert len(pushes) == 1
+
+
+@pytest.mark.asyncio
+async def test_proactive_briefing_scrubs_hallucinated_claims_868(
+    pb, fake_hass, monkeypatch, load,
+):
+    """#868: the proactive briefing path must run the same deterministic safety
+    guards as the scheduled path. A model output that is entirely a hallucinated
+    action claim must NOT be spoken verbatim — it is scrubbed to empty and the
+    fact-only fallback is announced instead (which never claims the awning or a
+    false all-clear). The stub ``jc.briefing`` carries the REAL scrub/fallback
+    functions so this exercises the actual guards, not a mock.
+    """
+    real = load("briefing")
+    provider = _Provider("I have secured the terrace awning accordingly.")
+    announcements = _install_trigger_dependencies(pb, monkeypatch, provider=provider)
+    brief_stub = sys.modules["jc.briefing"]
+    brief_stub._scrub_false_security_claims = real._scrub_false_security_claims
+    brief_stub._scrub_unconfirmed_action_claims = real._scrub_unconfirmed_action_claims
+    brief_stub._plain_briefing = real._plain_briefing
+    brief_stub._time_greeting = real._time_greeting
+
+    pushes = []
+
+    async def push(*args):
+        pushes.append(args)
+
+    monkeypatch.setattr(pb, "_push_to_phone", push)
+    fake_hass.states.set("person.sam", "home")
+    pb._STATE.hass = fake_hass
+    pb._STATE.config = {"tts_engine": "piper", "broadcast_group": "downstairs"}
+    await pb._trigger_briefing("arrival", person_name="Sam")
+
+    assert len(announcements) == 1
+    spoken = announcements[0][0][1]
+    # The hallucinated action claim is gone; a truthful fact-only briefing is
+    # spoken instead (the stub reports the garage open).
+    assert "awning" not in spoken.lower()
+    assert "garage" in spoken.lower()
 
 
 @pytest.mark.asyncio

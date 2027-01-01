@@ -912,6 +912,8 @@ async def predict_departure(hass, now: float = None) -> list:
                 except Exception:
                     sensor_min = None
         osrm_url = str(jarvis_config.get("departure_osrm_url", "") or "").strip() or None
+        nominatim_url = str(jarvis_config.get("departure_nominatim_url", "") or "").strip() or None
+        local_only = bool(jarvis_config.get("departure_local_only", False))
         origin = _current_origin(hass)
 
         from . import comms
@@ -934,7 +936,8 @@ async def predict_departure(hass, now: float = None) -> list:
             travel_min = sensor_min
             if travel_min is None and origin and loc:
                 from . import travel
-                travel_min = await travel.travel_minutes(hass, origin, loc, osrm_url)
+                travel_min = await travel.travel_minutes(
+                    hass, origin, loc, osrm_url, nominatim_url, local_only)
             lead = (travel_min + DEPART_PREP_BUFFER_MIN) if travel_min is not None else lead_default
             leave_at = start_dt - datetime.timedelta(minutes=lead)
             if now_dt < leave_at:
@@ -967,6 +970,96 @@ async def predict_departure(hass, now: float = None) -> list:
             break  # one departure alert per tick — the nearest event
     except Exception as exc:
         _LOGGER.debug("predict_departure error: %s", exc)
+    return out
+
+
+# ── Routine commute ETA (v9.307.0) ──────────────────────────────────────
+COMMUTE_WINDOW_MIN = 90     # start the commute ETA this many minutes before the usual return
+COMMUTE_MIN_KM = 0.5        # don't bother once essentially home already
+
+
+async def async_predict_commute(hass, now: float = None) -> list:
+    """Routine commute ETA ("leaving work, going home"): for a resident who is
+    OUT with a learned usual-return routine, as that time approaches, estimate
+    the drive HOME from their live GPS and say how long it is and when to set
+    off to be back by the usual time.
+
+    Destination is home — a ``lat,lon`` literal — so NO geocoder is needed; the
+    routing goes through the same open-source pipeline as the calendar path
+    (travel.py), honouring the self-hosted OSRM/Nominatim URLs and the
+    local-only switch. Without live traffic these are free-flow estimates.
+    Opt-in (``commute_travel_enabled``, default off). One alert per person per
+    day; fires only before the usual arrival (the "not back yet" alert covers
+    after). Stays SILENT when routing is unavailable rather than inventing a
+    time. Async (does network); never raises.
+    """
+    now = now or time.time()
+    out = []
+    try:
+        from . import jarvis_config
+        if not bool(jarvis_config.get("commute_travel_enabled", False)):
+            return out
+        home = _home_coords(hass)
+        if not home:
+            return out
+        home_str = "%f,%f" % (home[0], home[1])
+        osrm_url = str(jarvis_config.get("departure_osrm_url", "") or "").strip() or None
+        nominatim_url = str(jarvis_config.get("departure_nominatim_url", "") or "").strip() or None
+        local_only = bool(jarvis_config.get("departure_local_only", False))
+        today = _local_day(now)
+        now_secs = _secs_since_midnight(now)
+        from . import travel
+        for eid, entry in list(_MODEL.items()):
+            if eid.split(".", 1)[0] not in PRESENCE_DOMAINS:
+                continue
+            ret = _routine_of_pts(list(entry.return_first))
+            if not ret:
+                continue                       # no learned "usually home by" routine
+            st = hass.states.get(eid)
+            if st is None or st.state in _DEAD_STATES:
+                continue
+            if not _is_away(st.state):
+                continue                       # already home / not out → no commute ETA
+            if entry.pres_return_day == today:
+                continue                       # already back today
+            m, _sd = ret
+            if not (m - COMMUTE_WINDOW_MIN * 60 <= now_secs <= m):
+                continue                       # outside the pre-arrival window
+            key = "commute:" + eid
+            if _RECUR_ALERTED.get(key) == today:
+                continue
+            origin = _entity_coords(st)
+            if not origin:
+                continue                       # need live GPS for "from where you are"
+            dist = distance_home_km(hass, st)
+            if dist is not None and dist < COMMUTE_MIN_KM:
+                continue                       # essentially home already
+            travel_min = await travel.travel_minutes(
+                hass, origin, home_str, osrm_url, nominatim_url, local_only)
+            if travel_min is None:
+                continue                       # no local routing → stay silent
+            name = st.attributes.get("friendly_name", eid)
+            mins = max(1, int(round(travel_min)))
+            usual = _hhmm(m)
+            leave_by = _hhmm(max(0.0, m - travel_min * 60))
+            await hass.async_add_executor_job(
+                _log_decision,
+                "anticipation_commute",
+                {"person": name, "entity_id": eid, "minutes_home": mins,
+                 "usual_home_by": usual, "leave_by": leave_by},
+                {"predicted": "estimated drive home from the current location"},
+                "announce commute ETA",
+                "recurring arrival routine + estimated drive time",
+            )
+            _RECUR_ALERTED[key] = today
+            out.append({
+                "type": "anticipation_commute", "urgency": "low",
+                "message": _ai.message("commute_home", _lang(hass), name=name,
+                                       minutes=mins, usual=usual, leave_by=leave_by),
+                "pattern_key": key, "offer": False,
+            })
+    except Exception as exc:
+        _LOGGER.debug("predict_commute error: %s", exc)
     return out
 
 

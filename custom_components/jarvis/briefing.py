@@ -13,6 +13,7 @@ and includes:
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,15 @@ from datetime import datetime, timedelta, timezone
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.util import dt as dt_util
 
+from .briefing_guard import (
+    AnnouncementProvenance,
+    _apply_briefing_guards,
+    _is_greeting_only,
+    _scrub_false_security_claims,
+    _scrub_unconfirmed_action_claims,
+    _scrub_ungrounded_claims,
+    async_record_provenance,
+)
 from .const import JARVIS_PERSONA
 from .database import get_recent_messages, save_message
 from .directive_helper import build_system_prompt
@@ -63,6 +73,37 @@ def _greeting_instruction(hass, honorific: str) -> str:
     )
 
 
+def _arrival_greeting_instruction(hass, honorific: str, person_name: str) -> str:
+    """Opening clause for a homecoming briefing (#885).
+
+    An arrival briefing is a personal welcome, not the generic time-of-day
+    briefing: greet the resident who arrived by name with 'Welcome home', not
+    'Good evening, sir'. Language-aware, mirroring ``_greeting_instruction``."""
+    from .language import language_name
+    name = (person_name or "").strip()
+    lname = language_name(hass)
+    if not lname:
+        return f"Open with 'Welcome home, {name}.' " if name else "Open with 'Welcome home.' "
+    tail = f", {name}" if name else ""
+    return (
+        f"Open by welcoming them home — say the {lname} equivalent of "
+        f"'Welcome home{tail}', then continue in {lname}. "
+    )
+
+
+# Both briefing composers (``briefing.async_briefing`` and
+# ``proactive_briefing._trigger_briefing``) paraphrase the SAME ``_gather_weather``
+# line at temperature>0, which let one path say "17.1°C" and another "16.3
+# degrees" from identical context (#885). Require verbatim measurement units so
+# the spoken weather reads consistently across every briefing path.
+UNIT_FIDELITY_INSTRUCTION = (
+    "Preserve every measurement exactly as written in the context — keep "
+    "temperatures with their degree unit (e.g. \u00b0C or \u00b0F) and "
+    "precipitation with its unit (e.g. mm); do not drop units, change the unit "
+    "style, or round the numbers. "
+)
+
+
 def _pick_briefing_period(now: datetime | None = None) -> str:
     """Classify the briefing time as morning/afternoon/evening/night, to choose
     which forecast horizon to include (#679)."""
@@ -76,9 +117,15 @@ def _pick_briefing_period(now: datetime | None = None) -> str:
     return "night"
 
 
-def _fmt_forecast_day(entry: dict | None, label: str, unit: str) -> str | None:
+def _fmt_forecast_day(
+        entry: dict | None, label: str, unit: str,
+        precip_unit: str = "mm") -> str | None:
     """Format one daily forecast entry as a compact spoken fact (#679). Returns
-    None when there's nothing worth saying."""
+    None when there's nothing worth saying.
+
+    Precipitation carries its unit (#885): the bare "precipitation 1.6" read oddly
+    and let the LLM drop or misstate it. The unit comes from the weather entity's
+    ``precipitation_unit`` attribute (default mm)."""
     if not entry:
         return None
     cond = entry.get("condition")
@@ -93,7 +140,7 @@ def _fmt_forecast_day(entry: dict | None, label: str, unit: str) -> str | None:
     elif high is not None:
         parts.append(f"high {high}{unit}")
     if precip:
-        parts.append(f"precipitation {precip}")
+        parts.append(f"precipitation {precip}{precip_unit}")
     # Only a bare label means no real content.
     return " ".join(parts) if len(parts) > 1 else None
 
@@ -163,6 +210,7 @@ async def _gather_weather(hass: HomeAssistant) -> str:
         temp = attrs.get("temperature")
         cond = state.state
         unit = attrs.get("temperature_unit", "°")
+        precip_unit = attrs.get("precipitation_unit", "mm")
 
         daily, hourly = await _async_weather_forecasts(hass, state.entity_id)
         if not daily:
@@ -180,7 +228,7 @@ async def _gather_weather(hass: HomeAssistant) -> str:
         tomorrow = daily[1] if len(daily) > 1 else None
 
         if period in ("morning", "afternoon"):
-            today_summary = _fmt_forecast_day(today, "today:", unit)
+            today_summary = _fmt_forecast_day(today, "today:", unit, precip_unit)
             if today_summary:
                 parts.append(today_summary)
         else:
@@ -189,11 +237,11 @@ async def _gather_weather(hass: HomeAssistant) -> str:
                 parts.append(f"overnight low about {overnight_low:g}{unit}")
             elif today and today.get("templow") is not None:
                 parts.append(f"overnight low {today.get('templow')}{unit}")
-            tomorrow_summary = _fmt_forecast_day(tomorrow, "tomorrow:", unit)
+            tomorrow_summary = _fmt_forecast_day(tomorrow, "tomorrow:", unit, precip_unit)
             if tomorrow_summary:
                 parts.append(tomorrow_summary)
             elif today:
-                today_summary = _fmt_forecast_day(today, "today:", unit)
+                today_summary = _fmt_forecast_day(today, "today:", unit, precip_unit)
                 if today_summary:
                     parts.append(today_summary)
         return ", ".join(parts)
@@ -256,93 +304,44 @@ def _gather_open_things(hass: HomeAssistant) -> list[str]:
     return items
 
 
-def _scrub_false_security_claims(text: str, has_open: bool) -> str:
-    """Safety guard (#590): when the gathered facts show something actually
-    open/unlocked, drop any sentence that falsely asserts the home is fully
-    secure. "The perimeter is secure" while a door or garage is open is a
-    safety-relevant hallucination that must not survive on the model's goodwill
-    alone. Runs ONLY when something is genuinely open; otherwise the text is
-    returned unchanged, and it never returns empty (if every sentence matched, the
-    original is kept so a briefing still goes out)."""
-    if not text or not has_open:
-        return text
-    import re
-    claim = re.compile(
-        r"(?i)("
-        r"perimeter[^.!?]*\bsecure"
-        # #590 follow-up: cover the grander phrasings a model reaches for — "the
-        # estate remains secure", "the premises are secure" — and a bare
-        # "sensors are secure" that omits the word "perimeter".
-        r"|\b(?:house|home|residence|property|place|estate|premises|building"
-        r"|grounds|compound|apartment|flat)\b[^.!?]*\bsecure"
-        r"|\b(?:all\s+)?(?:perimeter\s+)?sensors?\b[^.!?]*\bsecure\b"
-        r"|\b(?:everything|all)\b[^.!?]*\b(?:secure|safe|locked\s+up)\b"
-        r"|\b(?:all|the|your)\b[^.!?]*\b(?:doors?|windows?|entrances?|gates?)\b"
-        r"[^.!?]*\b(?:are|is|'s)\b[^.!?]*\b(?:locked|secured)\b"
-        r"|\bsecured\s+for\s+the\s+night\b"
-        r"|\ball\s+clear\b"
-        r")")
-    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
-    kept = [s for s in sentences if not claim.search(s)]
-    out = " ".join(kept).strip()
-    return out or text
-
-
-def _scrub_unconfirmed_action_claims(text: str) -> str:
-    """Safety guard (#590 follow-up): the briefing composer only gathers context
-    and speaks — it never calls a Home Assistant service. So any sentence that
-    claims JARVIS performed a device action ("I've routed the playlist", "I
-    adjusted the climate", "the lights have been turned on", "climate controls
-    have adjusted") is a hallucination, however confident — and prompt grounding
-    alone did not hold. Drop such sentences deterministically.
-
-    Verbs are device-control verbs only, never report/cognition verbs like noted
-    or reviewed, in a claiming voice: first person with the verb close behind the
-    subject (so "I noted the door is open" is NOT read as "I opened it"), or a
-    device subject in a completed/passive frame ("the lights have been turned
-    on"). "play"/"start" are deliberately excluded — "the music has been playing"
-    reports a state, it does not claim JARVIS started it. Never returns empty: if
-    every sentence matched, the original is kept so a briefing still goes out."""
-    if not text:
-        return text
-    import re
-    core = (
-        r"(?:adjust|re-?rout|rout|illuminat|dimm?|brighten|preheat|warm|cool|"
-        r"lock|unlock|secur|arm|disarm|activat|deactivat|enabl|disabl|engag|"
-        r"disengag|queu|cue|resum|paus|lower|rais|clos|open|dispatch|set|shut|"
-        r"turn(?:ed|ing)?\s+(?:on|off|up|down)|switch(?:ed|ing)?\s+(?:on|off))"
-    )
-    fp_verb = core + r"(?:ed|ing|s|d)?"      # first person: past OR gerund
-    dev_verb = core + r"(?:ed|d)?"           # device subject: completed only
-    claim = re.compile(
-        r"(?i)(?:"
-        # First person, verb immediately behind the subject + connectives.
-        r"\b(?:i|we)(?:['’]ve|\s+(?:have|had|then|also|just|already|recently"
-        r"|now|proceeded\s+to|gone\s+ahead\s+and|taken\s+the\s+liberty\s+of))*"
-        r"\s*" + fp_verb + r"\b"
-        r"|"
-        # Device subject in a completed/passive action frame.
-        r"\b(?:the\s+)?(?:climate|thermostat|heating|cooling|lights?|lamps?|"
-        r"blinds?|shades?|curtains?|music|playlist|audio|speakers?|scenes?|"
-        r"controls?)\b[^.!?]*?\b(?:have|has|been|were|was)\b[^.!?]*?"
-        + dev_verb + r"\b"
-        r")")
-    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
-    kept = [s for s in sentences if not claim.search(s)]
-    out = " ".join(kept).strip()
-    return out or text
+# Deterministic briefing safety & grounding guards (#590, #868) live in leaf
+# module `briefing_guard.py` and are re-exported at top of this module so
+# existing callers and tests importing from `briefing` stay compatible.
 
 
 def _gather_calendar(hass: HomeAssistant) -> list[str]:
-    """Today's calendar events, if a calendar.* entity exists with a next event."""
+    """Today's calendar events, if a calendar.* entity exists with a next event.
+
+    All-day events (#884): a calendar entity reports an all-day event with
+    ``start_time`` "YYYY-MM-DD 00:00:00" and ``all_day: true``. Rendering that as
+    "at 00:00" is wrong — and since TTS humanization (#789) speaks 00:00 as
+    "midnight", the briefing actively claims a midnight event (e.g. a bin
+    collection "at midnight"). Describe all-day events as "(all day)" instead,
+    matching comms.py's agenda formatting."""
     events = []
     for state in hass.states.async_all("calendar"):
         if state.state != "on":
             continue
         msg = state.attributes.get("message")
         start = state.attributes.get("start_time")
-        if msg and start:
+        if not msg or not start:
+            continue
+        all_day = bool(state.attributes.get("all_day"))
+        # Some calendar platforms omit the all_day flag but still emit a
+        # midnight-to-midnight span; treat a 00:00 start with a 00:00 (or
+        # time-less) end as all-day too, so the bin-day case is covered either
+        # way. A genuine timed event starting at 00:00 keeps a non-midnight end
+        # and is still rendered "at 00:00".
+        if not all_day and isinstance(start, str) and start[11:16] == "00:00":
+            end = state.attributes.get("end_time")
+            if not isinstance(end, str) or end[11:16] == "00:00":
+                all_day = True
+        if all_day:
+            events.append(f"{msg} (all day)")
+        elif isinstance(start, str) and len(start) >= 16:
             events.append(f"{msg} at {start[11:16]}")
+        else:
+            events.append(str(msg))
     return events
 
 
@@ -462,6 +461,23 @@ async def async_briefing(
         if cal_events:
             context_lines.append(f"Calendar: {', '.join(cal_events)}.")
 
+    # Curated household knowledge (#884): a scheduled briefing is the main place
+    # durable routines the owner taught via the Memory panel (e.g. "bins go out
+    # Monday night for Tuesday morning collection") should be acted on, yet
+    # briefings never received them — so the model had to guess what an all-day
+    # calendar entry meant. Inject the household subject, bounded and fail-safe,
+    # mirroring the conversation turn's injection (the household subject is
+    # shared, so this is privacy-safe; requester=None keeps it household-scoped).
+    if call.data.get("include_knowledge", True):
+        try:
+            from . import knowledge
+            kn_block = await knowledge.prompt_block_async(
+                hass, "", subjects=["household"], limit=8, requester=None)
+            if kn_block:
+                context_lines.append(kn_block)
+        except Exception as exc:
+            _LOGGER.debug("JARVIS briefing: household knowledge inject failed: %s", exc)
+
     if include_energy:
         energy = _gather_energy_anomalies(hass)
         if energy:
@@ -477,6 +493,33 @@ async def async_briefing(
                 up = upkeep.briefing_line(hass)
                 if up:
                     context_lines.append(up)
+        except Exception:
+            pass
+
+    # Network awareness (M18, gap 11): new device, unusual destination, or other
+    # findings from the owner's network monitor (Sentinel/AdGuard/router/IDS).
+    # A pull, surfaced once per finding. Read-only — JARVIS reports; the monitor
+    # acts.
+    if call.data.get("include_network", True):
+        try:
+            from . import network_watch
+            if network_watch.network_awareness_enabled(hass):
+                nw = network_watch.briefing_line(hass)
+                if nw:
+                    context_lines.append(nw)
+        except Exception:
+            pass
+
+    # Workshop (M19, gap 12): a running 3D print surfaces here as progress — a
+    # pull, once per briefing — while finishes, failures and pauses are pushed as
+    # alerts by the workshop watcher. Read-only; silent when nothing is printing.
+    if call.data.get("include_workshop", True):
+        try:
+            from . import workshop
+            if workshop.workshop_alerts_enabled(hass):
+                ws = workshop.briefing_line(hass)
+                if ws:
+                    context_lines.append(ws)
         except Exception:
             pass
 
@@ -523,6 +566,11 @@ async def async_briefing(
         f"If nothing is noteworthy, say so briefly. "
         f"Square-bracketed annotations in the context are internal directives for "
         f"you, not spoken content — never read or repeat them verbatim. "
+        f"{UNIT_FIDELITY_INSTRUCTION}"
+        f"An all-day calendar entry has no clock time — describe it as happening "
+        f"that day, never 'at midnight'. When the context includes a household "
+        f"routine that explains a calendar entry (e.g. a recurring collection "
+        f"day), use the routine's detail rather than inventing a time. "
         f"State ONLY facts present in the context above. Never claim you performed "
         f"an action unless the context explicitly confirms it happened, and never "
         f"invent people, names, messages, appointments, or entity states. This "
@@ -559,34 +607,57 @@ async def async_briefing(
         briefing_text = ""
         _empty_reason = f"exception={type(exc).__name__}"
 
-    # #590: deterministically drop a false "all secure" claim when the gathered
-    # facts show something actually open/unlocked — a safety-relevant statement
-    # must not survive on the model's goodwill alone. Only the LLM output is
-    # scrubbed; the plain fallback below is built from facts and never asserts
-    # false security.
+    raw_text = briefing_text
+    scrub_reasons: list[str] = []
+    fallback_text = _plain_briefing(greeting, honorific, context_lines)
+
+    # #590 / #868: deterministically drop false "all secure" claims, invented
+    # action claims, and ungrounded named claims absent from context. Only the
+    # LLM output is scrubbed; the plain fallback below is built from facts.
     if briefing_text:
-        briefing_text = _scrub_false_security_claims(briefing_text, bool(open_things))
-        # #590 follow-up: the composer performs no actions, so strip any claim
-        # that it did (routed music, adjusted climate, turned on lights, locked
-        # up). Unconditional — prompt grounding alone did not hold on 9.161.0.
-        briefing_text = _scrub_unconfirmed_action_claims(briefing_text)
+        briefing_text, scrub_reasons = _apply_briefing_guards(
+            briefing_text, context_lines, bool(open_things)
+        )
+        if not briefing_text and scrub_reasons:
+            _empty_reason = f"scrubbed_empty:{','.join(scrub_reasons)}"
 
     # The model sometimes returns an empty completion (a local-model hiccup, or
     # an unusual prompt). Rather than silently skip the announce, read the facts
     # already gathered — a plain briefing beats no briefing. Log a REDACTED reason
     # (provider status + fact count, never content) so a fallback that fires often
     # is diagnosable (#581).
+    used_fallback = False
     if not briefing_text:
         _LOGGER.warning(
             "JARVIS briefing: empty model output (%s) — reading %d gathered fact "
             "line(s) instead", _empty_reason, len(context_lines or []))
-        briefing_text = _plain_briefing(greeting, honorific, context_lines)
+        briefing_text = fallback_text
+        used_fallback = True
 
     await hass.async_add_executor_job(
         save_message, "assistant", f"[Briefing] {briefing_text}", "briefing"
     )
 
+    raw_data = getattr(call, "data", None)
+    trigger_val = (
+        str(raw_data.get("trigger", "service"))
+        if isinstance(raw_data, Mapping)
+        else "service"
+    )
+    prov = {
+        "subsystem": "briefing",
+        "trigger": trigger_val,
+        "context_lines": list(context_lines or ()),
+        "has_open": bool(open_things),
+        "raw_text": raw_text,
+        "scrub_reasons": list(scrub_reasons),
+        "fallback_text": fallback_text,
+        "is_fallback": used_fallback,
+        "executed_actions": [],
+    }
+
     announced = False
+    announce_attempted = False
     if announce:
         _LOGGER.info(
             "JARVIS briefing announce: tts=%s, speakers=%s, text_len=%d, first_50=%s",
@@ -602,8 +673,38 @@ async def async_briefing(
                 "JARVIS briefing: no announcement speakers configured — choose "
                 "them in Settings \u2192 Announcement Speakers")
         else:
-            await async_announce(hass, briefing_text, tts_entity, speakers)
-            announced = True
+            announce_attempted = True
+            res = await async_announce(
+                hass,
+                briefing_text,
+                tts_entity,
+                speakers,
+                context="briefing",
+                provenance=prov,
+            )
+            # Real async_announce returns bool; test stubs that return None
+            # indicate the announce call was invoked successfully.
+            announced = res is not False
+
+    if not announce_attempted:
+        await async_record_provenance(
+            hass,
+            AnnouncementProvenance(
+                context="briefing",
+                subsystem=prov["subsystem"],
+                trigger=prov["trigger"],
+                context_lines=tuple(prov["context_lines"]),
+                raw_text=raw_text,
+                final_text=briefing_text,
+                scrubbed=bool(scrub_reasons),
+                scrub_reasons=tuple(scrub_reasons),
+                delivery_channel="stored_only",
+                tts_entity=str(tts_entity or ""),
+                targets=tuple(str(s) for s in (speakers or ()) if s),
+                executed_actions=(),
+                delivered=False,
+            ),
+        )
 
     return {"success": True, "briefing": briefing_text, "context": context,
             "announced": announced}

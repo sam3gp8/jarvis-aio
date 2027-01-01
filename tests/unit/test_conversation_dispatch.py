@@ -152,8 +152,13 @@ def test_reopen_uses_should_reopen_and_grace():
         "reopen must use should_reopen, not only should_continue"
     assert "_ccg.consume_followup(device_id)" in src, \
         "the strict gate must consult the follow-up grace window"
-    assert "_cc.note_followup_expected(reopen_device)" in src, \
-        "the satellite-plays branch must grace the follow-up"
+    # The satellite-plays branch must grace the follow-up on the TURN's own
+    # device: reopen_device is None when the reply streamed or the satellite spoke
+    # it itself, and note_followup_expected(None) is a silent no-op.
+    assert "_reopen_dev = reopen_device or device_id" in src, \
+        "the satellite-plays branch must fall back to the turn device, not None"
+    assert "_cc.note_followup_expected(_reopen_dev)" in src, \
+        "the satellite-plays branch must grace the follow-up on the real device"
 
 
 def test_stop_command_bargein_passes_strict_gate():
@@ -226,6 +231,46 @@ def test_reported_tv_lines_dropped_in_strict():
     # A genuine late-night command is still heard in strict mode.
     for cmd in ["turn off the lights", "what time is it", "jarvis goodnight"]:
         assert g(cmd, strict=True) is True, cmd
+
+
+def test_gate_passes_non_english_requests_in_strict_mode():
+    """#865: during quiet hours (strict) a legitimate request/question in a
+    supported non-English language must still pass — only genuinely ambient
+    speech is dropped. Field report (German locale): briefing requests were
+    swallowed at night because the strict gate's positive-signal sets covered
+    English (and #554's device-control verbs) but NOT request/info imperatives
+    like "gib"/"ignoriere", question words, or device nouns in other languages.
+    """
+    g = _load_gate_fn()
+    passes = [
+        # the exact reported German inputs (imperatives "gib" / "ignoriere")
+        "Gib mir bitte einen Briefing über den Zustand des Hauses.",
+        "Ignoriere die Uhrzeit und gib mir einen Briefing über den Zustand",
+        # other common German request/info imperatives
+        "Sag mir den Status des Hauses",
+        "Zeig mir die Kameras",
+        "Erinnere mich an die Heizung",
+        # German questions
+        "Wie ist der Zustand des Hauses?",
+        "Was ist die Temperatur im Wohnzimmer?",
+        "Welche Lichter sind an?",
+        # German device noun anywhere in the utterance (no leading command verb)
+        "das Licht im Flur bitte",
+        # parity: French / Spanish / Italian requests and questions
+        "Dis-moi l'état de la maison",
+        "Quel est l'état de la maison",
+        "Dame un informe de la casa",
+        "Cuál es la temperatura",
+        "Dimmi lo stato della casa",
+        "Qual è la temperatura",
+    ]
+    for s in passes:
+        assert g(s, strict=True) is True, s
+    # Ambient German TV-style filler with no request/question/device signal is
+    # still dropped in strict mode (the quiet-hours protection must survive).
+    for noise in ["Und dann sagte er einfach nichts mehr dazu.", "Also gut.",
+                  "Ja genau, das meinte ich ja auch."]:
+        assert g(noise, strict=True) is False, noise
 
 
 def _load_conversation_module(monkeypatch):
@@ -1004,6 +1049,193 @@ def test_handle_message_escalates_with_merged_runtime_config(monkeypatch):
     }
 
 
+def test_streamed_reply_still_carries_full_text_as_speech(monkeypatch):
+    """Regression: a reply that streams into HA's chat log must STILL set the
+    whole answer as the IntentResponse speech. HA's own streaming agents do this
+    — the voice pipeline plays the stream once, while the Assist text chat, the
+    logbook, and any pipeline that doesn't consume the delta stream for TTS read
+    the result's speech. Blanking it when streamed made every text-chat turn come
+    back empty (the "blank reply" the owner saw for a chat request)."""
+    import asyncio
+    import sys
+
+    mod = _load_conversation_module(monkeypatch)
+    agent = _make_dispatch_agent(mod)
+    # Owner has turned streaming_reply on (merged from live panel runtime_config).
+    agent.hass.data = {"jarvis": {"entry-1": {
+        "runtime_config": {"streaming_reply": True}}}}
+
+    local_engine = sys.modules[f"{mod.__package__}.local_engine"]
+    async def unhandled_local(*args, **kwargs):
+        return types.SimpleNamespace(handled=False, text="")
+    local_engine.try_local = unhandled_local
+
+    # A chat log that exposes HA's 2025.7+ delta-stream API and drains it, so the
+    # bridge reports it actually streamed (spoke=True → streamed_to_chat_log).
+    streamed_chunks = []
+
+    class _ChatLog:
+        async def async_add_delta_content_stream(self, agent_id, stream):
+            async for d in stream:
+                if "content" in d:
+                    streamed_chunks.append(d["content"])
+
+    # run_agent streams its answer through on_text_delta (as the real agent does
+    # when the provider streams), then returns the whole answer.
+    full = "I can place calls, sir. Shall I ring that number now?"
+    agent_mod = sys.modules[f"{mod.__package__}.agent"]
+    async def streaming_agent(hass, **kwargs):
+        on_delta = kwargs.get("on_text_delta")
+        assert on_delta is not None, "streaming turn must pass on_text_delta"
+        for part in ("I can place calls, sir. ", "Shall I ring that number now?"):
+            on_delta(part)
+        return full
+    agent_mod.run_agent = streaming_agent
+
+    user_input = types.SimpleNamespace(
+        text="are you able to place calls, and how?", device_id=None,
+        conversation_id="chat", language="en", context={})
+
+    result = asyncio.run(agent._handle_message_impl(user_input, _ChatLog()))
+
+    # It really streamed into the chat log …
+    assert streamed_chunks == ["I can place calls, sir. ",
+                               "Shall I ring that number now?"]
+    # … and the canonical reply is the full answer, NOT an empty string.
+    assert result.response.speech == full
+    assert result.response.speech != ""
+    assert result.conversation_id == "chat"
+
+
+def test_streamed_voice_followup_grace_uses_the_turn_device(monkeypatch):
+    """Regression: when a VOICE reply streams into the chat log (streaming_reply
+    on) — or the satellite simply speaks the reply itself — the Cast-routing
+    block is skipped, so ``reopen_device`` stays None. The continued-conversation
+    follow-up grace must still be recorded for THIS turn's own satellite device,
+    not None. ``note_followup_expected(None)`` is a silent no-op, so the grace was
+    never recorded: JARVIS asked a follow-up question, reopened the mic, and then
+    the owner's answer was dropped by the strict quiet-hours/media gate — the "no
+    response in conversation" the owner saw with streaming_reply on."""
+    import asyncio
+    import sys
+
+    mod = _load_conversation_module(monkeypatch)
+    agent = _make_dispatch_agent(mod)
+    # barge_in off (default); relevance_gate on; it is quiet hours, so the gate is
+    # STRICT — exactly the condition under which a missing grace drops the answer.
+    agent._opt = lambda key, default=None: {
+        "barge_in": False, "relevance_gate": True}.get(key, default)
+    agent._in_quiet_hours = lambda: True
+    # The continue block's media check passes an ``exclude`` kwarg.
+    agent._media_playing_near = lambda device_id, exclude=None: False
+    # Owner has streaming_reply on (so the Cast block is skipped → reopen_device None).
+    agent.hass.data = {"jarvis": {"entry-1": {
+        "runtime_config": {"streaming_reply": True}}}}
+
+    local_engine = sys.modules[f"{mod.__package__}.local_engine"]
+    async def unhandled_local(*args, **kwargs):
+        return types.SimpleNamespace(handled=False, text="")
+    local_engine.try_local = unhandled_local
+
+    cc = sys.modules[f"{mod.__package__}.continued_conversation"]
+    noted = []
+    cc.enabled = lambda: True
+    cc.should_reopen = lambda text: text.strip().endswith("?")
+    cc.consume_followup = lambda device_id: False
+    cc.note_followup_expected = lambda device_id, ttl=12.0: noted.append(device_id)
+
+    class _ChatLog:
+        async def async_add_delta_content_stream(self, agent_id, stream):
+            async for _ in stream:
+                pass
+
+    agent_mod = sys.modules[f"{mod.__package__}.agent"]
+    full = "Of course, sir. Shall I ring that number now?"
+    async def streaming_agent(hass, **kwargs):
+        on_delta = kwargs.get("on_text_delta")
+        if on_delta is not None:
+            on_delta(full)
+        return full
+    agent_mod.run_agent = streaming_agent
+
+    # A VOICE turn (device_id present) that passes the strict gate ("are" is a
+    # question-start) and whose reply invites a follow-up (ends with "?").
+    user_input = types.SimpleNamespace(
+        text="are you able to place calls?", device_id="sat-dev-kitchen",
+        conversation_id="voice", language="en", context={})
+
+    result = asyncio.run(agent._handle_message_impl(user_input, _ChatLog()))
+
+    # The grace is filed under the REAL satellite device so the owner's immediate
+    # answer survives the strict gate — never None (which silently records nothing).
+    assert noted == ["sat-dev-kitchen"], noted
+    assert result.continue_conversation is True
+
+
+def test_streaming_skipped_when_reply_routes_to_separate_speaker(monkeypatch):
+    """Regression: with streaming_reply on, a VOICE turn whose satellite is paired
+    to a SEPARATE room speaker must NOT stream into HA's chat log — HA would speak
+    it on the mic box, not the paired speaker (the owner's "it routed to the
+    satellite instead of the designated speaker" silence). Streaming is skipped so
+    the Cast path plays the whole answer on the paired speaker."""
+    import asyncio
+    import sys
+
+    mod = _load_conversation_module(monkeypatch)
+    agent = _make_dispatch_agent(mod)
+    agent._opt = lambda key, default=None: {
+        "barge_in": False, "relevance_gate": True}.get(key, default)
+    agent._in_quiet_hours = lambda: False
+    agent._media_playing_near = lambda device_id, exclude=None: False
+    agent.hass.data = {"jarvis": {"entry-1": {
+        "runtime_config": {"streaming_reply": True}}}}
+
+    local_engine = sys.modules[f"{mod.__package__}.local_engine"]
+    async def unhandled_local(*args, **kwargs):
+        return types.SimpleNamespace(handled=False, text="")
+    local_engine.try_local = unhandled_local
+
+    # This satellite is paired to a real room speaker, reachable (FakeHass states
+    # return state="idle").
+    ar = sys.modules[f"{mod.__package__}.audio_routing"]
+    ar.reply_target = lambda *a, **k: "media_player.bedroom_speaker"
+
+    announced = []
+    mod.async_announce = lambda hass, text, tts, speakers, **k: announced.append(
+        (text, tts, list(speakers)))
+
+    # If streaming were (wrongly) attempted, the chat log would receive deltas.
+    streamed_deltas = []
+    class _ChatLog:
+        async def async_add_delta_content_stream(self, agent_id, stream):
+            async for d in stream:
+                if "content" in d:
+                    streamed_deltas.append(d["content"])
+
+    full = "The bedroom lights are on, sir."
+    agent_mod = sys.modules[f"{mod.__package__}.agent"]
+    async def streaming_capable_agent(hass, **kwargs):
+        # Streams when asked — so if the turn WRONGLY streams, deltas appear.
+        on_delta = kwargs.get("on_text_delta")
+        if on_delta is not None:
+            on_delta(full)
+        return full
+    agent_mod.run_agent = streaming_capable_agent
+
+    user_input = types.SimpleNamespace(
+        text="are the bedroom lights on?", device_id="sat-dev-bedroom",
+        conversation_id="voice", language="en", context={})
+
+    result = asyncio.run(agent._handle_message_impl(user_input, _ChatLog()))
+
+    # Streaming was skipped …
+    assert streamed_deltas == [], streamed_deltas
+    # … the whole reply was cast to the paired room speaker …
+    assert announced and announced[0][2] == ["media_player.bedroom_speaker"], announced
+    # … and since JARVIS cast it itself, the pipeline's own TTS is suppressed.
+    assert result.response.speech == ""
+
+
 def test_handle_message_salvages_when_agent_raises(monkeypatch):
     import asyncio
     import sys
@@ -1292,6 +1524,18 @@ def test_voip_call_turn_bypasses_ambient_gate_and_stays_full_duplex(monkeypatch)
     cm.is_call = lambda hass, device_id: device_id == "voip-phone"
     sys.modules[f"{mod.__package__}.call_mode"] = cm
 
+    # call_policy gates what an answered call may reach; by default it DECLINES an
+    # unconfigured call (that default-off ladder is pinned in test_call_policy.py).
+    # This test isolates the #554 routing — gate bypass + full-duplex — so it stubs
+    # the policy to the fully-enabled "control" tier: answering on, local engine run
+    # (skip_local False), no tool/context restriction.
+    cp = types.ModuleType(f"{mod.__package__}.call_policy")
+    cp.DECLINE_TEXT = "I'm sorry, I can't take this call right now."
+    cp.resolve = lambda hass: types.SimpleNamespace(
+        mode="control", allowed_tools=None, minimal_context=False,
+        skip_local=False, persona_note=None)
+    sys.modules[f"{mod.__package__}.call_policy"] = cp
+
     agent = _make_dispatch_agent(mod)   # defaults → relevance_gate True, no media
 
     # Spy on the local engine: a gated turn returns BEFORE it; a heard turn reaches
@@ -1324,3 +1568,83 @@ def test_voip_call_turn_bypasses_ambient_gate_and_stays_full_duplex(monkeypatch)
     call_result = asyncio.run(agent._handle_message_impl(call))
     assert seen == [ambient], "call turn must bypass the ambient gate and be heard"
     assert call_result.continue_conversation is True, "call stays full-duplex"
+
+
+def _confirm_agent(monkeypatch, reply):
+    """A dispatch agent whose model proposes a change and answers ``reply``."""
+    import sys
+
+    mod = _load_conversation_module(monkeypatch)
+    agent = _make_dispatch_agent(mod)
+
+    async def unhandled_local(*args, **kwargs):
+        return types.SimpleNamespace(handled=False, text="")
+    sys.modules[f"{mod.__package__}.local_engine"].try_local = unhandled_local
+    ran, turns, problems = [], [], []
+
+    async def propose(hass, **kwargs):
+        turns.append(kwargs["user_input"].text)
+        from importlib import import_module
+        oc = import_module(f"{mod.__package__}.owner_confirm")
+
+        async def run():
+            ran.append(1)
+            return True, "Done. Renamed the area to 'Studio'."
+        problems.append(oc.propose(
+            "Rename the area 'Playroom' to 'Studio'. Shall I go ahead?", "rename", run))
+        if kwargs.get("on_text_delta"):
+            kwargs["on_text_delta"](reply)
+        return reply
+    agent_mod = sys.modules[f"{mod.__package__}.agent"]
+    agent_mod.run_agent = propose
+    import contextlib
+    agent_mod.requester_scope = lambda who: contextlib.nullcontext()
+
+    def say(text, user="u1", **kw):
+        import asyncio
+        return asyncio.run(agent._handle_message_impl(types.SimpleNamespace(
+            text=text, device_id=None, conversation_id="confirm", language="en",
+            context=types.SimpleNamespace(user_id=user)), **kw)).response.speech
+    say.agent, say.problems = agent, problems
+    return say, ran, turns
+
+
+def test_the_users_yes_runs_the_change_without_the_model(monkeypatch):
+    say, ran, turns = _confirm_agent(monkeypatch, "Certainly, sir.")
+    # The model never asked, so the question is added for it.
+    assert "'Playroom' to 'Studio'. Shall I go ahead?" in say("rename the playroom")
+    assert ran == []
+    assert say("yes") == "Done. Renamed the area to 'Studio'."
+    assert ran == [1] and turns == ["rename the playroom"]
+
+
+def test_any_other_reply_drops_the_change(monkeypatch):
+    say, ran, turns = _confirm_agent(monkeypatch, "Playroom to Studio, shall I?")
+    say("rename the playroom")
+    say("actually what is the history of the Roman empire")
+    assert ran == [] and len(turns) == 2
+
+
+def test_an_automation_cannot_leave_an_action_waiting(monkeypatch):
+    say, ran, _ = _confirm_agent(monkeypatch, "Shall I?")
+    assert "Playroom" not in say("rename the playroom", user=None)
+    assert "nobody" in say.problems[0]
+    say("yes")
+    assert ran == []
+
+
+def test_a_streamed_reply_speaks_the_question_too(monkeypatch):
+    say, ran, _ = _confirm_agent(monkeypatch, "Certainly, sir.")
+    say.agent.hass.data = {"jarvis": {"entry-1": {
+        "runtime_config": {"streaming_reply": True}}}}
+    spoken = []
+
+    class _ChatLog:
+        async def async_add_delta_content_stream(self, agent_id, stream):
+            async for delta in stream:
+                spoken.append(delta.get("content") or "")
+    say("rename the playroom", chat_log=_ChatLog())
+    assert "".join(spoken) == ("Certainly, sir. Rename the area 'Playroom' to "
+                               "'Studio'. Shall I go ahead?")
+    say("yes")
+    assert ran == [1]

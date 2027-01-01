@@ -1,0 +1,172 @@
+/**
+ * Visual-width regression test for jarvis-panel.js (real browser layout).
+ *
+ * jsdom computes no layout, so the smoke suite can't catch a CSS regression that
+ * clips or overflows at a given screen width — exactly the class of bug that
+ * shipped the cut-off version number in the masthead at phone width. This renders
+ * the real custom element under headless Chromium at phone, tablet and desktop
+ * widths and asserts layout invariants that a clipped/overflowing header breaks:
+ *
+ *   - the page never scrolls sideways (no horizontal overflow);
+ *   - the masthead's own content fits inside it (no inner overflow);
+ *   - the brand block ("J·A·R·V·I·S // v… [ STATUS ]") is fully on-screen; and
+ *   - the version span is visible (non-zero box) and its right edge is on-screen.
+ *
+ * It also guards the portrait-tablet overflow clip (#906): at a 601–900px width a
+ * stray unbreakable child (long log line, wide settings row) inside .app must be
+ * clipped by `.app { overflow-x: hidden }` rather than pushing the whole page
+ * sideways. Without that rule in the ≤900px media query this scrolls the page.
+ *
+ * Invariants are geometric, not pixel screenshots, so they're stable across
+ * fonts and engines. Run: node tests/visual/panel_widths.test.js
+ */
+const path = require("path");
+const { chromium } = require("playwright");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+const PANEL = path.join(ROOT, "custom_components", "jarvis", "frontend", "jarvis-panel.js");
+const FIXTURE = path.join(ROOT, "tests", "fixtures", "panel_fixture.js");
+
+// width label → viewport width in CSS px (height generous so nothing is cut
+// vertically; we only assert horizontal invariants).
+const WIDTHS = [
+  { label: "phone", w: 360 },
+  { label: "tablet", w: 768 },
+  { label: "desktop", w: 1280 },
+];
+
+let failures = 0;
+function check(cond, msg) {
+  if (cond) { console.log(`  PASS  ${msg}`); }
+  else { console.log(`  FAIL  ${msg}`); failures++; }
+}
+
+async function measureAt(browser, w) {
+  const context = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const errs = [];
+  page.on("pageerror", (e) => errs.push(String(e)));
+  await page.setContent("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body></body></html>");
+  await page.addScriptTag({ path: FIXTURE });
+  await page.addScriptTag({ path: PANEL });
+
+  await page.evaluate(async () => {
+    const el = document.createElement("jarvis-panel");
+    document.body.appendChild(el);
+    el.hass = window.__JARVIS_PANEL_FIXTURE__.makeHass();
+    // Wait for the async get_panel_data fetch + render to produce the masthead.
+    const t0 = Date.now();
+    while (Date.now() - t0 < 5000) {
+      const sr = el.shadowRoot;
+      if (sr && sr.querySelector(".masthead") && sr.querySelector(".brand")) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("panel did not render a masthead within 5s");
+  });
+
+  const m = await page.evaluate(() => {
+    const el = document.querySelector("jarvis-panel");
+    const sr = el.shadowRoot;
+    const r = (sel) => {
+      const n = sr.querySelector(sel);
+      if (!n) return null;
+      const b = n.getBoundingClientRect();
+      return { x: b.x, right: b.right, w: b.width, h: b.height };
+    };
+    return {
+      innerWidth: window.innerWidth,
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+      masthead: (() => { const n = sr.querySelector(".masthead"); return n ? { scrollW: n.scrollWidth, clientW: n.clientWidth } : null; })(),
+      brand: r(".brand"),
+      version: r(".brand > span:not(.status-badge)"),
+    };
+  });
+
+  await context.close();
+  return { m, errs };
+}
+
+// #906 regression: render at a portrait-tablet width, inject a stray child far
+// wider than the panel into .app, and assert it is clipped (no sideways page
+// scroll). Without `.app { overflow-x: hidden }` in the ≤900px media query the
+// stray child overflows up to the document and the whole page scrolls sideways.
+async function measureOverflowClip(browser, w) {
+  const context = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const errs = [];
+  page.on("pageerror", (e) => errs.push(String(e)));
+  await page.setContent("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body></body></html>");
+  await page.addScriptTag({ path: FIXTURE });
+  await page.addScriptTag({ path: PANEL });
+
+  await page.evaluate(async () => {
+    const el = document.createElement("jarvis-panel");
+    document.body.appendChild(el);
+    el.hass = window.__JARVIS_PANEL_FIXTURE__.makeHass();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 5000) {
+      const sr = el.shadowRoot;
+      if (sr && sr.querySelector(".app")) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("panel did not render .app within 5s");
+  });
+
+  const m = await page.evaluate(() => {
+    const el = document.querySelector("jarvis-panel");
+    const sr = el.shadowRoot;
+    const app = sr.querySelector(".app");
+    const stray = document.createElement("div");
+    // Far wider than any 601–900px viewport and unbreakable, like a long log line.
+    stray.style.cssText = "width: 3000px; height: 4px; flex: none;";
+    app.appendChild(stray);
+    void document.documentElement.scrollWidth; // force layout
+    const out = {
+      appOverflowX: getComputedStyle(app).overflowX,
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+    };
+    stray.remove();
+    return out;
+  });
+
+  await context.close();
+  return { m, errs };
+}
+
+(async () => {
+  const browser = await chromium.launch({ args: ["--no-sandbox"] });
+  try {
+    for (const { label, w } of WIDTHS) {
+      console.log(`\n[${label} — ${w}px]`);
+      const { m, errs } = await measureAt(browser, w);
+      check(errs.length === 0, `no uncaught page errors (${errs.join("; ") || "none"})`);
+      // 1. No sideways scroll (allow 1px rounding).
+      check(m.docScroll <= m.docClient + 1,
+        `page does not overflow sideways (scrollWidth ${m.docScroll} ≤ clientWidth ${m.docClient} + 1)`);
+      // 2. Masthead content fits its own box.
+      check(m.masthead && m.masthead.scrollW <= m.masthead.clientW + 2,
+        `masthead content fits (scrollWidth ${m.masthead?.scrollW} ≤ clientWidth ${m.masthead?.clientW} + 2)`);
+      // 3. Brand block fully on-screen and non-zero (the phone bug collapsed it to w:0 and pushed it off-screen).
+      check(m.brand && m.brand.w > 0 && m.brand.x >= -1 && m.brand.right <= m.innerWidth + 1,
+        `brand block on-screen (x ${m.brand?.x?.toFixed(0)}, w ${m.brand?.w?.toFixed(0)}, right ${m.brand?.right?.toFixed(0)} ≤ ${m.innerWidth})`);
+      // 4. Version span visible and its right edge on-screen (the cut-off number).
+      check(m.version && m.version.w > 0 && m.version.h > 0 && m.version.right <= m.innerWidth + 1,
+        `version number visible & not cut off (w ${m.version?.w?.toFixed(0)}, right ${m.version?.right?.toFixed(0)} ≤ ${m.innerWidth})`);
+    }
+
+    // #906 — portrait-tablet stray-overflow clip (601–900px range).
+    console.log(`\n[portrait-tablet stray-overflow — 800px]`);
+    const { m: c, errs: cerrs } = await measureOverflowClip(browser, 800);
+    check(cerrs.length === 0, `no uncaught page errors (${cerrs.join("; ") || "none"})`);
+    check(c.appOverflowX === "hidden",
+      `.app clips horizontal overflow at 800px (overflow-x: ${c.appOverflowX})`);
+    check(c.docScroll <= c.docClient + 1,
+      `stray wide child does not push the page sideways (scrollWidth ${c.docScroll} ≤ clientWidth ${c.docClient} + 1)`);
+  } finally {
+    await browser.close();
+  }
+  if (failures) { console.error(`\nVISUAL REGRESSION: ${failures} check(s) failed`); process.exit(1); }
+  console.log("\nVISUAL REGRESSION CLEAN");
+})().catch((e) => { console.error(e); process.exit(1); });

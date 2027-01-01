@@ -1322,5 +1322,9 @@
   "Answer my texts": "Svara på mina sms",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Svarar på sms från mitt nummer och de godkända numren nedan. Endast svar: inget i hemmet ändras via sms. Kontrolleras ungefär en gång i minuten.",
   "Other approved numbers": "Andra godkända nummer",
-  "Comma-separated. Only these and my number get replies.": "Kommaseparerade. Bara dessa och mitt nummer får svar."
+  "Comma-separated. Only these and my number get replies.": "Kommaseparerade. Bara dessa och mitt nummer får svar.",
+  "↑↓ Floors": "↑↓ Våningar",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Visa andra våningar som streckade konturer (röd = under, gul = över) — klicka för att växla",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Andra våningar visas som streckade konturer (röd under / gul över)",
+  "Other-storey outlines hidden": "Konturer för andra våningar dolda"
 }

@@ -101,6 +101,20 @@ def _normalize(text: str) -> str:
 # whole command to the LLM/press_button instead of mis-handling it locally.
 _EXPLICIT_BUTTON_RE = re.compile(r"\bbutton\.[a-z0-9_]+")
 
+# Placing a phone call or sending a text is a consequential, tool-driven action
+# (place_call / send_text), not a quick reflex turn. A command like these must
+# escalate to the Main Agent — not the small fast-chat model, and never a local
+# template — so score_complexity bumps it well above the fast-lane threshold. We
+# match the imperative shape, not incidental words ("recall", "install", "the
+# ring doorbell"), so a question that merely mentions a phone doesn't escalate.
+_COMM_IMPERATIVE_RE = re.compile(
+    r"\b(?:text|sms)\s+\w"                       # "text Mum", "sms 555…"
+    r"|\bsend\s+(?:\w+\s+){0,2}(?:text|sms|message)\b"  # "send a text", "send her a message"
+    r"|\b(?:call|phone|dial)\s+(?:\+?\d|[a-z])"  # "call 555…", "call Mum", "phone him"
+    r"|\bgive\s+\w+\s+a\s+(?:call|ring)\b"       # "give them a call/ring"
+    r"|\bplace\s+a\s+call\b"                     # "place a call"
+)
+
 
 # ── Intent patterns ─────────────────────────────────────────────────────────
 
@@ -272,6 +286,13 @@ def score_complexity(text: str) -> int:
     """Score 0-100. Higher = needs LLM. <70 handled locally."""
     t = text.lower()
     score = 20
+    # Placing a call / sending a text goes to the Main Agent, never the fast
+    # reflex lane or a local template — its tool, grants and rate-limit need the
+    # full agent. Return a score well above the fast-lane threshold (70) up front,
+    # before the reductions below could pull a mixed command ("call Mum, turn off
+    # the lights") back under it. A comm imperative is decisive on its own.
+    if _COMM_IMPERATIVE_RE.search(t):
+        return 90
     # Strong LLM signals
     for w in ("explain", "why", "how does", "what do you think",
               "write", "compose", "draft", "create a", "help me",
@@ -1226,14 +1247,23 @@ async def try_local(hass, text, honorific="sir", force=False, lang=None, device_
                     off_count += 1
                 else:
                     _LOGGER.debug("JARVIS: goodnight could not turn off %s", s.entity_id)
+        lock_failures = 0
         for s in hass.states.async_all("lock"):
             if s.state == "unlocked":
+                # blocking=True: a security action must confirm the command
+                # completed, not merely that it was dispatched, so a lock that is
+                # offline / rejects the command is counted as a failure instead of
+                # being reported as secured.
                 if not await _seam_execute(hass, "lock", "lock",
                                            {"entity_id": s.entity_id},
-                                           blocking=False, action="lock"):
+                                           blocking=True, action="lock"):
+                    lock_failures += 1
                     _LOGGER.warning("JARVIS: goodnight could not lock %s", s.entity_id)
+        # Never claim "all locks secured" when one did not confirm (false assurance
+        # on a security action). Report the lights done and warn to check the locks.
+        summary_key = "goodnight_summary_lock_warn" if lock_failures else "goodnight_summary"
         return LocalResult(text=local_i18n.t(
-            "goodnight_summary", lang, h=honorific, n=off_count,
+            summary_key, lang, h=honorific, n=off_count,
             noun=local_i18n.noun("light", off_count, lang)), success=True)
 
     # Single-entity patterns

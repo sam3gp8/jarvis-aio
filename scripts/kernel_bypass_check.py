@@ -85,6 +85,9 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     ("__init__.py", "_test_notify"): "config-driven test notify (communication)",
     ("agent.py", "_exec_send_notification"): "config-driven notify (communication) — send_notification tool (#513)",
     ("notify_queue.py", "_push_owner"): "config-driven notify (communication) — deferred-notify owner ping (#540)",
+    ("conversation.py", "_push_confirm_prompt"): "config-driven notify (communication) — actionable owner-confirm push (#857)",
+    ("__init__.py", "_handle_owner_confirm_action"): "config-driven notify (communication) — owner-confirm & offer tap acknowledgement (#857, #867)",
+    ("cognitive_core.py", "_clear_offer_notification"): "config-driven notify (communication) — clear stale proactive offer notification tag (#867)",
     # tts / announcement playback through dynamic service names (jarvis.speak).
     ("proactive_audio.py", "_run_audit"): "jarvis.speak announcement (communication)",
     # the TTS announcement pipeline sets the target speaker's volume before
@@ -113,8 +116,7 @@ _ALLOWED_SITES: dict[tuple[str, str], str] = {
     # service (sip_call_service, a dynamic domain) — an outbound communication
     # like the notify/SMS paths, not a device state change. Grant/confirmation +
     # rate-limit live in sip_call (M16 calling slice).
-    ("sip_call.py", "place_call"): "config-driven SIP call placement (communication)",
-    ("sip_call.py", "_dispatch_with_voice_retry"): "config-driven SIP call placement with JARVIS-voice retry (communication)",
+    ("sip_call.py", "_dispatch"): "config-driven SIP call placement, non-blocking with field-drop retry (communication)",
     # M17 — emergency escalation ladder. The 'notify' transport reaches an
     # owner-configured notify.* service (an outbound communication, like the
     # call/SMS paths); the call and SMS transports reuse the already-classified

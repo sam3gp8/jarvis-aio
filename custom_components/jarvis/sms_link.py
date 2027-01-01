@@ -241,6 +241,86 @@ def text_owner_soon(hass, message: str, *, kind: str = "alert") -> None:
         pass
 
 
+def resolve_recipient(hass, to: str) -> tuple[Optional[str], bool]:
+    """Map ``to`` — a saved SIP contact's name, or a phone number — to a
+    normalized ``+E.164`` number and whether it is an *approved* recipient (the
+    owner's own number or one the owner listed in ``sms_allowed_numbers``, plus
+    any name/number the owner saved as a SIP contact, since the owner entered
+    those too). Returns ``(None, False)`` when ``to`` is not a number and matches
+    no saved contact. Learning never adds a recipient — only numbers/contacts the
+    owner typed in resolve here (rule 4)."""
+    raw = str(to or "").strip()
+    if not raw:
+        return None, False
+    approved = approved_numbers(hass)
+    # A saved SIP contact by name (case-insensitive). The owner entered these, so
+    # a match counts as approved.
+    try:
+        from . import sip_call
+        for name, number in (sip_call.contacts(hass) or {}).items():
+            if str(name).strip().lower() == raw.lower():
+                num = normalize_number(number)
+                if num:
+                    return num, True
+    except Exception:
+        pass
+    num = normalize_number(raw)
+    if not num:
+        return None, False
+    return num, (num in approved)
+
+
+async def async_send_text(hass, to: str, message: str, *,
+                          allow_unapproved: bool = False,
+                          kind: str = "send_text") -> dict:
+    """Send a text to a recipient. Returns a JSON-safe dict: ``{"success": True,
+    "to": "…1234"}`` or ``{"error": …}``. Never raises.
+
+    Transport must be ready (the Google Voice send service present). The
+    recipient is resolved through :func:`resolve_recipient`; an *unapproved*
+    number (one the owner never typed and not a saved contact) is refused unless
+    ``allow_unapproved`` is set — which only the owner-operated panel does, where
+    the number is the owner's own explicit action. The agent texting tool passes
+    it false, so the model can only text the owner, a listed number, or a saved
+    contact. Shares the owner-text rate limit and dedup so neither the panel nor
+    the model can flood a number."""
+    try:
+        if not transport_ready(hass):
+            return {"error": "texting isn't available — turn on SMS in "
+                    "JARVIS Settings → Text messages and connect Google Voice"}
+        text = _clip(message)
+        if not text:
+            return {"error": "what should I say?"}
+        number, approved = resolve_recipient(hass, to)
+        if not number:
+            return {"error": f"I don't have a number for '{to}'. Add them as a "
+                    "contact, or give me the number."}
+        if not approved and not allow_unapproved:
+            return {"error": "that number isn't the owner, a listed number, or a "
+                    "saved contact — I only text numbers you've given me."}
+        now = time.monotonic()
+        _OUT_TS[:] = [t for t in _OUT_TS if now - t < OUT_WINDOW_S]
+        if len(_OUT_TS) >= OUT_MAX_PER_WINDOW:
+            _log(f"text to {_mask(number)} skipped ({kind}): rate limit")
+            return {"error": "too many texts just now; try again shortly"}
+        dkey = f"{number}|{_norm_text(text)[:255]}"
+        for key, ts in list(_RECENT.items()):
+            if now - ts >= DEDUP_WINDOW_S:
+                _RECENT.pop(key, None)
+        if dkey in _RECENT:
+            return {"error": "I just sent that same text a moment ago"}
+        _RECENT[dkey] = now
+        if not await _send(hass, text, recipient=number):
+            _RECENT.pop(dkey, None)
+            return {"error": "the text didn't go through"}
+        _OUT_TS.append(now)
+        _log(f"texted {_mask(number)} ({kind}, {len(text)} chars)")
+        return {"success": True, "to": _mask(number)}
+    except Exception as exc:
+        _LOGGER.debug("sms send_text failed: %s", exc)
+        return {"error": "the text couldn't be sent"}
+
+
 # ── receiving ───────────────────────────────────────────────────────────────
 
 def sender_from_thread(thread_id) -> Optional[str]:

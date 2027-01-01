@@ -19,7 +19,9 @@ dead-simple commands (complexity < 40). Everything else comes here.
 from __future__ import annotations
 
 import asyncio
+import contextlib as _contextlib
 import contextvars as _contextvars
+import copy
 import inspect
 import json
 import logging
@@ -132,7 +134,10 @@ JARVIS_TOOLS = [
                 "clean). If the vacuum does not expose segments, the tool "
                 "reports that honestly — then fall back to run_scene_or_script "
                 "for a matching script. Requires the exact vacuum entity_id "
-                "from the home context or search_entities."
+                "from the home context or search_entities. By default it will not "
+                "send the vacuum into a room that looks occupied, or to a room "
+                "another robot was just sent to; set force=true only when the "
+                "owner says to send it anyway."
             ),
             "parameters": {
                 "type": "object",
@@ -144,6 +149,10 @@ JARVIS_TOOLS = [
                     "room": {
                         "type": "string",
                         "description": "Room/segment name as the user said it (e.g. 'Küche', 'kitchen')",
+                    },
+                    "force": {
+                        "type": "boolean",
+                        "description": "Override the occupancy / no-overlap guard — only when the owner explicitly says to send it anyway.",
                     },
                 },
                 "required": ["entity_id", "room"],
@@ -903,12 +912,17 @@ JARVIS_TOOLS = [
             "description": (
                 "Place a phone call over SIP when the owner asks you to ring "
                 "someone — e.g. 'call Mum' or 'call 555-0142'. Put who to call in "
-                "'to' (a saved SIP contact's name, or a phone number). Optionally "
+                "'to' (a saved SIP contact's name, a phone number, or 'me' for the "
+                "owner's own phone). 'Call me', 'call my phone' or 'give me a call' "
+                "is a request to RING the owner's phone — use place_call with "
+                "to='me', NOT send_notification or send_text (those don't ring). "
+                "Optionally "
                 "give a short 'message' to speak when the call connects. Only "
                 "works when SIP calling is enabled in Settings → SIP. You may call "
                 "a saved contact or the owner's own number directly; for any other "
-                "number, first confirm with the owner that they want you to call "
-                "it, then set 'confirm' true. Never invent a number or call "
+                "number it returns a question instead of calling: ask it word for "
+                "word, then stop. Their yes is handled outside this tool, so don't "
+                "call it again to confirm. Never invent a number or call "
                 "someone the owner didn't ask you to. You CANNOT place emergency "
                 "or special-service calls (911, 988, …) — never imply you can; "
                 "tell the owner to dial those themselves. If it returns an error, "
@@ -927,13 +941,42 @@ JARVIS_TOOLS = [
                         "description": "Optional short message to speak when the "
                         "call connects.",
                     },
-                    "confirm": {
-                        "type": "boolean",
-                        "description": "Set true only after the owner confirms "
-                        "calling a number that is not a saved contact.",
-                    },
                 },
                 "required": ["to"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_text",
+            "description": (
+                "Send a text message (SMS) to someone when the owner asks you to "
+                "text them — e.g. 'text Mum I'm running late', 'let Alex know "
+                "the plan changed'. Put who to text in 'to' (a saved contact's "
+                "name, the owner, or a phone number the owner has given you) and "
+                "the message in 'message'. This reaches a real phone, unlike "
+                "relay_message (which only speaks aloud in the house) and "
+                "send_notification (which only reaches the owner's own devices). "
+                "Only works when texting is enabled in Settings → Text messages. "
+                "You can only text the owner, a number the owner has listed, or a "
+                "saved contact — never a number the owner hasn't given you. If it "
+                "returns an error, tell the owner and don't retry."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {
+                        "type": "string",
+                        "description": "A saved contact's name, the owner, or a "
+                        "phone number the owner has given you.",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "The text to send.",
+                    },
+                },
+                "required": ["to", "message"],
             },
         },
     },
@@ -1080,6 +1123,11 @@ JARVIS_TOOLS = [
                     "max_turns": {
                         "type": "integer",
                         "description": "Optional cap on the sub-agent's tool steps (default/max depends on profile).",
+                    },
+                    "backend": {
+                        "type": "string",
+                        "enum": ["jarvis", "antigravity", "claude", "openai"],
+                        "description": "Delegation engine. Use jarvis (default) for the built-in sub-agent. Use antigravity, claude, or openai only when that external backend is enabled and configured in JARVIS Settings; omit profile for them. Each external backend runs its provider's agentic SDK with full host capability — it can read and modify files, execute arbitrary commands, and use web/network tools in the configured workspace. The workspace is working context, NOT a security sandbox; treat any external backend as privileged code execution on the Home Assistant host. None of them receive JARVIS-native Home Assistant entity/service tools.",
                     },
                 },
                 "required": ["objective"],
@@ -1333,6 +1381,201 @@ JARVIS_TOOLS = [
                 "reports; it never installs an update or changes a device."
             ),
             "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "network_status",
+            "description": (
+                "Report what the home's network monitor has found: a new device "
+                "on the network, an unusual destination, a blocked or isolated "
+                "host. Use when the owner asks about the network, new devices, or "
+                "whether anything looks off online. Read-only — JARVIS reports "
+                "what the monitor found; it never blocks or changes the network. "
+                "Says so plainly when no network monitor is connected."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "admin_report",
+            "description": (
+                "Report on the Home Assistant setup itself (read-only): 'areas' "
+                "(areas with their floor, labels and device/entity counts), "
+                "'labels', 'integrations' (installed integrations and their state — "
+                "never any credential), or 'trace' (the last few runs of a named "
+                "automation or script, with target the automation/script entity id). "
+                "Use when the owner asks how the home is organised, what's installed, "
+                "or why an automation did or didn't run. Read-only — it reports the "
+                "configuration; it changes nothing. It never reveals a password, "
+                "token or API key."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["areas", "labels", "integrations", "trace"],
+                        "description": "What to report.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "For 'trace': the automation/script entity id.",
+                    },
+                },
+                "required": ["kind"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "administer_home",
+            "description": (
+                "Change the Home Assistant SETUP itself (owner-gated, off by "
+                "default): create or rename an area or floor, create a label, or "
+                "hide/un-hide an entity. This is NOT for controlling devices — use "
+                "control_device for that. It only runs when the owner has enabled "
+                "the write tier (Settings → Governance); otherwise it reports that "
+                "it's off. This only PROPOSES the change: it returns a question, "
+                "which you ask word for word, then stop. The user's yes is handled "
+                "outside this tool, so never call it again to confirm and never "
+                "say the change is done. "
+                "It never deletes anything, never changes a credential, "
+                "never hides or disables a safety device (lock, alarm panel, hazard "
+                "sensor), and never changes JARVIS's own configuration."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "op": {
+                        "type": "string",
+                        "enum": ["create_area", "rename_area", "create_label",
+                                 "create_floor", "rename_floor", "hide_entity",
+                                 "unhide_entity"],
+                        "description": "The administrative change to make.",
+                    },
+                    "name": {"type": "string",
+                             "description": "The name for a create op."},
+                    "new_name": {"type": "string",
+                                 "description": "The new name for a rename op."},
+                    "target": {"type": "string",
+                               "description": "The area/floor name or the entity id "
+                                              "to act on."},
+                },
+                "required": ["op"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "what_if",
+            "description": (
+                "Estimate the energy/comfort effect of a change from the home's own "
+                "recorded history, before it's made. Two kinds: (1) a THERMOSTAT "
+                "change — 'what if I drop the heat 3 degrees tonight?' — from "
+                "outdoor-temperature history; (2) a LOAD-SHIFT — 'what if I run the "
+                "dishwasher at 2am instead?' — from whole-home power history and "
+                "the peak threshold. Returns a RANGE and the data window behind it; "
+                "says it needs more data rather than guess when history is thin. "
+                "Read-only and offline — it only estimates and OFFERS the change; "
+                "it never touches the thermostat or schedules an appliance. To "
+                "apply it, the owner confirms and you use the normal tool."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["thermostat", "load_shift"],
+                        "description": "Which what-if: a thermostat change or moving "
+                                       "an appliance to a different time. Defaults to "
+                                       "thermostat; use load_shift when an appliance "
+                                       "and a time are named.",
+                    },
+                    "change": {
+                        "type": "string",
+                        "description": "The change in the owner's words, e.g. "
+                                       "'drop the heat 3 degrees tonight'.",
+                    },
+                    "delta_degrees": {
+                        "type": "number",
+                        "description": "Thermostat: how many degrees to change the "
+                                       "setpoint by (positive number).",
+                    },
+                    "hours": {
+                        "type": "number",
+                        "description": "Thermostat: how long the change lasts, in "
+                                       "hours (defaults to a night, ~8h).",
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["lower", "raise"],
+                        "description": "Thermostat: lower (a setback, the default) or "
+                                       "raise.",
+                    },
+                    "appliance": {
+                        "type": "string",
+                        "description": "Load-shift: the appliance to move, by name or "
+                                       "its power-sensor entity id.",
+                    },
+                    "from_time": {
+                        "type": "string",
+                        "description": "Load-shift: the time it runs now (e.g. '6pm', "
+                                       "'18:00'); defaults to the current hour.",
+                    },
+                    "to_time": {
+                        "type": "string",
+                        "description": "Load-shift: the time to move it to (e.g. "
+                                       "'2am').",
+                    },
+                },
+                "required": ["change"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "workshop_status",
+            "description": (
+                "Report on the 3D printer(s): whether a print is running, paused, "
+                "finished or failed, and how far along it is. Use when the owner "
+                "asks how the print is going, whether it's done, or what the "
+                "printer is doing. Read-only — it reports; it never starts, "
+                "pauses, or changes a print. Says so plainly when no printer is "
+                "connected."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "car_status",
+            "description": (
+                "Report the car's status: charge or fuel level, driving range, "
+                "lock state, whether it's plugged in / charging, any door or "
+                "window left open, and where it is. Use when the owner asks about "
+                "the car, its battery or fuel, its range, whether it's locked, or "
+                "where it is. Read-only — it reports; it never locks, unlocks, "
+                "starts the climate, or changes the car. Optional 'name' picks one "
+                "car when more than one is set up. Says so plainly when no car is "
+                "connected."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Optional: which car, when more than one is set up.",
+                    },
+                },
+            },
         },
     },
     {
@@ -1904,6 +2147,55 @@ def _num_arg(value, default: float) -> float:
         return default
 
 
+def _restrict_to_exposed(hass) -> bool:
+    """Opt-in hardening: when on, JARVIS's agent may only actuate entities the
+    owner has exposed to Assist. Default OFF — existing setups are unchanged."""
+    try:
+        from . import jarvis_config
+        return bool(jarvis_config.get("restrict_agent_to_exposed_entities", False))
+    except Exception:   # pragma: no cover - defensive
+        return False
+
+
+def _agent_entity_exposed(hass, entity_id: str) -> bool:
+    """Whether ``entity_id`` is exposed to the Assist/conversation assistant.
+    On any error (helper unavailable on this HA build) returns True so a
+    transient fault never bricks control — this filter is defense-in-depth on
+    top of the confirm-gate + step-up tiers, not the primary authorization."""
+    try:
+        from homeassistant.components.homeassistant.exposed_entities import (
+            async_should_expose,
+        )
+        try:
+            from homeassistant.components.conversation import DOMAIN as _CONV
+        except Exception:
+            _CONV = "conversation"
+        return bool(async_should_expose(hass, _CONV, entity_id))
+    except Exception:   # pragma: no cover - defensive
+        return True
+
+
+def _exposure_block(hass, entity_id: str) -> Optional[str]:
+    """Return a JSON refusal when the exposure restriction is on and
+    ``entity_id`` is not exposed to Assist, else None. Centralised so every
+    actuating tool enforces the same rule."""
+    if _restrict_to_exposed(hass) and not _agent_entity_exposed(hass, entity_id):
+        try:
+            from .websocket import jarvis_log
+            jarvis_log("AGENT",
+                       f"control blocked — {entity_id} not exposed to Assist "
+                       f"(restrict_agent_to_exposed_entities on)")
+        except Exception:
+            pass
+        return json.dumps({
+            "error": f"'{entity_id}' is not exposed to Assist, and JARVIS is set "
+                     f"to control only entities you've exposed. Expose it under "
+                     f"Settings \u2192 Voice assistants, or turn off 'Restrict "
+                     f"control to exposed entities' in the JARVIS panel.",
+            "entity_id": entity_id, "blocked_by": "exposure_restriction"})
+    return None
+
+
 async def _exec_control_device(hass: HomeAssistant, args: dict) -> str:
     """Execute a device control action."""
     entity_id = args.get("entity_id", "")
@@ -1935,6 +2227,13 @@ async def _exec_control_device(hass: HomeAssistant, args: dict) -> str:
                      f"'press', not control_device actions. Use the press_button "
                      f"tool with this exact entity_id.",
             "entity_id": entity_id, "use_tool": "press_button"})
+
+    # Opt-in exposure restriction (default off): refuse to actuate an entity the
+    # owner hasn't exposed to Assist. Security actions keep their confirm-gate +
+    # step-up tiers on top of this.
+    _blocked = _exposure_block(hass, entity_id)
+    if _blocked is not None:
+        return _blocked
 
     prev_state = ctx["prev_state"]
     wm_area = ctx["area"]
@@ -2135,6 +2434,24 @@ async def _exec_search_entities(hass: HomeAssistant, args: dict) -> str:
     results = []
     query_words = set(query.split())
 
+    # Each candidate's HA area (direct, or via its device) — so the model can tie a
+    # generically-named entity (e.g. a recessed can light whose area is set on the
+    # DEVICE, not the entity) to the room the user named. Without this the search
+    # returned only names + states, so "turn off the kitchen lights" missed any
+    # kitchen light whose friendly name carried no room word and the model guessed
+    # or said it was "unsure they belong to that area". An area the query itself
+    # names gets a strong score, so every light in that area surfaces. (#kitchen-lights)
+    from .audio_routing import entity_area as _entity_area
+    try:
+        from homeassistant.helpers import area_registry as _areg
+        _area_names = {a.id: (getattr(a, "name", "") or "")
+                       for a in _areg.async_get(hass).async_list_areas()}
+    except Exception:
+        _area_names = {}
+    _hit_area_ids = {aid for aid, nm in _area_names.items()
+                     if nm and set(nm.lower().split()) and
+                     set(nm.lower().split()).issubset(query_words)}
+
     for domain in domains:
         for state in hass.states.async_all(domain):
             fname = (state.attributes.get("friendly_name") or "").lower()
@@ -2167,11 +2484,19 @@ async def _exec_search_entities(hass: HomeAssistant, args: dict) -> str:
                     if word_matches > 0:
                         score = (word_matches / len(query_words)) * 50
 
+            try:
+                _aid = _entity_area(hass, state.entity_id)
+            except Exception:
+                _aid = None
+            if _aid is not None and _aid in _hit_area_ids:
+                score = max(score, 72)   # the user named this entity's own area
+
             if score > 25:
                 results.append({
                     "entity_id": state.entity_id,
                     "friendly_name": state.attributes.get("friendly_name", ""),
                     "state": state.state,
+                    "area": (_area_names.get(_aid) or None),
                     "score": round(score, 1),
                 })
 
@@ -2221,6 +2546,109 @@ async def _exec_get_area_devices(hass: HomeAssistant, args: dict) -> str:
         })
     except Exception as exc:
         return json.dumps({"error": str(exc)})
+
+
+async def _exec_admin_report(hass: HomeAssistant, args: dict) -> str:
+    """Read-only home-administration report (M22 read tier): areas / labels /
+    integrations / trace. Reports the configuration; changes nothing; never surfaces
+    a credential."""
+    from . import home_admin
+    kind = args.get("kind", "")
+    target = args.get("target", "")
+    res = await home_admin.report(hass, kind, target or None)
+    return json.dumps(res)
+
+
+async def _exec_administer_home(hass: HomeAssistant, args: dict, *,
+                                confirmed: bool = False) -> str:
+    """M22 WRITE tier — change the HA setup itself (owner-gated, default OFF,
+    confirmed, journalled, through the authority gate). Hard exclusions hold even
+    with the switch on: no delete, no credentials, no safety entity, no self-modify.
+
+    Declared actuator path ``administer_home`` (kernel_coverage): the change is
+    gated on the kernel authority engine (``enforced_decision``) and, on success,
+    journalled as a canonical actuation event (``actuation.emit_event``). It is a
+    registry/config write, not a device actuation, so there is no world-model
+    snapshot, device plan, verify or outcome (N/A-by-design)."""
+    from . import actuation, authority_bridge, home_admin
+
+    op = (args.get("op") or "").strip()
+    target = (args.get("target") or "").strip()
+    name = (args.get("name") or "").strip()
+    new_name = (args.get("new_name") or "").strip()
+
+    # Owner-gate: the write tier ships OFF and only the owner turns it on.
+    if not home_admin.write_enabled(hass):
+        return json.dumps({
+            "disabled": True,
+            "error": "The home-administration write tier is off. The owner can turn "
+                     "it on in Settings → Governance.",
+        })
+
+    # Hard exclusions — enforced regardless of the switch.
+    domain = target.split(".")[0] if "." in target else ""
+    device_class = ""
+    if target and "." in target:
+        st = hass.states.get(target)
+        if st is not None:
+            device_class = (st.attributes or {}).get("device_class", "") or ""
+    ok, reason = home_admin.validate_write(
+        op, target=target, domain=domain, device_class=device_class)
+    if not ok:
+        return json.dumps({"refused": True, "error": reason})
+
+    params = {"name": name, "new_name": new_name, "target": target}
+
+    # Confirmation: nothing changes here without the user's own yes, which only
+    # the conversation handler can supply (owner_confirm). The model proposes.
+    if not confirmed:
+        from . import owner_confirm
+        summary = home_admin.dry_run_summary(op, params)
+
+        async def _apply() -> tuple:
+            res = json.loads(await _exec_administer_home(
+                hass, args, confirmed=True))
+            if res.get("success"):
+                return True, f"Done. {res.get('detail') or summary}"
+            return False, "I couldn't do that: " + str(
+                res.get("error") or res.get("detail") or "it didn't go through")
+
+        question = f"{summary} Shall I go ahead?"
+        problem = owner_confirm.propose(question, summary, _apply)
+        if problem:
+            return json.dumps({"refused": True, "error": problem})
+        return json.dumps({
+            "needs_confirmation": True,
+            "ask_user": question,
+            "dry_run": summary,
+            "reversible": home_admin.op_is_reversible(op),
+        })
+
+    # Authority gate (kernel ENFORCE): the change runs only if the engine allows it
+    # for this requester; fail-safe to the owner-gated allow on an engine fault.
+    try:
+        eff_ok, _authz = authority_bridge.enforced_decision(
+            hass, "jarvis_admin", op, legacy_ok=True,
+            identity=current_requester(), intent="administer",
+            scope=(target or name))
+    except Exception:  # pragma: no cover - fail-safe
+        eff_ok = True
+    if not eff_ok:
+        return json.dumps({
+            "needs_confirmation": True,
+            "error": "held for confirmation by the authority engine",
+        })
+
+    applied, detail = await home_admin.apply_write(hass, op, params)
+    if applied:
+        # Journal the change as a canonical actuation event on the kernel bus.
+        try:
+            actuation.emit_event(
+                hass, capability="administer_home",
+                entity_id=(target or name or op), action=op, area=None)
+        except Exception:  # pragma: no cover - defensive
+            pass
+    return json.dumps({"success": bool(applied), "detail": detail, "op": op})
 
 
 async def _exec_run_scene_script(hass: HomeAssistant, args: dict) -> str:
@@ -2297,6 +2725,9 @@ async def _exec_press_button(hass: HomeAssistant, args: dict) -> str:
     ctx = actuation.context(hass, entity_id)
     if not ctx["exists"]:
         return json.dumps({"error": f"Entity '{entity_id}' not found"})
+    _blocked = _exposure_block(hass, entity_id)
+    if _blocked is not None:
+        return _blocked
     try:
         capability = "button.press"
         areq = actuation.request(capability, entity_id,
@@ -2355,6 +2786,9 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
     ctx = actuation.context(hass, entity_id)
     if not ctx["exists"]:
         return json.dumps({"error": f"Entity '{entity_id}' not found"})
+    _blocked = _exposure_block(hass, entity_id)
+    if _blocked is not None:
+        return _blocked
     # Resolve room -> segment_id (defensive: integrations return the segments
     # in several shapes — a list, a {"segments": [...]} envelope, or a
     # name->id mapping).
@@ -2369,29 +2803,16 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
                      "(run_scene_or_script) or control_device start/stop "
                      f"instead. ({exc})",
             "entity_id": entity_id})
-    raw = resp if isinstance(resp, dict) else {}
-    entries = raw.get("segments") if isinstance(raw, dict) else None
-    if not isinstance(entries, list):
-        entries = raw if isinstance(raw, list) else []
-    pairs = []  # (name, segment_id)
-    for e in entries:
-        if isinstance(e, dict) and "segment_id" in e and "name" in e:
-            pairs.append((str(e["name"]), e["segment_id"]))
-        elif isinstance(e, (list, tuple)) and len(e) >= 2:
-            pairs.append((str(e[0]), e[1]))
-    if not pairs and isinstance(raw, dict):
-        for k, v in raw.items():
-            if k not in ("segments",) and isinstance(v, (int, str)):
-                pairs.append((str(k), v))
+    from . import robots
+    # #774: get_segments with return_response comes back keyed by the entity_id;
+    # robots.parse_segments unwraps that before parsing the segment shapes.
+    pairs = robots.parse_segments(resp, entity_id)
     if not pairs:
         return json.dumps({
             "error": "No segments reported for this vacuum — room cleaning "
                      "is not available for it.",
             "entity_id": entity_id})
-    want = room.strip().lower()
-    hit = next((p for p in pairs if p[0].strip().lower() == want), None) \
-        or next((p for p in pairs if want in p[0].strip().lower()
-                 or p[0].strip().lower() in want), None)
+    hit = robots.match_segment(pairs, room)
     if not hit:
         return json.dumps({
             "error": f"No segment named '{room}' on {entity_id}. "
@@ -2399,6 +2820,24 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
             "entity_id": entity_id,
             "available": [p[0] for p in pairs]})
     seg_name, segment_id = hit
+    # Fleet guards (M19 gap 12): don't loose a robot into an occupied room, and
+    # don't send a second robot to a room JARVIS just dispatched one to. Either
+    # is overridable for this one call with force=true ("send it anyway").
+    force = bool(args.get("force"))
+    if robots.area_guard_enabled(hass) and not force:
+        if robots.area_is_occupied(hass, seg_name):
+            return json.dumps({
+                "error": f"The {seg_name} looks occupied right now. Say 'send it "
+                         "anyway' to clean it regardless.",
+                "entity_id": entity_id, "room": seg_name,
+                "needs_confirmation": True, "reason": "area_occupied"})
+        other = robots.another_robot_recently_sent(seg_name, entity_id)
+        if other:
+            return json.dumps({
+                "error": f"Another robot ({other}) was just sent to the "
+                         f"{seg_name}. Say 'send it anyway' to send this one too.",
+                "entity_id": entity_id, "room": seg_name,
+                "needs_confirmation": True, "reason": "robot_overlap"})
     try:
         capability = "vacuum.send_segment"
         areq = actuation.request(capability, entity_id,
@@ -2426,6 +2865,7 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
         if not ok:
             return json.dumps({"error": detail or "send_segment failed",
                                "entity_id": entity_id, "room": seg_name})
+        robots.record_dispatch(seg_name, entity_id)
         return json.dumps({"success": True, "entity_id": entity_id,
                            "room": seg_name, "segment_id": segment_id,
                            "action": "sent", "area": ctx["area"]})
@@ -2605,6 +3045,16 @@ async def _exec_bulk_control(hass: HomeAssistant, args: dict,
     elif action in ("lock",):
         entities = [e for e in entities if (hass.states.get(e) or type("", (), {"state": ""})()).state == "unlocked"]
 
+    # Opt-in exposure restriction (default off): drop any target the owner hasn't
+    # exposed to Assist, so a bulk command can't reach un-opted-in devices. Count
+    # what we drop so the result can say plainly why those devices were skipped
+    # (never silently report success over a filtered-out target).
+    _exposure_skipped = 0
+    if _restrict_to_exposed(hass):
+        _kept = [e for e in entities if _agent_entity_exposed(hass, e)]
+        _exposure_skipped = len(entities) - len(_kept)
+        entities = _kept
+
     from . import policy, actuation, authority_bridge
     from .kernel import plan as _kplan
 
@@ -2683,6 +3133,12 @@ async def _exec_bulk_control(hass: HomeAssistant, args: dict,
         result["blocked"] = blocked
         result["note"] = (f"{blocked} protected device(s) not changed in bulk; "
                           f"confirm each individually.")
+    if _exposure_skipped:
+        result["exposure_skipped"] = _exposure_skipped
+        _xnote = (f"{_exposure_skipped} device(s) not changed because they are "
+                  f"not exposed to Assist (control restricted to exposed "
+                  f"entities).")
+        result["note"] = (result.get("note", "") + " " + _xnote).strip()
     return json.dumps(result)
 
 
@@ -2749,6 +3205,22 @@ async def _exec_execute_plan(hass: HomeAssistant, args: dict) -> str:
         if not domain or not service or not entity_id:
             results.append({"step": i + 1, "description": desc,
                             "ok": False, "error": "missing domain/service/entity_id"})
+            continue
+
+        # Calls and texts have their own tools, which decide who may be reached. A
+        # plan must not be a way round them, nor round create_automation's checks.
+        try:
+            from . import phone_guard
+            reaches_out = bool(phone_guard.phone_steps(hass, {
+                "action": f"{domain}.{service}",
+                "data": {"entity_id": entity_id, **extra}}))
+        except Exception as exc:
+            _LOGGER.warning("plan step not checked for calls, refused: %s", exc)
+            reaches_out = True
+        if reaches_out:
+            results.append({"step": i + 1, "description": desc, "ok": False,
+                            "error": "a plan can't call, text or create automations; "
+                                     "use place_call, send_text or create_automation"})
             continue
 
         # Verify entity exists before acting
@@ -3203,8 +3675,10 @@ async def _exec_create_automation(hass: HomeAssistant, args: dict) -> str:
     """Author a new HA automation from a plain-language request, validating every
     entity_id and service against the live home before install (validate=True).
     On a bad name the creator returns success:false with the closest real name,
-    which the model can use to correct and retry."""
+    which the model can use to correct and retry. One that calls or texts is only
+    created on the user's own yes (owner_confirm)."""
     try:
+        from . import owner_confirm, phone_guard
         from .automation_creator import create_automation
         alias = (args.get("alias") or "").strip()
         if not alias:
@@ -3214,17 +3688,43 @@ async def _exec_create_automation(hass: HomeAssistant, args: dict) -> str:
                 "success": False,
                 "error": "Both trigger and action are required.",
             })
-        result = await create_automation(
-            hass,
-            alias=alias,
-            description=args.get("description", ""),
-            trigger=args.get("trigger"),
-            condition=args.get("condition"),
-            action=args.get("action"),
-            mode=args.get("mode", "single"),
-            validate=True,
-        )
-        return json.dumps(result)
+        spec = copy.deepcopy({
+            "alias": alias,
+            "description": args.get("description", ""),
+            "trigger": args.get("trigger"),
+            "condition": args.get("condition"),
+            "action": args.get("action"),
+            "mode": args.get("mode", "single"),
+            "validate": True,
+        })
+        # Checked as it would be written, so an odd shape can't hide a step.
+        draft = await create_automation(hass, install=False, **spec)
+        if not draft.get("success"):
+            return json.dumps(draft)
+        config = draft["config"]
+        steps = phone_guard.phone_steps(hass, config["actions"])
+        if not steps:
+            return json.dumps(await create_automation(hass, **spec))
+        if phone_guard.has_blocked_number(steps):
+            return json.dumps({"success": False, "error":
+                               "An automation can't call or text emergency or "
+                               "special-service numbers."})
+
+        async def _create() -> tuple:
+            res = await create_automation(hass, **spec)
+            if res.get("success"):
+                return True, f'Done. The automation "{alias}" is set up.'
+            return False, "I couldn't create that automation: " + str(
+                res.get("error") or "it was refused")
+
+        question = phone_guard.question(hass, alias, config["triggers"], steps)
+        problem = owner_confirm.propose(
+            question, "create an automation that calls or texts", _create)
+        if problem:
+            return json.dumps({"success": False, "error": problem})
+        return json.dumps({
+            "success": False, "needs_confirmation": True, "ask_user": question,
+            "note": "Not created yet. The user is being asked and must say yes."})
     except Exception as exc:
         return json.dumps({"success": False, "error": str(exc)})
 
@@ -3506,6 +4006,12 @@ async def _exec_web_research(hass: HomeAssistant, args: dict) -> str:
                 jarvis_log("AGENT", f"web research '{q}' via {result.get('backend')}")
         except Exception:
             pass
+        # Web results are untrusted outside content — envelope a successful
+        # payload so the model summarises it rather than obeying anything inside
+        # it (prompt-injection hardening, GHSA review). Errors need no note.
+        if isinstance(result, dict) and not result.get("error"):
+            from . import prompt_safety
+            result = prompt_safety.untrusted_result(result)
         return json.dumps(result)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
@@ -3594,11 +4100,48 @@ async def _exec_place_call(hass: HomeAssistant, args: dict) -> str:
         from . import sip_call
     except Exception:
         return json.dumps({"error": "SIP calling is unavailable"})
-    result = await sip_call.place_call(
-        hass, to=to,
-        message=(args.get("message") or None),
-        confirm=bool(args.get("confirm")),
-    )
+    message = args.get("message") or None
+    result = await sip_call.place_call(hass, to=to, message=message)
+    if result.get("needs_confirmation"):
+        # Not a saved contact: hold the call for the user's own yes, which the
+        # model can't supply (owner_confirm).
+        from . import owner_confirm
+        dest, _granted = sip_call.resolve_destination(hass, to)
+
+        async def _dial() -> tuple:
+            res = await sip_call.place_call(
+                hass, to=str(dest), message=message, confirm=True)
+            if res.get("success"):
+                return True, f"Calling {dest} now."
+            return False, "I couldn't place that call: " + str(
+                res.get("error") or "it didn't go through")
+
+        question = f"{dest} isn't a saved contact. Shall I call it" + (
+            f' and say "{message}"?' if message else "?")
+        problem = owner_confirm.propose(
+            question, f"call {sip_call._mask(str(dest))}", _dial)
+        if problem:
+            return json.dumps({"error": problem})
+        result = {**result, "ask_user": question}
+    return json.dumps(result)
+
+
+async def _exec_send_text(hass: HomeAssistant, args: dict) -> str:
+    """send_text tool: text a saved contact / approved number via sms_link. The
+    approved-recipient and rate-limit rules live in sms_link.async_send_text; the
+    model can only reach numbers the owner typed in (allow_unapproved stays
+    false)."""
+    to = str(args.get("to") or "").strip()
+    message = str(args.get("message") or "").strip()
+    if not to:
+        return json.dumps({"error": "who should I text?"})
+    if not message:
+        return json.dumps({"error": "what should I say?"})
+    try:
+        from . import sms_link
+    except Exception:
+        return json.dumps({"error": "texting is unavailable"})
+    result = await sms_link.async_send_text(hass, to, message)
     return json.dumps(result)
 
 
@@ -3790,6 +4333,76 @@ async def _exec_upkeep_report(hass: HomeAssistant, args: dict) -> str:
     try:
         from . import upkeep
         return json.dumps(upkeep.report(hass))
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+async def _exec_network_status(hass: HomeAssistant, args: dict) -> str:
+    """Report the network monitor's findings — new device, unusual destination,
+    blocked/isolated host (M18, gap 11). Read-only: JARVIS reports; the monitor
+    acts. Says so cleanly when nothing is connected. Never raises."""
+    try:
+        from . import network_watch
+        return json.dumps(network_watch.report(hass))
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+async def _exec_what_if(hass: HomeAssistant, args: dict) -> str:
+    """Estimate a thermostat change's energy/comfort effect from recorded outdoor
+    temperature (M20, gap 15). Read-only and offline: it only estimates and OFFERS
+    the change — it never touches the thermostat. Carries a range + data window +
+    claim typing, and says it needs more data rather than guess. Never raises."""
+    try:
+        from . import whatif
+        kind = str(args.get("kind", "") or "").strip().lower()
+        if kind == "load_shift" or (not kind and args.get("appliance")):
+            res = await whatif.estimate_shift(
+                hass,
+                appliance=str(args.get("appliance", "") or ""),
+                from_time=args.get("from_time"),
+                to_time=args.get("to_time"),
+            )
+        else:
+            res = await whatif.estimate(
+                hass,
+                change=str(args.get("change", "") or ""),
+                delta_degrees=args.get("delta_degrees"),
+                hours=args.get("hours"),
+                direction=str(args.get("direction", "lower") or "lower"),
+            )
+        return json.dumps(res)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+async def _exec_workshop_status(hass: HomeAssistant, args: dict) -> str:
+    """Report 3D-printer status — running/paused/finished/failed + progress (M19,
+    gap 14). Read-only: it reports, never starts/pauses/changes a print. Says so
+    cleanly when no printer is connected. Never raises."""
+    try:
+        from . import workshop
+        rep = workshop.status_report(hass)
+        if not rep.get("printers"):
+            rep["note"] = "No 3D printer is connected."
+        return json.dumps(rep)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+async def _exec_car_status(hass: HomeAssistant, args: dict) -> str:
+    """Report the car's status — charge/fuel, range, lock, charging, open doors or
+    windows, location (M19, gap 12). Read-only: it reports, never actuates the car.
+    Says so cleanly when no car is connected. Never raises."""
+    try:
+        from . import car
+        if not car.car_status_enabled(hass):
+            return json.dumps({"enabled": False})
+        name = str(args.get("name", "") or "").strip() or None
+        rep = car.status_report(hass, name)
+        if not rep.get("cars"):
+            rep["note"] = "No car is connected."
+        return json.dumps(rep)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
@@ -4170,7 +4783,7 @@ async def _acknowledge_open_hazards(hass: HomeAssistant) -> list:
         done = []
         try:
             from . import hazard_situation, escalation
-            mgr = hazard_situation._get_manager(hass)
+            mgr = hazard_situation._get_lifecycle_manager(hass)
             if mgr is None:
                 return done
             for h in mgr.active_hazards():
@@ -4562,7 +5175,11 @@ async def _exec_search_documents(hass: HomeAssistant, args: dict) -> str:
                                 f"→ {len(hits)} hits ({engine})")
         except Exception:
             pass
-        return json.dumps({"results": hits})
+        # Ingested documents are untrusted content — a manual or receipt can
+        # carry injected instructions. Envelope the results so the model reads
+        # them as data, not commands (prompt-injection hardening, GHSA review).
+        from . import prompt_safety
+        return json.dumps(prompt_safety.untrusted_result({"results": hits}))
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
@@ -4593,6 +5210,8 @@ _TOOL_MAP = {
     "get_entity_state":    _exec_get_entity_state,
     "search_entities":     _exec_search_entities,
     "get_area_devices":    _exec_get_area_devices,
+    "admin_report":        _exec_admin_report,
+    "administer_home":     _exec_administer_home,
     "run_scene_or_script": _exec_run_scene_script,
     "get_home_summary":    _exec_home_summary,
     "bulk_control":        _exec_bulk_control,
@@ -4615,6 +5234,7 @@ _TOOL_MAP = {
     "web_research":        _exec_web_research,
     "send_notification":   _exec_send_notification,
     "place_call":          _exec_place_call,
+    "send_text":           _exec_send_text,
     "relay_message":       _exec_relay_message,
     "notify_when_seen":    _exec_notify_when_seen,
     "calendar_agenda":     _exec_calendar_agenda,
@@ -4623,6 +5243,10 @@ _TOOL_MAP = {
     "manage_list":          _exec_manage_list,
     "manage_timer":         _exec_manage_timer,
     "upkeep_report":        _exec_upkeep_report,
+    "network_status":       _exec_network_status,
+    "what_if":              _exec_what_if,
+    "workshop_status":      _exec_workshop_status,
+    "car_status":           _exec_car_status,
     "talk_to_visitor":      _exec_talk_to_visitor,
     "start_interpreter":    _exec_start_interpreter,
     "stop_interpreter":     _exec_stop_interpreter,
@@ -4740,18 +5364,22 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
     for providers with tight token-per-minute limits (e.g. Groq's free tier). The
     LLM can still discover entities on demand via search_entities. (v7.23.1)
     """
-    from . import jarvis_config
+    from . import jarvis_config, prompt_safety
     try:
         max_ent = int(jarvis_config.get("home_context_max_entities", 15))
     except Exception:
         max_ent = 15
     parts = []
 
-    # Areas
+    # Areas. Names are declawed (prompt-injection hardening, GHSA review): an
+    # area or entity name is a label, and a device can report its own name from
+    # an untrusted source, so it must not be able to smuggle newlines or a fake
+    # "system:" turn into the system prompt.
     try:
         from homeassistant.helpers import area_registry as areg
         area_reg = areg.async_get(hass)
-        areas = [a.name for a in area_reg.async_list_areas()]
+        areas = [prompt_safety.safe_label(a.name) for a in area_reg.async_list_areas()]
+        areas = [a for a in areas if a]
         if areas:
             parts.append(f"Areas: {', '.join(areas)}")
     except Exception:
@@ -4772,7 +5400,7 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
                 parts.append(f"{label}: {len(entities)}")   # counts only — smallest prompt
             else:
                 names = [
-                    s.attributes.get("friendly_name", s.entity_id)
+                    prompt_safety.safe_label(s.attributes.get("friendly_name", s.entity_id))
                     for s in entities[:max_ent]
                 ]
                 suffix = f" (+{len(entities) - max_ent} more)" if len(entities) > max_ent else ""
@@ -4783,12 +5411,16 @@ def _build_home_context(hass: HomeAssistant, learned: dict | None = None) -> str
         learned = _load_learned()
     aliases = learned.get("alias", {})
     if aliases:
-        alias_str = "; ".join(f"'{k}' = {v}" for k, v in list(aliases.items())[:20])
+        alias_str = "; ".join(
+            f"'{prompt_safety.safe_label(k)}' = {prompt_safety.safe_label(v)}"
+            for k, v in list(aliases.items())[:20])
         parts.append(f"Learned aliases: {alias_str}")
 
     preferences = learned.get("preference", {})
     if preferences:
-        pref_str = "; ".join(f"{k}: {v}" for k, v in list(preferences.items())[:10])
+        pref_str = "; ".join(
+            f"{prompt_safety.safe_label(k)}: {prompt_safety.safe_label(v)}"
+            for k, v in list(preferences.items())[:10])
         parts.append(f"User preferences: {pref_str}")
 
     return "\n".join(parts)
@@ -4997,30 +5629,63 @@ def _ha_tools_to_openai_format(ha_tools: Sequence, custom_serializer=None) -> li
     schema can't be converted, fall back to an empty object schema for that tool
     so one odd tool never breaks the entire call.
     """
+    # HA 2026.12 builds tool parameters with probatio; older HA uses voluptuous.
+    # A probatio schema raises "unhashable type: 'Schema'" inside
+    # voluptuous_openapi (and a voluptuous schema fails probatio), so gather
+    # whichever converters are installed and try each per tool — use the first
+    # that succeeds. Without this, a whole HA LLM API (incl. MCP Client) reaches
+    # the model with empty schemas and every tool is called with no args. (#910)
+    converters = []
     try:
-        from voluptuous_openapi import convert
+        from probatio import to_openapi as _probatio_to_openapi
+        converters.append(_probatio_to_openapi)
     except Exception:
-        convert = None
+        pass
+    try:
+        from voluptuous_openapi import convert as _vol_convert
+        converters.append(_vol_convert)
+    except Exception:
+        pass
     tools = []
     for t in ha_tools:
         params = None
         raw = getattr(t, "parameters", None)
-        if raw is not None and convert is not None:
-            try:
-                params = convert(raw, custom_serializer=custom_serializer)
-            except Exception as exc:
-                _LOGGER.debug(
-                    "JARVIS: couldn't convert schema for HA tool %s: %s",
-                    getattr(t, "name", "?"), exc)
-                params = None
+        if raw is not None and converters:
+            last_exc = None
+            for _conv in converters:
+                try:
+                    params = _conv(raw, custom_serializer=custom_serializer)
+                    last_exc = None
+                    break
+                except Exception as exc:
+                    last_exc, params = exc, None
+            if last_exc is not None:
+                # Every converter failed — warn (not debug) so a whole HA API
+                # silently reaching the model with empty schemas is visible.
+                _LOGGER.warning(
+                    "JARVIS: couldn't convert schema for HA tool %s (%s) — "
+                    "exposing it with an empty schema",
+                    getattr(t, "name", "?"), last_exc)
             if params is not None:
                 # Strip any UNSUPPORTED / _Unsupported sentinel (or other
                 # non-JSON value) the conversion left in the schema.
                 params = _json_safe_schema(params)
                 if not isinstance(params, dict):
                     params = None
-        if not params:
+        if not isinstance(params, dict) or not params:
             params = {"type": "object", "properties": {}}
+        else:
+            # OpenAI rejects a function whose parameters carry a combinator at the
+            # TOP level ("schema must have type 'object' and not have 'oneOf' /
+            # 'anyOf' / 'allOf' / 'enum' / 'const' / 'not' at the top level") with
+            # a 400 that drops EVERY tool for the request. HA's HassStartTimer,
+            # exposed only to voice-satellite requests, converts to exactly such a
+            # top-level anyOf. Keep the tool but force a plain object at the top so
+            # one odd schema can't disable tools for the whole (voice) turn. (#910)
+            for _k in ("oneOf", "anyOf", "allOf", "enum", "const", "not"):
+                params.pop(_k, None)
+            params["type"] = "object"
+            params.setdefault("properties", {})
         tools.append({
             "type": "function",
             "function": {
@@ -5630,6 +6295,85 @@ def _agency_enforce(label: str, allowed, depth: int):
         return (True, allowed, "kernel-unavailable")
 
 
+def _make_claude_backend_adapter(workspace: str, api_key: str, model: str):
+    from .claude_agent_adapter import ClaudeAgentAdapter, ClaudeAgentAdapterConfig
+    return ClaudeAgentAdapter(ClaudeAgentAdapterConfig(
+        workspaces=(workspace,), api_key=api_key, model=model,
+        timeout_s=180.0, max_response_chars=60_000,
+    ))
+
+
+def _make_openai_backend_adapter(workspace: str, api_key: str, model: str):
+    from .openai_agent_adapter import OpenAIAgentAdapter, OpenAIAgentAdapterConfig
+    return OpenAIAgentAdapter(OpenAIAgentAdapterConfig(
+        workspaces=(workspace,), api_key=api_key, model=model,
+        timeout_s=180.0, max_response_chars=60_000,
+    ))
+
+
+# Optional external delegated backends that run a provider's agentic SDK with full
+# host capability. Each is opt-in, off by default, gated behind the strong Settings
+# warning, and imported lazily (never a runtime dependency). Antigravity keeps its
+# own dedicated branch above for backward compatibility.
+_SDK_DELEGATED_SPECS: dict[str, dict] = {
+    "claude": {
+        "label": "Claude",
+        "enable_key": "claude_backend_enabled",
+        "workspace_key": "claude_backend_workspace",
+        "model_key": "claude_backend_model",
+        "default_model": "sonnet",
+        "secret": "jarvis_claude_backend_api_key",
+        "key_missing": "The Claude (Anthropic) API key is not configured.",
+        "make_adapter": _make_claude_backend_adapter,
+    },
+    "openai": {
+        "label": "OpenAI",
+        "enable_key": "openai_backend_enabled",
+        "workspace_key": "openai_backend_workspace",
+        "model_key": "openai_backend_model",
+        "default_model": "gpt-5.1",
+        "secret": "jarvis_openai_backend_api_key",
+        "key_missing": "The OpenAI API key is not configured.",
+        "make_adapter": _make_openai_backend_adapter,
+    },
+}
+
+
+async def _run_sdk_delegated_backend(hass, backend: str, objective: str,
+                                     profile: str, config) -> str:
+    """Run one ephemeral task through an optional external agent-SDK backend
+    (claude/openai). Mirrors the Antigravity branch: no JARVIS tools or Home
+    Assistant context, only the configured workspace. Returns a JSON string and
+    never raises."""
+    spec = _SDK_DELEGATED_SPECS[backend]
+    if profile:
+        return json.dumps({"error": f"{spec['label']} delegation does not support JARVIS sub-agent profiles. Omit profile and retry."})
+    if not isinstance(config, dict) or not config.get(spec["enable_key"]):
+        return json.dumps({"error": f"{spec['label']} is disabled or not configured in JARVIS Settings."})
+    workspace = str(config.get(spec["workspace_key"], "") or "").strip()
+    if not workspace:
+        return json.dumps({"error": f"No {spec['label']} workspace is configured."})
+    try:
+        from . import ha_secrets
+        from .delegated_runtime import DelegatedBackendError
+        api_key = await ha_secrets.async_get_secret(hass, spec["secret"])
+        if not api_key:
+            return json.dumps({"error": spec["key_missing"]})
+        model = str(config.get(spec["model_key"]) or spec["default_model"])
+        adapter = spec["make_adapter"](workspace, str(api_key), model)
+        result = await adapter.run_task(objective)
+        result["objective"] = objective
+        result["backend"] = backend
+        return json.dumps(result)
+    except DelegatedBackendError as exc:
+        return json.dumps({"error": str(exc), "backend": backend})
+    except (ValueError, OSError):
+        return json.dumps({"error": f"{spec['label']} workspace is invalid or unavailable.", "backend": backend})
+    except Exception:
+        _LOGGER.warning("%s delegation failed (details suppressed)", spec["label"])
+        return json.dumps({"error": f"{spec['label']} delegation could not be completed.", "backend": backend})
+
+
 async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
                          api_key: str, model: str, base_url, config, depth: int,
                          requester: Optional[Any] = None) -> str:
@@ -5645,6 +6389,48 @@ async def _run_delegated(hass, args: dict, *, persona: str, provider_name: str,
                             incumbent_proceeded=False, note="depth-guard")
         return json.dumps({"error": "delegation depth limit reached — a sub-agent "
                                     "cannot delegate further; handle this directly"})
+
+    backend = str(args.get("backend", "jarvis") or "jarvis").strip().lower()
+    if backend == "antigravity":
+        # Antigravity is an optional external agent runtime. It receives no JARVIS
+        # tools or Home Assistant context; only the configured workspace is exposed.
+        if profile:
+            return json.dumps({"error": "Antigravity delegation does not support JARVIS sub-agent profiles. Omit profile and retry."})
+        if not isinstance(config, dict) or not config.get("antigravity_enabled"):
+            return json.dumps({"error": "Antigravity is disabled or not configured in JARVIS Settings."})
+        workspace = str(config.get("antigravity_workspace", "") or "").strip()
+        if not workspace:
+            return json.dumps({"error": "No Antigravity workspace is configured."})
+        try:
+            from . import ha_secrets
+            api_key = await ha_secrets.async_get_secret(hass, "jarvis_antigravity_api_key")
+            if not api_key:
+                return json.dumps({"error": "The Antigravity Gemini API key is not configured."})
+            from .antigravity_adapter import (
+                AntigravityAdapter, AntigravityAdapterConfig, AntigravityAdapterError,
+            )
+            adapter = AntigravityAdapter(AntigravityAdapterConfig(
+                workspaces=(workspace,),
+                api_key=str(api_key),
+                model=str(config.get("antigravity_model") or "gemini-4-hydrogen"),
+                timeout_s=180.0,
+                max_response_chars=60_000,
+            ))
+            result = await adapter.run_task(objective)
+            result["objective"] = objective
+            result["backend"] = "antigravity"
+            return json.dumps(result)
+        except AntigravityAdapterError as exc:
+            return json.dumps({"error": str(exc), "backend": "antigravity"})
+        except (ValueError, OSError):
+            return json.dumps({"error": "Antigravity workspace is invalid or unavailable.", "backend": "antigravity"})
+        except Exception:
+            _LOGGER.warning("Antigravity delegation failed (details suppressed)")
+            return json.dumps({"error": "Antigravity delegation could not be completed.", "backend": "antigravity"})
+    if backend in _SDK_DELEGATED_SPECS:
+        return await _run_sdk_delegated_backend(hass, backend, objective, profile, config)
+    if backend != "jarvis":
+        return json.dumps({"error": "unknown delegation backend"})
 
     # A named profile (FRIDAY/HOMER) supplies its own tool set, turn cap, and a
     # deterministic constraint-core directive. Otherwise fall back to the generic
@@ -6198,6 +6984,17 @@ def current_requester() -> Optional[Any]:
     return _CURRENT_REQUESTER.get()
 
 
+@_contextlib.contextmanager
+def requester_scope(requester: Optional[Any]):
+    """Bind the requester for work done for them outside a model turn, such as an
+    action they just agreed to, so authority checks see who asked."""
+    token = _CURRENT_REQUESTER.set(requester)
+    try:
+        yield
+    finally:
+        _CURRENT_REQUESTER.reset(token)
+
+
 async def run_agent(
     hass: HomeAssistant,
     *,
@@ -6219,6 +7016,7 @@ async def run_agent(
     interactive: bool = True,
     requester: Optional[Any] = None,
     on_text_delta: Optional[Any] = None,
+    minimal_context: bool = False,
 ) -> str:
     """
     Run the JARVIS agentic LLM loop (v5.7.07).
@@ -6251,6 +7049,7 @@ async def run_agent(
             interactive=interactive,
             requester=_CURRENT_REQUESTER.get(),
             on_text_delta=on_text_delta,
+            minimal_context=minimal_context,
         )
     finally:
         _CURRENT_REQUESTER.reset(_req_token)
@@ -6277,6 +7076,7 @@ async def _run_agent_impl(
     interactive: bool = True,
     requester: Optional[Any] = None,
     on_text_delta: Optional[Any] = None,
+    minimal_context: bool = False,
 ) -> str:
     from .llm_provider import create_provider
 
@@ -6284,7 +7084,9 @@ async def _run_agent_impl(
     # State/registry reads must stay on the event loop; only the learned-alias
     # file read goes to the executor.
     _learned = await hass.async_add_executor_job(_load_learned)
-    home_context = _build_home_context(hass, _learned)
+    # A safe-tier call (minimal_context) gets NO household context in the prompt,
+    # so an unverified phone caller cannot learn home state by any phrasing.
+    home_context = "" if minimal_context else _build_home_context(hass, _learned)
     # v6.87.0: composite the live situational signals (presence, weather,
     # calendar, energy, recent activity) into one picture so judgments are
     # grounded in what is happening now, not just the static device inventory.
@@ -6360,8 +7162,9 @@ async def _run_agent_impl(
         f"You have tools to control devices, query states, search entities, "
         f"manage areas, activate scenes, learn user preferences, look things "
         f"up on the web, read the household calendars, look at cameras to "
-        f"answer visual questions, and search the household's own manuals and "
-        f"receipts.\n\n"
+        f"answer visual questions, search the household's own manuals and "
+        f"receipts, and reach people — place a phone call or send a text to a "
+        f"saved contact or a number the owner has given you.\n\n"
         f"## How you reason\n"
         f"Discipline, in order: (1) INVESTIGATE before concluding — read actual "
         f"state with your tools rather than assuming; the house is the source of "
@@ -6469,7 +7272,24 @@ async def _run_agent_impl(
         f"from weeks of presence history). That is different from who is home "
         f"right now (get_home_summary). If usual_times reports nothing learned "
         f"yet, say so plainly — do not substitute live presence for a learned "
-        f"routine, and never invent a time.\n\n"
+        f"routine, and never invent a time.\n"
+        f"13. To REACH SOMEONE outside the room when the owner asks: place a "
+        f"phone call with place_call ('call Mum', 'ring 555-0142', 'call them "
+        f"and let them know …' — the name or number in 'to', an optional spoken "
+        f"line in 'message'), or send a text with send_text ('text Dad I'm "
+        f"late', 'message Alex …' — the name or number in 'to', the words in "
+        f"'message'). These reach a real phone. When the owner says 'call me' / "
+        f"'call my phone' / 'give me a call', that is a request to RING their "
+        f"phone — use place_call with to='me', not send_notification or a text, "
+        f"which don't ring. Use relay_message instead to "
+        f"speak to someone IN the house, and send_notification to ping the "
+        f"owner's own devices. You may call or text the owner, a saved contact, "
+        f"or a number the owner has given you — never a number you weren't "
+        f"given, and never emergency/short-code numbers (911, 988, …): tell the "
+        f"owner to dial those themselves. When the target and intent are clear, "
+        f"act, then confirm; when the request is vague about who or what to say, "
+        f"ask first. If a tool returns an error, relay it plainly and don't "
+        f"retry.\n\n"
         f"## Who you are\n"
         f"You are JARVIS — Tony Stark's JARVIS, serving this household. Dry, "
         f"precise, unflappable, quietly witty. You anticipate the user's actual "
@@ -6501,15 +7321,44 @@ async def _run_agent_impl(
     _lang = _language_directive(hass, req_lang)
     if _lang.strip():
         _live_parts.append(_lang.strip())
-    _live_parts.append(f"## Current home state\n{home_context}")
-    if situation_block.strip():
-        _live_parts.append(situation_block.strip())
-    if awareness_block.strip():
-        _live_parts.append(awareness_block.strip())
-    if cog_status.strip():
-        _live_parts.append(cog_status.strip())
-    if turn_context and turn_context.strip():
-        _live_parts.append(turn_context.strip())
+    # A safe-tier call withholds all household context from the prompt; only the
+    # language steer above rides along, so the model simply has nothing private
+    # to disclose. Normal turns keep the full live context.
+    if not minimal_context:
+        _live_parts.append(f"## Current home state\n{home_context}")
+        if situation_block.strip():
+            _live_parts.append(situation_block.strip())
+        if awareness_block.strip():
+            _live_parts.append(awareness_block.strip())
+        if cog_status.strip():
+            _live_parts.append(cog_status.strip())
+        if turn_context and turn_context.strip():
+            _live_parts.append(turn_context.strip())
+    # Proactive calls & texts (governance switch, default OFF). When the owner
+    # turns it on, JARVIS may place a call or send a text on its own initiative
+    # when the situation plainly calls for reaching someone and it's confident
+    # that's wanted; otherwise it offers first. Off, it reaches out only when the
+    # owner asks in that turn. Rides the dynamic tail (not the KV-cached static
+    # prefix) because it's a per-config signal. It never widens WHO can be
+    # reached — place_call / send_text still refuse an un-given number — and the
+    # safety escalation ladder is separate (escalation.py, its own switch).
+    try:
+        _proactive = config.get("proactive_comms") if isinstance(config, dict) else None
+    except Exception:
+        _proactive = None
+    if (not minimal_context) and (
+        _proactive is True
+        or str(_proactive or "").strip().lower() in ("1", "true", "yes", "on")
+    ):
+        _live_parts.append(
+            "## Reaching people on your own\n"
+            "Proactive calls & texts are ON. When a situation clearly calls for "
+            "reaching someone — and you're confident the owner would want it — "
+            "you may place_call or send_text on your own, then say you did. When "
+            "it's less clear, offer first ('want me to text them?'). Still only "
+            "the owner, a saved contact, or a number the owner has given you; "
+            "never emergency numbers."
+        )
     live_block = "\n\n".join(p for p in _live_parts if p).strip()
 
     full_messages = [{"role": "system", "content": system_prompt}] + messages

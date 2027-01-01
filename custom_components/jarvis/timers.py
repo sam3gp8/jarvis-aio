@@ -29,6 +29,8 @@ import sqlite3
 from datetime import datetime, timedelta
 from typing import Optional
 
+from homeassistant.core import callback
+
 from .paths import config_path
 from .sqlite_utils import ClosingConnection
 
@@ -261,9 +263,9 @@ def store_cancel(ids: list[int]) -> int:
         return 0
     try:
         with _connect() as conn:
-            marks = ",".join("?" for _ in ids)
+            marks = ",".join("?" for _ in ids)   # placeholders only — values bound below
             cur = conn.execute(
-                f"DELETE FROM timers WHERE fired = 0 AND id IN ({marks})",
+                f"DELETE FROM timers WHERE fired = 0 AND id IN ({marks})",  # nosec B608
                 [int(i) for i in ids],
             )
             return cur.rowcount
@@ -501,6 +503,7 @@ class TimerWatcher:
             self.hass, cb, timedelta(seconds=self.INTERVAL_S))
 
     async def async_start(self) -> None:
+        @callback
         def _cb(now=None):
             return self.hass.async_create_task(self._check_async())
         self._unsub = (self._tracker or self._default_tracker)(_cb)

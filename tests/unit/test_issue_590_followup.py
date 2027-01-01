@@ -75,10 +75,22 @@ def test_action_scrub_keeps_facts_and_states(briefing, keep):
     assert keep in out, keep
 
 
-def test_action_scrub_never_returns_empty(briefing):
-    # If every sentence is a claim, keep the original rather than emit nothing.
+def test_action_scrub_returns_empty_when_whole_output_is_a_claim(briefing):
+    # #868: if EVERY sentence is an unconfirmed-action claim, the scrub returns
+    # empty so the caller falls back to a fact-only briefing. Keeping the
+    # original (the old behavior) reintroduced the very hallucinated action this
+    # guard removed — a single-sentence "I have secured the awning" survived.
     text = "I have routed the playlist and adjusted the climate."
-    assert briefing._scrub_unconfirmed_action_claims(text) == text
+    assert briefing._scrub_unconfirmed_action_claims(text) == ""
+
+
+@pytest.mark.parametrize("text", [
+    # Real-case single-sentence claims from the #868 report (DB ids 314, 300).
+    "I have secured the terrace awning accordingly.",
+    "I have adjusted the front hall climate to compensate.",
+])
+def test_single_sentence_hallucinated_action_is_dropped(briefing, text):
+    assert briefing._scrub_unconfirmed_action_claims(text) == ""
 
 
 def test_action_scrub_handles_empty(briefing):

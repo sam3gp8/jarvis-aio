@@ -1322,5 +1322,9 @@
   "Answer my texts": "Odpovídat na mé SMS",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Odpovídá na SMS z mého čísla a schválených čísel níže. Pouze odpovědi: přes SMS se doma nic nemění. Kontroluje se zhruba jednou za minutu.",
   "Other approved numbers": "Další schválená čísla",
-  "Comma-separated. Only these and my number get replies.": "Oddělená čárkami. Odpověď dostanou jen tato čísla a moje."
+  "Comma-separated. Only these and my number get replies.": "Oddělená čárkami. Odpověď dostanou jen tato čísla a moje.",
+  "↑↓ Floors": "↑↓ Patra",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Zobrazit ostatní patra jako přerušované obrysy (červeně = níže, žlutě = výše) — kliknutím přepnete",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Ostatní patra zobrazena jako přerušované obrysy (červeně níže / žlutě výše)",
+  "Other-storey outlines hidden": "Obrysy ostatních pater skryty"
 }

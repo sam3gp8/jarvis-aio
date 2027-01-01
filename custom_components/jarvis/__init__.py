@@ -112,8 +112,16 @@ def _prewarm_persisted_state() -> None:
         reasoning_cache.load()
     except Exception:
         pass
+    try:
+        # Warm the face roster off-loop so is_resident()/residents() never trigger
+        # their first blocking open()+json.load() on the event loop — notably from
+        # the now-@callback presence-departed listener (arrival_greeting._is_resident).
+        from . import face_roster
+        face_roster._load()
+    except Exception:
+        pass
 
-PLATFORMS = ["conversation", "stt"]
+PLATFORMS = ["conversation", "stt", "ai_task"]
 # Config-entry only (v6.45.0): warns users who still have `jarvis:` in YAML.
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -131,9 +139,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Soak-window anchor (MCU M23 certification soak): when this continuous run
     # began, so the soak-evidence export can report elapsed duration honestly.
     # Survives a config-entry reload, resets on a Home Assistant restart.
-    if "_boot_ts" not in hass.data[DOMAIN]:
+    _soak_fresh_boot = "_boot_ts" not in hass.data[DOMAIN]
+    if _soak_fresh_boot:
         import time as _time
         hass.data[DOMAIN]["_boot_ts"] = _time.time()
+    # Restart-tolerant soak ledger (MCU M23 certification): record this boot once
+    # per real Home Assistant start — not on a config-entry reload — and bank the
+    # live session's uptime on a slow heartbeat, so a reboot on an install without
+    # multi-hour backup power does not throw the soak window away. All best-effort.
+    try:
+        from datetime import timedelta as _soak_td
+        from homeassistant.helpers.event import async_track_time_interval as _soak_track
+        from . import soak_export as _soak
+
+        if _soak_fresh_boot:
+            hass.async_create_task(_soak.async_record_boot(hass))
+
+        async def _soak_heartbeat(_now):
+            try:
+                await _soak.async_heartbeat(hass)
+            except Exception:
+                pass
+
+        entry.async_on_unload(_soak_track(
+            hass, _soak_heartbeat, _soak_td(minutes=_soak._SOAK_HEARTBEAT_MINUTES)))
+    except Exception:  # pragma: no cover - ledger must never block setup
+        pass
     from . import paths
     paths.set_config_dir_from_hass(hass)
 
@@ -141,6 +172,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # available. Seed their module-level defaults once HA tells us its config dir.
     from . import jarvis_config as _path_jc
     _path_jc.set_config_path(paths.config_path("jarvis", "config.json", hass=hass))
+    # Read config.json off the event loop so the first access doesn't block it.
+    # jarvis_config.get() lazily calls the blocking load() (open()) on first use;
+    # priming the cache in the executor here keeps HA's loop-blocking guard happy
+    # and makes every later get() a non-blocking cache hit (#835).
+    await hass.async_add_executor_job(_path_jc.load)
+
+    # Antigravity's default workspace is provisioned during integration setup so
+    # a fresh install/update is immediately ready for configuration. If an owner
+    # has already selected a workspace, ensure that directory remains present.
+    def _ensure_antigravity_workspace():
+        from pathlib import Path
+        configured = str(_path_jc.get("antigravity_workspace", "") or "").strip()
+        target = Path(configured).expanduser() if configured else paths.config_path(
+            "jarvis", "workspace", hass=hass
+        )
+        if not target.is_absolute():
+            _LOGGER.warning("JARVIS: Antigravity workspace must be an absolute path; leaving it unchanged")
+            return
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            if not configured:
+                _path_jc.set_many({"antigravity_workspace": str(target)})
+            _LOGGER.debug("JARVIS: Antigravity workspace ready at %s", target)
+        except OSError as exc:
+            _LOGGER.warning("JARVIS: could not provision Antigravity workspace %s: %s", target, exc)
+
+    await hass.async_add_executor_job(_ensure_antigravity_workspace)
 
     # External DB location (issue #491c): relocate the .db files to a configured
     # volume / network share. The setting lives in config.json (loaded just above,
@@ -564,6 +622,82 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as exc:
         _LOGGER.debug("JARVIS: auto-analyze listener registration failed: %s", exc)
 
+    # ── Actionable confirmation pushes: Yes/No taps (#857) ───────────────────
+    # When the owner taps Yes/No on a JARVIS confirmation push (see
+    # conversation._push_confirm_prompt), the companion app fires
+    # `mobile_app_notification_action`. owner_confirm.take_action validates the
+    # token + acting user against the one live, asked, unexpired proposal
+    # (single-use), then we run or drop it — exactly as a spoken "yes" would. The
+    # push is only sent when the owner turned the feature on, so with it off no
+    # tokens exist and this handler never matches anything.
+    async def _handle_owner_confirm_action(event):
+        try:
+            from . import jarvis_config, owner_confirm
+            raw_action = event.data.get("action")
+            ctx = getattr(event, "context", None)
+            user_id = str(getattr(ctx, "user_id", None) or "")
+            ack_msg = None
+            ack_tag = None
+
+            verdict, token = owner_confirm.parse_action(raw_action)
+            if verdict and token:
+                outcome, proposal = owner_confirm.take_action(
+                    verdict, token, user_id=user_id)
+                if outcome == "invalid":
+                    return
+                if outcome == "run" and proposal is not None:
+                    _ok = False
+                    try:
+                        _ok, ack_msg = await proposal.run()
+                    except Exception:
+                        _LOGGER.exception(
+                            "Owner-confirm push action failed: %s",
+                            getattr(proposal, "label", ""))
+                        ack_msg = "That didn't go through."
+                    try:
+                        from .websocket import jarvis_log
+                        jarvis_log("CONFIRM", "push %s → %s (%s)" % (
+                            verdict, getattr(proposal, "label", "")[:60],
+                            "done" if _ok else "failed"))
+                    except Exception:
+                        pass
+                elif outcome == "declined":
+                    ack_msg = "Alright, I won't."
+                ack_tag = owner_confirm.CONFIRM_TAG
+            else:
+                # Fall through to proactive offer Yes/No taps (#867).
+                from . import cognitive_core
+                ack_msg = await cognitive_core.handle_offer_push_action(
+                    hass, raw_action, user_id=user_id, entry=entry
+                )
+                ack_tag = cognitive_core.OFFER_TAG
+
+            # Acknowledge the tap on the same device, best-effort.
+            if ack_msg and ack_tag:
+                try:
+                    svc = str(
+                        jarvis_config.runtime_get(
+                            hass, entry, "notify_service", ""
+                        ) or ""
+                    ).strip()
+                    if svc and "." in svc:
+                        _d, _s = svc.split(".", 1)
+                        await hass.services.async_call(
+                            _d, _s,
+                            {"title": "JARVIS", "message": str(ack_msg),
+                             "data": {"tag": ack_tag}},
+                            blocking=False)
+                except Exception:
+                    pass
+        except Exception as exc:
+            _LOGGER.debug("Owner-confirm/offer action handler error: %s", exc)
+
+    try:
+        camera_unsubs.append(hass.bus.async_listen(
+            "mobile_app_notification_action", _handle_owner_confirm_action))
+    except Exception as exc:
+        _LOGGER.debug("JARVIS: confirm-action listener registration failed: %s", exc)
+
     # ── Generic HA motion → camera vision (opt-in, default off) ──────────────
     # Nest/Frigate are the only built-in triggers above, so a user on plain HA
     # cameras + a local vision model (no NVR) never gets a scene analysed on
@@ -881,10 +1015,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except Exception as exc:
             _LOGGER.debug("JARVIS arrival greeting error: %s", exc)
 
+    @callback
     def _presence_departed(event) -> None:
         # Record a resident leaving the property (person/device_tracker → away) so
         # the greeting only fires on a genuine leave→return. The leaving edge only;
         # non-residents are ignored (only names on the face roster are tracked).
+        # @callback: a state-change listener that schedules work on the loop
+        # (notify_queue.schedule_delivery → async_create_task); a plain def runs
+        # in an executor thread and trips HA's thread-safety guard (HA 2026.x).
         try:
             from . import arrival_greeting
             new = event.data.get("new_state")
@@ -1153,6 +1291,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             spk = _get_speakers(hass, entry)
             call = _SchedCall({
                 "announce": True,
+                "trigger": f"scheduled_{kind}",
                 "include_weather": bool(_brief_cfg("briefing_include_weather", True)),
                 "include_calendar": bool(_brief_cfg("briefing_include_calendar", True)),
                 "include_presence": bool(_brief_cfg("briefing_include_presence", True)),
@@ -1251,6 +1390,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         speakers_getter=lambda: _get_speakers(hass, entry),
     )
 
+    # Camera-event perception (M18, gap 21) — reads a camera's own detections
+    # (person/vehicle/line-crossing/doorbell exposed as event.* entities) into the
+    # observer's awareness buffer at zero model cost, de-duplicated against the
+    # vision narration. Off by default; dormant until the owner enables it.
+    from .camera_events import CameraEventsWatcher
+    camera_events_watcher = CameraEventsWatcher(hass)
+
+    # Workshop watch (M19, gap 12) — a 3D printer runs longest unattended and fails
+    # most expensively. Reads the printer's state/progress sensors and pushes a
+    # finish / failure / pause alert on the matching edge; on a failure it looks at
+    # the print-bed camera for a confirming still. Progress rides the briefing, not
+    # an interruption. Off by default; dormant until the owner enables it.
+    from .workshop import WorkshopWatcher
+    workshop_watcher = WorkshopWatcher(
+        hass,
+        honorific_getter=lambda: entry.options.get(
+            CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)),
+        tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+        speakers_getter=lambda: _get_speakers(hass, entry),
+    )
+
+    # Robot alerts (M19, gap 12) — speak up once when a vacuum or mower needs a
+    # human (error, stuck, bin-full). Read-only watcher; off by default, dormant
+    # until the owner turns it on.
+    from .robots import RobotAlertWatcher
+    robot_alert_watcher = RobotAlertWatcher(
+        hass,
+        honorific_getter=lambda: entry.options.get(
+            CONF_HONORIFIC, entry.data.get(CONF_HONORIFIC, DEFAULT_HONORIFIC)),
+        tts_getter=lambda: _get_tts(hass, entry, context="reminder"),
+        speakers_getter=lambda: _get_speakers(hass, entry),
+    )
+
     # Hand every disposable to the resource registry so unload tears them all
     # down in one fail-safe call. The scheduler is a closeable (its shutdown()
     # cancels every timer); the listener unsubs are collected too.
@@ -1294,6 +1466,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "escalation_watcher": escalation_watcher,
         "hazard_watcher":     hazard_watcher,
         "wellness_watcher":   wellness_watcher,
+        "camera_events_watcher": camera_events_watcher,
+        "workshop_watcher":   workshop_watcher,
+        "robot_alert_watcher": robot_alert_watcher,
         "llm_provider_name":  llm_provider_name,
         "schema_version":     CURRENT_SCHEMA_VERSION,
         "event_bus":          event_bus,
@@ -1373,6 +1548,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await escalation_watcher.async_start()
     await hazard_watcher.async_start()
     await wellness_watcher.async_start()
+    await camera_events_watcher.async_start()
+    await workshop_watcher.async_start()
+    await robot_alert_watcher.async_start()
 
     # ── v5.2 Observer Mode ──────────────────────────────────────────────────
     # Observer subscribes to state_changed events and proactively announces
@@ -1446,6 +1624,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         voice_recognition.register(hass)
     except Exception as exc:
         _LOGGER.warning("JARVIS voice recognition registration failed (non-fatal): %s", exc)
+
+    # ── In-process speaker-model provisioning (#397) ───────────────────────
+    # When local voice recognition is on and the frozen numpy speaker model is
+    # not yet on disk, fetch it in the background (offline-safe; no ONNX runtime,
+    # runs on numpy alone). A fresh download reloads the entry so the speaker-ID
+    # STT tee can register. No-op when the feature is off or the model is present.
+    try:
+        from . import speaker_model
+
+        async def _provision_speaker_model() -> None:
+            try:
+                st = await speaker_model.async_ensure_model(hass)
+                if st.get("downloaded"):
+                    await hass.config_entries.async_reload(entry.entry_id)
+            except Exception as exc:
+                _LOGGER.debug("speaker-model provisioning skipped: %s", exc)
+
+        hass.async_create_background_task(
+            _provision_speaker_model(), name="jarvis_speaker_model_provision")
+    except Exception as exc:
+        _LOGGER.warning("JARVIS speaker-model provisioning scheduling failed (non-fatal): %s", exc)
 
     # ── Faces panel restart persistence (issue #331) & private snapshot setup (#751)
     # Restore the recognition + pinned-snapshot caches from the previous run so the
@@ -1534,6 +1733,18 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     wellness_watcher = data.get("wellness_watcher")
     if wellness_watcher:
         await wellness_watcher.async_stop()
+
+    camera_events_watcher = data.get("camera_events_watcher")
+    if camera_events_watcher:
+        await camera_events_watcher.async_stop()
+
+    workshop_watcher = data.get("workshop_watcher")
+    if workshop_watcher:
+        await workshop_watcher.async_stop()
+
+    robot_alert_watcher = data.get("robot_alert_watcher")
+    if robot_alert_watcher:
+        await robot_alert_watcher.async_stop()
 
     # Stop observer if it's running
     if data.get("observer_running"):
@@ -1685,13 +1896,40 @@ def _register_services(
 ) -> None:
     """Register all JARVIS services. Called once per entry setup."""
 
-    def _register_service(name: str, handler, schema=None) -> None:
-        """Guard registration so reloads are idempotent and unload stays symmetric."""
+    def _admin_caller_guard(handler):
+        """Wrap a privileged service handler so an authenticated NON-admin Home
+        Assistant user is denied, while a call with no user_id — an automation,
+        script or internal call (context.user_id is None) — is trusted and
+        passes through unchanged. This keeps existing automations that invoke
+        e.g. jarvis.lockdown working, while stopping a non-admin household member
+        or a script running as a non-admin from engaging security/destructive
+        actions directly (CWE-862, defense in depth)."""
+        import inspect
+        from homeassistant.exceptions import Unauthorized
+
+        async def _guarded(call: ServiceCall):
+            user_id = getattr(call.context, "user_id", None)
+            if user_id is not None:
+                user = await hass.auth.async_get_user(user_id)
+                if user is None or not user.is_admin:
+                    raise Unauthorized(context=call.context, permission="admin")
+            result = handler(call)
+            if inspect.isawaitable(result):
+                await result
+
+        return _guarded
+
+    def _register_service(name: str, handler, schema=None, admin: bool = False) -> None:
+        """Guard registration so reloads are idempotent and unload stays symmetric.
+        With admin=True the handler is wrapped so only an admin (or a user-less
+        internal/automation call) may invoke it."""
         if name not in JARVIS_SERVICE_NAMES:
             raise ValueError(f"Unlisted JARVIS service: {name}")
         if hass.services.has_service(DOMAIN, name):
             _LOGGER.debug("JARVIS service already registered: %s.%s", DOMAIN, name)
             return
+        if admin:
+            handler = _admin_caller_guard(handler)
         if schema is None:
             hass.services.async_register(DOMAIN, name, handler)
         else:
@@ -1871,6 +2109,7 @@ def _register_services(
         "restore",
         _jarvis_restore,
         schema=vol.Schema({vol.Optional("archive"): str}),
+        admin=True,
     )
 
     _register_service(
@@ -2006,6 +2245,7 @@ def _register_services(
         schema=vol.Schema({
             vol.Optional("days", default=30): vol.All(int, vol.Range(min=1, max=365))
         }),
+        admin=True,
     )
 
     async def _db_stats(call: ServiceCall) -> None:
@@ -2119,7 +2359,7 @@ def _register_services(
         else:
             _LOGGER.info("Lockdown %s via service call", "engaged" if on else "lifted")
 
-    _register_service("lockdown", _lockdown)
+    _register_service("lockdown", _lockdown, admin=True)
 
     async def _remember(call: ServiceCall) -> None:
         """Teach JARVIS a durable fact or preference (knowledge store)."""
@@ -2218,7 +2458,7 @@ def _register_services(
         else:
             _LOGGER.warning("Automation creation failed: %s", result.get("error"))
 
-    _register_service("create_automation", _create_automation)
+    _register_service("create_automation", _create_automation, admin=True)
 
     async def _diagnose_doorbell(call: ServiceCall) -> None:
         """Run doorbell pipeline diagnostics and fire event with results."""

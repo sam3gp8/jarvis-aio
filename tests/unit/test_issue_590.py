@@ -100,10 +100,13 @@ def test_scrub_keeps_truthful_non_security_sentences(briefing):
     assert "Your 9am meeting is locked in." in out
 
 
-def test_scrub_never_returns_empty(briefing):
+def test_scrub_returns_empty_when_whole_output_is_a_false_claim(briefing):
+    # #868: when the ONLY sentence is a false-security claim (and something is
+    # open), the scrub must return empty so async_briefing falls back to the
+    # fact-only _plain_briefing — NOT the original, which would reintroduce the
+    # very "all secure" statement this guard exists to remove.
     text = "The perimeter is secure."
-    # Removing the only sentence would empty the briefing — keep the original.
-    assert briefing._scrub_false_security_claims(text, has_open=True) == text
+    assert briefing._scrub_false_security_claims(text, has_open=True) == ""
 
 
 # ── B: the grounding prompt is present ──────────────────────────────────────

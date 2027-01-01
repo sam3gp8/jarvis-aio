@@ -116,6 +116,22 @@ def test_default_payload_without_caller_id_matches_google_voice(sip, monkeypatch
         "number": MUM, "message": "dinner's ready"}
 
 
+def test_caller_id_omitted_for_google_voice_even_with_sip_from(sip, monkeypatch):
+    # The Google Voice gateway sets the caller ID itself and REJECTS a caller_id
+    # field, so JARVIS omits it on that route even when sip_from is set — the fix
+    # for Sam's "not a valid option at 'caller_id'" / call never placed.
+    h = _hass(sip, monkeypatch, {"sip_call_service": "google_voice.place_call",
+                                 "sip_from": "+15550000000"})
+    assert sip.build_payload(h, MUM, "hi") == {"number": MUM, "message": "hi"}
+
+
+def test_caller_id_kept_for_services_that_accept_it(sip, monkeypatch):
+    # A non-Google-Voice service still gets the caller_id from sip_from.
+    h = _hass(sip, monkeypatch, {"sip_call_service": "voip.call",
+                                 "sip_from": "+15550000000"})
+    assert sip.build_payload(h, MUM, "hi")["caller_id"] == "+15550000000"
+
+
 @pytest.mark.parametrize("bad", ["911", "988", "411", "+1 900 555 1212", "19005551212"])
 async def test_emergency_and_special_numbers_refused(sip, monkeypatch, bad):
     h = _hass(sip, monkeypatch, {"sip_enabled": True, "sip_call_service": "voip.call"})
@@ -145,6 +161,30 @@ async def test_calls_owner_own_number(sip, monkeypatch):
                                  "sip_from": OWNER})
     res = await sip.place_call(h, to=OWNER)
     assert res.get("success") is True and len(_calls(h)) == 1
+
+
+@pytest.mark.parametrize("word", ["me", "Me", "myself", "my phone", "the owner"])
+def test_owner_words_resolve_to_the_owner_number(sip, monkeypatch, word):
+    # "call me" rings the owner's own phone — a standing grant, no confirm.
+    h = _hass(sip, monkeypatch, {"sip_from": OWNER})
+    dest, granted = sip.resolve_destination(h, word)
+    assert dest == OWNER and granted is True
+
+
+def test_owner_word_without_a_configured_number(sip, monkeypatch):
+    # No owner number configured → "me" doesn't resolve (and isn't a bare word).
+    h = _hass(sip, monkeypatch, {})
+    assert sip.resolve_destination(h, "me") == (None, False)
+
+
+async def test_call_me_rings_the_owner(sip, monkeypatch):
+    # Regression for "Call me and give me an update" being sent as a text/notify:
+    # place_call(to="me") rings the owner's phone.
+    h = _hass(sip, monkeypatch, {"sip_enabled": True, "sip_call_service": "voip.call",
+                                 "sip_from": OWNER})
+    res = await sip.place_call(h, to="me", message="an update")
+    assert res.get("success") is True
+    assert _calls(h)[0][2]["number"] == OWNER
 
 
 async def test_unsaved_number_without_confirm_refused(sip, monkeypatch):

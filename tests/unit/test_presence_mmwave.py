@@ -137,3 +137,64 @@ def test_outdoor_zone_not_an_occupied_room(presence):
     rooms = presence.get_presence_summary(h)["rooms"]
     assert "bedroom" in rooms
     assert not any("yard" in r or "driveway" in r for r in rooms)
+
+
+# ── presence_room_status: occupied/clear classifier for the vacancy sweep ─────
+
+def test_room_status_occupied_and_clear(presence):
+    # One sensor on → occupied; a different area's sensor off → clear.
+    h = FakeHass()
+    h.states.set("binary_sensor.kitchen_occupancy", "on",
+                 device_class="occupancy", friendly_name="Kitchen Occupancy")
+    h.states.set("binary_sensor.office_occupancy", "off",
+                 device_class="occupancy", friendly_name="Office Occupancy")
+    st = presence.presence_room_status(h)
+    assert st == {"kitchen": "occupied", "office": "clear"}
+
+
+def test_room_status_any_on_wins(area):
+    # Two sensors in the same AREA (living room): one off, one on → occupied.
+    h = FakeHass()
+    h.states.set("binary_sensor.living_occupancy", "off",
+                 device_class="occupancy", friendly_name="Living Occupancy")
+    h.states.set("binary_sensor.g4_presence", "on",
+                 device_class="presence", friendly_name="Living Radar")
+    assert area.presence_room_status(h)["living room"] == "occupied"
+
+
+def test_room_status_unavailable_sensor_omitted(presence):
+    # A sensor that is unavailable / just restarted is NOT 'clear' — the room has
+    # no definite reading and must be omitted, so the vacancy sweep never treats a
+    # lost sensor as an empty room.
+    h = FakeHass()
+    h.states.set("binary_sensor.kitchen_occupancy", "unavailable",
+                 device_class="occupancy", friendly_name="Kitchen Occupancy")
+    h.states.set("binary_sensor.office_occupancy", "unknown",
+                 device_class="occupancy", friendly_name="Office Occupancy")
+    assert presence.presence_room_status(h) == {}
+
+
+def test_room_status_motion_only_room_omitted(presence):
+    # A bare motion (PIR) sensor clears while a person sits still — it is not
+    # evidence the room is empty, so a motion-only room never appears here.
+    h = FakeHass()
+    h.states.set("binary_sensor.den_motion", "off",
+                 device_class="motion", friendly_name="Den Motion")
+    assert presence.presence_room_status(h) == {}
+
+
+def test_room_status_name_parse_fallback(presence):
+    # No HA area → same name-parse fallback as get_presence_summary ("Kitchen
+    # Occupancy" → "kitchen"), so a non-area setup still gets vacancy darkening
+    # when the parsed name matches a real area.
+    h = FakeHass()
+    h.states.set("binary_sensor.kitchen_occupancy", "off",
+                 device_class="occupancy", friendly_name="Kitchen Occupancy")
+    assert presence.presence_room_status(h) == {"kitchen": "clear"}
+
+
+def test_room_status_outdoor_sensor_omitted(presence):
+    h = FakeHass()
+    h.states.set("binary_sensor.front_yard_presence", "off",
+                 device_class="presence", friendly_name="Front Yard Presence")
+    assert presence.presence_room_status(h) == {}

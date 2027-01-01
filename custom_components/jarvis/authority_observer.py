@@ -141,6 +141,7 @@ def register(hass) -> Optional[Callable[[], None]]:
         return None
     try:
         from homeassistant.helpers.event import async_track_state_change_event
+        from homeassistant.core import callback
 
         entity_ids = [
             s.entity_id for s in hass.states.async_all()
@@ -152,6 +153,16 @@ def register(hass) -> Optional[Callable[[], None]]:
                 "/".join(_WATCHED_DOMAINS))
             return None
 
+        # @callback: without it HA dispatches this plain state-change listener to
+        # an executor worker thread (same class as the #862 watchers). The body
+        # records engine-vs-gate parity via an UNLOCKED in-memory tally that the
+        # agent path also writes to on the event loop; running the listener off
+        # the loop races that read-modify-write and drops samples, corrupting the
+        # very certification metric this observer exists to populate. The body is
+        # pure in-memory (no blocking I/O — persistence is a separate executor
+        # path), so running it inline on the loop is correct and serializes it
+        # with the agent path.
+        @callback
         def _on_state_change(event) -> None:
             try:
                 data = event.data

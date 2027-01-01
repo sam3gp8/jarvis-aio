@@ -142,3 +142,49 @@ def test_ignored_state_skips(hw):
     out = hw.observe(_hass(), "binary_sensor.kitchen_smoke", "weird", "smoke", "K",
                      report=report, arm=arm, disarm=disarm)
     assert out == {"skip": "ignored_state"} and calls["report"] == []
+
+
+# ── regression: the real lifecycle wiring (not a fake) ───────────────────────────
+
+def test_default_report_reaches_real_lifecycle_manager(hw, load, tmp_path, monkeypatch):
+    """Regression for the dead-ladder bug: the default report seam must reach a
+    manager that actually HAS report_reading. The old code called
+    hazard_situation._get_manager → a bare SituationManager with no
+    report_reading, so every reading raised AttributeError, was swallowed,
+    returned {}, and the escalation ladder never armed (every other test faked the
+    manager, hiding it). No manager is faked here on purpose; if the accessor ever
+    regresses to the bare SituationManager, report_reading raises, _default_report
+    returns {}, and these asserts fail."""
+    hs = load("hazard_situation")
+    monkeypatch.setattr(hs, "config_path_str",
+                        lambda *a, **k: str(tmp_path / "situations.db"))
+    hs._lifecycle_mgr = None  # force a real build against the temp db
+    try:
+        res = hw._default_report(_hass(), hk="smoke",
+                                 sensor_id="binary_sensor.kitchen_smoke",
+                                 active=True, critical=True)
+        assert res.get("alert_emitted") is True   # a fresh critical reading emits
+        assert res.get("state")                    # a real situation state ran
+        assert res.get("episode_id")
+    finally:
+        hs._lifecycle_mgr = None  # don't leak the temp manager to other tests
+
+
+async def test_startup_sweep_feeds_already_active_sensor(hw, monkeypatch):
+    """Regression: a hazard sensor already 'on' at setup (e.g. after a restart or a
+    JARVIS update while a hazard is live) fires no state-change edge, so the
+    edge-only listener never sees it. async_start must sweep each sensor's current
+    state through observe once."""
+    h = _hass()
+    h.states.set("binary_sensor.kitchen_smoke", "on", device_class="smoke")
+    h.states.set("binary_sensor.hall_co", "off", device_class="carbon_monoxide")
+
+    dispatched = []
+    monkeypatch.setattr(h, "async_add_executor_job",
+                        lambda func, *args: dispatched.append((func, args)))
+
+    watcher = hw.HazardWatcher(h, tracker=lambda sensors, cb: (lambda: None))
+    await watcher.async_start()
+
+    swept = {(a[1], a[2]) for (f, a) in dispatched if f is hw.observe}
+    assert ("binary_sensor.kitchen_smoke", "on") in swept

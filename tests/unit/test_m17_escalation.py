@@ -249,9 +249,9 @@ def test_default_ack_check_hazard_via_manager(esc, monkeypatch):
 
     h = _hass()
     key = esc.hazard_alert_key("smoke", "sensor.k")
-    monkeypatch.setattr(hazard_situation, "_get_manager", lambda _h: _Mgr(False))
+    monkeypatch.setattr(hazard_situation, "_get_lifecycle_manager", lambda _h: _Mgr(False))
     assert esc.default_ack_check(h, "hazard", key) is False
-    monkeypatch.setattr(hazard_situation, "_get_manager", lambda _h: _Mgr(True))
+    monkeypatch.setattr(hazard_situation, "_get_lifecycle_manager", lambda _h: _Mgr(True))
     assert esc.default_ack_check(h, "hazard", key) is True
 
 
@@ -264,7 +264,7 @@ def test_default_ack_check_hazard_gone_is_resolved(esc, monkeypatch):
 
     h = _hass()
     key = esc.hazard_alert_key("smoke", "sensor.k")
-    monkeypatch.setattr(hazard_situation, "_get_manager", lambda _h: _Empty())
+    monkeypatch.setattr(hazard_situation, "_get_lifecycle_manager", lambda _h: _Empty())
     assert esc.default_ack_check(h, "hazard", key) is True
 
 
@@ -272,3 +272,24 @@ def test_parse_alert_key(esc):
     assert esc.parse_alert_key("hazard:smoke:sensor.kitchen_1") == (
         "hazard", "smoke", "sensor.kitchen_1")
     assert esc.parse_alert_key("intrusion") == ("intrusion", "", "")
+
+# ── Home Assistant callback thread-safety ─────────────────────────────────────
+
+async def test_escalation_watcher_tick_is_marked_as_ha_callback(esc):
+    h = _hass()
+    captured = {}
+
+    def tracker(cb):
+        captured["callback"] = cb
+        return lambda: None
+
+    watcher = esc.EscalationWatcher(h, tracker=tracker)
+    await watcher.async_start()
+
+    tick = captured["callback"]
+    assert getattr(tick, "_hass_callback", False) is True
+
+    tick(None)
+    assert len(h._tasks) == 1
+    h.close_pending()
+

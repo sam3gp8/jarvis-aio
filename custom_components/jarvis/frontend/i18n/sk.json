@@ -1322,5 +1322,9 @@
   "Answer my texts": "Odpovedať na moje SMS",
   "Reply to texts from my number and the approved numbers below. Answers only: nothing in the home changes by text. Checked about once a minute.": "Odpovedá na SMS z môjho čísla a schválených čísel nižšie. Iba odpovede: cez SMS sa doma nič nemení. Kontroluje sa približne raz za minútu.",
   "Other approved numbers": "Ďalšie schválené čísla",
-  "Comma-separated. Only these and my number get replies.": "Oddelené čiarkami. Odpoveď dostanú iba tieto čísla a moje."
+  "Comma-separated. Only these and my number get replies.": "Oddelené čiarkami. Odpoveď dostanú iba tieto čísla a moje.",
+  "↑↓ Floors": "↑↓ Poschodia",
+  "Show other storeys as dashed outlines (red = below, yellow = above) — click to toggle": "Zobraziť ostatné poschodia ako prerušované obrysy (červeno = nižšie, žlto = vyššie) — kliknutím prepnete",
+  "Other storeys shown as dashed outlines (red below / yellow above)": "Ostatné poschodia zobrazené ako prerušované obrysy (červeno nižšie / žlto vyššie)",
+  "Other-storey outlines hidden": "Obrysy ostatných poschodí skryté"
 }

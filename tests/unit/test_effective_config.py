@@ -64,3 +64,22 @@ def test_no_entry_returns_panel_only(jc, monkeypatch):
 def test_none_entry_layers_tolerated(jc, monkeypatch):
     monkeypatch.setattr(jc, "get_all", lambda: {"a": "1"})
     assert jc.effective_config(_Entry(data=None, options=None)) == {"a": "1"}
+
+
+def test_cleared_directive_wins_over_entry(jc, monkeypatch):
+    # issue #822: an explicitly cleared clearable field ("" in the panel config)
+    # must win over the stale value carried on the entry, so clearing the custom
+    # directive in the panel persists the same as clearing it in the options flow.
+    monkeypatch.setattr(jc, "get_all",
+                        lambda: {"directive": "", "model": "gemma4:26b"})
+    e = _Entry(options={"directive": "must be factual and truthful"})
+    eff = jc.effective_config(e)
+    assert eff["directive"] == ""                # cleared, not the stale entry value
+    assert eff["model"] == "gemma4:26b"
+
+
+def test_blank_non_clearable_still_guarded(jc, monkeypatch):
+    # unchanged guard: a blank NON-clearable panel field must not wipe the entry
+    monkeypatch.setattr(jc, "get_all", lambda: {"honorific": ""})
+    e = _Entry(options={"honorific": "Sir"})
+    assert jc.effective_config(e)["honorific"] == "Sir"
