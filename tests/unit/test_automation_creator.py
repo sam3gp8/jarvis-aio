@@ -199,7 +199,11 @@ async def test_path_and_file_write_failures_are_returned(creator, tmp_path):
         write_failure, alias="Write error", trigger={"platform": "state"},
         action={"service": "light.turn_on"})
     assert result["success"] is False
-    assert "Is a directory" in result["error"]
+    # The OS message for "cannot replace a directory" differs by platform:
+    # Linux raises IsADirectoryError ("Is a directory"), Windows raises
+    # PermissionError ("Permission denied"). Either way the write failure
+    # must be surfaced to the caller, not swallowed.
+    assert "Is a directory" in result["error"] or "Permission denied" in result["error"]
     assert write_failure.services.calls == []
 
 

@@ -8,6 +8,16 @@ Fixes three related breakages (reported with tested diffs by @gtreecenv, #910) t
 
 No safety-kernel, actuation-seam or WebSocket-schema change; kernel bypass count unchanged. Covered by new/updated `tests/unit/test_ha_tool_schema.py` (probatio conversion, voluptuous fallback, top-level-combinator sanitize) and `tests/unit/test_issue_910_followup_tools.py` (the follow-up runner passes the merged HA API). Thanks to @gtreecenv for the precise root-cause analysis and patches.
 
+## [9.376.0] — Advisory boundary distance in the camera vision prompt
+
+Contributed by @illuminaticaxt-glitch (#911). Gives the vision/reasoning model the *distance* dimension of what a camera sees: per third of the frame, how far the property extends before the line (e.g. "left: property ends about 30 ft from the camera, then Street"), so findings can be placed relative to the property line (own yard vs. street vs. neighbour).
+
+- **New `camera_view.boundary_advisory(profile)`.** Renders the note statically from the floor plan's camera position, FOV and property polygon — user-drawn geometry, never a live measurement. Returns an empty string when there is no camera profile or no property line was drawn, so cameras without a boundary are unaffected. Metric/imperial follows the existing `_dist()` unit handling.
+- **Wired into the prompt only, as advisory.** `camera._frame_context` now returns `boundary_advisory` and `async_analyze_camera` appends it to the coverage hint when non-empty. It is prompt text only — the note itself states it is "a relevance hint only — never use it to suppress an alert," and it never gates, filters or suppresses anything. The hard coverage facts from `briefing()` and this advisory stay separate helpers.
+- **Test-only cross-platform fix.** `test_automation_creator.py`'s write-failure test now accepts either the Linux (`Is a directory`) or Windows (`Permission denied`) OS message; the assertion's point — the failure is surfaced, not swallowed — is unchanged. No production code changed by that part.
+
+No safety-kernel, actuation-seam or WebSocket-schema change; no new actuation surface. Covered by new `tests/unit/test_camera_view.py` cases (advisory content incl. the no-suppression disclaimer, empty without a line/profile, metric units) and an updated `test_camera_coverage_prompt.py` assertion.
+
 ## [9.375.0] — Plans and automations can't be used to call or text without you
 
 JARVIS has to ask you before calling a number you haven't saved, and can't text one at all. Those rules were on the call and text tools only, and the model had two ways round them.
