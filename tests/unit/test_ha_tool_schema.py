@@ -68,3 +68,62 @@ def test_bad_schema_falls_back_without_raising():
     out = fn([_FakeTool("weird", Weird())])
     json.dumps(out)  # still serializable
     assert out[0]["function"]["parameters"] == {"type": "object", "properties": {}}
+
+
+# ── #910: HA 2026.12 uses probatio; one odd schema must not empty all tools ──
+
+def _fake_probatio(monkeypatch, to_openapi):
+    import sys, types
+    mod = types.ModuleType("probatio")
+    mod.to_openapi = to_openapi
+    monkeypatch.setitem(sys.modules, "probatio", mod)
+
+
+def test_probatio_schema_is_converted_not_emptied(monkeypatch):
+    # HA 2026.12 tool params are probatio schemas; voluptuous_openapi raises on
+    # them ("unhashable type: 'Schema'") and JARVIS used to fall back to {} so
+    # the model called tools with no args. Prefer probatio.to_openapi.
+    _fake_probatio(monkeypatch, lambda schema, custom_serializer=None: {
+        "type": "object",
+        "properties": {"locationName": {"type": "string"}},
+        "required": ["locationName"],
+    })
+    fn = _load_fn()
+    out = fn([_FakeTool("robot_navigate", object())])
+    params = out[0]["function"]["parameters"]
+    json.dumps(out)
+    assert params.get("required") == ["locationName"]
+    assert "locationName" in params.get("properties", {})
+
+
+def test_voluptuous_used_when_probatio_raises(monkeypatch):
+    # Older HA (voluptuous) still works: probatio raises, we fall back.
+    def boom(schema, custom_serializer=None):
+        raise TypeError("unhashable type: 'Schema'")
+    _fake_probatio(monkeypatch, boom)
+    fn = _load_fn()
+    schema = vol.Schema({vol.Required("name"): str})
+    out = fn([_FakeTool("do_thing", schema)])
+    params = out[0]["function"]["parameters"]
+    json.dumps(out)
+    assert "name" in params.get("properties", {})
+
+
+def test_top_level_combinator_is_sanitized(monkeypatch):
+    # HA's HassStartTimer (voice-satellite only) converts to a top-level anyOf;
+    # OpenAI 400s the whole request and every tool is dropped. Force a plain
+    # object at the top instead.
+    _fake_probatio(monkeypatch, lambda schema, custom_serializer=None: {
+        "anyOf": [
+            {"type": "object", "properties": {"minutes": {"type": "integer"}}},
+            {"type": "object", "properties": {"name": {"type": "string"}}},
+        ],
+    })
+    fn = _load_fn()
+    out = fn([_FakeTool("HassStartTimer", object())])
+    params = out[0]["function"]["parameters"]
+    json.dumps(out)
+    assert params["type"] == "object"
+    for k in ("anyOf", "oneOf", "allOf", "enum", "const", "not"):
+        assert k not in params
+    assert "properties" in params
