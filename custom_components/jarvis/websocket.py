@@ -5707,6 +5707,8 @@ async def ws_get_area_sparklines(
     vol.Optional("title"): str,
     vol.Optional("outcome"): str,
     vol.Optional("interval_min"): vol.Coerce(float),
+    vol.Optional("deadline_minutes"): vol.Coerce(float),
+    vol.Optional("steps"): [str],
 })
 @websocket_api.async_response
 async def ws_goal_action(
@@ -5730,6 +5732,15 @@ async def ws_goal_action(
             kwargs = {}
             if msg.get("interval_min") is not None:
                 kwargs["check_interval_min"] = float(msg["interval_min"])
+            if msg.get("deadline_minutes") is not None:
+                kwargs["deadline_minutes"] = float(msg["deadline_minutes"])
+            # #909: the panel can now send structured steps so a real multi-step
+            # goal keeps its instructions (the old single-line input silently
+            # truncated at 240 chars). goals.create normalises/limits them.
+            steps = [str(s).strip() for s in (msg.get("steps") or [])
+                     if str(s).strip()]
+            if steps:
+                kwargs["steps"] = steps
             res = await hass.async_add_executor_job(
                 lambda: goals.create(title, outcome, **kwargs))
             if res.get("error"):

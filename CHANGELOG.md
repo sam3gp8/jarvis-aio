@@ -1,3 +1,13 @@
+## [9.378.0] — Goals panel: no more silent truncation, and structured goals (steps / deadline / interval)
+
+The Goals panel's "add a goal" box was a single line capped at 240 characters, so a longer goal was silently cut mid-sentence and stored without its real instructions, and every panel goal defaulted to a 30-minute check with no deadline and no steps (noisy re-checks that could exhaust the 120-run budget before the action window). Addresses #909 (reported by @epajfl00); brings the panel to parity with what Chat's `create_goal` and the engine already support.
+
+- **No more silent data loss.** The single-line input is now a multi-line textarea with no character cap and a live character count, so the full outcome is kept.
+- **Structured fields in the panel.** An "Advanced (optional)" section exposes a short title, the check interval (minutes), a deadline (minutes from now), and steps (one per line). Left blank, the existing defaults apply (shown inline: checks every 30 min, no deadline, no steps).
+- **Backend wiring.** `jarvis/goal_action` (create) now accepts `steps` and `deadline_minutes` in addition to `title`/`interval_min` and forwards them to `goals.create`, which already normalises and bounds them (interval 1–1440 min, deadline capped, steps trimmed). Plain Enter adds a newline; Ctrl/Cmd+Enter submits.
+
+Frontend + WebSocket-handler change only; no safety-kernel or actuation-seam change, and `goals.create` itself is unchanged. Covered by a new `test_websocket_provider_config.py` case (the create path forwards trimmed steps + deadline) and the existing panel smoke/parity suites.
+
 ## [9.375.0] — Plans and automations can't be used to call or text without you
 
 JARVIS has to ask you before calling a number you haven't saved, and can't text one at all. Those rules were on the call and text tools only, and the model had two ways round them.

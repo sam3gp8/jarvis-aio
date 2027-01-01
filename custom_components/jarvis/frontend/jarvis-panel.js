@@ -6420,8 +6420,21 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
           <span class="side">${activeCount} ACTIVE</span>
         </div>
         <div class="goal-new">
-          <input class="goal-new-input" type="text" placeholder="Give JARVIS a goal to work toward…" maxlength="240" />
+          <textarea class="goal-new-input" rows="2" placeholder="Give JARVIS a goal to work toward… (full text is kept — no 240-char cut-off)"></textarea>
           <button class="goal-new-btn" title="Add goal">+ ADD</button>
+        </div>
+        <div class="goal-new-meta">
+          <span class="goal-new-count" title="characters">0</span>
+          <details class="goal-new-adv">
+            <summary>Advanced (optional)</summary>
+            <input class="goal-adv-title" type="text" placeholder="Short title (optional — defaults to the first line)" />
+            <div class="goal-adv-row">
+              <label>Check every <input class="goal-adv-interval" type="number" min="1" max="1440" placeholder="30" /> min</label>
+              <label>Deadline in <input class="goal-adv-deadline" type="number" min="1" placeholder="none" /> min</label>
+            </div>
+            <textarea class="goal-adv-steps" rows="3" placeholder="Steps, one per line (optional)"></textarea>
+            <div class="goal-adv-hint">Defaults when left blank: checks every 30 min, no deadline, no steps.</div>
+          </details>
         </div>
         <div class="goal-list">${rows || '<div class="goal-empty">No goals yet. Add one above, or ask JARVIS to set one.</div>'}</div>
       </div>`;
@@ -13774,15 +13787,41 @@ ${this._renderExcludedEntities(d)}
     // Goals: write in a new goal from the panel
     const goalInput = this.shadowRoot.querySelector(".goal-new-input");
     const goalBtn = this.shadowRoot.querySelector(".goal-new-btn");
+    const goalCount = this.shadowRoot.querySelector(".goal-new-count");
+    const goalAdvTitle = this.shadowRoot.querySelector(".goal-adv-title");
+    const goalAdvInterval = this.shadowRoot.querySelector(".goal-adv-interval");
+    const goalAdvDeadline = this.shadowRoot.querySelector(".goal-adv-deadline");
+    const goalAdvSteps = this.shadowRoot.querySelector(".goal-adv-steps");
+    const updateGoalCount = () => {
+      if (goalCount) goalCount.textContent = String((goalInput?.value || "").length);
+    };
+    updateGoalCount();
     const submitGoal = async () => {
       const outcome = (goalInput?.value || "").trim();
       if (!this._hass || !outcome) return;
+      // #909: send the structured fields the engine already supports, so a
+      // panel goal isn't cut to 240 chars and can carry steps/deadline/interval.
+      const msg = { type: "jarvis/goal_action", action: "create", outcome };
+      const title = (goalAdvTitle?.value || "").trim();
+      if (title) msg.title = title;
+      const iv = parseFloat(goalAdvInterval?.value);
+      if (!isNaN(iv) && iv > 0) msg.interval_min = iv;
+      const dl = parseFloat(goalAdvDeadline?.value);
+      if (!isNaN(dl) && dl > 0) msg.deadline_minutes = dl;
+      const steps = (goalAdvSteps?.value || "")
+        .split("\n").map((s) => s.trim()).filter(Boolean);
+      if (steps.length) msg.steps = steps;
       if (goalBtn) goalBtn.disabled = true;
       if (goalInput) goalInput.disabled = true;
       try {
-        await this._hass.callWS({ type: "jarvis/goal_action", action: "create", outcome });
+        await this._hass.callWS(msg);
         this._toast("✓ goal added", "ok");
         if (goalInput) goalInput.value = "";
+        if (goalAdvTitle) goalAdvTitle.value = "";
+        if (goalAdvInterval) goalAdvInterval.value = "";
+        if (goalAdvDeadline) goalAdvDeadline.value = "";
+        if (goalAdvSteps) goalAdvSteps.value = "";
+        updateGoalCount();
         // #643: the create succeeds but _fetchLiveData() only patches the DOM (no
         // Goals-card refresh unless the area count changed), so the card kept
         // showing "No goals yet" with the input/button stuck disabled. Force a
@@ -13794,9 +13833,14 @@ ${this._renderExcludedEntities(d)}
         if (goalInput) goalInput.disabled = false;
       }
     };
+    goalInput?.addEventListener("input", updateGoalCount);
     goalBtn?.addEventListener("click", submitGoal);
     goalInput?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); submitGoal(); }
+      // Textarea: plain Enter adds a newline; Ctrl/Cmd+Enter submits.
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        submitGoal();
+      }
     });
 
     // Local LLM base URL (Ollama / GPU server endpoint)
@@ -20910,11 +20954,12 @@ ${this._renderExcludedEntities(d)}
     font-size: 11px; padding: 1px 7px; line-height: 1.4;
   }
   .goal-delete:hover { border-color: var(--red); color: var(--red); }
-  .goal-new { display: flex; gap: 6px; margin: 8px 0; }
+  .goal-new { display: flex; gap: 6px; margin: 8px 0 4px; align-items: flex-start; }
   .goal-new-input {
     flex: 1; background: rgba(0,0,0,0.25); border: 1px solid var(--line);
     border-radius: 5px; color: var(--text); font-size: 12px; padding: 7px 10px;
     font-family: var(--font-display); outline: none;
+    resize: vertical; min-height: 34px; line-height: 1.4;
   }
   .goal-new-input:focus { border-color: var(--cyan); }
   .goal-new-btn {
@@ -20924,6 +20969,35 @@ ${this._renderExcludedEntities(d)}
   }
   .goal-new-btn:hover { background: rgba(0,242,254,0.2); }
   .goal-new-btn:disabled { opacity: 0.5; cursor: default; }
+  .goal-new-meta { margin: 0 0 8px; }
+  .goal-new-count {
+    font-family: var(--font-mono); font-size: 9px; color: var(--muted);
+  }
+  .goal-new-count::after { content: " chars"; }
+  .goal-new-adv { margin-top: 4px; }
+  .goal-new-adv > summary {
+    font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em;
+    color: var(--muted); cursor: pointer; list-style: revert;
+  }
+  .goal-new-adv[open] > summary { color: var(--cyan); }
+  .goal-new-adv input, .goal-adv-steps {
+    width: 100%; box-sizing: border-box; margin-top: 5px;
+    background: rgba(0,0,0,0.25); border: 1px solid var(--line);
+    border-radius: 5px; color: var(--text); font-size: 12px; padding: 6px 9px;
+    font-family: var(--font-display); outline: none;
+  }
+  .goal-new-adv input:focus, .goal-adv-steps:focus { border-color: var(--cyan); }
+  .goal-adv-steps { resize: vertical; line-height: 1.4; }
+  .goal-adv-row { display: flex; gap: 8px; }
+  .goal-adv-row label {
+    flex: 1; font-family: var(--font-mono); font-size: 9px; color: var(--muted);
+    display: flex; align-items: center; gap: 4px;
+  }
+  .goal-adv-row input { width: 64px; margin-top: 0; }
+  .goal-adv-hint {
+    font-family: var(--font-mono); font-size: 9px; color: var(--muted);
+    margin-top: 6px; line-height: 1.4;
+  }
   .goal-empty { color: var(--text-dim); font-size: 11px; padding: 8px 4px; }
   .vc-test-result { font-size: 10.5px; color: var(--text-dim); margin-top: 8px; line-height: 1.5; min-height: 14px; }
   .vc-sat { color: var(--text-faint); font-family: var(--font-mono); font-size: 9px; }
