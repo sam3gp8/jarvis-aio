@@ -65,6 +65,7 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_forget_knowledge)
         websocket_api.async_register_command(hass, ws_root_cause)
         websocket_api.async_register_command(hass, ws_compute_camera_coverage)
+        websocket_api.async_register_command(hass, ws_extract_manual_fov)
         websocket_api.async_register_command(hass, ws_reload_appliances)
         websocket_api.async_register_command(hass, ws_search_memory)
         websocket_api.async_register_command(hass, ws_get_briefings)
@@ -2678,6 +2679,43 @@ async def ws_compute_camera_coverage(
     except Exception as exc:
         _LOGGER.exception("compute_camera_coverage failed: %s", exc)
         connection.send_error(msg["id"], "coverage_failed", str(exc))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/extract_manual_fov",
+    vol.Required("filename"): str,
+})
+@websocket_api.async_response
+async def ws_extract_manual_fov(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Opt-in, experimental: extract FOV specs from a stored camera manual.
+
+    Reads a PDF/.txt/.md already in the documents folder (upload path) and
+    returns the parsed spec dict from manual_fov. Nothing automatic — the
+    panel only calls this when the user explicitly clicks Extract."""
+    try:
+        from . import documents, manual_fov
+        safe = documents._safe_filename(msg.get("filename", ""))
+        if not safe:
+            connection.send_error(msg["id"], "invalid_filename",
+                                  "Unsupported or unsafe filename (allowed: .pdf, .txt, .md)")
+            return
+        path = documents.Path(documents.DOCS_DIR) / safe
+        if not await hass.async_add_executor_job(path.exists):
+            connection.send_error(msg["id"], "not_found",
+                                  f"No such manual in the documents folder: {safe}")
+            return
+        text, err = await hass.async_add_executor_job(documents.extract_text, str(path))
+        if err or not text:
+            connection.send_error(msg["id"], "unreadable", err or "Could not read the manual")
+            return
+        connection.send_result(msg["id"], manual_fov.extract_fov_specs(text))
+    except Exception as exc:
+        _LOGGER.exception("extract_manual_fov failed: %s", exc)
+        connection.send_error(msg["id"], "extract_failed", str(exc))
 
 
 @websocket_api.require_admin

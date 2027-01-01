@@ -1,3 +1,11 @@
+## [9.380.0] — Opt-in manual FOV extraction from a camera manual (experimental)
+
+For a no-name camera that isn't in the built-in model preset table, you can now pull its field-of-view and range straight from the manual instead of measuring by hand. Contributed by @illuminaticaxt-glitch (#917), as an opt-in, experimental helper — the preset table and the FOV help panel still cover the common cases.
+
+- **New `manual_fov.py`** — pure geometry + manual-text parsing (focal length + sensor width → horizontal FOV; diagonal FOV + aspect ratio → horizontal; detection/IR ranges in metres → feet). Uses the same formulas as the frontend FOV help panel, so an extracted value agrees with the panel's. No I/O, no LLM, and it never raises on messy input.
+- **Explicit, on-demand only.** A new `jarvis/extract_manual_fov` WebSocket command reads a manual you've already uploaded to the documents folder (`.pdf`/`.txt`/`.md`, path-sanitised, read on an executor thread) and returns the parsed specs. Nothing runs automatically — the panel only calls it when you click **Extract**.
+- Covered by `tests/unit/test_manual_fov.py` against a sample manual fixture; no change to any existing camera/coverage behaviour.
+
 ## [9.379.0] — Geo-anchored floor plans: shared backend/frontend coordinate system + global geo-context switch
 
 The editor could already calibrate a satellite overlay (two-point lat/lon/rotation), but the backend kernel model knew nothing about it, so geometric questions that need real metres ("how far is this point from the property line") had no shared coordinate system. Contributed by @illuminaticaxt-glitch (#915), as part of the #779 map overhaul.
