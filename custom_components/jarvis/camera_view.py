@@ -440,6 +440,45 @@ def areas_in_view(profile: dict) -> tuple:
     return list(profile.get("on_property") or []), off
 
 
+def boundary_advisory(profile: dict) -> str:
+    """Short, explicitly-ADVISORY boundary note for reasoning prompts.
+
+    Distinct from briefing(): this says, per third of the frame, where the
+    property ends as a ground distance from the camera, computed statically
+    from the floor plan's camera position, FOV and property polygon. It is
+    an approximation from user-drawn geometry — never a live measurement of
+    where a person or object is, and never a gate: callers must not use it
+    to suppress an alert. Empty string when there is no profile or no
+    property line was drawn."""
+    if not profile or not profile.get("has_property_line"):
+        return ""
+    metric = bool(profile.get("metric"))
+    parts = []
+    for sector in profile.get("sectors") or []:
+        side = sector.get("side")
+        limit = sector.get("limit")
+        if limit is None or not sector.get("beyond"):
+            if sector.get("unmapped_from") is not None:
+                parts.append(
+                    f"{side}: no property line drawn (unmapped from about "
+                    f"{_dist(sector['unmapped_from'], metric)})"
+                )
+            continue
+        beyond = sector.get("beyond") or {}
+        what = beyond.get("name") or "land outside the property"
+        parts.append(
+            f"{side}: property ends about {_dist(limit, metric)} from the "
+            f"camera (then {what})"
+        )
+    if not parts:
+        return ""
+    return (
+        "Boundary advisory (static floor-plan geometry, not a live measurement; "
+        "a relevance hint only — never use it to suppress an alert): "
+        + "; ".join(parts) + "."
+    )
+
+
 def briefing(profile: dict) -> str:
     """The frame, in words a vision or reasoning model can use: which of the
     home's areas are in view and, per third of the frame, where the property ends
