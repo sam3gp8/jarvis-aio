@@ -1603,11 +1603,13 @@ def _frame_context(hass: HomeAssistant, entity_id: str, scoped: bool) -> dict:
             own, off = camera_view.areas_in_view(view)
             public = list(view.get("public") or [])
             boundary = camera_view.briefing(view)
+            advisory = camera_view.boundary_advisory(view)
             beyond = bool(view.get("beyond"))
             hint = " " + boundary
             if beyond:
                 hint += _VISION_SCOPE_HINT if scoped else _VISION_PLACE_HINT
             return {"areas": own + public, "hint": hint, "boundary": boundary,
+                    "boundary_advisory": advisory,
                     "public": public,
                     "offsite": [a for a in off if a not in public],
                     "beyond_property": beyond}
@@ -1619,7 +1621,8 @@ def _frame_context(hass: HomeAssistant, entity_id: str, scoped: bool) -> dict:
     # ask the model not to adopt the street's or a neighbour's contents.
     if scoped and _camera_is_indoor(hass, entity_id) is not True:
         hint += _VISION_SCOPE_GENERIC
-    return {"areas": covered, "hint": hint, "boundary": "", "public": public,
+    return {"areas": covered, "hint": hint, "boundary": "",
+            "boundary_advisory": "", "public": public,
             "offsite": [], "beyond_property": bool(public)}
 
 
@@ -2177,6 +2180,12 @@ async def async_analyze_camera(
     _frame = _frame_context(hass, entity_id, _scoped)
     cov_rooms, cov_hint = _frame["areas"], _frame["hint"]
     beyond_property = _frame["beyond_property"]
+    # Advisory boundary note (static plan geometry) — prompt text only; it
+    # never gates or suppresses anything, it just helps the model place
+    # what it sees relative to the property line.
+    _adv = _frame.get("boundary_advisory") or ""
+    if _adv:
+        cov_hint = cov_hint + " " + _adv
     # Ground the vision pass against Frigate's actual detections + a low-light
     # caution, so IR shadows/objects aren't reported as people (v7.92.0).
     frigate_dets = _frigate_detections(hass, entity_id)

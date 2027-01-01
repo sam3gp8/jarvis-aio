@@ -133,6 +133,36 @@ def test_a_named_area_drawn_slightly_over_the_line_is_not_split(cv):
     assert 15 <= centre["limit"] <= 25         # ~20 ft to the west line
 
 
+# ── boundary_advisory (Punkt 1a, local): static, advisory-only ─────────────
+def test_boundary_advisory_reports_sector_limits_as_advisory(cv):
+    text = cv.boundary_advisory(
+        cv.view_profile(ROOMS, CAMERAS, PROPERTY, "camera.front"))
+    assert "Boundary advisory" in text
+    assert "not a live measurement" in text
+    assert "never use it to suppress an alert" in text
+    assert "left: property ends about 30 ft" in text
+    assert "Street" in text
+    assert "right: property ends about 85 ft" in text
+
+
+def test_boundary_advisory_empty_without_property_line(cv):
+    p = cv.view_profile(ROOMS, CAMERAS, {}, "camera.front")
+    assert p["has_property_line"] is False
+    assert cv.boundary_advisory(p) == ""
+
+
+def test_boundary_advisory_empty_for_no_profile(cv):
+    assert cv.boundary_advisory(None) == ""
+    assert cv.boundary_advisory({}) == ""
+
+
+def test_boundary_advisory_metric_units(cv):
+    text = cv.boundary_advisory(
+        cv.view_profile(ROOMS, CAMERAS, PROPERTY, "camera.front",
+                        units="metric"))
+    assert " m" in text and " ft" not in text
+
+
 def test_a_named_area_wholly_outside_the_line_is_off_property(cv):
     rooms = json.loads(json.dumps(ROOMS))
     rooms["1f"]["rooms"].append(
