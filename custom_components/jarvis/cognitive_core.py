@@ -4801,6 +4801,47 @@ def _provider_api_key(config: dict, provider_name: str) -> str:
     return ha_secrets.get_provider_key_sync(provider_name)
 
 
+async def _followup_hass_api(hass, config):
+    """Give self-scheduled follow-ups (and goals) the same merged HA LLM API a
+    live conversation turn gets — the built-in ``assist`` plus any Extra HA LLM
+    APIs the user selected (e.g. the MCP Client). Without this the headless run
+    only has JARVIS's own tools, so a follow-up like "verify the robot arrived"
+    reports the tool "was not available" and does nothing. Returns None on any
+    failure so follow-ups still run chat-only. (#910)"""
+    try:
+        from homeassistant.core import Context
+        from homeassistant.helpers import llm
+        from homeassistant.components import conversation
+        from .agent import _ha_kwargs
+        from .const import CONF_EXTRA_LLM_APIS, DOMAIN
+        extras = config.get(CONF_EXTRA_LLM_APIS, []) or []
+        # Options flow stores a list; the panel stores a comma string.
+        if isinstance(extras, str):
+            extras = extras.split(",")
+        ids, seen = ["assist"], {"assist"}
+        for e in extras or []:
+            s = str(e).strip()
+            if s and s not in seen:
+                seen.add(s)
+                ids.append(s)
+        ctx = llm.LLMContext(**_ha_kwargs(
+            llm.LLMContext,
+            platform=DOMAIN,
+            context=Context(),
+            user_prompt="",
+            language="en",
+            assistant=conversation.HOME_ASSISTANT_AGENT,
+            device_id=None,
+        ))
+        api = await llm.async_get_api(
+            hass, ids[0] if len(ids) == 1 else ids, ctx)
+        _LOGGER.debug("JARVIS follow-up: %d HA tools available", len(api.tools))
+        return api
+    except Exception as exc:  # pylint: disable=broad-except
+        _LOGGER.warning("JARVIS follow-up: HA tools unavailable (%s)", exc)
+        return None
+
+
 def _make_followup_runner(hass, config):
     """A headless agent invocation for self-scheduled follow-ups: same brain,
     same tools, no user turn. The persona tells the model it queued this work
@@ -4833,6 +4874,7 @@ def _make_followup_runner(hass, config):
             temperature=0.4,
             config=config,
             interactive=False,   # scheduled follow-up → long-form budget (#725)
+            hass_api=await _followup_hass_api(hass, config),  # #910: HA/MCP tools
         )
     return _run
 

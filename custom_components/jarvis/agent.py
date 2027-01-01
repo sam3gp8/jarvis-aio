@@ -5629,30 +5629,63 @@ def _ha_tools_to_openai_format(ha_tools: Sequence, custom_serializer=None) -> li
     schema can't be converted, fall back to an empty object schema for that tool
     so one odd tool never breaks the entire call.
     """
+    # HA 2026.12 builds tool parameters with probatio; older HA uses voluptuous.
+    # A probatio schema raises "unhashable type: 'Schema'" inside
+    # voluptuous_openapi (and a voluptuous schema fails probatio), so gather
+    # whichever converters are installed and try each per tool — use the first
+    # that succeeds. Without this, a whole HA LLM API (incl. MCP Client) reaches
+    # the model with empty schemas and every tool is called with no args. (#910)
+    converters = []
     try:
-        from voluptuous_openapi import convert
+        from probatio import to_openapi as _probatio_to_openapi
+        converters.append(_probatio_to_openapi)
     except Exception:
-        convert = None
+        pass
+    try:
+        from voluptuous_openapi import convert as _vol_convert
+        converters.append(_vol_convert)
+    except Exception:
+        pass
     tools = []
     for t in ha_tools:
         params = None
         raw = getattr(t, "parameters", None)
-        if raw is not None and convert is not None:
-            try:
-                params = convert(raw, custom_serializer=custom_serializer)
-            except Exception as exc:
-                _LOGGER.debug(
-                    "JARVIS: couldn't convert schema for HA tool %s: %s",
-                    getattr(t, "name", "?"), exc)
-                params = None
+        if raw is not None and converters:
+            last_exc = None
+            for _conv in converters:
+                try:
+                    params = _conv(raw, custom_serializer=custom_serializer)
+                    last_exc = None
+                    break
+                except Exception as exc:
+                    last_exc, params = exc, None
+            if last_exc is not None:
+                # Every converter failed — warn (not debug) so a whole HA API
+                # silently reaching the model with empty schemas is visible.
+                _LOGGER.warning(
+                    "JARVIS: couldn't convert schema for HA tool %s (%s) — "
+                    "exposing it with an empty schema",
+                    getattr(t, "name", "?"), last_exc)
             if params is not None:
                 # Strip any UNSUPPORTED / _Unsupported sentinel (or other
                 # non-JSON value) the conversion left in the schema.
                 params = _json_safe_schema(params)
                 if not isinstance(params, dict):
                     params = None
-        if not params:
+        if not isinstance(params, dict) or not params:
             params = {"type": "object", "properties": {}}
+        else:
+            # OpenAI rejects a function whose parameters carry a combinator at the
+            # TOP level ("schema must have type 'object' and not have 'oneOf' /
+            # 'anyOf' / 'allOf' / 'enum' / 'const' / 'not' at the top level") with
+            # a 400 that drops EVERY tool for the request. HA's HassStartTimer,
+            # exposed only to voice-satellite requests, converts to exactly such a
+            # top-level anyOf. Keep the tool but force a plain object at the top so
+            # one odd schema can't disable tools for the whole (voice) turn. (#910)
+            for _k in ("oneOf", "anyOf", "allOf", "enum", "const", "not"):
+                params.pop(_k, None)
+            params["type"] = "object"
+            params.setdefault("properties", {})
         tools.append({
             "type": "function",
             "function": {

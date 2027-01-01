@@ -8,6 +8,26 @@ The Goals panel's "add a goal" box was a single line capped at 240 characters, s
 
 Frontend + WebSocket-handler change only; no safety-kernel or actuation-seam change, and `goals.create` itself is unchanged. Covered by a new `test_websocket_provider_config.py` case (the create path forwards trimmed steps + deadline) and the existing panel smoke/parity suites.
 
+## [9.377.0] — HA 2026.12: restore HA LLM API / MCP tool-calling (empty schemas, voice, follow-ups)
+
+Fixes three related breakages (reported with tested diffs by @gtreecenv, #910) that, on Home Assistant 2026.12, left tools from an HA LLM API — including the MCP Client integration — unusable:
+
+- **Tool schemas no longer arrive empty.** HA 2026.12 builds tool parameters with `probatio`; `voluptuous_openapi.convert()` raises `unhashable type: 'Schema'` on those, and JARVIS fell back to an empty `{}` schema, so the model called tools with no arguments (e.g. an MCP `robot_navigate` with no `locationName`). `_ha_tools_to_openai_format` now tries `probatio.to_openapi` first and falls back to `voluptuous_openapi` for older HA, and logs a genuine conversion failure at **warning** level (it was silent at debug).
+- **Voice satellites get their tools back.** HA's `HassStartTimer` intent (exposed only to voice-satellite requests) converts to a schema with a top-level `anyOf`; OpenAI 400-rejects the whole request, and JARVIS mistook it for a malformed model tool call, retried, then answered with **no tools at all**. The converted schema is now sanitized at the top level (combinators stripped, forced to a plain `object`) so one odd tool can't disable every tool for the turn.
+- **Self-scheduled follow-ups and goals regain HA/MCP tools.** `_make_followup_runner` ran `run_agent()` with no `hass_api`, so a queued follow-up ("verify the robot arrived, then take a photo") had only JARVIS's own tools and reported the tool "was not available". Follow-ups now build the same merged HA LLM API a live turn gets (`assist` plus any configured Extra HA LLM APIs), falling back to chat-only on any error.
+
+No safety-kernel, actuation-seam or WebSocket-schema change; kernel bypass count unchanged. Covered by new/updated `tests/unit/test_ha_tool_schema.py` (probatio conversion, voluptuous fallback, top-level-combinator sanitize) and `tests/unit/test_issue_910_followup_tools.py` (the follow-up runner passes the merged HA API). Thanks to @gtreecenv for the precise root-cause analysis and patches.
+
+## [9.376.0] — Advisory boundary distance in the camera vision prompt
+
+Contributed by @illuminaticaxt-glitch (#911). Gives the vision/reasoning model the *distance* dimension of what a camera sees: per third of the frame, how far the property extends before the line (e.g. "left: property ends about 30 ft from the camera, then Street"), so findings can be placed relative to the property line (own yard vs. street vs. neighbour).
+
+- **New `camera_view.boundary_advisory(profile)`.** Renders the note statically from the floor plan's camera position, FOV and property polygon — user-drawn geometry, never a live measurement. Returns an empty string when there is no camera profile or no property line was drawn, so cameras without a boundary are unaffected. Metric/imperial follows the existing `_dist()` unit handling.
+- **Wired into the prompt only, as advisory.** `camera._frame_context` now returns `boundary_advisory` and `async_analyze_camera` appends it to the coverage hint when non-empty. It is prompt text only — the note itself states it is "a relevance hint only — never use it to suppress an alert," and it never gates, filters or suppresses anything. The hard coverage facts from `briefing()` and this advisory stay separate helpers.
+- **Test-only cross-platform fix.** `test_automation_creator.py`'s write-failure test now accepts either the Linux (`Is a directory`) or Windows (`Permission denied`) OS message; the assertion's point — the failure is surfaced, not swallowed — is unchanged. No production code changed by that part.
+
+No safety-kernel, actuation-seam or WebSocket-schema change; no new actuation surface. Covered by new `tests/unit/test_camera_view.py` cases (advisory content incl. the no-suppression disclaimer, empty without a line/profile, metric units) and an updated `test_camera_coverage_prompt.py` assertion.
+
 ## [9.375.0] — Plans and automations can't be used to call or text without you
 
 JARVIS has to ask you before calling a number you haven't saved, and can't text one at all. Those rules were on the call and text tools only, and the model had two ways round them.
