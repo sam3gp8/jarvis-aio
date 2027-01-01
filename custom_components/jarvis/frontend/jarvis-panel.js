@@ -3386,6 +3386,12 @@ const JARVISWeather3D = (function () {
 if (typeof window !== 'undefined') window.JARVISWeather3D = JARVISWeather3D;
 
 class JarvisPanel extends HTMLElement {
+  // Tile request cap: at most SAT_TILE_GRID_CAP × SAT_TILE_GRID_CAP (81)
+  // tiles per render. _satTilesForVB lowers the zoom until the visible grid
+  // fits, and bails out below z12 rather than flooding the provider. There
+  // is deliberately no JS tile cache — tiles are fetched directly by the
+  // browser, so nothing is proxied through JARVIS.
+  static SAT_TILE_GRID_CAP = 9;
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -3453,6 +3459,14 @@ class JarvisPanel extends HTMLElement {
       const _em = window.localStorage.getItem('jarvis_fp_edit_mode');
       this._fpEditMode = _em === null ? window.localStorage.getItem('jarvis_fp_pan_mode') === '0' : _em === '1';  // default Pan; migrate legacy pan='0' -> edit active
       this._fpGhostFloors = window.localStorage.getItem('jarvis_fp_ghost_floors') !== '0';  // default ON (below ghost was always drawn); toggle hides both
+    } catch (_) {}
+    // Ghost floors in the editor: which neighbouring floor's outline shows as a
+    // dashed reference while drawing walls — 'below' (red, legacy), 'above'
+    // (orange), 'both', or 'off'. Default 'below' keeps current behaviour.
+    this._fpGhost = 'below';
+    try {
+      const _gh = window.localStorage.getItem('jarvis_fp_ghost');
+      if (['below', 'above', 'both', 'off'].indexOf(_gh) >= 0) this._fpGhost = _gh;
     } catch (_) {}
     this._pendingRender = false;   // owed full render deferred during editing
     this._lastLogSig = null;       // signature of currently-rendered log
@@ -7317,7 +7331,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       const a = this._openingAnchorRooms(rooms, e);
       if (!a) return;
       const ow = e.w || 20;
-      gaps.push({ x0: a.x - a.ux * ow / 2, y0: a.y - a.uy * ow / 2, x1: a.x + a.ux * ow / 2, y1: a.y + a.uy * ow / 2 });
+      gaps.push({ x0: a.x - a.ux * ow / 2, y0: a.y - a.uy * ow / 2, x1: a.x + a.ux * ow / 2, y1: a.y + a.uy * ow / 2, kind: e.type });
     });
     return { walls, gaps };
   }
@@ -9830,6 +9844,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // units, so pan/zoom moves them for free like the imported background.
   // Display only: room/lot m² still come from the fixed 0.2 ft/unit plan
   // scale — `mpu` here only calibrates the satellite overlay itself.
+  // Global geo-context switch (config key `geo_context`, default on). When
+  // off, the satellite layer and geo-derived hints revert to the relative
+  // grid; the stored calibration stays untouched, so it is reversible.
+  _geoContextEnabled() {
+    return this._data().config?.geo_context !== false;
+  }
   _satSettings() {
     let raw = this._data().config?.floor_plan_sat;
     let s = {};
@@ -10220,9 +10240,12 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     return { lon: tx / n * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * ty / n))) * 180 / Math.PI };
   }
   // Tiles covering `vb` (plan units), as plan-space rectangles. The grid is
-  // capped at 9x9 by lowering the zoom — never above the user's detail pick.
+  // capped at SAT_TILE_GRID_CAP × SAT_TILE_GRID_CAP by lowering the zoom —
+  // never above the user's detail pick.
   _satTilesForVB(vb, floor) {
     const s = this._satSettings();
+    // Global geo-context switch off: no satellite layer at all.
+    if (!this._geoContextEnabled()) return { tiles: [], key: '' };
     if (!s.enabled || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || !vb || !(vb.w > 0) || !(vb.h > 0)) return { tiles: [], key: '' };
     const act = this._satActiveSource();
     if (!act) return { tiles: [], key: '' };   // auto not resolved yet, or no/invalid custom URL
@@ -10255,7 +10278,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       corners.forEach(c => { const t = this._satTileXY(c.lat, c.lon, z); xs.push(t.x); ys.push(t.y); });
       const x0 = Math.min(...xs), x1 = Math.max(...xs);
       const y0 = Math.min(...ys), y1 = Math.max(...ys);
-      if ((x1 - x0 + 1) <= 9 && (y1 - y0 + 1) <= 9) { a = { x: x0, y: y0 }; b = { x: x1, y: y1 }; break; }
+      if ((x1 - x0 + 1) <= JarvisPanel.SAT_TILE_GRID_CAP && (y1 - y0 + 1) <= JarvisPanel.SAT_TILE_GRID_CAP) { a = { x: x0, y: y0 }; b = { x: x1, y: y1 }; break; }
       z--;
     } while (z > 12);
     // Final normalization (also covers the z-floor exit above).
@@ -10367,6 +10390,8 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const dis = s.enabled ? '' : ' disabled';
     const needGeo = s.enabled && (!Number.isFinite(s.lat) || !Number.isFinite(s.lon));
     return '<div class="op-hint" style="margin-bottom:8px;">Open-data satellite imagery under the plan — align lat/lon/rotation so the house matches the plan. Display only: room sizes stay exactly as drawn.</div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl"><input type="checkbox" id="fp-geo-context"' + (this._geoContextEnabled() ? ' checked' : '') + '> \u{1F30D} Geo context — satellite layer &amp; geo-derived hints (global)</label></div>'
+      + (this._geoContextEnabled() ? '' : '<div class="fp-bg-row" style="font-size:9px;color:#ffb85a;font-family:var(--font-mono);">Geo context is off — the satellite layer is hidden and the plan uses the relative grid until you re-enable it here. Your calibration stays saved.</div>')
       + '<div class="fp-bg-row"><label class="cam-lbl"><input type="checkbox" id="fp-sat-on"' + (s.enabled ? ' checked' : '') + '> Show satellite background</label></div>'
       + this._renderSatImagerySource(s)
       + '<div class="fp-bg-coord-grid">'
@@ -11106,7 +11131,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     // Satellite on + property line drawn: split outdoor cones by the
     // property — red = cone beyond the line (overshoot), orange = inside.
     var _satOn = false, _propPts = [];
-    try { var _ss = this._satSettings(); _satOn = _ss.enabled && Number.isFinite(_ss.lat) && Number.isFinite(_ss.lon); _propPts = this._propertyPts() || []; } catch (_) {}
+    try { var _ss = this._satSettings(); _satOn = this._geoContextEnabled() && _ss.enabled && Number.isFinite(_ss.lat) && Number.isFinite(_ss.lon); _propPts = this._propertyPts() || []; } catch (_) {}
     if (_satOn && _propPts.length >= 3) {
       svg += '<defs><clipPath id="fp-prop-clip"><polygon points="' + _propPts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ') + '"/></clipPath></defs>';
     }
@@ -14874,6 +14899,13 @@ ${this._renderExcludedEntities(d)}
     };
     const _satOn = this.shadowRoot.querySelector('#fp-sat-on');
     if (_satOn) _satOn.addEventListener('change', _satSave);
+    // Global geo-context switch: hides the satellite layer and geo-derived
+    // hints everywhere; the calibration itself stays stored.
+    const _geoCtx = this.shadowRoot.querySelector('#fp-geo-context');
+    if (_geoCtx) _geoCtx.addEventListener('change', async () => {
+      try { await this._saveConfig('geo_context', _geoCtx.checked); if (this._liveData && this._liveData.config) this._liveData.config.geo_context = _geoCtx.checked; this._rerenderFloorEditor(); }
+      catch (err) { this._toast('\u2717 ' + (err && (err.message || 'Could not save geo-context switch')), 'err'); }
+    });
     // Coordinate changes re-resolve imagery: the Auto/WMS pick depends on
     // lat/lon (German preset inside a state bbox, else the best ELI layer
     // for the new location), so a stale resolved list must not survive a move.

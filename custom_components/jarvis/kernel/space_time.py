@@ -131,6 +131,141 @@ class Area:
     floor: str = ""
 
 
+# Plan scale: 0.2 ft per plan unit (the editor's default mpu). The frontend
+# warns when a calibrated mpu deviates from this by more than 15%.
+PLAN_SCALE_MPU = 0.06096
+# Local tangent-plane metres per degree of latitude/longitude, and the
+# cos(lat) longitude shrink — the same convention the frontend satellite
+# transform uses (jarvis-panel.js _satPlanToLatLon / _satLatLonToPlan).
+_METERS_PER_DEG = 111320.0
+
+
+@dataclass(frozen=True)
+class GeoAnchor:
+    """Geo-anchor for a floor plan: the plan's origin in lat/lon plus the
+    rotation/scale that maps plan units to metres.
+
+    This mirrors the frontend satellite calibration exactly — same
+    111320 m/deg and cos(lat) longitude convention — so the frontend
+    calibration and backend geometry speak the same coordinate system.
+    Pure and immutable; build it with :meth:`from_settings`.
+
+    ``enabled`` follows the global geo-context switch: when geo context is
+    off the anchor is still stored (calibration stays reversible) but must
+    not be applied — callers check it before converting anything.
+    """
+
+    lat: float = 0.0
+    lon: float = 0.0
+    rot: float = 0.0      # degrees clockwise from north-up (rot 0: +x east, +y south)
+    mpu: float = PLAN_SCALE_MPU  # metres per plan unit
+    ox: float = 0.0       # plan-unit origin
+    oy: float = 0.0
+    enabled: bool = True
+
+    @classmethod
+    def from_settings(cls, raw, *, geo_context: bool = True) -> Optional["GeoAnchor"]:
+        """Build an anchor from a stored ``floor_plan_sat`` JSON (dict or
+        JSON string). ``None`` when lat/lon are missing or non-finite;
+        mpu falls back to the plan scale when missing or non-positive,
+        exactly like the frontend. ``enabled`` follows the global
+        geo-context switch (default on). Never raises on messy input."""
+        import json as _json
+        import math as _math
+
+        if isinstance(raw, str):
+            try:
+                raw = _json.loads(raw or "{}")
+            except ValueError:
+                return None
+        if not isinstance(raw, Mapping):
+            return None
+
+        def _num(key, default=None):
+            try:
+                v = float(raw.get(key))
+            except (TypeError, ValueError):
+                return default
+            return v if _math.isfinite(v) else default
+
+        lat = _num("lat")
+        lon = _num("lon")
+        if lat is None or lon is None or not -90 <= lat <= 90 or not -180 <= lon <= 180:
+            return None
+        mpu = _num("mpu")
+        if mpu is None or mpu <= 0:
+            mpu = PLAN_SCALE_MPU
+        rot = _num("rot", 0.0) % 360.0
+        return cls(
+            lat=lat, lon=lon, rot=rot, mpu=mpu,
+            ox=_num("ox", 0.0), oy=_num("oy", 0.0),
+            enabled=bool(geo_context),
+        )
+
+    def to_settings(self) -> Dict[str, float]:
+        """Back to the stored ``floor_plan_sat`` fields (anchor fields
+        only) — the inverse of :meth:`from_settings`."""
+        return {
+            "lat": self.lat, "lon": self.lon, "rot": self.rot,
+            "mpu": self.mpu, "ox": self.ox, "oy": self.oy,
+        }
+
+    def is_valid(self) -> bool:
+        """Finite coordinates in range and a positive scale."""
+        import math as _math
+        return (
+            all(_math.isfinite(v) for v in (self.lat, self.lon, self.rot, self.mpu, self.ox, self.oy))
+            and -90 <= self.lat <= 90 and -180 <= self.lon <= 180
+            and self.mpu > 0
+        )
+
+    def is_plausible_scale(self) -> bool:
+        """mpu within 15% of the plan scale — the same sanity bound the
+        frontend calibration warns about. A misplaced anchor must not feed
+        garbage distances into reasoning."""
+        return self.is_valid() and abs(self.mpu - PLAN_SCALE_MPU) / PLAN_SCALE_MPU <= 0.15
+
+    def plan_to_meters(self, x: float, y: float) -> Tuple[float, float]:
+        """Plan point → local tangent-plane (east, north) metres, relative
+        to the anchor origin."""
+        import math as _math
+        r = _math.radians(self.rot)
+        dx, dy = float(x) - self.ox, float(y) - self.oy
+        return (
+            self.mpu * (dx * _math.cos(r) - dy * _math.sin(r)),
+            self.mpu * (-dx * _math.sin(r) - dy * _math.cos(r)),
+        )
+
+    def plan_to_latlon(self, x: float, y: float) -> Tuple[float, float]:
+        """Plan point → (lat, lon), mirroring _satPlanToLatLon."""
+        import math as _math
+        east, north = self.plan_to_meters(x, y)
+        return (
+            self.lat + north / _METERS_PER_DEG,
+            self.lon + east / (_METERS_PER_DEG * _math.cos(_math.radians(self.lat))),
+        )
+
+    def latlon_to_plan(self, lat: float, lon: float) -> Tuple[float, float]:
+        """(lat, lon) → plan point, mirroring _satLatLonToPlan."""
+        import math as _math
+        r = _math.radians(self.rot)
+        east = (float(lon) - self.lon) * _METERS_PER_DEG * _math.cos(_math.radians(self.lat))
+        north = (float(lat) - self.lat) * _METERS_PER_DEG
+        return (
+            self.ox + (east * _math.cos(r) - north * _math.sin(r)) / self.mpu,
+            self.oy + (-east * _math.sin(r) - north * _math.cos(r)) / self.mpu,
+        )
+
+    def meters_to_plan(self, east: float, north: float) -> Tuple[float, float]:
+        """Tangent-plane (east, north) metres → plan point."""
+        import math as _math
+        r = _math.radians(self.rot)
+        return (
+            self.ox + (float(east) * _math.cos(r) - float(north) * _math.sin(r)) / self.mpu,
+            self.oy + (-float(east) * _math.sin(r) - float(north) * _math.cos(r)) / self.mpu,
+        )
+
+
 @dataclass(frozen=True)
 class SpatialGraph:
     """An immutable floor-plan graph: named areas and undirected adjacency, with
@@ -143,6 +278,9 @@ class SpatialGraph:
 
     areas: Tuple[Area, ...] = ()
     edges: Tuple[Tuple[str, str], ...] = ()
+    # Optional geo-anchor for the plan (see GeoAnchor). Additive and
+    # optional: un-anchored plans keep working exactly as before.
+    geo_anchor: Optional[GeoAnchor] = None
 
     # ── construction ─────────────────────────────────────────────────────────
     @classmethod
@@ -150,6 +288,7 @@ class SpatialGraph:
         cls,
         adjacency: Mapping = None,
         floors: Mapping = None,
+        geo_anchor: Optional[GeoAnchor] = None,
     ) -> "SpatialGraph":
         """Build a graph from an adjacency map ``{area: iterable(neighbor)}``.
 
@@ -197,7 +336,7 @@ class SpatialGraph:
             Area(name=names[k], floor=floor_by.get(k, ""))
             for k in sorted(names)
         )
-        return cls(areas=areas, edges=tuple(edges))
+        return cls(areas=areas, edges=tuple(edges), geo_anchor=geo_anchor)
 
     # ── queries (all pure, case-insensitive) ──────────────────────────────────
     def area(self, name: str) -> Optional[Area]:
