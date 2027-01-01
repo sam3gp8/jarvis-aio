@@ -1,3 +1,14 @@
+## [9.379.0] — Geo-anchored floor plans: shared backend/frontend coordinate system + global geo-context switch
+
+The editor could already calibrate a satellite overlay (two-point lat/lon/rotation), but the backend kernel model knew nothing about it, so geometric questions that need real metres ("how far is this point from the property line") had no shared coordinate system. Contributed by @illuminaticaxt-glitch (#915), as part of the #779 map overhaul.
+
+- **`GeoAnchor` in `kernel/space_time.py`.** A pure, immutable dataclass that maps plan units ↔ local tangent-plane metres ↔ lat/lon, mirroring the frontend satellite transform exactly (same `111320` m/deg and `cos(lat)` convention), so both sides speak one coordinate system. Built from the existing `floor_plan_sat` JSON via `from_settings()` (never raises on messy input; validates lat/lon range and scale), with a 15% scale-sanity bound so a misplaced anchor can't feed garbage distances into reasoning. `SpatialGraph` carries it as an **additive, optional** field — un-anchored plans work exactly as before.
+- **Global geo-context switch (`geo_context`, config key, default on / opt-out).** Turning it off hides the satellite layer and all geo-derived hints and reverts to the relative grid; the stored calibration is untouched, so it is fully reversible. Wired into the panel (Floor Plan → satellite section) with a clear off-state hint, plus `PANEL_WRITABLE_KEYS` + panel-data readback (settings parity).
+- **Satellite tile cap.** The imagery grid is capped at 9×9 tiles per render by lowering the zoom (bails out below z12 rather than flooding the provider). Tiles are fetched directly by the browser — nothing is proxied or cached through JARVIS.
+- **Editor ghost-floor toggle.** The dashed reference outline of a neighbouring floor while drawing walls can now be below (legacy), above, both, or off.
+
+Backend change is a new pure dataclass plus one additive optional field; no safety-kernel actuation path, no WebSocket-schema change beyond the new display key. Covered by `tests/unit/test_space_time_geo_anchor.py` (round-trip incl. rotated anchors, validation, scale bound) and the existing panel smoke/parity suites.
+
 ## [9.378.0] — Goals panel: no more silent truncation, and structured goals (steps / deadline / interval)
 
 The Goals panel's "add a goal" box was a single line capped at 240 characters, so a longer goal was silently cut mid-sentence and stored without its real instructions, and every panel goal defaulted to a 30-minute check with no deadline and no steps (noisy re-checks that could exhaust the 120-run budget before the action window). Addresses #909 (reported by @epajfl00); brings the panel to parity with what Chat's `create_goal` and the engine already support.
