@@ -9780,6 +9780,9 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       + '<span class="cam-fh-diag-out">\u2192 <b>' + (hDiag != null ? Math.round(hDiag * 10) / 10 : '\u2014') + '\u00b0</b> horizontal</span>'
       + '<button class="ctrl cam-fh-apply-diag" data-ci="' + i + '">Apply</button></div>'
       + '<div class="fp-bg-row"><button class="ctrl cam-fh-default" data-ci="' + i + '">No idea? Use default 100\u00b0 (estimated)</button></div>'
+      + '<div class="fp-bg-row"><label class="cam-lbl">Manual file <input class="cam-fh-manual-file fp-num" data-ci="' + i + '" type="text" placeholder="camera-manual.pdf"></label>'
+      + '<button class="ctrl cam-fh-extract" data-ci="' + i + '">Extract FOV (experimental)</button></div>'
+      + '<div class="op-hint" style="margin:3px 0 0;">Experimental &amp; opt-in: reads a manual already uploaded to the documents folder and fills FOV/range from its spec table. The model list and lens calculator cover most cameras.</div>'
       + '</div>';
   }
   // Grundriss r4: collapsible side-panel section. Open state persists per key
@@ -15401,6 +15404,25 @@ ${this._renderExcludedEntities(d)}
     }));
     this.shadowRoot.querySelectorAll('.cam-fh-default').forEach(b => b.addEventListener('click', () => {
       _fhApply(_fhCam(b.getAttribute('data-ci')), 100, 'default');
+    }));
+    // Manual extraction (opt-in, experimental): only on an explicit click —
+    // reads a stored manual and fills FOV/range from its spec table.
+    this.shadowRoot.querySelectorAll('.cam-fh-extract').forEach(b => b.addEventListener('click', async () => {
+      const ci = b.getAttribute('data-ci'), panel = _fhPanel(ci);
+      if (!panel) return;
+      const fEl = panel.querySelector('.cam-fh-manual-file');
+      const fn = (fEl && fEl.value || '').trim();
+      if (!fn) { this._toast('Name the manual file first (uploaded to the documents folder)', 'err'); return; }
+      try {
+        const r = await this._hass.callWS({ type: 'jarvis/extract_manual_fov', filename: fn });
+        if (!r || !isFinite(r.hfov_deg)) { this._toast('Could not extract a field of view from ' + fn, 'err'); return; }
+        const extra = {};
+        if (r.focal_mm != null) extra.fov_lens = r.focal_mm;
+        if (r.sensor_width_mm != null) extra.fov_sensor = r.sensor_width_mm;
+        if (r.aspect) extra.fov_aspect = r.aspect;
+        _fhApply(_fhCam(ci), r.hfov_deg, 'manual-extract', extra);
+        if (r.range_ft != null) { const cam = _fhCam(ci); if (cam) cam.range = Math.round(r.range_ft); }
+      } catch (err) { this._toast('\u2717 ' + (err && (err.message || 'Extraction failed')), 'err'); }
     }));
     // Camera-model picker (type-to-search): fill FOV + night range from the
     // manufacturer's published spec. Leaves manual entry untouched otherwise.
