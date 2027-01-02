@@ -17763,10 +17763,11 @@ ${this._renderExcludedEntities(d)}
     if (fr.source) bits.push(fr.source === "auto" ? "AUTO" : "MANUAL");
     if (fr.bucket) bits.push(fr.bucket.toUpperCase());
     if (fr.camera) {
-      // Stored camera slugs are _face_norm output, e.g. "camerakamara_5" or
-      // "camera_front_door" — render them humanly ("Kamera 5", "front door").
+      // Stored camera slugs are _face_norm output, e.g. "camerakamera_5"
+      // (entity "camera.kamera_5") or "camera_front_door" — render them
+      // humanly ("Kamera 5", "front door").
       bits.push(String(fr.camera)
-        .replace(/^camerakamara(?=[_]\d)/i, "Kamera")
+        .replace(/^camerakamera(?=[_]\d)/i, "Kamera")
         .replace(/^camera[_-](?=[a-z])/i, "")
         .replace(/_/g, " "));
     }
