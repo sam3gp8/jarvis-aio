@@ -2668,6 +2668,17 @@ async def _exec_run_scene_script(hass: HomeAssistant, args: dict) -> str:
     # it blocks like before. Authority stays as-is (this path has no confirm-gate).
     from . import actuation
     ctx = actuation.context(hass, entity_id)
+    # Opt-in exposure restriction (default off): a scene/script/automation must
+    # not be a way round "Restrict control to exposed entities" — the same gate
+    # control_device / bulk_control / press_button apply via _exposure_block.
+    # Without this, activating an un-exposed scene/script/automation bypassed the
+    # restriction entirely (security fix, v9.385.0). NB this gates the
+    # scene/script entity JARVIS actuates; a script the owner *has* exposed still
+    # runs its own internal actions — the denylist request in #873 is the fuller
+    # answer for "never touch this device, even via a script".
+    _blocked = _exposure_block(hass, entity_id)
+    if _blocked is not None:
+        return _blocked
     try:
         svc = "turn_on" if domain in ("scene", "script") else "trigger"
         capability = f"{domain}.{svc}"
@@ -3227,6 +3238,23 @@ async def _exec_execute_plan(hass: HomeAssistant, args: dict) -> str:
         if hass.states.get(entity_id) is None:
             results.append({"step": i + 1, "description": desc,
                             "ok": False, "error": f"entity '{entity_id}' not found"})
+            continue
+
+        # Opt-in exposure restriction (default off): a multi-step plan must not be
+        # a way round "Restrict control to exposed entities" — the same gate that
+        # control_device / bulk_control / run_scene_or_script / press_button apply
+        # via _exposure_block. Without this, a plan could actuate an entity the
+        # owner never exposed to Assist while the restriction was on (security fix,
+        # v9.385.0).
+        _blocked = _exposure_block(hass, entity_id)
+        if _blocked is not None:
+            try:
+                _why = json.loads(_blocked).get("error",
+                                                "entity not exposed to Assist")
+            except Exception:  # pragma: no cover - defensive
+                _why = "entity not exposed to Assist"
+            results.append({"step": i + 1, "description": desc, "ok": False,
+                            "error": _why, "blocked_by": "exposure_restriction"})
             continue
 
         # Authorization gate (v7.41.0): a protected step is confirmed before it
