@@ -17386,32 +17386,16 @@ ${this._renderExcludedEntities(d)}
       <div class="faces-section-head"><span>Known Guests &amp; Friends</span><span class="faces-section-sub">recurring visitors &mdash; and how JARVIS should treat them</span></div>
       <div class="faces-src-row"><label>Share these notes with JARVIS's reasoning <span class="mode-bind-sub">off &rarr; the guest is still recognized, but the note text isn't sent to the model</span></label><button class="toggle-btn ${notesOn ? 'on' : 'off'}" data-guest-notes-toggle data-next="${notesOn ? 'false' : 'true'}">${notesOn ? 'ON' : 'OFF'}</button></div>`;
     if (guests.length) {
-      html += `<div class="guests-list">` + guests.map(g => {
-        const nm = g.name || "";
-        // #717: guests get reference photos too (same name-keyed store as
-        // residents), a thumbnail, and a count of what's stored — so a guest a
-        // camera keeps mis-naming can be given a photo, or cleaned up.
-        const gHas = refSet.has(this._faceNorm(nm));
-        const gN = Number(refCounts[nm] || 0);
-        const gInit = this._esc((nm || "?").trim().charAt(0).toUpperCase() || "?");
-        const gThumb = gHas
-          ? `<img class="faces-thumb-img guest-thumb" data-faces-refimg="${this._esc(nm)}" alt="${this._esc(nm)}" style="display:none"/><div class="faces-thumb-ph guest-thumb-ph">${gInit}</div>`
-          : `<div class="faces-thumb-ph guest-thumb-ph">${gInit}</div>`;
-        const gPhotoLbl = gHas ? "📷 Change" : "📷 Set photo";
-        const gCount = gN > 0 ? `<span class="guest-imgcount" title="reference photos stored">📷 ${gN}</span>` : "";
-        const gDelPhoto = gHas ? `<button class="guest-btn guest-refdel" data-guest-refdel="${this._esc(nm)}" title="Remove this guest's reference photo">✕ photo</button>` : "";
-        const gGalleryBtn = gN > 0 ? `<button class="guest-btn" data-guest-gallery="${this._esc(nm)}" title="Open this guest's training-photo gallery">📷 Gallery</button>` : "";
-        return `<div class="guest-row">
-          <div class="guest-thumb-wrap" title="${this._esc(nm)}">${gThumb}</div>
-          <span class="guest-name">${this._esc(nm)}${gCount}</span>
-          <input class="guest-note cfg-text" type="text" data-guest-note="${this._esc(nm)}" value="${this._esc(g.note || "")}" placeholder="e.g. best friend; fine here alone; tell me when he arrives">
-          <label class="faces-ref guest-ref ${gHas ? "set" : ""}" title="Enroll a reference photo so best-effort recognition can match this guest">${gPhotoLbl}<input type="file" accept="image/*" data-faces-ref="${this._esc(nm)}" style="display:none"/></label>
-          ${gDelPhoto}
-          ${gGalleryBtn}
-          <button class="guest-btn" data-guest-save="${this._esc(nm)}">Save</button>
-          <button class="guest-btn guest-del" data-guest-remove="${this._esc(nm)}">Remove</button>
-        </div>`;
-      }).join("") + `</div>`;
+      // Guests get the same two-zone card as residents (#922): photo on top,
+      // main functions below, note editable right on the card. Clicking the
+      // photo opens the training gallery (same as residents).
+      html += `<div class="faces-gallery">` + guests.map(g => this._guestCard({
+        name: g.name || "",
+        note: g.note || "",
+        has_ref: refSet.has(this._faceNorm(g.name || "")),
+        img_count: refCounts[g.name || ""] || 0,
+        latest_frame: latestFrames[g.name || ""] || null,
+      })).join("") + `</div>`;
     } else {
       html += `<div class="mmwave-empty">No known guests yet. Add a recurring friend or visitor your camera recognizes, with a note on how JARVIS should treat them (e.g. &ldquo;best friend, fine to be here alone&rdquo;, &ldquo;don't disturb&rdquo;, &ldquo;let me know when he arrives&rdquo;).</div>`;
     }
@@ -17487,9 +17471,16 @@ ${this._renderExcludedEntities(d)}
     // #549 known guests: save the edited note, remove, or add a new one.
     body.querySelectorAll("[data-guest-save]").forEach(el =>
       el.addEventListener("click", () => {
-        const row = el.closest(".guest-row");
-        const inp = row ? row.querySelector(".guest-note") : null;
+        const card = el.closest(".guest-card");
+        const inp = card ? card.querySelector(".guest-note") : null;
         this._facesAction("set_guest", el.getAttribute("data-guest-save"), inp ? inp.value : "");
+      }));
+    body.querySelectorAll(".guest-note").forEach(inp =>
+      inp.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        const card = inp.closest(".guest-card");
+        const btn = card && card.querySelector("[data-guest-save]");
+        if (btn) btn.click();
       }));
     body.querySelectorAll("[data-guest-remove]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("remove_guest", el.getAttribute("data-guest-remove"))));
@@ -17970,6 +17961,39 @@ ${this._renderExcludedEntities(d)}
       case "recent_cache":           return "RECOGNIZED";
       default:                       return "";
     }
+  }
+
+  // One known-guest card (#922): same two-zone layout as a resident card —
+  // photo on top (newest enrolled photo, like residents), name + photo count,
+  // then the main functions below: photo upload, gallery, note + Save, Remove.
+  // Clicking the photo opens the training gallery (wired via .faces-thumb).
+  _guestCard({ name, note, has_ref, img_count, latest_frame }) {
+    const safe = this._esc(name || "Unknown");
+    const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
+    const nImg = Number(img_count || 0);
+    const thumb = latest_frame
+      ? `<img class="faces-thumb-img" data-faces-latest-frame="${this._esc(latest_frame.frame_id)}" data-faces-latest-name="${this._esc(name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+      : has_ref
+        ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+        : `<div class="faces-thumb-ph">${initial}</div>`;
+    const galleryAttr = nImg > 0 ? ` data-faces-gallery="${this._esc(name)}"` : "";
+    const stats = nImg > 0 ? `📷 ${nImg} photo${nImg === 1 ? "" : "s"}` : "no photo yet";
+    const photoCtl = `<label class="faces-ref ${has_ref ? "set" : ""}" title="Enroll a reference photo so best-effort recognition can match this guest">${has_ref ? "📷 Add photo" : "📷 Set photo"}<input type="file" accept="image/*" data-faces-ref="${this._esc(name)}" style="display:none"/></label>`
+      + (nImg > 0 ? `<button class="faces-ref faces-refdel-res" data-guest-refdel="${this._esc(name)}" title="Remove all of this guest's training photos">✕ photos</button>` : "")
+      + (nImg > 0 ? `<button class="faces-ref" data-guest-gallery="${this._esc(name)}" title="Open this guest's training-photo gallery">📷 Gallery</button>` : "");
+    return `<div class="faces-card guest-card">
+      <div class="faces-thumb"${galleryAttr} title="${nImg > 0 ? "Open training gallery" : ""}">${thumb}<span class="faces-badge guest">GUEST</span></div>
+      <div class="faces-card-name">${safe}</div>
+      <div class="faces-card-stats">${stats}</div>
+      <div class="faces-card-actions">
+        <div class="faces-card-ref">${photoCtl}</div>
+        <div class="guest-card-note">
+          <input class="guest-note" type="text" data-guest-note="${this._esc(name)}" value="${this._esc(note || "")}" placeholder="Note — e.g. best friend; fine here alone">
+          <button class="faces-ref" data-guest-save="${this._esc(name)}">Save</button>
+        </div>
+        <div class="faces-card-act"><button class="btn faces-mark" data-guest-remove="${this._esc(name)}">Remove</button></div>
+      </div>
+    </div>`;
   }
 
   // One face card: snapshot (or an initial placeholder) with the name under it.
@@ -21345,17 +21369,17 @@ ${this._renderExcludedEntities(d)}
      ("Both (Double Take + Frigate)") and it overflowed the panel. Cap it to the
      row and include padding in the box so it fits like the grid ones. */
   .faces-src-row select { min-width: 0; max-width: 100%; box-sizing: border-box; }
-  .guests-list { margin: 6px 0; }
-  .guest-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
-  .guest-row .guest-name { min-width: 90px; font-weight: 600; color: var(--text, #cfe); overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
-  .guest-row .guest-note { flex: 1; min-width: 0; }
-  /* #717: guest reference-photo controls, image-count badge, re-assign row */
-  .guest-thumb-wrap { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 6px; overflow: hidden; }
-  .guest-thumb-wrap .faces-thumb-img, .guest-thumb-wrap .guest-thumb-ph { width: 34px; height: 34px; object-fit: cover; border-radius: 6px; }
-  .guest-thumb-ph { display: flex; align-items: center; justify-content: center; background: var(--chip, rgba(255,255,255,.06)); color: var(--text-dim); font-weight: 700; font-size: 14px; }
-  .guest-imgcount { font-size: 10px; font-family: var(--font-mono); color: var(--text-dim); letter-spacing: .04em; }
-  .guest-ref { font-size: 11px; white-space: nowrap; cursor: pointer; }
-  .guest-refdel { color: var(--danger, #e06a6a); }
+  /* #922: guest cards share the resident two-zone layout (photo on top,
+     main functions bottom-aligned); only the note row is guest-specific. */
+  .guest-card-note { display: flex; gap: 6px; align-items: center; width: 100%; min-width: 0; }
+  .guest-card-note .guest-note {
+    flex: 1; min-width: 0; box-sizing: border-box;
+    font-size: 11px; font-family: var(--font-mono); padding: 4px 7px; border-radius: 6px;
+    background: var(--panel-2, rgba(255,255,255,.05));
+    border: 1px solid var(--border, rgba(255,255,255,.2)); color: var(--text, #cfe);
+  }
+  .guest-card-note .guest-note::placeholder { color: var(--text-dim); }
+  .guest-card-note .guest-note:focus { outline: none; border-color: var(--cyan, #00f2fe); }
   .faces-reassign-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
   .faces-reassign-row input { flex: 1; min-width: 0; }
   .faces-reassign-arrow { color: var(--text-dim); font-weight: 700; }
