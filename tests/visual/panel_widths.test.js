@@ -141,7 +141,7 @@ async function measureOverflowClip(browser, w) {
 // picker) at phone width rather than spill past the viewport. Render the real
 // Settings page at 360px and assert the exclude picker is on-screen and the page
 // does not scroll sideways.
-async function measureSettingsPicker(browser, w) {
+async function measureSettingsPicker(browser, w, mkey = "follow_exclude_lights") {
   const context = await browser.newContext({ viewport: { width: w, height: 1400 }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const errs = [];
@@ -150,7 +150,7 @@ async function measureSettingsPicker(browser, w) {
   await page.addScriptTag({ path: FIXTURE });
   await page.addScriptTag({ path: PANEL });
 
-  await page.evaluate(async () => {
+  await page.evaluate(async (mkey) => {
     const el = document.createElement("jarvis-panel");
     document.body.appendChild(el);
     el.hass = window.__JARVIS_PANEL_FIXTURE__.makeHass();
@@ -164,16 +164,16 @@ async function measureSettingsPicker(browser, w) {
     el._render();
     const t1 = Date.now();
     while (Date.now() - t1 < 5000) {
-      if (el.shadowRoot && el.shadowRoot.querySelector('.jx-emulti[data-mkey="follow_exclude_lights"]')) return;
+      if (el.shadowRoot && el.shadowRoot.querySelector('.jx-emulti[data-mkey="' + mkey + '"]')) return;
       await new Promise((r) => setTimeout(r, 50));
     }
-    throw new Error("settings follow-you exclude picker did not render within 5s");
-  });
+    throw new Error("settings picker did not render within 5s: " + mkey);
+  }, mkey);
 
-  const m = await page.evaluate(() => {
+  const m = await page.evaluate((mkey) => {
     const el = document.querySelector("jarvis-panel");
     const sr = el.shadowRoot;
-    const pick = sr.querySelector('.jx-emulti[data-mkey="follow_exclude_lights"]');
+    const pick = sr.querySelector('.jx-emulti[data-mkey="' + mkey + '"]');
     // The follow-you panel lives in a settings sub-section that is display:none
     // unless it's the active sub-tab. Unhide the picker's ancestors so we measure
     // its real layout (the horizontal invariants are what matter, whatever the tab).
@@ -194,7 +194,7 @@ async function measureSettingsPicker(browser, w) {
       // stacked full-width: the picker occupies most of its row's width
       rowW: rb ? rb.width : 0,
     };
-  });
+  }, mkey);
 
   await context.close();
   return { m, errs };
@@ -303,7 +303,7 @@ async function measureControlRestrictions(browser, w) {
     check(s.docScroll <= s.docClient + 1,
       `settings page does not overflow sideways at 360px (scrollWidth ${s.docScroll} ≤ clientWidth ${s.docClient} + 1)`);
 
-    // 9.386.0 — "Never Control" card (denylist + read-only) fits at phone width.
+    // 9.387.0 — "Never Control" card (denylist + read-only) fits at phone width.
     console.log(`\n[settings Never Control card — 360px]`);
     const { m: nc, errs: ncerrs } = await measureControlRestrictions(browser, 360);
     check(ncerrs.length === 0, `no uncaught page errors (${ncerrs.join("; ") || "none"})`);
@@ -315,6 +315,19 @@ async function measureControlRestrictions(browser, w) {
       `read-only toggle on-screen, not clipped (right ${nc.toggle?.right?.toFixed(0)} ≤ ${nc.innerWidth})`);
     check(nc.docScroll <= nc.docClient + 1,
       `settings page does not overflow sideways with the card at 360px (scrollWidth ${nc.docScroll} ≤ clientWidth ${nc.docClient} + 1)`);
+
+    // 9.386.0 — Presence & Sleep state-binding pickers fit at phone width.
+    console.log(`\n[settings Presence & Sleep pickers — 360px]`);
+    const { m: p, errs: perrs } = await measureSettingsPicker(browser, 360, "presence_home_entities");
+    check(perrs.length === 0, `no uncaught page errors (${perrs.join("; ") || "none"})`);
+    check(!!p.pick && p.pick.w > 0 && p.pick.h > 0,
+      `presence_home_entities picker rendered with a non-zero box (w ${p.pick?.w?.toFixed(0)}, h ${p.pick?.h?.toFixed(0)})`);
+    check(!!p.pick && p.pick.x >= -1 && p.pick.right <= p.innerWidth + 1,
+      `home picker on-screen, not clipped (x ${p.pick?.x?.toFixed(0)}, right ${p.pick?.right?.toFixed(0)} ≤ ${p.innerWidth})`);
+    check(!!p.pick && p.pick.w >= p.rowW * 0.6,
+      `home picker stacks full-width in its row (picker w ${p.pick?.w?.toFixed(0)} ≥ 60% of row ${p.rowW?.toFixed(0)})`);
+    check(p.docScroll <= p.docClient + 1,
+      `settings page does not overflow sideways at 360px (scrollWidth ${p.docScroll} ≤ clientWidth ${p.docClient} + 1)`);
   } finally {
     await browser.close();
   }

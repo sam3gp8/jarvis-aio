@@ -2336,6 +2336,26 @@ setTimeout(async () => {
     );
   }
 
+  // ── Presence & Sleep: user-chosen state bindings (home / asleep / awake).
+  // Optional owner override, UI-exposed. Empty pickers keep automatic behaviour.
+  {
+    const defHtml = el._presenceSleepRows({});
+    const setHtml = el._presenceSleepRows({
+      presence_home_entities: ["input_boolean.home"],
+      sleep_asleep_entities: ["binary_sensor.bed"],
+      sleep_awake_entities: ["input_boolean.im_up"],
+    });
+    const fp = el._featurePanels({});
+    checks.push(
+      ["Presence & Sleep: home picker renders", /data-mkey="presence_home_entities"/.test(defHtml)],
+      ["Presence & Sleep: asleep picker renders", /data-mkey="sleep_asleep_entities"/.test(defHtml)],
+      ["Presence & Sleep: awake picker renders", /data-mkey="sleep_awake_entities"/.test(defHtml)],
+      ["Presence & Sleep: empty home picker shows None", /data-mkey="presence_home_entities"[\s\S]*?pl-empty/.test(defHtml)],
+      ["Presence & Sleep: saved home entity renders as a chip", setHtml.includes("input_boolean.home")],
+      ["Presence & Sleep: renders in its own feature panel", fp.includes('data-mkey="presence_home_entities"') && fp.includes("Presence &amp; Sleep")],
+    );
+  }
+
   // ── M17: emergency escalation ladder — toggle, timings, contacts; OFF by default.
   {
     const defHtml = el._escalationRows({});

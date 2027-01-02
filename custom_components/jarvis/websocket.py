@@ -943,6 +943,11 @@ async def ws_get_panel_data(
                 "openai_backend_model": str(_runtime_opt(hass, entry, "openai_backend_model", "gpt-5.1") or "gpt-5.1"),
                 "openai_backend_workspace": str(_runtime_opt(hass, entry, "openai_backend_workspace", "") or ""),
                 "bedroom_areas": list(bedroom_areas or []),
+                # Presence & Sleep state bindings (panel pickers). Surfaced so the
+                # chips reflect the owner's picks on re-render. Empty = automatic.
+                "presence_home_entities": list(_runtime_opt(hass, entry, "presence_home_entities", []) or []),
+                "sleep_asleep_entities": list(_runtime_opt(hass, entry, "sleep_asleep_entities", []) or []),
+                "sleep_awake_entities": list(_runtime_opt(hass, entry, "sleep_awake_entities", []) or []),
                 "broadcast_group": broadcast_group,
                 # Follow-you entity allowlists (empty = every light/speaker in the
                 # room). Surfaced so the panel control reflects the owner's picks.
@@ -2198,6 +2203,9 @@ PANEL_WRITABLE_KEYS = {
     "observer_quiet_start",         # str "HH:MM": quiet-hours start (proactive/observer back off)
     "observer_quiet_end",           # str "HH:MM": quiet-hours end
     "bedroom_areas",                # list[area_id]: rooms whose presence triggers sleep during quiet hours
+    "presence_home_entities",       # list[entity_id]: user-bound "someone is home" signals (additive; empty = person.* only)
+    "sleep_asleep_entities",        # list[entity_id]: user-bound "asleep" signals (override the occupancy/quiet-hours guess; empty = guess)
+    "sleep_awake_entities",         # list[entity_id]: user-bound "awake" signals (override the occupancy/quiet-hours guess; empty = guess)
     "broadcast_group",              # str: media_player entity used as the announcement broadcast group
     "follow_lights",                # list[entity_id]: lights follow-you may control (empty = all in room)
     "follow_speakers",              # list[entity_id]: speakers follow-you may use (empty = all in room)

@@ -457,6 +457,15 @@ def anyone_home(hass: HomeAssistant) -> bool:
     for s in hass.states.async_all("device_tracker"):
         if str(s.state).lower() == "home":
             return True
+    # A user-bound "presence = home" entity (panel: Presence & Sleep) that is
+    # definitively on also means someone is home. Additive, fail-safe, no-op when
+    # unconfigured.
+    try:
+        from . import presence as _presence
+        if _presence.home_binding_on(hass):
+            return True
+    except Exception:
+        pass
     return False
 
 

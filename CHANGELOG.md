@@ -12,7 +12,20 @@
 
   **Safety is never held.** Both controls are enforced at the one universal actuator seam every discretionary path converges on (the agent's control/press/vacuum/bulk/scene tools, the local fast-path, follow-me, autonomy and routines), plus multi-step plans. Securing actions — an intrusion lockdown or a nighttime lock-up — deliberately **bypass** both, so a discretionary setting can never hold a safety response.
 
-- **Regression coverage** (`tests/unit/test_control_denylist.py`, 24 cases): the core predicate (entity/domain/label + default-off), read-only, the awareness/control separation, every agent actuating path, the seam itself, and — pinned explicitly — that a securing action still fires while read-only is on and the lock is on the denylist.
+- **Regression coverage** (`tests/unit/test_control_denylist.py`, 28 cases): the core predicate (entity/domain/label + default-off), read-only, the awareness/control separation, every agent actuating path, the seam itself, the scene-target refusal (blocking a device stops a scene that sets it), and — pinned explicitly — that a securing action still fires while read-only is on and the lock is on the denylist.
+
+## [9.386.0] — Bind "home" and "asleep / awake" to entities of your choosing
+
+### Added
+
+- **Optional, UI-exposed owner control over what "someone is home" and "asleep / awake" mean.** A new **Presence & Sleep** panel (Settings → Learning) adds three entity pickers so you can anchor these states to entities of your own choosing instead of relying only on HA's `person.*` tracking and the bedroom-occupancy-during-quiet-hours guess:
+  - **"Someone is home" entities** — when any of them reads home/on (an `input_boolean` you toggle, a reliable occupancy sensor, a `person`/`device_tracker`, …), JARVIS treats the house as occupied. This is the fix for alerts about a door you leave open *while you are home*: a door/window opening is no longer treated as an intruder, and the empty-house lights-off sweep won't run around you — regardless of how your phones are tracked. Raised in discussion #925. **Note:** while a bound entity is left on, it holds the house "occupied", so **intrusion alerts are held back even if the house is actually empty** — bind something that reflects real occupancy, or remember to turn a manual toggle off when you leave.
+  - **"Asleep" entities** — when any reads on/asleep (a bed or sleep-tracker sensor), JARVIS treats you as asleep.
+  - **"Awake" entities** — when any reads on/awake (an "I'm up" helper), JARVIS treats you as awake even during quiet hours with a bedroom occupied.
+
+  **Additive and fail-safe by design:** the home binding can only *add* a "someone is home" signal — it never forces "away", so a wrong or dead bound entity can never fabricate an empty house. A bound entity counts only in a **definite** on/home state; an `unknown`/`unavailable`/missing entity never counts (it falls back to the existing automatic behaviour). The explicit asleep/awake bindings beat both the wearable auto-discovery and the occupancy guess; if an asleep and an awake entity are on at once, **asleep wins**. **Leaving every picker empty keeps today's behaviour unchanged** — nothing changes for setups that configure nothing. Manual control keeps its precedence (the `jarvis.nap` service still wins over the sleep bindings). Multi-user safe: no entity IDs are hardcoded; every setup binds its own.
+
+- **Regression coverage** (`tests/unit/test_presence_home_binding.py`, `tests/unit/test_sleep_entity_binding.py`, plus panel smoke + phone-width layout checks): the definite-on / unknown-unavailable-missing / empty-is-no-op matrix, the intrusion-safety `_residents_away` override, the away / `anyone_home` paths, the asleep-over-awake tie-break, and that the three pickers render full-width without clipping at 360px.
 
 ## [9.385.0] — Security: "Restrict control to exposed entities" now covers plans and scenes
 
