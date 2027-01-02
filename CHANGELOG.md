@@ -8,6 +8,12 @@
 
 - **Closed a service-registry source-of-truth drift.** `speak` and `process_intent` are declared in `services.yaml` but registered and unregistered by `proactive_audio` rather than through `JARVIS_SERVICE_NAMES`. That deliberate split is now an explicit, documented invariant (`PROACTIVE_AUDIO_SERVICE_NAMES`), guarded by a regression test asserting `services.yaml` equals the union of the two ownership sets and that they are disjoint — so a service can never become declared-but-unregistered (or vice versa) without CI catching it. (thanks **@epajfl00**, #923)
 
+## [9.383.0] — Faces: a per-person training-photo gallery
+
+### Added
+
+- **Each person now has a training-photo gallery.** Click a face card (resident or known guest) to open a per-person gallery modal showing every enrolled training photo, newest first, each with its source (manual/auto), view bucket, and the camera and time it came from. From the gallery you can add a photo, snapshot one from any camera, enroll the frame that last saw them, delete a single photo, re-assign a photo to another person, move a whole collection onto another person, rename a person (their photos move with them), edit a known guest's note, or remove the person entirely. The face cards themselves are now photo + name only — every control moved into the gallery — and the newest enrolled photo is what a card shows when there is no fresher live sighting. The standalone "Fix a false match" section is gone; re-assignment is now per-photo inside the gallery. The new `jarvis/face_gallery` and `jarvis/face_gallery_frame` websocket commands are admin-only, do all file I/O off the event loop, and re-validate every photo path against the person's own storage. (thanks **@illuminaticaxt-glitch**, #922)
+
 ## [9.382.0] — Follow-you: exclude specific lights from the room-to-room follow
 
 ### Added

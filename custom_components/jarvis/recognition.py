@@ -1497,6 +1497,248 @@ _GRAD_MIN_REFS = 3
 _GRAD_MIN_SAMPLES = 10
 _GRAD_MIN_AGREEMENT = 0.90
 _GRAD_MAX_WRONG = 1
+# ── Per-person training gallery (#922) ──────────────────────────────────────
+# The Faces tab's gallery modal lists every enrolled photo for a person, newest
+# first, so a household can see its training set instead of a single arbitrary
+# photo. A frame is identified by ``frame_id``: the sentinel ``__primary__`` for
+# the single-file slot (<norm>.jpg) or the gallery filename itself. All reads and
+# writes go through _resolve_gallery_frame_path, which re-validates the id
+# against the gallery layout and containment, so a caller-supplied id can never
+# reach outside the person's own directory. Executor / sync (file I/O); every
+# function never raises.
+_PRIMARY_FRAME_ID = "__primary__"
+
+
+def _gallery_entry(name: str, *, frame_id: str, source: str, bucket: str,
+                    camera: str, ts: float, is_primary: bool) -> dict:
+    return {"name": name, "frame_id": frame_id, "source": source,
+            "bucket": bucket, "camera": camera, "ts": float(ts),
+            "is_primary": bool(is_primary), "is_latest": False}
+
+
+def list_gallery_frames(name: str) -> list[dict]:
+    """Every enrolled photo for ``name``, newest first: the primary slot
+    (<norm>.jpg, timestamped by mtime) plus all gallery frames. The newest
+    entry is flagged ``is_latest`` — it is the face the card shows when there
+    is no fresher sighting. Never raises."""
+    try:
+        name = _canonical_name(name) or name
+        entries: list[dict] = []
+        primary = face_reference_path(name)
+        if primary:
+            try:
+                ts = os.path.getmtime(primary)
+            except Exception:
+                ts = 0.0
+            entries.append(_gallery_entry(
+                name, frame_id=_PRIMARY_FRAME_ID,
+                source="auto" if is_auto_reference(name) else "manual",
+                bucket="", camera="", ts=ts, is_primary=True))
+        for fr in _gallery_frames(name):
+            entries.append(_gallery_entry(
+                name, frame_id=os.path.basename(fr["path"]),
+                source=fr.get("source", "manual"), bucket=fr.get("bucket", ""),
+                camera=fr.get("camera", ""), ts=fr.get("ts", 0.0),
+                is_primary=False))
+        entries.sort(key=lambda m: -m["ts"])
+        if entries:
+            entries[0]["is_latest"] = True
+        return entries
+    except Exception:
+        return []
+
+
+def latest_gallery_frame(name: str) -> Optional[dict]:
+    """The newest enrolled photo for ``name`` (see list_gallery_frames), or
+    None when nothing is enrolled. Never raises."""
+    try:
+        frames = list_gallery_frames(name)
+        return frames[0] if frames else None
+    except Exception:
+        return None
+
+
+def latest_gallery_frames(names) -> dict:
+    """``{display_name: newest-photo descriptor}`` for each name that has one,
+    for the Faces panel's per-person card. Never raises."""
+    out: dict = {}
+    try:
+        for n in names or []:
+            try:
+                latest = latest_gallery_frame(n)
+            except Exception:
+                latest = None
+            if latest:
+                out[str(n)] = latest
+    except Exception:
+        pass
+    return out
+
+
+def _resolve_gallery_frame_path(name: str, frame_id: str) -> Optional[str]:
+    """Resolve a caller-supplied ``frame_id`` to a real file inside ``name``'s
+    own storage, or None. The primary sentinel maps to the single-file slot;
+    any other id must be a bare gallery filename (no separators, parses as a
+    gallery frame) inside the person's gallery directory. Never raises."""
+    try:
+        if frame_id == _PRIMARY_FRAME_ID:
+            return face_reference_path(name)
+        if not frame_id or not isinstance(frame_id, str):
+            return None
+        if "/" in frame_id or "\\" in frame_id or frame_id != os.path.basename(frame_id):
+            return None
+        if _parse_gallery_frame(frame_id) is None:
+            return None
+        gdir = _gallery_dir(name)
+        if not gdir:
+            return None
+        path = os.path.join(gdir, frame_id)
+        if not _is_within_dir(path, gdir) or not os.path.isfile(path):
+            return None
+        return os.path.realpath(path)
+    except Exception:
+        return None
+
+
+def delete_gallery_frame(name: str, frame_id: str) -> bool:
+    """Delete exactly one enrolled photo (primary slot or one gallery frame).
+    Returns True if a file was removed. Never raises."""
+    try:
+        if frame_id == _PRIMARY_FRAME_ID:
+            return remove_face_reference(name)
+        path = _resolve_gallery_frame_path(name, frame_id)
+        if not path:
+            return False
+        os.remove(path)
+        return True
+    except Exception:
+        return False
+
+
+def _write_gallery_frame(name: str, jpeg: bytes, *, source: str,
+                         bucket: str = "", camera: str = "") -> Optional[str]:
+    """Write one photo into ``name``'s gallery as a ``<source>-<ts>-<bucket>-<cam>.jpg``
+    frame, bumping the timestamp past any existing frame so names never collide.
+    Manual frames are never evicted here — a user action is explicit. Returns the
+    path, or None. Never raises."""
+    try:
+        if not jpeg:
+            return None
+        gdir = _gallery_dir(name)
+        if not gdir:
+            return None
+        os.makedirs(gdir, exist_ok=True)
+        ts = int(_time.time())
+        existing = [int(m["ts"]) for m in _gallery_frames(name)]
+        if existing:
+            ts = max(ts, max(existing) + 1)
+        fname = f"{source}-{ts}-{bucket or 'day'}-{_face_norm(camera) or 'cam'}.jpg"
+        tmp = os.path.join(gdir, fname + ".tmp")
+        path = os.path.join(gdir, fname)
+        with open(tmp, "wb") as fh:
+            fh.write(jpeg)
+        os.replace(tmp, path)
+        return path
+    except Exception:
+        return None
+
+
+def move_gallery_frame(from_name: str, to_name: str, frame_id: str) -> dict:
+    """Move ONE enrolled photo from ``from_name`` to ``to_name`` — the per-frame
+    reclassify for a false match (Frigate-style). The photo lands in the target's
+    gallery preserving its manual/auto nature; the source loses just that photo.
+    Returns ``{"moved": bool}``. Executor / sync only; never raises."""
+    try:
+        src = _canonical_name(from_name) or from_name
+        dst = _canonical_name(to_name) or to_name
+        if not _face_norm(src) or not _face_norm(dst) or _face_norm(src) == _face_norm(dst):
+            return {"moved": False}
+        path = _resolve_gallery_frame_path(src, frame_id)
+        if not path:
+            return {"moved": False}
+        with open(path, "rb") as fh:
+            jpeg = fh.read()
+        if not jpeg:
+            return {"moved": False}
+        if frame_id == _PRIMARY_FRAME_ID:
+            source = "auto" if is_auto_reference(src) else "manual"
+            bucket, camera = "", ""
+        else:
+            meta = _parse_gallery_frame(frame_id) or {}
+            source = meta.get("source", "manual")
+            bucket, camera = meta.get("bucket", ""), meta.get("camera", "")
+        if not _write_gallery_frame(dst, jpeg, source=source, bucket=bucket, camera=camera):
+            return {"moved": False}
+        if frame_id == _PRIMARY_FRAME_ID:
+            remove_face_reference(src)
+        else:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+        return {"moved": True}
+    except Exception:
+        return {"moved": False}
+
+
+def rename_person_photos(old_name: str, new_name: str) -> bool:
+    """Move every enrolled photo (primary slot + whole gallery + auto marker)
+    from ``old_name`` to ``new_name`` — the gallery modal's rename. The caller
+    guarantees ``new_name`` is free (no resident/guest entry, and no photos);
+    any pre-existing target files are kept and collisions are bumped by one
+    second. Returns True if anything moved. Executor / sync only; never raises."""
+    import shutil
+    try:
+        old = _canonical_name(old_name) or old_name
+        new = _canonical_name(new_name) or new_name
+        if not _face_norm(old) or not _face_norm(new) or _face_norm(old) == _face_norm(new):
+            return False
+        was_auto = is_auto_reference(old)
+        moved_any = False
+        primary = face_reference_path(old)
+        if primary:
+            try:
+                with open(primary, "rb") as fh:
+                    jpeg = fh.read()
+            except Exception:
+                jpeg = b""
+            if jpeg and set_face_reference(new, jpeg):
+                if was_auto:
+                    _write_auto_marker(new)
+                moved_any = True
+        gdir = _gallery_dir(new)
+        if gdir:
+            os.makedirs(gdir, exist_ok=True)
+        for fr in _gallery_frames(old):
+            base = os.path.basename(fr["path"])
+            dest = os.path.join(gdir, base) if gdir else None
+            if not dest:
+                continue
+            # Keep the target's existing frame; bump this one's timestamp.
+            while os.path.exists(dest):
+                meta = _parse_gallery_frame(base)
+                if not meta:
+                    break
+                base = f"{meta['source']}-{int(meta['ts']) + 1}-{meta['bucket']}-{meta['camera']}.jpg"
+                dest = os.path.join(gdir, base)
+            try:
+                shutil.move(fr["path"], dest)
+                moved_any = True
+            except Exception:
+                pass
+        # Strip the source completely: primary + marker, then the gallery dir.
+        try:
+            remove_face_reference(old)
+        except Exception:
+            pass
+        gsrc = _gallery_dir(old)
+        if gsrc and os.path.isdir(gsrc):
+            shutil.rmtree(gsrc, ignore_errors=True)
+        return moved_any
+    except Exception:
+        return False
+
+
 _CALIBRATION_OUTCOMES = ("agreed", "wrong_person", "abstained")
 _calibration_lock = threading.RLock()
 _CALIBRATION: dict[str, list] = {}   # {canonical_norm_name: [record, ...]}
