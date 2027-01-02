@@ -17801,7 +17801,14 @@ ${this._renderExcludedEntities(d)}
     const bits = [];
     if (fr.source) bits.push(fr.source === "auto" ? "AUTO" : "MANUAL");
     if (fr.bucket) bits.push(fr.bucket.toUpperCase());
-    if (fr.camera) bits.push(String(fr.camera).replace(/_/g, " "));
+    if (fr.camera) {
+      // Stored camera slugs are _face_norm output, e.g. "camerakamara_5" or
+      // "camera_front_door" — render them humanly ("Kamera 5", "front door").
+      bits.push(String(fr.camera)
+        .replace(/^camerakamara(?=[_]\d)/i, "Kamera")
+        .replace(/^camera[_-](?=[a-z])/i, "")
+        .replace(/_/g, " "));
+    }
     if (fr.ts) {
       const d = new Date(Number(fr.ts) * 1000);
       if (!isNaN(d)) bits.push(d.toLocaleDateString() + " · " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
