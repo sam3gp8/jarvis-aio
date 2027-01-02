@@ -1,3 +1,13 @@
+## [9.384.0] — Ollama 503 backoff & service registry: consistency hardening
+
+### Changed
+
+- **The transient Ollama "server busy" (503) retry backoff is now a single bounded policy.** The capped exponential backoff was duplicated in the chat round-trip and the stream-open paths; it is now one `_ollama_backoff_delay(attempt)` helper, strictly capped at `OLLAMA_BUSY_BACKOFF_CAP_S` with a bounded retry count. Both paths run in an executor worker thread (dispatched via `async_add_executor_job`, never on the event loop) and only while holding an Ollama concurrency-gate slot, so even a sustained 503 storm can hold a worker for only a bounded time — consistent with the existing issue #378 hardening (bounded per-request waits + a concurrency cap). No behavioural change; the backoff is just centralized and now pinned by regression tests. (thanks **@epajfl00**, #923)
+
+### Fixed
+
+- **Closed a service-registry source-of-truth drift.** `speak` and `process_intent` are declared in `services.yaml` but registered and unregistered by `proactive_audio` rather than through `JARVIS_SERVICE_NAMES`. That deliberate split is now an explicit, documented invariant (`PROACTIVE_AUDIO_SERVICE_NAMES`), guarded by a regression test asserting `services.yaml` equals the union of the two ownership sets and that they are disjoint — so a service can never become declared-but-unregistered (or vice versa) without CI catching it. (thanks **@epajfl00**, #923)
+
 ## [9.382.0] — Follow-you: exclude specific lights from the room-to-room follow
 
 ### Added

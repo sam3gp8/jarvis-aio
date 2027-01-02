@@ -57,6 +57,15 @@ _LOGGER = logging.getLogger(__name__)
 SERVICE_SPEAK = "speak"
 SERVICE_PROCESS_INTENT = "process_intent"
 
+# Single source of truth (#923) for the services this module owns. They are
+# declared in services.yaml but deliberately excluded from
+# __init__.JARVIS_SERVICE_NAMES: proactive_audio registers and unregisters them
+# itself (async_setup_proactive_audio / async_unload_proactive_audio) with their
+# own schemas, because their handlers depend on proactive-audio state. Keeping
+# the list here lets the registry-consistency test assert that services.yaml ==
+# JARVIS_SERVICE_NAMES ∪ PROACTIVE_AUDIO_SERVICE_NAMES, so neither path drifts.
+PROACTIVE_AUDIO_SERVICE_NAMES = (SERVICE_SPEAK, SERVICE_PROCESS_INTENT)
+
 # ── Tunables ──────────────────────────────────────────────────────────────────
 # TTS entity for tts.speak. Override per-install via runtime_config key
 # "proactive_tts_entity" (panel Settings), else this default is used. Set this
