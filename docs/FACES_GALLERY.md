@@ -1,10 +1,10 @@
 # Faces Tab — Per-Person Training-Photo Gallery (#922)
 
-> **Slice 1 of enhancement #922** (Faces tab modernization). The earlier
-> two-zone card layout (#920, merged before #922 was opened) was pre-issue
-> groundwork, not a numbered slice — so this PR starts the #922 slice count at
-> 1. (No "1a": that numbering already belongs to the unrelated boundary
-> advisory 1a/1b.)
+> **Enhancement #922** (Faces tab modernization), slices 1–5 in one PR. The
+> earlier two-zone card layout (#920, merged before #922 was opened) was
+> pre-issue groundwork, not a numbered slice — so this PR starts the #922
+> slice count at 1. (No "1a": that numbering already belongs to the unrelated
+> boundary advisory 1a/1b.)
 
 ## What it does
 
@@ -25,6 +25,12 @@ viewer, per-photo actions, and a collection switcher in the header.
 * **Card fallback** — a resident card with no fresh sighting now shows their
   **newest enrolled photo** (the last recognized face) instead of an arbitrary
   stored one.
+* **Cards are photo + name only** (slice 5) — the stats line that used to
+  sit under the name (age, camera, confidence, source, photo count) was
+  truncated and duplicated the modal. It now lives in the modal as a
+  `Last sighting · camera · confidence · age · source` info line; the
+  header count and training-progress line cover the rest. Recently-Seen
+  cards keep their stats line — it is the decision input for labelling.
 
 Cards with no enrolled photos keep the existing enlarge lightbox.
 

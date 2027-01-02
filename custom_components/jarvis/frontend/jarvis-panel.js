@@ -17546,6 +17546,10 @@ ${this._renderExcludedEntities(d)}
           this._openFaceGallery(galleryName, {
             camera_entity: th.getAttribute("data-faces-cam") || "",
             snapshot_key: th.getAttribute("data-faces-snapkey") || "",
+            confidence: th.getAttribute("data-faces-conf"),
+            age_seconds: th.getAttribute("data-faces-age"),
+            source: th.getAttribute("data-faces-source") || "",
+            camera: th.getAttribute("data-faces-camname") || "",
           });
           return;
         }
@@ -17751,7 +17755,9 @@ ${this._renderExcludedEntities(d)}
   async _openFaceGallery(name, opts = {}) {
     if (!name || !this._hass || !this.shadowRoot) return;
     this._faceGallery = { name: String(name), frames: [], selectedId: null, renaming: false,
-      sighting: { camera_entity: opts.camera_entity || "", snapshot_key: opts.snapshot_key || "" } };
+      sighting: { camera_entity: opts.camera_entity || "", snapshot_key: opts.snapshot_key || "",
+        confidence: opts.confidence, age_seconds: opts.age_seconds,
+        source: opts.source || "", camera: opts.camera || "" } };
     await this._fetchFaceGallery();
   }
 
@@ -17860,6 +17866,18 @@ ${this._renderExcludedEntities(d)}
           <button class="faces-gal-btn faces-gal-btn-accent" data-gal-note-save>Save note</button>
         </div>` : "";
     const sighting = g.sighting || {};
+    // The stats that used to sit under the name live here now (#922 slice 5).
+    const sightBits = [];
+    if (sighting.camera) sightBits.push(String(sighting.camera).replace(/_/g, " "));
+    if (sighting.confidence != null && sighting.confidence !== "") sightBits.push(`${Math.round(Number(sighting.confidence))}%`);
+    if (sighting.age_seconds != null && sighting.age_seconds !== "") {
+      const a = this._facesAge(sighting.age_seconds);
+      if (a) sightBits.push(a);
+    }
+    const srcLbl = this._faceSourceLabel(sighting.source);
+    if (srcLbl) sightBits.push(srcLbl);
+    const sightingLine = sightBits.length
+      ? `<div class="faces-gal-train">Last sighting · ${sightBits.map(b => this._esc(b)).join(" · ")}</div>` : "";
     const fromSightingBtn = (sighting.snapshot_key || sighting.camera_entity)
       ? `<button class="faces-gal-btn" data-gal-from-sighting title="Add the frame that last saw ${this._esc(g.name)} to their training photos">📷 From sighting</button>` : "";
     const camOpts = this._cameraEntityOptions(this._facesSnapCam());
@@ -17907,6 +17925,7 @@ ${this._renderExcludedEntities(d)}
         </div>
       </div>
       ${renameRow}
+      ${sightingLine}
       ${trainLine}
       ${guestNoteRow}
       <div class="faces-gal-actions-row">
@@ -18065,13 +18084,11 @@ ${this._renderExcludedEntities(d)}
       : has_ref
         ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
         : `<div class="faces-thumb-ph">${initial}</div>`;
-    // Photo + name + stats only: every function — photo controls, note,
-    // remove — lives in the gallery modal, exactly like residents (#922).
-    const stats = nImg > 0 ? `📷 ${nImg} photo${nImg === 1 ? "" : "s"}` : "no photo yet";
+    // Photo + name only: every function — photo controls, note, remove —
+    // lives in the gallery modal, exactly like residents (#922 slice 5).
     return `<div class="faces-card guest-card">
       <div class="faces-thumb" data-faces-gallery="${this._esc(name)}" title="Open training gallery">${thumb}<span class="faces-badge guest">GUEST</span></div>
       <div class="faces-card-name">${safe}</div>
-      <div class="faces-card-stats">${stats}</div>
     </div>`;
   }
 
@@ -18204,10 +18221,13 @@ ${this._renderExcludedEntities(d)}
       ? ` data-faces-gallery="${this._esc(ref_name)}"` : "";
     const sightingAttr = camera_entity ? ` data-faces-cam="${this._esc(camera_entity)}"` : "";
     const snapKeyAttr = snapshot_key ? ` data-faces-snapkey="${this._esc(snapshot_key)}"` : "";
+    // Minimal (resident) cards show only photo + name (#922 slice 5): the
+    // stats line moved into the gallery modal as a "Last sighting" info line.
+    const sightInfoAttr = `${confidence != null ? ` data-faces-conf="${this._esc(confidence)}"` : ""}${age_seconds != null ? ` data-faces-age="${this._esc(age_seconds)}"` : ""}${source ? ` data-faces-source="${this._esc(source)}"` : ""}${camera ? ` data-faces-camname="${this._esc(camera)}"` : ""}`;
     return `<div class="faces-card" data-cam="${this._esc(camera_entity || "")}" data-guessed="${this._esc(guessed || "")}">
-      <div class="faces-thumb"${galleryAttr}${sightingAttr}${snapKeyAttr} title="${galleryAttr ? "Open training gallery" : "Click to enlarge"}">${thumb}${badge}${srcChip}</div>
+      <div class="faces-thumb"${galleryAttr}${sightingAttr}${snapKeyAttr}${sightInfoAttr} title="${galleryAttr ? "Open training gallery" : "Click to enlarge"}">${thumb}${badge}${srcChip}</div>
       <div class="faces-card-name">${safe}</div>
-      <div class="faces-card-stats" title="${this._esc(statsLine.replace(/<[^>]*>/g, ""))}">${statsLine}</div>
+      ${minimal ? "" : `<div class="faces-card-stats" title="${this._esc(statsLine.replace(/<[^>]*>/g, ""))}">${statsLine}</div>`}
       <div class="faces-card-actions">
         ${labelCtl}
         ${refCtl ? `<div class="faces-card-ref">${refCtl}</div>` : ""}
