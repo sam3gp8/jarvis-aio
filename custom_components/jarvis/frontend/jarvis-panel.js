@@ -17324,6 +17324,9 @@ ${this._renderExcludedEntities(d)}
     const calib = (f.calibration && typeof f.calibration === "object") ? f.calibration : {};
     // Per-person stored-photo counts (#717), keyed by display name as sent.
     const refCounts = (f.reference_counts && typeof f.reference_counts === "object") ? f.reference_counts : {};
+    // Newest enrolled photo per person (#922): the card's fallback when there
+    // is no fresher sighting, so it always shows the last recognized face.
+    const latestFrames = (f.latest_frames && typeof f.latest_frames === "object") ? f.latest_frames : {};
     const llmOn = !!f.llm_face_recognition;
     const countEl = this.shadowRoot?.getElementById("faces-count");
     if (countEl) countEl.textContent = `◉ ${residents.length} RESIDENT${residents.length === 1 ? "" : "S"}`;
@@ -17364,6 +17367,8 @@ ${this._renderExcludedEntities(d)}
           training: calib[this._faceNorm(n)] || null,
           // How many reference photos are stored for this resident (#717).
           img_count: refCounts[n] || 0,
+          // Newest enrolled photo (#922) — shown when there is no fresh sighting.
+          latest_frame: latestFrames[n] || null,
         });
       }).join("") + `</div>`;
     } else {
@@ -17395,12 +17400,14 @@ ${this._renderExcludedEntities(d)}
         const gPhotoLbl = gHas ? "📷 Change" : "📷 Set photo";
         const gCount = gN > 0 ? `<span class="guest-imgcount" title="reference photos stored">📷 ${gN}</span>` : "";
         const gDelPhoto = gHas ? `<button class="guest-btn guest-refdel" data-guest-refdel="${this._esc(nm)}" title="Remove this guest's reference photo">✕ photo</button>` : "";
+        const gGalleryBtn = gN > 0 ? `<button class="guest-btn" data-guest-gallery="${this._esc(nm)}" title="Open this guest's training-photo gallery">📷 Gallery</button>` : "";
         return `<div class="guest-row">
           <div class="guest-thumb-wrap" title="${this._esc(nm)}">${gThumb}</div>
           <span class="guest-name">${this._esc(nm)}${gCount}</span>
           <input class="guest-note cfg-text" type="text" data-guest-note="${this._esc(nm)}" value="${this._esc(g.note || "")}" placeholder="e.g. best friend; fine here alone; tell me when he arrives">
           <label class="faces-ref guest-ref ${gHas ? "set" : ""}" title="Enroll a reference photo so best-effort recognition can match this guest">${gPhotoLbl}<input type="file" accept="image/*" data-faces-ref="${this._esc(nm)}" style="display:none"/></label>
           ${gDelPhoto}
+          ${gGalleryBtn}
           <button class="guest-btn" data-guest-save="${this._esc(nm)}">Save</button>
           <button class="guest-btn guest-del" data-guest-remove="${this._esc(nm)}">Remove</button>
         </div>`;
@@ -17565,14 +17572,24 @@ ${this._renderExcludedEntities(d)}
       }));
     body.querySelectorAll(".faces-label-input").forEach(inp =>
       inp.addEventListener("keydown", (e) => { if (e.key === "Enter") labelFromCard(inp); }));
-    // Click any snapshot to enlarge it for identification (#388 follow-up).
+    // Click a snapshot: a person with enrolled photos opens their training
+    // gallery (#922); a sighting with no photos enlarges the frame instead.
     body.querySelectorAll(".faces-thumb").forEach(th =>
       th.addEventListener("click", () => {
+        const galleryName = th.getAttribute("data-faces-gallery");
+        if (galleryName) { this._openFaceGallery(galleryName); return; }
         const card = th.closest(".faces-card");
         const cap = card && card.querySelector(".faces-card-name")
           ? card.querySelector(".faces-card-name").textContent : "";
         this._openFaceLightbox(card, cap);
       }));
+    // Fill each card's newest enrolled photo when there is no fresh sighting.
+    body.querySelectorAll("img[data-faces-latest-frame]").forEach(img =>
+      this._loadFaceGalleryFrame(img.getAttribute("data-faces-latest-name"),
+        img.getAttribute("data-faces-latest-frame"), img));
+    // Guest rows: open that guest's training gallery (#922).
+    body.querySelectorAll("[data-guest-gallery]").forEach(el =>
+      el.addEventListener("click", () => this._openFaceGallery(el.getAttribute("data-guest-gallery"))));
     // …or enroll a resident's reference straight from their last sighting.
     body.querySelectorAll("button[data-faces-capture]").forEach(el =>
       el.addEventListener("click", () => {
@@ -17733,6 +17750,208 @@ ${this._renderExcludedEntities(d)}
     document.addEventListener("keydown", ov._onKey);
   }
 
+  // ── Training-photo gallery (#922) ────────────────────────────────────────
+  // One person's enrolled photos, newest first, in a JARVIS-styled modal:
+  // a large viewer with per-photo actions (delete, reclassify to another
+  // person) above a grid of every stored photo. Switching collections,
+  // renaming, and clearing all photos live in the header. Photos are served
+  // inline over the authenticated jarvis/face_gallery_frame websocket.
+  async _loadFaceGalleryFrame(name, frameId, img) {
+    if (!name || !frameId || !img || !this._hass) return;
+    this._faceGalleryImgs = this._faceGalleryImgs || {};
+    const key = String(name) + "|" + String(frameId);
+    const show = (dataUrl) => {
+      if (!dataUrl || !img.isConnected) return;
+      img.src = dataUrl;
+      img.style.display = "";
+      const ph = img.parentElement?.querySelector(".faces-thumb-ph, .faces-gal-ph");
+      if (ph) ph.style.display = "none";
+    };
+    const cached = this._faceGalleryImgs[key];
+    if (cached === null) return;              // known-empty, don't refetch
+    if (typeof cached === "string") { show(cached); return; }
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/face_gallery_frame", name: String(name), frame_id: String(frameId) });
+      if (res?.image) { this._faceGalleryImgs[key] = res.image; show(res.image); }
+      else this._faceGalleryImgs[key] = null;
+    } catch (_) { this._faceGalleryImgs[key] = null; }
+  }
+
+  async _openFaceGallery(name) {
+    if (!name || !this._hass || !this.shadowRoot) return;
+    this._faceGallery = { name: String(name), frames: [], selectedId: null, renaming: false };
+    await this._fetchFaceGallery();
+  }
+
+  async _fetchFaceGallery() {
+    const g = this._faceGallery;
+    if (!g || !this._hass) return;
+    try {
+      const res = await this._hass.callWS({ type: "jarvis/face_gallery", action: "list", name: g.name });
+      g.frames = Array.isArray(res?.frames) ? res.frames : [];
+    } catch (err) {
+      g.frames = [];
+      this._toast(`✗ ${err?.message || err}`, "err");
+    }
+    if (!g.frames.some(f => f.frame_id === g.selectedId)) g.selectedId = g.frames[0]?.frame_id || null;
+    this._renderFaceGallery();
+  }
+
+  _faceGalleryMeta(fr) {
+    const bits = [];
+    if (fr.source) bits.push(fr.source === "auto" ? "AUTO" : "MANUAL");
+    if (fr.bucket) bits.push(fr.bucket.toUpperCase());
+    if (fr.camera) bits.push(String(fr.camera).replace(/_/g, " "));
+    if (fr.ts) {
+      const d = new Date(Number(fr.ts) * 1000);
+      if (!isNaN(d)) bits.push(d.toLocaleDateString() + " · " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    }
+    return bits;
+  }
+
+  _renderFaceGallery() {
+    const g = this._faceGallery;
+    if (!g || !this.shadowRoot) return;
+    let ov = this.shadowRoot.getElementById("faces-gallery-modal");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "faces-gallery-modal";
+      ov.className = "faces-gallery-modal";
+      ov._close = () => { ov.style.display = "none"; ov.innerHTML = ""; this._faceGallery = null; document.removeEventListener("keydown", ov._onKey); };
+      ov._onKey = (e) => { if (e.key === "Escape") ov._close(); };
+      ov.addEventListener("click", (e) => { if (e.target === ov) ov._close(); });
+      this.shadowRoot.appendChild(ov);
+    }
+    const f = this._faces || {};
+    const residents = Array.isArray(f.residents) ? f.residents : [];
+    const guests = (Array.isArray(f.guests) ? f.guests : []).map(x => x.name).filter(Boolean);
+    const counts = (f.reference_counts && typeof f.reference_counts === "object") ? f.reference_counts : {};
+    const people = [...residents, ...guests.filter(n => !residents.includes(n))];
+    const sel = g.frames.find(fr => fr.frame_id === g.selectedId) || g.frames[0] || null;
+    const selIdx = sel ? g.frames.indexOf(sel) : -1;
+    const others = people.filter(n => String(n).toLowerCase() !== String(g.name).toLowerCase());
+    const initial = this._esc((g.name || "?").trim().charAt(0).toUpperCase() || "?");
+    const renameRow = g.renaming
+      ? `<div class="faces-gal-rename">
+          <input class="faces-label-input faces-gal-rename-input" type="text" value="${this._esc(g.name)}" placeholder="New name">
+          <button class="faces-gal-btn faces-gal-btn-accent" data-gal-rename-go>✎ Rename</button>
+          <button class="faces-gal-btn" data-gal-rename-cancel>Cancel</button>
+        </div>` : "";
+    const viewer = sel
+      ? `<div class="faces-gal-viewer">
+          <div class="faces-gal-view">
+            <img class="faces-gal-view-img" data-faces-latest-frame="${this._esc(sel.frame_id)}" data-faces-latest-name="${this._esc(g.name)}" alt="${this._esc(g.name)}" style="display:none"/>
+            <div class="faces-gal-ph">${initial}</div>
+            ${sel.is_latest ? `<span class="faces-gal-newest">NEWEST</span>` : ""}
+          </div>
+          <div class="faces-gal-side">
+            <div class="faces-gal-meta">${this._faceGalleryMeta(sel).map(m => `<span>${this._esc(m)}</span>`).join("") || "<span>—</span>"}</div>
+            <div class="faces-gal-nav">
+              <button class="faces-gal-btn" data-gal-prev ${selIdx <= 0 ? "disabled" : ""}>◀ Prev</button>
+              <button class="faces-gal-btn" data-gal-next ${selIdx < 0 || selIdx >= g.frames.length - 1 ? "disabled" : ""}>Next ▶</button>
+            </div>
+            <button class="faces-gal-btn faces-gal-btn-danger" data-gal-delete>🗑 Delete this photo</button>
+            <div class="faces-gal-reclass">
+              <select class="faces-assign-sel faces-gal-reclass-sel" aria-label="Reclassify to another person">${others.map(n => `<option value="${this._esc(n)}">${this._esc(n)}</option>`).join("")}</select>
+              <button class="faces-gal-btn" data-gal-reclass ${others.length ? "" : "disabled"} title="Move this photo to another person's training set">🔀 Re-assign</button>
+            </div>
+          </div>
+        </div>`
+      : `<div class="faces-gal-empty">No training photos yet for ${this._esc(g.name)}.<br>Use “📷 Add photo” to enroll the first one.</div>`;
+    const grid = g.frames.length
+      ? `<div class="faces-gal-grid">` + g.frames.map(fr => `
+          <div class="faces-gal-tile${fr.frame_id === g.selectedId ? " faces-gal-tile-sel" : ""}" data-gal-tile="${this._esc(fr.frame_id)}">
+            <img class="faces-gal-tile-img" data-faces-latest-frame="${this._esc(fr.frame_id)}" data-faces-latest-name="${this._esc(g.name)}" alt="${this._esc(g.name)}" style="display:none"/>
+            <div class="faces-gal-ph">${initial}</div>
+            ${fr.is_latest ? `<span class="faces-gal-newest">NEWEST</span>` : ""}
+            <div class="faces-gal-tile-meta">${this._faceGalleryMeta(fr).map(m => `<span>${this._esc(m)}</span>`).join("")}</div>
+          </div>`).join("") + `</div>`
+      : "";
+    ov.innerHTML = `<div class="faces-gal-panel" role="dialog" aria-label="Training photos for ${this._esc(g.name)}">
+      <div class="faces-gal-head">
+        <div class="faces-gal-title"><span class="faces-gal-kicker">◉ TRAINING PHOTOS</span><span class="faces-gal-name">${this._esc(g.name)}</span><span class="faces-gal-count">(${g.frames.length})</span></div>
+        <div class="faces-gal-tools">
+          <select class="faces-assign-sel faces-gal-switch" aria-label="Switch collection">${people.map(n => `<option value="${this._esc(n)}" ${String(n) === String(g.name) ? "selected" : ""}>${this._esc(n)} (${Number(counts[n] || 0)})</option>`).join("")}</select>
+          <button class="faces-gal-btn" data-gal-rename title="Rename this person and move their whole photo collection">✎</button>
+          <button class="faces-gal-btn" data-gal-clear title="Delete ALL of this person's training photos">🗑</button>
+          <button class="faces-gal-btn" data-gal-close aria-label="Close">✕</button>
+        </div>
+      </div>
+      ${renameRow}
+      <div class="faces-gal-actions-row">
+        <label class="faces-gal-btn faces-gal-add">📷 Add photo<input type="file" accept="image/*" data-gal-add style="display:none"/></label>
+        <span class="faces-gal-hint">Newest first · the newest photo is what the card shows when there is no fresher sighting.</span>
+      </div>
+      ${viewer}
+      ${grid}
+    </div>`;
+    ov.style.display = "flex";
+    document.addEventListener("keydown", ov._onKey);
+    ov.querySelector("[data-gal-close]")?.addEventListener("click", () => ov._close());
+    ov.querySelector(".faces-gal-switch")?.addEventListener("change", (e) => this._openFaceGallery(e.target.value));
+    ov.querySelector("[data-gal-rename]")?.addEventListener("click", () => { g.renaming = true; this._renderFaceGallery(); const inp = ov.querySelector(".faces-gal-rename-input"); inp?.focus(); inp?.select(); });
+    ov.querySelector("[data-gal-rename-cancel]")?.addEventListener("click", () => { g.renaming = false; this._renderFaceGallery(); });
+    ov.querySelector("[data-gal-rename-go]")?.addEventListener("click", () => {
+      const to = (ov.querySelector(".faces-gal-rename-input")?.value || "").trim();
+      if (!to) return;
+      this._faceGalleryRename(g.name, to);
+    });
+    ov.querySelector("[data-gal-clear]")?.addEventListener("click", () => {
+      if (window.confirm(`Delete ALL ${g.frames.length} training photo(s) for ${g.name}?`)) {
+        this._facesAction("clear_references", g.name).then(() => this._fetchFaceGallery());
+      }
+    });
+    ov.querySelector("[data-gal-add]")?.addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) { await this._uploadFaceReference(g.name, file); await this._fetchFaceGallery(); }
+    });
+    ov.querySelector("[data-gal-prev]")?.addEventListener("click", () => { if (selIdx > 0) { g.selectedId = g.frames[selIdx - 1].frame_id; this._renderFaceGallery(); } });
+    ov.querySelector("[data-gal-next]")?.addEventListener("click", () => { if (selIdx >= 0 && selIdx < g.frames.length - 1) { g.selectedId = g.frames[selIdx + 1].frame_id; this._renderFaceGallery(); } });
+    ov.querySelector("[data-gal-delete]")?.addEventListener("click", () => {
+      if (sel && window.confirm(`Delete this photo of ${g.name}?`)) this._faceGalleryDelete(g.name, sel.frame_id);
+    });
+    ov.querySelector("[data-gal-reclass]")?.addEventListener("click", () => {
+      const to = ov.querySelector(".faces-gal-reclass-sel")?.value;
+      if (sel && to && window.confirm(`Move this photo from ${g.name} to ${to}?`)) this._faceGalleryMove(g.name, to, sel.frame_id);
+    });
+    ov.querySelectorAll("[data-gal-tile]").forEach(tile => tile.addEventListener("click", () => { g.selectedId = tile.getAttribute("data-gal-tile"); this._renderFaceGallery(); }));
+    ov.querySelectorAll("img[data-faces-latest-frame]").forEach(img =>
+      this._loadFaceGalleryFrame(img.getAttribute("data-faces-latest-name"), img.getAttribute("data-faces-latest-frame"), img));
+  }
+
+  async _faceGalleryDelete(name, frameId) {
+    if (!this._hass) return;
+    try {
+      await this._hass.callWS({ type: "jarvis/face_gallery", action: "delete", name, frame_id: frameId });
+      if (this._faceGalleryImgs) delete this._faceGalleryImgs[String(name) + "|" + String(frameId)];
+      this._toast("✓ photo deleted", "ok");
+      await this._fetchFaceGallery();
+      await this._fetchFaces();
+    } catch (err) { this._toast(`✗ ${err?.message || err}`, "err"); }
+  }
+
+  async _faceGalleryMove(fromName, toName, frameId) {
+    if (!this._hass) return;
+    try {
+      await this._hass.callWS({ type: "jarvis/face_gallery", action: "move", from_name: fromName, to_name: toName, frame_id: frameId });
+      if (this._faceGalleryImgs) delete this._faceGalleryImgs[String(fromName) + "|" + String(frameId)];
+      this._toast(`✓ photo moved to ${toName}`, "ok");
+      await this._fetchFaceGallery();
+      await this._fetchFaces();
+    } catch (err) { this._toast(`✗ ${err?.message || err}`, "err"); }
+  }
+
+  async _faceGalleryRename(fromName, toName) {
+    if (!this._hass) return;
+    try {
+      await this._hass.callWS({ type: "jarvis/face_gallery", action: "rename", from_name: fromName, to_name: toName });
+      this._toast(`✓ renamed ${fromName} → ${toName}`, "ok");
+      this._faceGallery = { name: toName, frames: [], selectedId: null, renaming: false };
+      await this._fetchFaceGallery();
+      await this._fetchFaces();
+    } catch (err) { this._toast(`✗ ${err?.message || err}`, "err"); }
+  }
+
   // Map a recognition source to a short provenance label for a face card.
   // LLM guesses carry their own "LLM GUESS" badge, so they get no source chip.
   _faceSourceLabel(source) {
@@ -17749,7 +17968,7 @@ ${this._renderExcludedEntities(d)}
   // One face card: snapshot (or an initial placeholder) with the name under it.
   _faceCard({ name, camera_entity, camera, confidence, age_seconds, relation, actions,
               snapshot_key, snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
-              labelable, can_capture, training, img_count, guessed }) {
+              labelable, can_capture, training, img_count, guessed, latest_frame }) {
     const safe = this._esc(name || "Unknown");
     const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
     let badge = relation === "resident" ? `<span class="faces-badge resident">RESIDENT</span>`
@@ -17771,11 +17990,13 @@ ${this._renderExcludedEntities(d)}
       ? `<img class="faces-thumb-img" data-faces-snapkey="${this._esc(snapshot_key)}"${fbRef}${fbCam} alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
       : snapshot_url
         ? `<img class="faces-thumb-img" src="${this._esc(snapshot_url)}" alt="${safe}"/>`
-        : (has_ref && ref_name)
-          ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(ref_name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
-          : camera_entity
-            ? `<img class="faces-thumb-img" data-faces-cam="${this._esc(camera_entity)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
-            : `<div class="faces-thumb-ph">${initial}</div>`;
+        : latest_frame
+          ? `<img class="faces-thumb-img" data-faces-latest-frame="${this._esc(latest_frame.frame_id)}" data-faces-latest-name="${this._esc(ref_name || name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+          : (has_ref && ref_name)
+            ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(ref_name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+            : camera_entity
+              ? `<img class="faces-thumb-img" data-faces-cam="${this._esc(camera_entity)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
+              : `<div class="faces-thumb-ph">${initial}</div>`;
     const meta = [];
     if (camera) meta.push(this._esc(String(camera).replace(/_/g, " ")));
     if (relation !== "unknown" && !low_conf && confidence) meta.push(`${Math.round(confidence)}%`);
@@ -17864,8 +18085,10 @@ ${this._renderExcludedEntities(d)}
     // Two-zone card: identity (thumb / name / one stats line, fixed heights)
     // on top, actions bottom-aligned on one invisible line via margin-top:auto,
     // so every card in a gallery row lines up no matter which blocks exist.
+    const galleryAttr = (ref_name && Number(img_count || 0) > 0)
+      ? ` data-faces-gallery="${this._esc(ref_name)}"` : "";
     return `<div class="faces-card" data-cam="${this._esc(camera_entity || "")}" data-guessed="${this._esc(guessed || "")}">
-      <div class="faces-thumb" title="Click to enlarge">${thumb}${badge}${srcChip}</div>
+      <div class="faces-thumb"${galleryAttr} title="${galleryAttr ? "Open training gallery" : "Click to enlarge"}">${thumb}${badge}${srcChip}</div>
       <div class="faces-card-name">${safe}</div>
       <div class="faces-card-stats" title="${this._esc(statsLine.replace(/<[^>]*>/g, ""))}">${statsLine}</div>
       <div class="faces-card-actions">
@@ -21204,6 +21427,45 @@ ${this._renderExcludedEntities(d)}
   .faces-lightbox-inner { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: min(92vw, 720px); max-height: 92vh; }
   .faces-lightbox img { max-width: 100%; max-height: 82vh; object-fit: contain; border-radius: 12px; border: 1px solid var(--border, rgba(255,255,255,.15)); box-shadow: 0 10px 44px rgba(0,0,0,.6); }
   .faces-lightbox-cap { font-family: var(--font-mono); font-size: 13px; color: var(--text, #cfe); }
+  /* Training-photo gallery (#922): JARVIS-native modal over the Faces tab. */
+  .faces-gallery-modal { position: fixed; inset: 0; z-index: 10001; background: rgba(3, 7, 14, .9); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; padding: 20px; }
+  .faces-gal-panel { width: min(960px, 96vw); max-height: 92vh; overflow-y: auto; background: var(--bg-elev, rgba(14, 24, 44, .9)); border: 1px solid var(--line-hot, rgba(0,242,254,.35)); border-radius: var(--radius-lg, 12px); box-shadow: 0 16px 56px rgba(0,0,0,.65), 0 0 24px rgba(0,242,254,.08); padding: 16px; color: var(--text, #e2e8f0); }
+  .faces-gal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--line, rgba(0,242,254,.12)); }
+  .faces-gal-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .faces-gal-kicker { font-family: var(--font-mono); font-size: 9px; letter-spacing: .14em; color: var(--cyan, #00f2fe); }
+  .faces-gal-name { font-size: 20px; font-weight: 600; color: var(--text, #e2e8f0); }
+  .faces-gal-count { font-family: var(--font-mono); font-size: 12px; color: var(--text-dim, #64748b); }
+  .faces-gal-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .faces-gal-btn { font-family: inherit; font-size: 11px; padding: 5px 10px; border-radius: 7px; border: 1px solid var(--line, rgba(0,242,254,.12)); background: rgba(0,242,254,.05); color: var(--text, #e2e8f0); cursor: pointer; white-space: nowrap; }
+  .faces-gal-btn:hover:not(:disabled) { border-color: var(--cyan, #00f2fe); color: var(--cyan, #00f2fe); }
+  .faces-gal-btn:disabled { opacity: .4; cursor: default; }
+  .faces-gal-btn-accent { border-color: var(--cyan-dim, #1fb6c9); color: var(--cyan, #00f2fe); }
+  .faces-gal-btn-danger { color: #ff8a8a; border-color: rgba(255,120,120,.35); }
+  .faces-gal-btn-danger:hover:not(:disabled) { color: #ff4d6d; border-color: #ff4d6d; }
+  .faces-gal-rename { display: flex; gap: 8px; align-items: center; margin: 10px 0 2px; }
+  .faces-gal-actions-row { display: flex; align-items: center; gap: 12px; margin: 12px 0; flex-wrap: wrap; }
+  .faces-gal-add { cursor: pointer; }
+  .faces-gal-hint { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim, #64748b); }
+  .faces-gal-viewer { display: flex; gap: 16px; align-items: flex-start; }
+  .faces-gal-view { position: relative; flex: 0 0 auto; width: min(360px, 70vw); aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: var(--bg-panel, rgba(10,18,36,.45)); border: 1px solid var(--line, rgba(0,242,254,.12)); display: flex; align-items: center; justify-content: center; }
+  .faces-gal-view-img { width: 100%; height: 100%; object-fit: contain; }
+  .faces-gal-ph { font-size: 40px; font-weight: 600; color: var(--text-dim, #64748b); font-family: var(--font-mono); }
+  .faces-gal-newest { position: absolute; top: 8px; right: 8px; font-family: var(--font-mono); font-size: 8px; letter-spacing: .08em; padding: 2px 6px; border-radius: 6px; background: rgba(0,242,254,.9); color: #03222a; font-weight: 700; }
+  .faces-gal-side { display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 0; }
+  .faces-gal-meta { display: flex; gap: 6px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 10px; color: var(--text-dim, #64748b); }
+  .faces-gal-meta span { padding: 2px 7px; border: 1px solid var(--line, rgba(0,242,254,.12)); border-radius: 6px; }
+  .faces-gal-nav { display: flex; gap: 6px; }
+  .faces-gal-reclass { display: flex; gap: 6px; align-items: center; }
+  .faces-gal-reclass select { flex: 1; min-width: 0; }
+  .faces-gal-empty { padding: 24px; text-align: center; color: var(--text-dim, #64748b); font-size: 12px; line-height: 1.6; }
+  .faces-gal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; margin-top: 16px; }
+  .faces-gal-tile { position: relative; aspect-ratio: 1 / 1; border-radius: 10px; overflow: hidden; background: var(--bg-panel, rgba(10,18,36,.45)); border: 1px solid var(--line, rgba(0,242,254,.12)); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .faces-gal-tile:hover { border-color: var(--cyan, #00f2fe); }
+  .faces-gal-tile-sel { border-color: var(--cyan, #00f2fe); box-shadow: 0 0 0 1px var(--cyan, #00f2fe), 0 0 14px rgba(0,242,254,.25); }
+  .faces-gal-tile-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .faces-gal-tile .faces-gal-ph { font-size: 28px; }
+  .faces-gal-tile-meta { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; flex-wrap: wrap; padding: 14px 6px 5px; background: linear-gradient(transparent, rgba(3,7,14,.88)); font-family: var(--font-mono); font-size: 8px; color: #cfe8f5; pointer-events: none; }
+  @media (max-width: 640px) { .faces-gal-viewer { flex-direction: column; } .faces-gal-view { width: min(360px, 92vw); } }
   /* Muted announcements (#181) */
   .mutes-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
   .mutes-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-family: var(--font-mono); background: var(--panel-2, rgba(255,255,255,.05)); border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 12px; padding: 3px 4px 3px 10px; }
