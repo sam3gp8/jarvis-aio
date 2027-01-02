@@ -2196,6 +2196,50 @@ def _exposure_block(hass, entity_id: str) -> Optional[str]:
     return None
 
 
+def _control_block(hass, entity_id: str) -> Optional[str]:
+    """The shared control gate every actuating agent tool calls, composing — in
+    order — the three owner controls that can refuse an actuation:
+
+      1. read-only mode (``control_read_only``): JARVIS actuates nothing;
+      2. the never-control denylist (``block_control_*``, discussion #873):
+         this entity/domain/label must never be actuated, even though JARVIS can
+         still see and report on it;
+      3. the exposure allowlist (``restrict_agent_to_exposed_entities``): only
+         entities exposed to Assist may be actuated.
+
+    Returns a JSON refusal string (with a ``blocked_by`` tag so the model learns
+    why) or ``None`` to allow. The denylist/read-only checks are ALSO enforced at
+    the universal actuator seam (``actuation.execute_actuator``) so the non-tool
+    paths are covered; here they give the model a clean, typed refusal instead of
+    a generic seam error."""
+    from . import entity_filter
+    if entity_filter.control_read_only(hass):
+        try:
+            from .websocket import jarvis_log
+            jarvis_log("AGENT", f"control blocked — {entity_id}: read-only mode on")
+        except Exception:
+            pass
+        return json.dumps({
+            "error": "JARVIS is in read-only mode, so it won't control anything "
+                     "— it can still see and report. Turn off read-only mode in "
+                     "the JARVIS panel (Settings \u2192 Never Control) to act.",
+            "entity_id": entity_id, "blocked_by": "read_only"})
+    if entity_filter.is_control_blocked(hass, entity_id):
+        try:
+            from .websocket import jarvis_log
+            jarvis_log("AGENT",
+                       f"control blocked — {entity_id} on the never-control list")
+        except Exception:
+            pass
+        return json.dumps({
+            "error": f"'{entity_id}' is on JARVIS's never-control list, so JARVIS "
+                     f"won't actuate it. It can still see and report on it. Edit "
+                     f"the list under Settings \u2192 Never Control in the JARVIS "
+                     f"panel.",
+            "entity_id": entity_id, "blocked_by": "block_control"})
+    return _exposure_block(hass, entity_id)
+
+
 async def _exec_control_device(hass: HomeAssistant, args: dict) -> str:
     """Execute a device control action."""
     entity_id = args.get("entity_id", "")
@@ -2231,7 +2275,7 @@ async def _exec_control_device(hass: HomeAssistant, args: dict) -> str:
     # Opt-in exposure restriction (default off): refuse to actuate an entity the
     # owner hasn't exposed to Assist. Security actions keep their confirm-gate +
     # step-up tiers on top of this.
-    _blocked = _exposure_block(hass, entity_id)
+    _blocked = _control_block(hass, entity_id)
     if _blocked is not None:
         return _blocked
 
@@ -2668,15 +2712,18 @@ async def _exec_run_scene_script(hass: HomeAssistant, args: dict) -> str:
     # it blocks like before. Authority stays as-is (this path has no confirm-gate).
     from . import actuation
     ctx = actuation.context(hass, entity_id)
-    # Opt-in exposure restriction (default off): a scene/script/automation must
-    # not be a way round "Restrict control to exposed entities" — the same gate
-    # control_device / bulk_control / press_button apply via _exposure_block.
+    # Control gate (default off): a scene/script/automation must not be a way
+    # round the owner's control settings — read-only mode, the never-control
+    # denylist (#873) and "Restrict control to exposed entities" — the same gate
+    # control_device / bulk_control / press_button apply via _control_block.
     # Without this, activating an un-exposed scene/script/automation bypassed the
-    # restriction entirely (security fix, v9.385.0). NB this gates the
-    # scene/script entity JARVIS actuates; a script the owner *has* exposed still
-    # runs its own internal actions — the denylist request in #873 is the fuller
-    # answer for "never touch this device, even via a script".
-    _blocked = _exposure_block(hass, entity_id)
+    # exposure restriction (security fix, v9.385.0). SCOPE: this gates the
+    # scene/script/automation entity JARVIS actuates. A scene/script the owner
+    # has NOT denied still runs its own internal actions through Home Assistant
+    # (HA executes them, not JARVIS) — so to guarantee "never touch this device,
+    # even via a script", add the device itself to the never-control denylist,
+    # not just the script.
+    _blocked = _control_block(hass, entity_id)
     if _blocked is not None:
         return _blocked
     try:
@@ -2736,7 +2783,7 @@ async def _exec_press_button(hass: HomeAssistant, args: dict) -> str:
     ctx = actuation.context(hass, entity_id)
     if not ctx["exists"]:
         return json.dumps({"error": f"Entity '{entity_id}' not found"})
-    _blocked = _exposure_block(hass, entity_id)
+    _blocked = _control_block(hass, entity_id)
     if _blocked is not None:
         return _blocked
     try:
@@ -2797,7 +2844,7 @@ async def _exec_send_vacuum(hass: HomeAssistant, args: dict) -> str:
     ctx = actuation.context(hass, entity_id)
     if not ctx["exists"]:
         return json.dumps({"error": f"Entity '{entity_id}' not found"})
-    _blocked = _exposure_block(hass, entity_id)
+    _blocked = _control_block(hass, entity_id)
     if _blocked is not None:
         return _blocked
     # Resolve room -> segment_id (defensive: integrations return the segments
@@ -3056,6 +3103,27 @@ async def _exec_bulk_control(hass: HomeAssistant, args: dict,
     elif action in ("lock",):
         entities = [e for e in entities if (hass.states.get(e) or type("", (), {"state": ""})()).state == "unlocked"]
 
+    # Read-only mode / never-control denylist (#873): the same owner controls
+    # control_device honours, enforced here too so a bulk command can't reach a
+    # device the owner put off-limits. Read-only refuses the whole operation;
+    # the denylist drops just the blocked targets and reports the count (never
+    # silently report success over a filtered-out target).
+    from . import entity_filter
+    if entity_filter.control_read_only(hass):
+        return json.dumps({
+            "success": False, "action": action, "domain": domain,
+            "area": area_name, "count": 0, "total": len(entities),
+            "blocked_by": "read_only",
+            "error": "JARVIS is in read-only mode, so it won't control anything "
+                     "— it can still see and report. Turn off read-only mode in "
+                     "the JARVIS panel (Settings \u2192 Never Control)."})
+    _denied_skipped = 0
+    if entities:
+        _kept = [e for e in entities
+                 if not entity_filter.is_control_blocked(hass, e)]
+        _denied_skipped = len(entities) - len(_kept)
+        entities = _kept
+
     # Opt-in exposure restriction (default off): drop any target the owner hasn't
     # exposed to Assist, so a bulk command can't reach un-opted-in devices. Count
     # what we drop so the result can say plainly why those devices were skipped
@@ -3144,6 +3212,11 @@ async def _exec_bulk_control(hass: HomeAssistant, args: dict,
         result["blocked"] = blocked
         result["note"] = (f"{blocked} protected device(s) not changed in bulk; "
                           f"confirm each individually.")
+    if _denied_skipped:
+        result["denied_skipped"] = _denied_skipped
+        _dnote = (f"{_denied_skipped} device(s) not changed because they are on "
+                  f"JARVIS's never-control list.")
+        result["note"] = (result.get("note", "") + " " + _dnote).strip()
     if _exposure_skipped:
         result["exposure_skipped"] = _exposure_skipped
         _xnote = (f"{_exposure_skipped} device(s) not changed because they are "
@@ -3240,21 +3313,25 @@ async def _exec_execute_plan(hass: HomeAssistant, args: dict) -> str:
                             "ok": False, "error": f"entity '{entity_id}' not found"})
             continue
 
-        # Opt-in exposure restriction (default off): a multi-step plan must not be
-        # a way round "Restrict control to exposed entities" — the same gate that
-        # control_device / bulk_control / run_scene_or_script / press_button apply
-        # via _exposure_block. Without this, a plan could actuate an entity the
-        # owner never exposed to Assist while the restriction was on (security fix,
-        # v9.385.0).
-        _blocked = _exposure_block(hass, entity_id)
+        # Control gate (default off for every part): a multi-step plan must not be
+        # a way round the owner's control settings — read-only mode, the
+        # never-control denylist (#873), and "Restrict control to exposed
+        # entities" — the same gate control_device / bulk_control /
+        # run_scene_or_script / press_button apply via _control_block. Without
+        # this a plan could actuate a denied / un-exposed entity while a setting
+        # was on (the exposure bypass was the v9.385.0 security fix).
+        _blocked = _control_block(hass, entity_id)
         if _blocked is not None:
+            _why = "entity blocked from control"
+            _tag = "control_restriction"
             try:
-                _why = json.loads(_blocked).get("error",
-                                                "entity not exposed to Assist")
+                _ref = json.loads(_blocked)
+                _why = _ref.get("error", _why)
+                _tag = _ref.get("blocked_by", _tag)
             except Exception:  # pragma: no cover - defensive
-                _why = "entity not exposed to Assist"
+                pass
             results.append({"step": i + 1, "description": desc, "ok": False,
-                            "error": _why, "blocked_by": "exposure_restriction"})
+                            "error": _why, "blocked_by": _tag})
             continue
 
         # Authorization gate (v7.41.0): a protected step is confirmed before it

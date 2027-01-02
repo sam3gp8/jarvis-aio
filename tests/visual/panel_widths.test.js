@@ -200,6 +200,64 @@ async function measureSettingsPicker(browser, w) {
   return { m, errs };
 }
 
+// 9.386.0 — the "Never Control" card (block-control denylist + read-only mode).
+// A new full-width settings card with a read-only toggle and three chip pickers.
+// Render the real Settings page at phone width and assert the read-only toggle
+// and the denylist pickers render on-screen and the page does not scroll
+// sideways (the card must lay out like the Excluded Entities card it mirrors).
+async function measureControlRestrictions(browser, w) {
+  const context = await browser.newContext({ viewport: { width: w, height: 1400 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const errs = [];
+  page.on("pageerror", (e) => errs.push(String(e)));
+  await page.setContent("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body></body></html>");
+  await page.addScriptTag({ path: FIXTURE });
+  await page.addScriptTag({ path: PANEL });
+
+  await page.evaluate(async () => {
+    const el = document.createElement("jarvis-panel");
+    document.body.appendChild(el);
+    el.hass = window.__JARVIS_PANEL_FIXTURE__.makeHass();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 5000) {
+      const sr = el.shadowRoot;
+      if (sr && sr.querySelector(".masthead")) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    el._currentTab = "settings";
+    el._render();
+    const t1 = Date.now();
+    while (Date.now() - t1 < 5000) {
+      if (el.shadowRoot && el.shadowRoot.querySelector('[data-cfg-key="control_read_only"]')) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("Never Control card did not render within 5s");
+  });
+
+  const m = await page.evaluate(() => {
+    const el = document.querySelector("jarvis-panel");
+    const sr = el.shadowRoot;
+    const toggle = sr.querySelector('[data-cfg-key="control_read_only"]');
+    for (let n = toggle; n && n !== sr; n = n.parentElement) {
+      if (n.style && n.style.display === "none") n.style.display = "";
+    }
+    void document.documentElement.scrollWidth; // force layout
+    const b = toggle ? toggle.getBoundingClientRect() : null;
+    return {
+      innerWidth: window.innerWidth,
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+      hasEnt: !!sr.querySelector('#bc-ent-input'),
+      hasDom: !!sr.querySelector('#bc-dom-input'),
+      hasLab: !!sr.querySelector('#bc-lab-input'),
+      toggle: b ? { x: b.x, right: b.right, w: b.width, h: b.height } : null,
+    };
+  });
+
+  await context.close();
+  return { m, errs };
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ["--no-sandbox"] });
   try {
@@ -244,6 +302,19 @@ async function measureSettingsPicker(browser, w) {
       `exclude picker stacks full-width in its row (picker w ${s.pick?.w?.toFixed(0)} ≥ 60% of row ${s.rowW?.toFixed(0)})`);
     check(s.docScroll <= s.docClient + 1,
       `settings page does not overflow sideways at 360px (scrollWidth ${s.docScroll} ≤ clientWidth ${s.docClient} + 1)`);
+
+    // 9.386.0 — "Never Control" card (denylist + read-only) fits at phone width.
+    console.log(`\n[settings Never Control card — 360px]`);
+    const { m: nc, errs: ncerrs } = await measureControlRestrictions(browser, 360);
+    check(ncerrs.length === 0, `no uncaught page errors (${ncerrs.join("; ") || "none"})`);
+    check(nc.hasEnt && nc.hasDom && nc.hasLab,
+      `block-control entity/domain/label pickers present (${nc.hasEnt}, ${nc.hasDom}, ${nc.hasLab})`);
+    check(!!nc.toggle && nc.toggle.w > 0 && nc.toggle.h > 0,
+      `read-only toggle rendered with a non-zero box (w ${nc.toggle?.w?.toFixed(0)}, h ${nc.toggle?.h?.toFixed(0)})`);
+    check(!!nc.toggle && nc.toggle.x >= -1 && nc.toggle.right <= nc.innerWidth + 1,
+      `read-only toggle on-screen, not clipped (right ${nc.toggle?.right?.toFixed(0)} ≤ ${nc.innerWidth})`);
+    check(nc.docScroll <= nc.docClient + 1,
+      `settings page does not overflow sideways with the card at 360px (scrollWidth ${nc.docScroll} ≤ clientWidth ${nc.docClient} + 1)`);
   } finally {
     await browser.close();
   }

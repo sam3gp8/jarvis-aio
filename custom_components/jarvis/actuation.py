@@ -880,7 +880,7 @@ async def execute_actuator(hass, *, capability: str, entity_id: str,
                            domain: str, service: str, data: dict,
                            action: str = "", areq=None,
                            area: Optional[str] = None, verify=None,
-                           blocking: bool = True):
+                           blocking: bool = True, safety: bool = False):
     """MCU Phase H (H1) — the **universal actuator seam**.
 
     One authoritative place every consequential actuation converges on, composing
@@ -901,9 +901,35 @@ async def execute_actuator(hass, *, capability: str, entity_id: str,
       True (control_device's verify-after-act semantics); bulk/fan-out callers
       pass False for fire-and-forget across many targets (no per-target verify).
 
+    - ``safety`` — when True this is a SAFETY/securing actuation
+      (``execute_safety_actuator``), which must never be held by a discretionary
+      setting, so the read-only / never-control gate below is skipped. Every
+      discretionary caller leaves it False.
+
     Returns ``(ok: bool, detail: str)``; a failed/blocked plan yields
     ``(False, detail)`` — the same error contract the inline path produced. Never
     raises for control flow."""
+    # Block-control denylist + read-only mode (discussion #873). This is the one
+    # seam every *discretionary* actuation converges on — the agent tools, the
+    # local fast-path, follow-me, autonomy, scenes/routines and display casting —
+    # so enforcing here closes every non-tool path in one place. The agent tools
+    # also check at their own entry for a typed refusal; a tool-level refusal
+    # returns before reaching here, so there is no double work. SAFETY actions
+    # pass ``safety=True`` and are never gated (fail toward protection).
+    if not safety:
+        try:
+            from . import entity_filter
+            _why = entity_filter.control_block_reason(hass, entity_id)
+        except Exception:   # pragma: no cover - defensive; never brick actuation
+            _why = None
+        if _why:
+            try:
+                from .websocket import jarvis_log
+                jarvis_log("ACTUATOR", f"control blocked — {entity_id}: {_why}")
+            except Exception:
+                pass
+            return False, _why
+
     from .kernel import plan as _kplan
     kp = _kplan.Plan(
         goal=(f"{action} {entity_id}".strip() or capability),
@@ -1023,7 +1049,7 @@ async def execute_safety_actuator(hass, *, capability: str, entity_id: str,
             hass, capability=capability, entity_id=entity_id, domain=domain,
             service=service, data=svc_data, action=action, areq=areq,
             verify=(lambda: _safety_verify(hass, areq, entity_id, service)),
-            blocking=True)
+            blocking=True, safety=True)
         if ok:
             return True
         _LOGGER.warning(

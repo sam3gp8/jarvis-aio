@@ -1,3 +1,17 @@
+## [9.386.0] — Never-control denylist + one-switch read-only mode
+
+### Added
+
+- **"Never Control" — a true block-control denylist (discussion #873).** A new Settings card (Settings → Safety → **Never Control**) lets you list entities, whole domains, or Home Assistant labels that JARVIS must **never actuate**. It is the control-side mirror of *Excluded Entities*: a blocked device stays **fully visible** — JARVIS still sees it, reports on it and answers questions about it — but it will never be turned on/off, pressed, sent a vacuum, swept up in a bulk command, or reached through a plan, scene or routine. This is separate from the awareness exclusions and from the exposure allowlist (*Restrict control to exposed entities*); that one is an allowlist that fails open, this is an explicit denylist. Default empty, so nothing changes until you add something.
+
+  Matching is the same three-way model as the exclusions (entity id / domain / label, by label id **or** human name). Scope note from #873: an allowed scene or script still runs its **own** internal actions through Home Assistant (HA executes them, not JARVIS), so to guarantee a device is never touched *even via a script*, add the **device** to the denylist, not just the script.
+
+- **Read-only mode — one switch.** A single toggle on the same card puts JARVIS in observe-only mode: every discretionary actuation is refused — turn-on/off, button presses, scenes, routines, follow-me and autonomous actions — while speech, notifications and the panel HUD keep working. Default **off**.
+
+  **Safety is never held.** Both controls are enforced at the one universal actuator seam every discretionary path converges on (the agent's control/press/vacuum/bulk/scene tools, the local fast-path, follow-me, autonomy and routines), plus multi-step plans. Securing actions — an intrusion lockdown or a nighttime lock-up — deliberately **bypass** both, so a discretionary setting can never hold a safety response.
+
+- **Regression coverage** (`tests/unit/test_control_denylist.py`, 24 cases): the core predicate (entity/domain/label + default-off), read-only, the awareness/control separation, every agent actuating path, the seam itself, and — pinned explicitly — that a securing action still fires while read-only is on and the lock is on the denylist.
+
 ## [9.385.0] — Security: "Restrict control to exposed entities" now covers plans and scenes
 
 ### Fixed (security)
