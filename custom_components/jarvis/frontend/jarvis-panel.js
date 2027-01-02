@@ -4941,9 +4941,39 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
   // render as their own full-width Settings panels (grouped by theme) instead.
   // Pure relocation: identical markup, data-cfg-keys and delegated wiring, no
   // behaviour change — only where in the DOM the rows live.
+  // Presence & Sleep (user-chosen state bindings). Optional, UI-exposed owner
+  // control over what "someone is home" and "asleep / awake" mean — instead of
+  // relying only on person.* tracking and the bedroom-occupancy-in-quiet-hours
+  // heuristic. Leaving a picker empty keeps the current automatic behaviour; a
+  // chosen entity only counts when it is in a definite on/home state. Saved as
+  // entity lists via the shared multi-picker (data-mkey), so the generic list
+  // save/readback handles them.
+  _presenceSleepRows(cfg) {
+    const c = cfg || {};
+    return `
+      <div class="cfg-row">
+        <label>"Someone is home" entities <span class="mode-bind-sub">optional — when any of these reads home/on, JARVIS treats the house as occupied (in addition to your people). Empty = use person tracking only. A door/window opening while one of these is on is never treated as an intruder, and the empty-house lights-off sweep won't run around you.</span></label>
+        ${this._renderEntityMulti('presence_home_entities', c.presence_home_entities, { placeholder: 'type to find an entity (e.g. an input_boolean, occupancy sensor, or person)\u2026' })}
+      </div>
+      <div class="cfg-row">
+        <label>"Asleep" entities <span class="mode-bind-sub">optional — when any of these reads on/asleep, JARVIS treats you as asleep (overrides the occupancy/quiet-hours guess). Empty = use the automatic guess. Good for a bed or sleep-tracker sensor.</span></label>
+        ${this._renderEntityMulti('sleep_asleep_entities', c.sleep_asleep_entities, { placeholder: 'type to find a bed / sleep entity\u2026' })}
+      </div>
+      <div class="cfg-row">
+        <label>"Awake" entities <span class="mode-bind-sub">optional — when any of these reads on/awake, JARVIS treats you as awake even during quiet hours with a bedroom occupied. Empty = use the automatic guess. Good for an "I'm up" input_boolean. (If both an asleep and an awake entity are on at once, asleep wins.)</span></label>
+        ${this._renderEntityMulti('sleep_awake_entities', c.sleep_awake_entities, { placeholder: 'type to find an "I\\u2019m up" entity\u2026' })}
+      </div>`;
+  }
+
   _featurePanels(cfg) {
     const c = cfg || {};
     return `
+      <div class="panel feature-panel">
+        <div class="head"><span>Presence &amp; Sleep</span><span class="side">STATE</span></div>
+        <div class="toggle-list">
+          ${this._presenceSleepRows(c)}
+        </div>
+      </div>
       <div class="panel feature-panel">
         <div class="head"><span>Conversation</span><span class="side">CHAT</span></div>
         <div class="toggle-list">
@@ -13208,6 +13238,9 @@ ${this._renderExcludedEntities(d)}
       "Awareness": "cameras",
       "Devices": "home",
       "3D Weather": "home",
+      // Presence & sleep state bindings sit with the other presence/learning
+      // awareness controls ("Anticipation & Presence" is already learning).
+      "Presence & Sleep": "learning",
     };
     // Inline stroke icons per sub-section (stroke:currentColor so they inherit
     // the button's active/hover colour). floorplan/governance have no grid cards

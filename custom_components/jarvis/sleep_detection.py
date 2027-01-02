@@ -48,6 +48,59 @@ def clear_nap() -> None:
     _LOGGER.info("JARVIS: manual nap cleared")
 
 
+# ── User-bound asleep / awake signals (panel: Presence & Sleep) ───────────────
+# Let a user explicitly anchor the sleep state to entities of their own choosing
+# — a bed/sleep sensor, an "I'm up" input_boolean, a sleep-mode scene helper —
+# instead of relying only on the bedroom-occupancy-during-quiet-hours heuristic.
+# This is the owner's explicit control asked for in the multi-user + "all options
+# in UI" rules, and the fix for "JARVIS thinks I'm asleep while I'm up" (and the
+# reverse): bind the entity that proves the state and it wins.
+#
+# FAIL-SAFE: a bound entity counts only in a DEFINITE on state — unknown /
+# unavailable / missing never counts, so a dead sensor can't pin you "asleep"
+# (over-suppressing everything) or falsely "awake". Empty lists (the default)
+# are a no-op, so nothing changes for users who configure nothing. When BOTH an
+# asleep and an awake entity are active at once (a config contradiction), the
+# asleep binding wins — a dedicated bed/sleep sensor is stronger evidence than a
+# transient "awake" proxy, and it is the safer tie-break for quiet delivery.
+_ASLEEP_ON_STATES = ("on", "true", "1", "asleep", "sleeping", "in_bed", "in bed",
+                     "deep", "rem", "light_sleep", "light sleep", "detected")
+_AWAKE_ON_STATES = ("on", "true", "1", "awake", "up", "active")
+
+
+def _bound_entities(key: str) -> list[str]:
+    """Read a config list of entity_ids (panel saves a JSON list; a legacy comma
+    string is tolerated). Never raises."""
+    try:
+        from . import jarvis_config
+        v = jarvis_config.get(key, []) or []
+    except Exception:
+        return []
+    if isinstance(v, str):
+        v = [x.strip() for x in v.split(",")]
+    if not isinstance(v, (list, tuple, set)):
+        return []
+    return [str(e).strip() for e in v if str(e).strip()]
+
+
+def _first_entity_on(hass, entity_ids: Iterable[str], on_states: tuple) -> Optional[str]:
+    """Return the first bound entity that is in a DEFINITE on state, else None.
+    Unknown/unavailable/missing are skipped (never a signal). Never raises."""
+    try:
+        for eid in entity_ids:
+            st = hass.states.get(eid)
+            if st is None:
+                continue
+            raw = str(st.state or "").strip().lower()
+            if raw in ("", "unknown", "unavailable", "none"):
+                continue
+            if raw in on_states:
+                return eid
+    except Exception:
+        return None
+    return None
+
+
 def _in_quiet_hours(quiet_start: str, quiet_end: str) -> bool:
     """Check if current local time is within the configured quiet window.
     Handles windows that cross midnight (e.g. 22:00 → 07:00)."""
@@ -86,6 +139,19 @@ def is_sleeping(
             minutes_left = (_NAP_UNTIL - dt_util.utcnow()).total_seconds() / 60
             return True, f"manual nap ({minutes_left:.0f}min remaining)"
         _NAP_UNTIL = None
+
+    # User-bound asleep / awake entities (panel: Presence & Sleep). Explicit owner
+    # config beats both the wearable auto-discovery and the occupancy heuristic.
+    # asleep wins over awake on a simultaneous (contradictory) hit — see the note
+    # on _ASLEEP_ON_STATES above. No-op when neither list is configured.
+    asleep_hit = _first_entity_on(hass, _bound_entities("sleep_asleep_entities"),
+                                  _ASLEEP_ON_STATES)
+    if asleep_hit:
+        return True, f"bound asleep entity ({asleep_hit})"
+    awake_hit = _first_entity_on(hass, _bound_entities("sleep_awake_entities"),
+                                 _AWAKE_ON_STATES)
+    if awake_hit:
+        return False, f"bound awake entity ({awake_hit})"
 
     # Wearable sleep signal (v6.63.0) — if a biometric sleep entity is present
     # and enabled, it's stronger evidence than bedroom occupancy. Opt-in; returns
