@@ -17529,7 +17529,7 @@ ${this._renderControlRestrictions(d)}
     body.querySelectorAll("[data-faces-add]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("add_resident", el.getAttribute("data-faces-add"))));
     body.querySelectorAll("[data-faces-guest]").forEach(el =>
-      el.addEventListener("click", () => this._facesAction("set_guest", el.getAttribute("data-faces-guest"), "")));
+      el.addEventListener("click", () => this._promoteToGuest(el.closest(".faces-card"), el.getAttribute("data-faces-guest"))));
     body.querySelectorAll("[data-faces-dismiss]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("dismiss_recent", el.getAttribute("data-faces-dismiss"), undefined, { camera_entity: el.getAttribute("data-faces-dismiss-cam") })) );
     body.querySelectorAll("[data-faces-remove]").forEach(el =>
@@ -17726,6 +17726,24 @@ ${this._renderControlRestrictions(d)}
     } catch (err) {
       this._toast(`✗ ${err?.message || err}`, "err");
     }
+  }
+
+  // Promote a Recently-Seen sighting to a known guest (#549): enroll the
+  // frame shown on the card as their training photo first, so the new guest
+  // card shows this sighting instead of a bare initial — then save the
+  // roster entry. Without the enroll step the guest appears photo-less.
+  async _promoteToGuest(cardEl, name) {
+    if (!name || !this._hass) return;
+    try {
+      const image = await this._captureFaceImage(cardEl);
+      if (image) {
+        const msg = { type: "jarvis/faces", action: "set_reference", name, image };
+        if (cardEl?.dataset?.cam) msg.camera_entity = cardEl.dataset.cam;
+        await this._hass.callWS(msg);
+        if (this._faceRefs) delete this._faceRefs[name];
+      }
+    } catch (_) { /* roster entry below still applies */ }
+    await this._facesAction("set_guest", name, "");
   }
 
   // Snapshot-from-camera-now (#140): grab a fresh frame off the chosen camera

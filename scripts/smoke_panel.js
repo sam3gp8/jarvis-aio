@@ -1494,10 +1494,11 @@ setTimeout(async () => {
   );
 
   // ── Recently Seen: +Guest promotion + dismiss a sighting ──
-  let _guestPromoteCall = null, _dismissCall = null;
+  let _guestPromoteCall = null, _guestEnrollCall = null, _dismissCall = null;
   const _origCallWSrg = el._hass.callWS.bind(el._hass);
   el._hass.callWS = async (m) => {
     if (m && m.type === "jarvis/faces" && m.action === "set_guest" && m.name === "Quentin") _guestPromoteCall = m;
+    if (m && m.type === "jarvis/faces" && m.action === "set_reference" && m.name === "Quentin") _guestEnrollCall = m;
     if (m && m.type === "jarvis/faces" && m.action === "dismiss_recent") _dismissCall = m;
     return _origCallWSrg(m);
   };
@@ -1509,6 +1510,8 @@ setTimeout(async () => {
   checks.push(
     ["recently-seen offers +Guest alongside +Resident (Quentin)",
       /data-faces-guest="Quentin"/.test(_facesBody) && !!_guestPromoteCall && _guestPromoteCall.name === "Quentin"],
+    ["+Guest enrolls the sighting's frame as the guest's training photo",
+      !!_guestEnrollCall && /^data:image\//.test(String(_guestEnrollCall.image || "")) && _guestEnrollCall.camera_entity === "camera.front"],
     ["dismissing a sighting sends dismiss_recent with its camera",
       !!_dismissCall && _dismissCall.name === "Quentin" && _dismissCall.camera_entity === "camera.front"],
   );
