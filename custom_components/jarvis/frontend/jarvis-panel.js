@@ -17401,10 +17401,10 @@ ${this._renderExcludedEntities(d)}
     } else {
       html += `<div class="mmwave-empty">No known guests yet. Add a recurring friend or visitor your camera recognizes, with a note on how JARVIS should treat them (e.g. &ldquo;best friend, fine to be here alone&rdquo;, &ldquo;don't disturb&rdquo;, &ldquo;let me know when he arrives&rdquo;).</div>`;
     }
+    // Adding a guest opens a small modal (name + note), so the section
+    // itself stays photo-cards only (#922).
     html += `<div class="guest-add-row">
-      <input id="guest-add-name" class="cfg-text" type="text" placeholder="Name (as your camera recognizes them)">
-      <input id="guest-add-note" class="cfg-text" type="text" placeholder="Note (optional)">
-      <button id="guest-add-btn" class="guest-btn">Add guest</button>
+      <button id="guest-add-btn" class="guest-btn">＋ Add guest</button>
     </div>`;
     html += `</div>`;
 
@@ -17470,22 +17470,8 @@ ${this._renderExcludedEntities(d)}
       el.addEventListener("click", () => this._facesAction("add_resident", el.getAttribute("data-faces-add"))));
     body.querySelectorAll("[data-faces-remove]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("remove_resident", el.getAttribute("data-faces-remove"))));
-    // #549 known guests: save the edited note, remove, or add a new one.
-    body.querySelectorAll("[data-guest-save]").forEach(el =>
-      el.addEventListener("click", () => {
-        const card = el.closest(".guest-card");
-        const inp = card ? card.querySelector(".guest-note") : null;
-        this._facesAction("set_guest", el.getAttribute("data-guest-save"), inp ? inp.value : "");
-      }));
-    body.querySelectorAll(".guest-note").forEach(inp =>
-      inp.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter") return;
-        const card = inp.closest(".guest-card");
-        const btn = card && card.querySelector("[data-guest-save]");
-        if (btn) btn.click();
-      }));
-    body.querySelectorAll("[data-guest-remove]").forEach(el =>
-      el.addEventListener("click", () => this._facesAction("remove_guest", el.getAttribute("data-guest-remove"))));
+    // Guests are edited only inside the gallery modal now (#922): note and
+    // remove live there, so the section has no per-card action bindings.
     // #717: remove just a guest's reference photo (keep the guest + note).
     body.querySelectorAll("[data-guest-refdel]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("remove_reference", el.getAttribute("data-guest-refdel"))));
@@ -17498,21 +17484,7 @@ ${this._renderExcludedEntities(d)}
         this._facesReassign(from, to);
       });
     }
-    {
-      const gAddBtn = body.querySelector("#guest-add-btn");
-      const gName = body.querySelector("#guest-add-name");
-      const gNote = body.querySelector("#guest-add-note");
-      const addGuest = () => {
-        const nm = (gName?.value || "").trim();
-        if (!nm) return;
-        this._facesAction("set_guest", nm, gNote?.value || "");
-        if (gName) gName.value = "";
-        if (gNote) gNote.value = "";
-      };
-      gAddBtn?.addEventListener("click", addGuest);
-      gName?.addEventListener("keydown", e => { if (e.key === "Enter") addGuest(); });
-      gNote?.addEventListener("keydown", e => { if (e.key === "Enter") addGuest(); });
-    }
+    body.querySelector("#guest-add-btn")?.addEventListener("click", () => this._openAddGuestModal());
     // Privacy toggle: whether guest notes are shared with the agent context.
     const gNotesToggle = body.querySelector("[data-guest-notes-toggle]");
     gNotesToggle?.addEventListener("click", async () => {
@@ -18028,6 +18000,45 @@ ${this._renderExcludedEntities(d)}
     } catch (err) { this._toast(`✗ ${err?.message || err}`, "err"); }
   }
 
+  // Add a known guest (#549): a small modal in the gallery-modal style, so
+  // the guests section itself stays photo-cards only. Name as the camera
+  // recognizes them, plus the optional note on how JARVIS should treat them.
+  _openAddGuestModal() {
+    if (!this._hass || !this.shadowRoot) return;
+    let ov = this.shadowRoot.getElementById("faces-add-guest-modal");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "faces-add-guest-modal";
+      ov.className = "faces-gallery-modal";
+      ov._close = () => { ov.style.display = "none"; ov.innerHTML = ""; document.removeEventListener("keydown", ov._onKey); };
+      ov._onKey = (e) => { if (e.key === "Escape") ov._close(); };
+      ov.addEventListener("click", (e) => { if (e.target === ov) ov._close(); });
+      this.shadowRoot.appendChild(ov);
+    }
+    ov.innerHTML = `<div class="faces-add-guest-panel" role="dialog" aria-label="Add a known guest">
+      <div class="faces-gal-title"><span class="faces-gal-kicker">◉ KNOWN GUEST</span><span class="faces-gal-name">Add guest</span></div>
+      <label class="faces-add-guest-label">Name<input id="guest-add-name" class="faces-label-input faces-add-guest-input" type="text" placeholder="Name (as your camera recognizes them)"></label>
+      <label class="faces-add-guest-label">Note (optional)<input id="guest-add-note" class="faces-label-input faces-add-guest-input" type="text" placeholder="e.g. best friend; fine here alone; tell me when he arrives"></label>
+      <div class="faces-add-guest-actions">
+        <button class="faces-gal-btn faces-gal-btn-accent" data-add-guest-go>Add guest</button>
+        <button class="faces-gal-btn" data-add-guest-cancel>Cancel</button>
+      </div>
+    </div>`;
+    ov.style.display = "flex";
+    document.addEventListener("keydown", ov._onKey);
+    const submit = async () => {
+      const nm = (ov.querySelector("#guest-add-name")?.value || "").trim();
+      if (!nm) { ov.querySelector("#guest-add-name")?.focus(); return; }
+      await this._facesAction("set_guest", nm, ov.querySelector("#guest-add-note")?.value || "");
+      ov._close();
+    };
+    ov.querySelector("[data-add-guest-go]")?.addEventListener("click", submit);
+    ov.querySelector("[data-add-guest-cancel]")?.addEventListener("click", () => ov._close());
+    ov.querySelectorAll(".faces-add-guest-input").forEach(inp =>
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); }));
+    ov.querySelector("#guest-add-name")?.focus();
+  }
+
   // Map a recognition source to a short provenance label for a face card.
   // LLM guesses carry their own "LLM GUESS" badge, so they get no source chip.
   _faceSourceLabel(source) {
@@ -18054,19 +18065,13 @@ ${this._renderExcludedEntities(d)}
       : has_ref
         ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
         : `<div class="faces-thumb-ph">${initial}</div>`;
-    // Photo + name + note only: every photo function (upload, gallery,
-    // delete, remove) lives in the gallery modal, like residents (#922).
+    // Photo + name + stats only: every function — photo controls, note,
+    // remove — lives in the gallery modal, exactly like residents (#922).
     const stats = nImg > 0 ? `📷 ${nImg} photo${nImg === 1 ? "" : "s"}` : "no photo yet";
     return `<div class="faces-card guest-card">
       <div class="faces-thumb" data-faces-gallery="${this._esc(name)}" title="Open training gallery">${thumb}<span class="faces-badge guest">GUEST</span></div>
       <div class="faces-card-name">${safe}</div>
       <div class="faces-card-stats">${stats}</div>
-      <div class="faces-card-actions">
-        <div class="guest-card-note">
-          <input class="guest-note" type="text" data-guest-note="${this._esc(name)}" value="${this._esc(note || "")}" placeholder="Note — e.g. best friend; fine here alone">
-          <button class="faces-ref" data-guest-save="${this._esc(name)}">Save</button>
-        </div>
-      </div>
     </div>`;
   }
 
@@ -21464,7 +21469,12 @@ ${this._renderExcludedEntities(d)}
   .faces-reassign-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
   .faces-reassign-row input { flex: 1; min-width: 0; }
   .faces-reassign-arrow { color: var(--text-dim); font-weight: 700; }
-  .guest-add-row { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; }
+  .guest-add-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 10px 0 2px; }
+  /* Add-guest modal (#922): same shell as the gallery modal, narrow panel. */
+  .faces-add-guest-panel { width: min(420px, 94vw); background: var(--bg-elev, rgba(14, 24, 44, .9)); border: 1px solid var(--line-hot, rgba(0,242,254,.35)); border-radius: var(--radius-lg, 12px); box-shadow: 0 16px 56px rgba(0,0,0,.65); padding: 16px; color: var(--text, #e2e8f0); }
+  .faces-add-guest-label { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-size: 12px; color: var(--text-dim, #64748b); }
+  .faces-add-guest-label input { width: 100%; box-sizing: border-box; }
+  .faces-add-guest-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
   .guest-add-row #guest-add-name { width: 38%; }
   .guest-add-row #guest-add-note { flex: 1; min-width: 0; }
   .guest-btn { white-space: nowrap; cursor: pointer; }
