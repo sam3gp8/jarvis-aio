@@ -473,12 +473,34 @@ def _restrict(entities, allow: set) -> list:
         return list(entities)
 
 
+def _follow_exclude_lights() -> set:
+    """Lights the owner has EXCLUDED from follow-you (``follow_exclude_lights``).
+    Presence-follow never turns one of these ON when a resident enters a room, and
+    never turns one OFF in the per-room vacate / clear-room sweeps — the house just
+    leaves them to you as you move between rooms (the living-room ceiling light that
+    is too bright over the TV, say). They stay fully controllable on command: the
+    agent and local-engine control paths don't consult this, so "turn on/off the
+    ceiling light" still works. The leave-home all-off (:func:`_all_lights_on`) is a
+    separate safety behaviour and still applies, so leaving the house turns
+    everything off. An empty / absent value excludes nothing (the default). Accepts a
+    bare string or a list. Never raises."""
+    return _follow_allowlist("follow_exclude_lights")
+
+
 def _follow_lights_in_room(hass, room) -> list:
-    """``light.*`` in ``room`` the owner has allowed for follow-you (all of them
-    when no light allowlist is set)."""
+    """``light.*`` in ``room`` that follow-you may act on: every light in the room,
+    or — when the owner set a ``follow_lights`` allowlist — only those, and in either
+    case MINUS any light on the ``follow_exclude_lights`` list (which presence-follow
+    leaves alone, never turning it on as you enter or off as you leave). This is the
+    single gate for the arrive (turn-on) and per-room vacate (turn-off) halves, so an
+    excluded light is untouched by both while staying controllable on command."""
     from . import audio_routing
-    return _restrict(audio_routing.lights_in_room(hass, room),
-                     _follow_allowlist("follow_lights"))
+    lights = _restrict(audio_routing.lights_in_room(hass, room),
+                       _follow_allowlist("follow_lights"))
+    excl = _follow_exclude_lights()
+    if excl:
+        return [e for e in lights if e not in excl]
+    return lights
 
 
 def _follow_speakers_in_room(hass, room) -> list:

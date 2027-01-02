@@ -135,6 +135,71 @@ async function measureOverflowClip(browser, w) {
   return { m, errs };
 }
 
+// Follow-you light pickers (9.382.0): the Settings follow-you section gained three
+// entity multi-pickers (lights that follow you / speakers / lights to EXCLUDE from
+// follow). An entity multi-picker is full-width and must stack (label above the
+// picker) at phone width rather than spill past the viewport. Render the real
+// Settings page at 360px and assert the exclude picker is on-screen and the page
+// does not scroll sideways.
+async function measureSettingsPicker(browser, w) {
+  const context = await browser.newContext({ viewport: { width: w, height: 1400 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const errs = [];
+  page.on("pageerror", (e) => errs.push(String(e)));
+  await page.setContent("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body></body></html>");
+  await page.addScriptTag({ path: FIXTURE });
+  await page.addScriptTag({ path: PANEL });
+
+  await page.evaluate(async () => {
+    const el = document.createElement("jarvis-panel");
+    document.body.appendChild(el);
+    el.hass = window.__JARVIS_PANEL_FIXTURE__.makeHass();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 5000) {
+      const sr = el.shadowRoot;
+      if (sr && sr.querySelector(".masthead")) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    el._currentTab = "settings";   // switch to Settings and re-render into the shadow DOM
+    el._render();
+    const t1 = Date.now();
+    while (Date.now() - t1 < 5000) {
+      if (el.shadowRoot && el.shadowRoot.querySelector('.jx-emulti[data-mkey="follow_exclude_lights"]')) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("settings follow-you exclude picker did not render within 5s");
+  });
+
+  const m = await page.evaluate(() => {
+    const el = document.querySelector("jarvis-panel");
+    const sr = el.shadowRoot;
+    const pick = sr.querySelector('.jx-emulti[data-mkey="follow_exclude_lights"]');
+    // The follow-you panel lives in a settings sub-section that is display:none
+    // unless it's the active sub-tab. Unhide the picker's ancestors so we measure
+    // its real layout (the horizontal invariants are what matter, whatever the tab).
+    for (let n = pick; n && n !== sr; n = n.parentElement) {
+      if (n.style && n.style.display === "none") n.style.display = "";
+    }
+    void document.documentElement.scrollWidth; // force layout
+    const row = pick ? pick.closest(".cfg-row") : null;
+    const b = pick ? pick.getBoundingClientRect() : null;
+    const rb = row ? row.getBoundingClientRect() : null;
+    return {
+      innerWidth: window.innerWidth,
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+      hasFollowLights: !!sr.querySelector('.jx-emulti[data-mkey="follow_lights"]'),
+      hasFollowSpeakers: !!sr.querySelector('.jx-emulti[data-mkey="follow_speakers"]'),
+      pick: b ? { x: b.x, right: b.right, w: b.width, h: b.height } : null,
+      // stacked full-width: the picker occupies most of its row's width
+      rowW: rb ? rb.width : 0,
+    };
+  });
+
+  await context.close();
+  return { m, errs };
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ["--no-sandbox"] });
   try {
@@ -164,6 +229,21 @@ async function measureOverflowClip(browser, w) {
       `.app clips horizontal overflow at 800px (overflow-x: ${c.appOverflowX})`);
     check(c.docScroll <= c.docClient + 1,
       `stray wide child does not push the page sideways (scrollWidth ${c.docScroll} ≤ clientWidth ${c.docClient} + 1)`);
+
+    // 9.382.0 — follow-you light/speaker/exclude pickers fit at phone width.
+    console.log(`\n[settings follow-you pickers — 360px]`);
+    const { m: s, errs: serrs } = await measureSettingsPicker(browser, 360);
+    check(serrs.length === 0, `no uncaught page errors (${serrs.join("; ") || "none"})`);
+    check(s.hasFollowLights && s.hasFollowSpeakers,
+      `follow_lights + follow_speakers pickers present in the panel (${s.hasFollowLights}, ${s.hasFollowSpeakers})`);
+    check(!!s.pick && s.pick.w > 0 && s.pick.h > 0,
+      `follow_exclude_lights picker rendered with a non-zero box (w ${s.pick?.w?.toFixed(0)}, h ${s.pick?.h?.toFixed(0)})`);
+    check(!!s.pick && s.pick.x >= -1 && s.pick.right <= s.innerWidth + 1,
+      `exclude picker on-screen, not clipped (x ${s.pick?.x?.toFixed(0)}, right ${s.pick?.right?.toFixed(0)} ≤ ${s.innerWidth})`);
+    check(!!s.pick && s.pick.w >= s.rowW * 0.6,
+      `exclude picker stacks full-width in its row (picker w ${s.pick?.w?.toFixed(0)} ≥ 60% of row ${s.rowW?.toFixed(0)})`);
+    check(s.docScroll <= s.docClient + 1,
+      `settings page does not overflow sideways at 360px (scrollWidth ${s.docScroll} ≤ clientWidth ${s.docClient} + 1)`);
   } finally {
     await browser.close();
   }

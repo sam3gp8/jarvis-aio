@@ -276,11 +276,13 @@
         "description": "選擇「房屋跟隨您」可使用的燈光和揚聲器。留空欄位則使用每個房間的所有燈光/揚聲器（預設）。這控制您進入時開啟房間燈光、媒體隨您移動、離開時關閉房間燈光，以及所有人都離開家時關閉燈光。",
         "data": {
           "follow_lights": "跟隨您的燈光可控制",
-          "follow_speakers": "跟隨您的揚聲器可用"
+          "follow_speakers": "跟隨您的揚聲器可用",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "空 = 房間所有燈光。否則僅開啟/關閉這些。",
-          "follow_speakers": "空 = 房間所有揚聲器。否則您的媒體僅移動到這些。"
+          "follow_speakers": "空 = 房間所有揚聲器。否則您的媒體僅移動到這些。",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

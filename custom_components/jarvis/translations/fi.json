@@ -276,11 +276,13 @@
         "description": "Valitse, mitkä valot ja kaiuttimet \"talon seuraa sinua\" voivat käyttää. Jätä kenttä tyhjäksi käyttääksesi jokaisen huoneen valon/kaiuttimen (oletus). Tämä säätelee huoneen valojen kytkemistä päälle sisäänkäyntiäsi, median siirtämistä sinun mukana, huoneen valojen sammuttamista poistumisen jälkeen ja valojen sammuttamista, kun kaikki poistuvat kotiin.",
         "data": {
           "follow_lights": "Seuraavat valot voi ohjata",
-          "follow_speakers": "Seuraavat kaiuttimet voivat käyttää"
+          "follow_speakers": "Seuraavat kaiuttimet voivat käyttää",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Tyhjä = jokainen huoneen valo. Muuten vain nämä kytketään päälle/pois.",
-          "follow_speakers": "Tyhjä = jokainen huoneen kaiutin. Muuten mediaasi siirtyy vain näihin."
+          "follow_speakers": "Tyhjä = jokainen huoneen kaiutin. Muuten mediaasi siirtyy vain näihin.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

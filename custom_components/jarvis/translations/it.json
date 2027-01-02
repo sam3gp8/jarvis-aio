@@ -276,11 +276,13 @@
         "description": "Scegliere quali luci e altoparlanti \"la casa la segue\" possono utilizzare. Lasciare un campo vuoto per usare ogni luce/altoparlante in ogni stanza (predefinito). Questo governa l'accensione delle luci di una stanza all'ingresso, il movimento dei Suoi media con Lei, lo spegnimento delle luci di una stanza una volta che Lei la lascia e lo spegnimento delle luci quando tutti lasciano casa.",
         "data": {
           "follow_lights": "Luci che la seguono può controllare",
-          "follow_speakers": "Altoparlanti che la seguono può usare"
+          "follow_speakers": "Altoparlanti che la seguono può usare",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Vuoto = ogni luce nella stanza. Altrimenti solo queste vengono accese/spente.",
-          "follow_speakers": "Vuoto = ogni altoparlante nella stanza. Altrimenti i Suoi media si spostano solo su questi."
+          "follow_speakers": "Vuoto = ogni altoparlante nella stanza. Altrimenti i Suoi media si spostano solo su questi.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

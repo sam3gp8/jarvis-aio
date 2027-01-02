@@ -946,6 +946,9 @@ async def ws_get_panel_data(
                 # room). Surfaced so the panel control reflects the owner's picks.
                 "follow_lights": list(_runtime_opt(hass, entry, "follow_lights", []) or []),
                 "follow_speakers": list(_runtime_opt(hass, entry, "follow_speakers", []) or []),
+                # Lights excluded from the room-to-room follow (never auto on/off),
+                # but still controllable on command. Surfaced for the panel picker.
+                "follow_exclude_lights": list(_runtime_opt(hass, entry, "follow_exclude_lights", []) or []),
                 # How often presence-follow re-checks (seconds) — owner-tunable tick.
                 "presence_follow_interval": _runtime_opt(hass, entry, "presence_follow_interval", 3),
                 # Opt-in (default off): keep turning off interior lights that come
@@ -2188,6 +2191,7 @@ PANEL_WRITABLE_KEYS = {
     "broadcast_group",              # str: media_player entity used as the announcement broadcast group
     "follow_lights",                # list[entity_id]: lights follow-you may control (empty = all in room)
     "follow_speakers",              # list[entity_id]: speakers follow-you may use (empty = all in room)
+    "follow_exclude_lights",        # list[entity_id]: lights the room-to-room follow never auto on/off (still controllable on command)
     "presence_follow_interval",     # int seconds: how often presence-follow re-checks (2–300, default 3)
     "presence_follow_away_sweep",   # bool: re-sweep interior lights off while the house is empty (default off)
     "honorific",                    # str: form of address (e.g. "sir")

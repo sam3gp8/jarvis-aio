@@ -1,3 +1,10 @@
+## [9.382.0] — Follow-you: exclude specific lights from the room-to-room follow
+
+### Added
+
+- **You can now exclude individual lights from follow-you.** Pick them under Settings → (the follow-you section) "Exclude lights from follow", or in the integration's Follow-you options step — new key `follow_exclude_lights`. An excluded light is never switched **on** as you enter a room nor **off** as you leave it (the living-room ceiling light that is too bright over the TV, say), yet stays fully controllable **on command** — "turn on the living-room light" still works, because command control never consulted the follow gate. Leaving home still turns excluded lights off (the whole-house all-off is a separate safety behaviour). Exclusion is applied at the single `_follow_lights_in_room` gate, so both the arrive (turn-on) and per-room vacate (turn-off) halves honour it, and an excluded light is never adopted into the Jarvis-lit sweep set. Default: exclude nothing (no behaviour change for anyone who does not set it).
+- **Surfaced the follow-you light/speaker pickers in the panel.** The existing "Lights that follow you" (`follow_lights`) and "Speakers that follow you" (`follow_speakers`) allowlists — previously only in the config flow — are now also in the Settings panel alongside the new exclude picker, so every follow-you entity control lives in one place in the UI.
+
 ## [9.381.0] — Faces panel: two-zone cards with fixed identity heights and bottom-aligned actions
 
 ### Fixed

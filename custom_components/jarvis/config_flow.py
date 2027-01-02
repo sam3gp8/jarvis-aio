@@ -578,13 +578,19 @@ class JarvisOptionsFlow(OptionsFlow):
         you" may use. Leave a field empty to let it use every light / speaker in
         each room (the default). The chosen entity_ids are saved to
         ``follow_lights`` / ``follow_speakers`` and presence-follow restricts its
-        light and media actions — including the leave-home all-off — to them."""
+        light and media actions — including the leave-home all-off — to them.
+
+        ``follow_exclude_lights`` is the opposite: lights the room-to-room follow
+        leaves alone entirely — never switched on as you enter a room nor off as you
+        leave it (a light too bright over the TV, say). They stay fully controllable
+        on command, and leaving home still turns them off."""
         if user_input is not None:
-            # An emptied multi-select is dropped from user_input; default both to []
-            # so clearing a field restores "use every entity" instead of leaving the
-            # previous allowlist stuck.
+            # An emptied multi-select is dropped from user_input; default each to []
+            # so clearing a field restores "use every entity" / "exclude nothing"
+            # instead of leaving the previous list stuck.
             user_input.setdefault("follow_lights", [])
             user_input.setdefault("follow_speakers", [])
+            user_input.setdefault("follow_exclude_lights", [])
             return await self._save_section(user_input)
         schema = vol.Schema({
             vol.Optional("follow_lights", description=self._sv("follow_lights", [])):
@@ -593,6 +599,10 @@ class JarvisOptionsFlow(OptionsFlow):
             vol.Optional("follow_speakers", description=self._sv("follow_speakers", [])):
                 selector.EntitySelector(selector.EntitySelectorConfig(
                     domain="media_player", multiple=True)),
+            vol.Optional("follow_exclude_lights",
+                         description=self._sv("follow_exclude_lights", [])):
+                selector.EntitySelector(selector.EntitySelectorConfig(
+                    domain="light", multiple=True)),
         })
         return self.async_show_form(step_id="follow", data_schema=schema)
 

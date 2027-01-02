@@ -276,11 +276,13 @@
         "description": "Виберіть, які світлодіоди та динаміки «дім слідує за вами» можуть використовувати. Залиште поле порожнім, щоб використовувати всі світлодіоди/динаміки в кожній кімнаті (за замовчуванням). Це регулює ввімкнення світла кімнати при вході, переміщення вашого медіа з вами, вимкнення світла кімнати після виходу та вимкнення світла, коли всі покинули дім.",
         "data": {
           "follow_lights": "Світлодіоди, що слідують за вами, можуть керувати",
-          "follow_speakers": "Динаміки, що слідують за вами, можуть використовувати"
+          "follow_speakers": "Динаміки, що слідують за вами, можуть використовувати",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Порожнє = кожен світлодіод у кімнаті. Інакше вмикаються/вимикаються лише ці.",
-          "follow_speakers": "Порожнє = кожен динамік у кімнаті. Інакше ваше медіа переміщується лише до них."
+          "follow_speakers": "Порожнє = кожен динамік у кімнаті. Інакше ваше медіа переміщується лише до них.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

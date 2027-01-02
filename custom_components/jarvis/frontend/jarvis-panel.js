@@ -11972,6 +11972,18 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
             <label>Keep lights off while away<span class="cfg-hint">while everyone is away, keep re-checking (about once a minute) and turn off any interior light that comes on &mdash; not just once when you leave. Leaves outdoor/porch/security lights on, leaves any room a presence sensor still sees someone in, and yields to an automation that turns a light back on. OFF by default; needs the follow-you enforce flip.</span></label>
             <button class="toggle-btn ${(d.config?.presence_follow_away_sweep) ? 'on' : 'off'}" data-cfg-key="presence_follow_away_sweep" data-cfg-val="${(d.config?.presence_follow_away_sweep) ? 'false' : 'true'}">${(d.config?.presence_follow_away_sweep) ? 'ON' : 'OFF'}</button>
           </div>
+          <div class="cfg-row" style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">
+            <label>Lights that follow you<span class="cfg-hint">which lights follow-you may switch on as you enter a room and off as you leave it. Leave empty for every light in the room (the default).</span></label>
+            ${this._renderEntityMulti('follow_lights', d.config?.follow_lights, { domain: 'light', placeholder: 'type to find a light\u2026' })}
+          </div>
+          <div class="cfg-row">
+            <label>Speakers that follow you<span class="cfg-hint">which speakers your media may move to as you change rooms. Leave empty for every speaker in the room (the default).</span></label>
+            ${this._renderEntityMulti('follow_speakers', d.config?.follow_speakers, { domain: 'media_player', placeholder: 'type to find a speaker\u2026' })}
+          </div>
+          <div class="cfg-row">
+            <label>Exclude lights from follow<span class="cfg-hint">follow-you never switches these on as you enter a room or off as you leave it &mdash; for a light that is too bright over the TV, say. You can still control them by voice or switch, and leaving home still turns them off.</span></label>
+            ${this._renderEntityMulti('follow_exclude_lights', d.config?.follow_exclude_lights, { domain: 'light', placeholder: 'type to find a light to exclude\u2026' })}
+          </div>
           <div class="cfg-row">
             <label>Use Home Assistant's TTS voice<span class="cfg-hint">briefings &amp; announcements use the voice selected in your HA Assist pipeline instead of JARVIS's built-in Piper voice &mdash; change voices in HA &rarr; Settings &rarr; Voice assistants, no config editing needed</span></label>
             <button class="toggle-btn ${(d.config?.tts_use_ha_voice) ? 'on' : 'off'}" data-cfg-key="tts_use_ha_voice" data-cfg-val="${(d.config?.tts_use_ha_voice) ? 'false' : 'true'}">${(d.config?.tts_use_ha_voice) ? 'ON' : 'OFF'}</button>

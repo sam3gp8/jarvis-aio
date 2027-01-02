@@ -276,11 +276,13 @@
         "description": "Elija qué luces y altavoces puede usar \"la casa le sigue\". Deje un campo vacío para usar cada luz/altavoz en cada habitación (por defecto). Esto rige encender las luces de una habitación al entrar, mover su contenido multimedia con usted, apagar las luces de una habitación al salir y apagar las luces cuando todos salgan de casa.",
         "data": {
           "follow_lights": "Luces que le siguen puede controlar",
-          "follow_speakers": "Altavoces que le siguen puede usar"
+          "follow_speakers": "Altavoces que le siguen puede usar",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Vacío = cada luz de la habitación. De lo contrario, solo estas se encienden/apagan.",
-          "follow_speakers": "Vacío = cada altavoz de la habitación. De lo contrario, su contenido multimedia solo se mueve a estos."
+          "follow_speakers": "Vacío = cada altavoz de la habitación. De lo contrario, su contenido multimedia solo se mueve a estos.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

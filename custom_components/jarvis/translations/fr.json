@@ -276,11 +276,13 @@
         "description": "Choisissez les lumières et les haut-parleurs que « la maison vous suit » peut utiliser. Laissez un champ vide pour utiliser chaque lumière/haut-parleur de chaque pièce (le défaut). Ceci régit l'allumage des lumières d'une pièce à votre entrée, le déplacement de votre média avec vous, l'extinction des lumières d'une pièce une fois que vous en avez quitté, et l'extinction des lumières lorsque tout le monde quitte la maison.",
         "data": {
           "follow_lights": "Les lumières vous suivent, vous pouvez les contrôler",
-          "follow_speakers": "Les haut-parleurs suivent-vous pouvez utiliser"
+          "follow_speakers": "Les haut-parleurs suivent-vous pouvez utiliser",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Vide = toutes les lumières de la pièce. Sinon, seules celles-ci sont allumées/éteintes.",
-          "follow_speakers": "Vide = chaque locuteur dans la pièce. Sinon, votre média ne se déplace que vers ceux-ci."
+          "follow_speakers": "Vide = chaque locuteur dans la pièce. Sinon, votre média ne se déplace que vers ceux-ci.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

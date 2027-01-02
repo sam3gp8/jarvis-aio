@@ -276,11 +276,13 @@
         "description": "Wybierz, które światła i głośniki „dom podąża za Tobą” mogą używać. Pozostaw pole puste, aby użyć każdego światła/głośnika w każdym pomieszczeniu (domyślnie). To reguluje włączanie świateł w pomieszczeniu po wejściu, przenoszenie mediów z Tobą, wyłączanie świateł w pomieszczeniu po opuszczeniu go oraz wyłączanie świateł, gdy wszyscy opuszczą dom.",
         "data": {
           "follow_lights": "Światła podążające za Tobą mogą sterować",
-          "follow_speakers": "Głośniki podążające za Tobą mogą używać"
+          "follow_speakers": "Głośniki podążające za Tobą mogą używać",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Puste = każde światło w pomieszczeniu. W przeciwnym razie włączane/wyłączane są tylko te.",
-          "follow_speakers": "Puste = każdy głośnik w pomieszczeniu. W przeciwnym razie media przenoszone są tylko do tych."
+          "follow_speakers": "Puste = każdy głośnik w pomieszczeniu. W przeciwnym razie media przenoszone są tylko do tych.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },
