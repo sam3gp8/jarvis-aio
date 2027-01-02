@@ -370,17 +370,22 @@ async def test_step_agents_disabling_friday_needs_no_confirm(config_flow, fake_h
 async def test_step_follow_renders_fields(config_flow, fake_hass):
     res = await _flow(config_flow, fake_hass).async_step_follow(None)
     assert res["type"] == "form" and res["step_id"] == "follow"
-    assert len(res["data_schema"].schema) == 2    # follow_lights, follow_speakers
+    # follow_lights, follow_speakers, follow_exclude_lights
+    assert len(res["data_schema"].schema) == 3
+    assert set(str(k) for k in res["data_schema"].schema) == {
+        "follow_lights", "follow_speakers", "follow_exclude_lights"}
 
 
 async def test_step_follow_saves_and_defaults_cleared_fields(config_flow, fake_hass):
     flow = _flow(config_flow, fake_hass)
-    # Only lights submitted; the emptied speakers field defaults to [] so a cleared
-    # allowlist means "use every speaker" rather than keeping a stale list.
+    # Only lights submitted; the emptied speakers / exclude fields default to [] so a
+    # cleared list means "use every speaker" / "exclude nothing" rather than keeping
+    # a stale list.
     res = await flow.async_step_follow({"follow_lights": ["light.kitchen"]})
     assert res["type"] == "create_entry"
     assert flow._data["follow_lights"] == ["light.kitchen"]
     assert flow._data["follow_speakers"] == []
+    assert flow._data["follow_exclude_lights"] == []
 
 
 async def test_step_core_renders_fields(config_flow, fake_hass):

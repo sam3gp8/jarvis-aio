@@ -276,11 +276,13 @@
         "description": "Vælg, hvilke lys og højttalere \"huset følger dig\" må bruge. Lad et felt stå tomt for at bruge alle lys/højttalere i hvert rum (standard). Dette styrer tænding af et rooms lys, når du træder ind, flytning af dit medie med dig, slukning af et rooms lys, når du forlader det, og slukning af lysene, når alle forlader hjemmet.",
         "data": {
           "follow_lights": "Lys følger dig kan styre",
-          "follow_speakers": "Højttalere følger dig kan bruge"
+          "follow_speakers": "Højttalere følger dig kan bruge",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Tom = alle lys i rummet. Ellers tændes/slukkes kun disse.",
-          "follow_speakers": "Tom = alle højttalere i rummet. Ellers flyttes dit medie kun til disse."
+          "follow_speakers": "Tom = alle højttalere i rummet. Ellers flyttes dit medie kun til disse.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

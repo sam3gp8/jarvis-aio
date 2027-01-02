@@ -276,11 +276,13 @@
         "description": "Escolha quais luzes e alto-falantes \"a casa te segue\" podem usar. Deixe um campo vazio para usar todas as luzes/alto-falantes em cada cômodo (padrão). Isso governa ligar as luzes de um cômodo ao entrar, mover sua mídia com você, desligar as luzes de um cômodo ao sair e desligar as luzes quando todos saírem de casa.",
         "data": {
           "follow_lights": "Luzes que te seguem podem controlar",
-          "follow_speakers": "Alto-falantes que te seguem podem usar"
+          "follow_speakers": "Alto-falantes que te seguem podem usar",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Vazio = todas as luzes no cômodo. Caso contrário, apenas estas são ligadas/desligadas.",
-          "follow_speakers": "Vazio = todos os alto-falantes no cômodo. Caso contrário, sua mídia só se move para estes."
+          "follow_speakers": "Vazio = todos os alto-falantes no cômodo. Caso contrário, sua mídia só se move para estes.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

@@ -276,11 +276,13 @@
         "description": "Выберите, какие лампы и динамики могут использовать \"дом, следующий за вами\". Оставьте поле пустым, чтобы использовать все лампы/динамики в каждой комнате (по умолчанию). Это регулирует включение света в комнате при входе, перемещение медиа с вами, выключение света в комнате после ухода и выключение света, когда все покинули дом.",
         "data": {
           "follow_lights": "Свет, следующий за вами, может управлять",
-          "follow_speakers": "Динамики, следующие за вами, могут использовать"
+          "follow_speakers": "Динамики, следующие за вами, могут использовать",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Пусто = все лампы в комнате. В противном случае включаются/выключаются только эти.",
-          "follow_speakers": "Пусто = все динамики в комнате. В противном случае ваше медиа перемещается только к этим."
+          "follow_speakers": "Пусто = все динамики в комнате. В противном случае ваше медиа перемещается только к этим.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

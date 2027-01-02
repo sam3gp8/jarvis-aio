@@ -276,11 +276,13 @@
         "description": "Velg hvilke lys og høyttalere \"the house follows you\" kan bruke. La feltet stå tomt for å bruke alle lys/høyttalere i hvert rom (standard). Dette styrer å slå på rommets lys når du kommer inn, flytte mediet ditt med deg, slå av rommets lys når du forlater det, og slå av lysene når alle forlater hjemmet.",
         "data": {
           "follow_lights": "Lys følger deg, du kan styre",
-          "follow_speakers": "Høyttalere følger deg, du kan bruke"
+          "follow_speakers": "Høyttalere følger deg, du kan bruke",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Tom = alle lys i rommet. Ellers kun disse slås på/av.",
-          "follow_speakers": "Tom = alle talere i rommet. Ellers flyttes mediet ditt kun til disse."
+          "follow_speakers": "Tom = alle talere i rommet. Ellers flyttes mediet ditt kun til disse.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

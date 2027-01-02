@@ -276,11 +276,13 @@
         "description": "Vyberte, které světla a reproduktory \"dům vás sleduje\" mohou použít. Pokud necháte pole prázdné, použije všechna světla/reproduktory v každém pokoji (výchozí). To určuje zapnutí světel v pokoji při vstupu, přesun vašeho média s vámi, vypnutí světel v pokoji po opuštění a vypnutí světel, když všichni opustí domov.",
         "data": {
           "follow_lights": "Světla sledující vás mohou ovládat",
-          "follow_speakers": "Reproduktory sledující vás mohou použít"
+          "follow_speakers": "Reproduktory sledující vás mohou použít",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Prázdné = všechna světla v pokoji. Jinak se zapínají/vypínají pouze tato.",
-          "follow_speakers": "Prázdné = všechny reproduktory v pokoji. Jinak se vaše média přesunou pouze na tyto."
+          "follow_speakers": "Prázdné = všechny reproduktory v pokoji. Jinak se vaše média přesunou pouze na tyto.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

@@ -276,11 +276,13 @@
         "description": "Kies welke lichten en speakers \"the house follows you\" mogen gebruiken. Laat een veld leeg om alle lichten/speakers in elke kamer te gebruiken (standaard). Dit regelt het inschakelen van de lichten van een kamer bij binnenkomst, het meenemen van uw media, het uitschakelen van de lichten van een kamer bij vertrek, en het uitschakelen van de lichten wanneer iedereen het huis verlaat.",
         "data": {
           "follow_lights": "Verlichting volgt u, u kunt besturen",
-          "follow_speakers": "Speakers volgen-u kunt gebruiken"
+          "follow_speakers": "Speakers volgen-u kunt gebruiken",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Leeg = elke lamp in de kamer. Anders alleen deze worden aan/uit gezet.",
-          "follow_speakers": "Leeg = elke spreker in de kamer. Anders verplaatst uw media alleen naar deze."
+          "follow_speakers": "Leeg = elke spreker in de kamer. Anders verplaatst uw media alleen naar deze.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

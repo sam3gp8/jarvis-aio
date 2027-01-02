@@ -689,6 +689,87 @@ def test_all_lights_on_respects_light_allowlist(pf, monkeypatch):
     assert pf._all_lights_on(hass) == ["light.a"]             # .b excluded by allowlist
 
 
+# ── follow-you exclude list: lights the room-to-room follow leaves alone ──────
+# (never auto-on as you enter, never auto-off as you leave) while still being
+# controllable on command and still caught by the leave-home all-off.
+
+def test_follow_exclude_lights_reads_config(pf, monkeypatch):
+    _set_cfg(monkeypatch, {"follow_exclude_lights": ["light.ceiling", "light.lamp"]})
+    assert pf._follow_exclude_lights() == {"light.ceiling", "light.lamp"}
+    _set_cfg(monkeypatch, {"follow_exclude_lights": "light.ceiling"})   # bare str
+    assert pf._follow_exclude_lights() == {"light.ceiling"}
+    _set_cfg(monkeypatch, {})                                           # absent = none
+    assert pf._follow_exclude_lights() == set()
+
+
+def test_follow_lights_in_room_drops_excluded(pf, ar, monkeypatch):
+    _set_cfg(monkeypatch, {"follow_exclude_lights": ["light.ceiling"]})
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.ceiling", "light.lamp"])
+    hass = _Hass()
+    # The excluded ceiling light is dropped; the other light still follows.
+    assert pf._follow_lights_in_room(hass, "living room") == ["light.lamp"]
+
+
+def test_light_follow_plan_never_turns_on_excluded_light(pf, ar, monkeypatch):
+    # Sam's bug: enter the living room while the TV is on and the ceiling light,
+    # which is OFF, gets switched on. Excluding it means the arrive half never
+    # targets it, so re-entering never re-lights it.
+    _set_cfg(monkeypatch, {"follow_exclude_lights": ["light.ceiling"]})
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.ceiling", "light.lamp"])
+    hass = _Hass({"light.ceiling": _St("off"), "light.lamp": _St("off")})
+    assert pf.light_follow_plan(hass, "living room") == {
+        "room": "living room", "targets": ["light.lamp"]}
+    # With nothing else to light, an all-excluded room produces no plan at all.
+    monkeypatch.setattr(ar, "lights_in_room", lambda hass, room: ["light.ceiling"])
+    assert pf.light_follow_plan(hass, "living room") is None
+
+
+def test_vacate_plan_leaves_excluded_light_alone(pf, ar, monkeypatch):
+    # The depart half must not touch an excluded light either — follow-you is
+    # hands-off room-to-room, so a ceiling light the owner turned on by command
+    # is not darkened as they leave the room.
+    _set_cfg(monkeypatch, {"follow_exclude_lights": ["light.ceiling"]})
+    monkeypatch.setattr(pf, "_room_is_vacant", lambda hass, loc, room: True)
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.ceiling", "light.lamp"])
+    hass = _Hass({"light.ceiling": _St("on"), "light.lamp": _St("on")})
+    assert pf.vacate_plan(hass, {}, "living room") == {
+        "room": "living room", "targets": ["light.lamp"]}
+
+
+def test_exclude_combines_with_allowlist(pf, ar, monkeypatch):
+    # An allowlist narrows to chosen lights; the exclude list then removes any of
+    # those — the two compose (exclude wins).
+    _set_cfg(monkeypatch, {"follow_lights": ["light.ceiling", "light.lamp"],
+                           "follow_exclude_lights": ["light.ceiling"]})
+    monkeypatch.setattr(ar, "lights_in_room",
+                        lambda hass, room: ["light.ceiling", "light.lamp", "light.desk"])
+    hass = _Hass()
+    assert pf._follow_lights_in_room(hass, "office") == ["light.lamp"]
+
+
+def test_all_lights_on_ignores_follow_exclude(pf, monkeypatch):
+    # Deliberate asymmetry: the leave-home all-off is a separate safety behaviour,
+    # so leaving the house STILL turns an excluded light off. _all_lights_on must
+    # not consult follow_exclude_lights.
+    import jc
+    _set_cfg(monkeypatch, {"follow_exclude_lights": ["light.ceiling"]})
+    ef = types.ModuleType("jc.entity_filter")
+    ef.is_excluded = lambda hass, e: False
+    monkeypatch.setitem(sys.modules, "jc.entity_filter", ef)
+    monkeypatch.setattr(jc, "entity_filter", ef, raising=False)
+
+    class _AllStates:
+        def async_all(self, domain):
+            return [_St2("light.ceiling", "on"), _St2("light.lamp", "on")]
+
+    hass = _Hass()
+    hass.states = _AllStates()
+    assert pf._all_lights_on(hass) == ["light.ceiling", "light.lamp"]
+
+
 async def test_run_home_off_shadow_and_enforce(pf, pres, monkeypatch):
     calls = _fakes(monkeypatch, pres, txns=[], residents={"Sam"})             # no transitions
     monkeypatch.setattr(pf, "home_off_plan",

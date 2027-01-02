@@ -276,11 +276,13 @@
         "description": "Alegeți ce lumini și difuzoare poate folosi \"casa care vă urmărește\". Lăsați un câmp gol pentru a folosi fiecare lumină/difuzor din fiecare cameră (implicit). Acest lucru controlează aprinderea luminii unei camere la intrare, mutarea mediului cu dumneavoastră, stingerea luminii unei camere după plecare și stingerea luminii când toată lumea pleacă de acasă.",
         "data": {
           "follow_lights": "Luminile care vă urmăresc pot controla",
-          "follow_speakers": "Difuzoarele care vă urmăresc pot folosi"
+          "follow_speakers": "Difuzoarele care vă urmăresc pot folosi",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Gol = fiecare lumină din cameră. În caz contrar, doar acestea sunt aprinse/stinse.",
-          "follow_speakers": "Gol = fiecare difuzor din cameră. În caz contrar, mediul dumneavoastră se mută doar la acestea."
+          "follow_speakers": "Gol = fiecare difuzor din cameră. În caz contrar, mediul dumneavoastră se mută doar la acestea.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

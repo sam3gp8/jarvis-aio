@@ -276,11 +276,13 @@
         "description": "\"Ev sizi takip eder\" özelliğinin hangi ışık ve hoparlörleri kullanacağını seçin. Her odadaki her ışık/hoparlörü kullanmak için bir alanı boş bırakın (varsayılan). Bu, odaya girerken odanın ışıklarını açmayı, medyayı sizinle taşımayı, odadan ayrıldıktan sonra odanın ışıklarını kapatmayı ve herkes evden ayrıldığında ışıkları kapatmayı yönetir.",
         "data": {
           "follow_lights": "Sizi takip eden ışıklar şunları kontrol edebilir",
-          "follow_speakers": "Sizi takip eden hoparlörler şunları kullanabilir"
+          "follow_speakers": "Sizi takip eden hoparlörler şunları kullanabilir",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Boş = odadaki her ışık. Aksi takdirde yalnızca bunlar açılır/kapatılır.",
-          "follow_speakers": "Boş = odadaki her hoparlör. Aksi takdirde medyanız yalnızca bunlara taşınır."
+          "follow_speakers": "Boş = odadaki her hoparlör. Aksi takdirde medyanız yalnızca bunlara taşınır.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },

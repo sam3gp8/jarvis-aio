@@ -276,11 +276,13 @@
         "description": "Wähle, welche Lichter und Lautsprecher „das Haus folgt dir“ nutzen darf. Lass ein Feld leer, um alle Lichter / Lautsprecher in jedem Raum zu nutzen (Standard). Das betrifft das Einschalten des Lichts beim Betreten eines Raums, das Mitnehmen deiner Medien, das Ausschalten des Lichts, wenn du einen Raum verlässt, und das Ausschalten aller Lichter, wenn alle das Haus verlassen.",
         "data": {
           "follow_lights": "Lichter, die „Dir folgen“ steuern darf",
-          "follow_speakers": "Lautsprecher, die „Dir folgen“ nutzen darf"
+          "follow_speakers": "Lautsprecher, die „Dir folgen“ nutzen darf",
+          "follow_exclude_lights": "Lights to exclude from follow-you"
         },
         "data_description": {
           "follow_lights": "Leer = alle Lichter im Raum. Sonst werden nur diese ein-/ausgeschaltet.",
-          "follow_speakers": "Leer = alle Lautsprecher im Raum. Sonst wandern deine Medien nur zu diesen."
+          "follow_speakers": "Leer = alle Lautsprecher im Raum. Sonst wandern deine Medien nur zu diesen.",
+          "follow_exclude_lights": "Follow-you never turns these on as you enter a room or off as you leave it — handy for a light that is too bright over the TV. You can still control them by voice or switch, and leaving home still turns everything off."
         }
       }
     },
