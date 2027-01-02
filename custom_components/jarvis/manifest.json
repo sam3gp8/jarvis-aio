@@ -16,6 +16,7 @@
     "media_source",
     "ffmpeg",
     "ai_task",
+    "binary_sensor",
     "trace"
   ],
   "codeowners": [
@@ -38,5 +39,5 @@
     "anthropic>=0.39.0",
     "pypdf>=4.0.0"
   ],
-  "version": "9.387.0"
+  "version": "9.388.0"
 }

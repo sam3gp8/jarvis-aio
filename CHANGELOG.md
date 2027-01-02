@@ -1,3 +1,15 @@
+## [9.388.0] — Lockdown state exposed to Home Assistant (binary sensor + event)
+
+### Added
+
+- **JARVIS's formal Lockdown state is now exposed to Home Assistant (discussion #932).** Until now the lockdown state lived only inside the integration (`cognitive_core.lockdown_status()`, the panel's `jarvis/set_lockdown` command) with no standard HA entity or event, so automations had no way to react to it. Two surfaces now publish it, so you can trigger automations on a lockdown engaging or lifting:
+  - **`binary_sensor.jarvis_lockdown`** — `on` while a formal lockdown is active, `off` otherwise. Attributes expose `reason`, `auto` (alarm-engaged vs. manually requested), `arm_mode`, `since` and `exempt_windows` for richer conditions. The value is read on startup, so a lockdown held across a restart shows correctly.
+  - **`jarvis_lockdown_changed` event** — fired on the HA event bus on every genuine engage/lift, carrying the same `active` / `reason` / `auto` / `arm_mode` snapshot. Use it directly in an automation trigger (`platform: event`, `event_type: jarvis_lockdown_changed`).
+
+  A silent startup adoption (the alarm already armed at boot) deliberately does **not** re-fire the event, so a reboot doesn't re-trigger "lockdown engaged" automations — consistent with JARVIS not re-announcing on reboot. Multi-user safe: no entity ids are hardcoded; the sensor is created per config entry.
+
+- **Regression coverage** (`tests/unit/test_lockdown_event.py`, plus `tests/integration/test_lockdown_binary_sensor.py`): the event fires on a genuine engage and lift with the full payload, a silent startup adoption fires nothing, a no-op engage/lift fires nothing, the pure status→on/off+attributes mapping, and — under a real Home Assistant — that `binary_sensor.jarvis_lockdown` registers and flips on/off as lockdown engages and lifts.
+
 ## [9.387.0] — Never-control denylist + one-switch read-only mode
 
 ### Added
