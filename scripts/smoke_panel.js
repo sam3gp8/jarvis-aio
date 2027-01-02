@@ -1493,6 +1493,29 @@ setTimeout(async () => {
       /faces-badge guess/.test(_facesBody) && /LLM GUESS/.test(_facesBody)],
   );
 
+  // ── Recently Seen: +Guest promotion + dismiss a sighting ──
+  let _guestPromoteCall = null, _guestEnrollCall = null, _dismissCall = null;
+  const _origCallWSrg = el._hass.callWS.bind(el._hass);
+  el._hass.callWS = async (m) => {
+    if (m && m.type === "jarvis/faces" && m.action === "set_guest" && m.name === "Quentin") _guestPromoteCall = m;
+    if (m && m.type === "jarvis/faces" && m.action === "set_reference" && m.name === "Quentin") _guestEnrollCall = m;
+    if (m && m.type === "jarvis/faces" && m.action === "dismiss_recent") _dismissCall = m;
+    return _origCallWSrg(m);
+  };
+  const _quentinGuestBtn = _quentinCard?.querySelector("[data-faces-guest='Quentin']");
+  if (_quentinGuestBtn) { _quentinGuestBtn.click(); await new Promise(r => setTimeout(r, 25)); }
+  const _quentinDismiss = el.shadowRoot.querySelector("[data-faces-dismiss='Quentin']");
+  if (_quentinDismiss) { _quentinDismiss.click(); await new Promise(r => setTimeout(r, 25)); }
+  el._hass.callWS = _origCallWSrg;
+  checks.push(
+    ["recently-seen offers +Guest alongside +Resident (Quentin)",
+      /data-faces-guest="Quentin"/.test(_facesBody) && !!_guestPromoteCall && _guestPromoteCall.name === "Quentin"],
+    ["+Guest enrolls the sighting's frame as the guest's training photo",
+      !!_guestEnrollCall && /^data:image\//.test(String(_guestEnrollCall.image || "")) && _guestEnrollCall.camera_entity === "camera.front"],
+    ["dismissing a sighting sends dismiss_recent with its camera",
+      !!_dismissCall && _dismissCall.name === "Quentin" && _dismissCall.camera_entity === "camera.front"],
+  );
+
   // ── #549 Known guests & friends: the section + privacy toggle stay on the tab;
   // the per-guest note + add flow moved into modals (#922). ──
   let _guestCall = null;

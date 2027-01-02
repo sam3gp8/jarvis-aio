@@ -4712,7 +4712,8 @@ async def ws_faces(
         action = msg.get("action", "list")
         if action in ("add_resident", "remove_resident", "set_reference",
                       "remove_reference", "clear_references", "set_guest",
-                      "remove_guest", "correct_llm_guess", "add_alias", "reassign") \
+                      "remove_guest", "correct_llm_guess", "add_alias", "reassign",
+                      "dismiss_recent") \
                 and _deny_non_admin(connection, msg):
             return
         # Roster file I/O happens on the executor; the read below then runs on the
@@ -4758,6 +4759,12 @@ async def ws_faces(
             await hass.async_add_executor_job(
                 face_roster.add_alias, msg["alias"], msg["name"])
             jarvis_log("CAMERA", f"Face alias added: {msg['alias']} → {msg['name']}")
+        elif action == "dismiss_recent" and msg.get("camera_entity"):
+            # Hide one Recently-Seen sighting; next fresh sighting re-appears.
+            await hass.async_add_executor_job(
+                recognition.dismiss_recent_sighting,
+                msg["camera_entity"], msg.get("name"))
+            jarvis_log("CAMERA", f"Recently-seen sighting dismissed: {msg.get('name')} @ {msg['camera_entity']}")
         elif action == "reassign" and msg.get("from_name") and msg.get("to_name"):
             # #717: a stored face is actually <to_name>, not <from_name> — move the
             # enrolled photos onto the right person (sibling / false-match cleanup).

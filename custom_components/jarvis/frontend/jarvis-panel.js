@@ -17144,10 +17144,10 @@ ${this._renderControlRestrictions(d)}
     this._fetchVoices();
   }
 
-  async _facesAction(action, name, note) {
+  async _facesAction(action, name, note, extra) {
     if (!this._hass) return;
     try {
-      const payload = { type: "jarvis/faces", action, name };
+      const payload = { type: "jarvis/faces", action, name, ...(extra || {}) };
       if (note !== undefined) payload.note = note;   // #549 known-guest note
       await this._hass.callWS(payload);
       const toast = {
@@ -17156,6 +17156,7 @@ ${this._renderControlRestrictions(d)}
         set_guest: "✓ saved guest",
         remove_guest: "✓ removed guest",
         remove_reference: "✓ removed photo",
+        dismiss_recent: "✓ sighting dismissed",
       }[action] || "✓ done";
       this._toast(toast, "ok");
       await this._fetchFaces();
@@ -17495,10 +17496,15 @@ ${this._renderControlRestrictions(d)}
         relation: r.relationship || (r.is_unknown ? "unknown" : "guest"),
         low_conf: !!r.is_low_confidence,
         source: r.source,
-        actions: (r.is_unknown || r.is_resident) ? [] : [{ label: "+ Resident", kind: "add", name: r.name }],
+        // Named, trusted sightings can become a resident OR a known guest
+        // (#549); unknown / LLM-guess cards keep the label field only.
+        actions: (!r.is_unknown && !r.is_resident && !r.is_low_confidence)
+          ? [{ label: "+ Resident", kind: "add", name: r.name }, { label: "+ Guest", kind: "guest", name: r.name }] : [],
         guessed: r.is_low_confidence ? r.name : "",
         // Free-text "Name this face" field (residents offered as suggestions).
         labelable: true,
+        // Hide this sighting until the next fresh one (backend cache drop).
+        dismissable: !!r.camera_entity,
       })).join("") + `</div>`;
     } else {
       html += `<div class="mmwave-empty">No guests or unknown faces seen recently. When your backend names a face that isn't a resident, it appears here as a guest.</div>`;
@@ -17522,6 +17528,10 @@ ${this._renderControlRestrictions(d)}
     body.innerHTML = html;
     body.querySelectorAll("[data-faces-add]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("add_resident", el.getAttribute("data-faces-add"))));
+    body.querySelectorAll("[data-faces-guest]").forEach(el =>
+      el.addEventListener("click", () => this._promoteToGuest(el.closest(".faces-card"), el.getAttribute("data-faces-guest"))));
+    body.querySelectorAll("[data-faces-dismiss]").forEach(el =>
+      el.addEventListener("click", () => this._facesAction("dismiss_recent", el.getAttribute("data-faces-dismiss"), undefined, { camera_entity: el.getAttribute("data-faces-dismiss-cam") })) );
     body.querySelectorAll("[data-faces-remove]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("remove_resident", el.getAttribute("data-faces-remove"))));
     // Guests are edited only inside the gallery modal now (#922): note and
@@ -17716,6 +17726,24 @@ ${this._renderControlRestrictions(d)}
     } catch (err) {
       this._toast(`✗ ${err?.message || err}`, "err");
     }
+  }
+
+  // Promote a Recently-Seen sighting to a known guest (#549): enroll the
+  // frame shown on the card as their training photo first, so the new guest
+  // card shows this sighting instead of a bare initial — then save the
+  // roster entry. Without the enroll step the guest appears photo-less.
+  async _promoteToGuest(cardEl, name) {
+    if (!name || !this._hass) return;
+    try {
+      const image = await this._captureFaceImage(cardEl);
+      if (image) {
+        const msg = { type: "jarvis/faces", action: "set_reference", name, image };
+        if (cardEl?.dataset?.cam) msg.camera_entity = cardEl.dataset.cam;
+        await this._hass.callWS(msg);
+        if (this._faceRefs) delete this._faceRefs[name];
+      }
+    } catch (_) { /* roster entry below still applies */ }
+    await this._facesAction("set_guest", name, "");
   }
 
   // Snapshot-from-camera-now (#140): grab a fresh frame off the chosen camera
@@ -18157,7 +18185,7 @@ ${this._renderControlRestrictions(d)}
   // One face card: snapshot (or an initial placeholder) with the name under it.
   _faceCard({ name, camera_entity, camera, confidence, age_seconds, relation, actions,
               snapshot_key, snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
-              labelable, can_capture, training, img_count, guessed, latest_frame, minimal }) {
+              labelable, can_capture, training, img_count, guessed, latest_frame, minimal, dismissable }) {
     const safe = this._esc(name || "Unknown");
     const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
     let badge = relation === "resident" ? `<span class="faces-badge resident">RESIDENT</span>`
@@ -18199,8 +18227,10 @@ ${this._renderControlRestrictions(d)}
     // Minimal cards (residents, #922 slice 3) show only photo + name + stats;
     // every function lives in the gallery modal opened by clicking the photo.
     const acts = minimal ? "" : (actions || []).map(a =>
-      `<button class="btn faces-mark" data-faces-${a.kind === "remove" ? "remove" : "add"}="${this._esc(a.name)}">${this._esc(a.label)}</button>`
-    ).join("");
+      `<button class="btn faces-mark" data-faces-${a.kind === "remove" ? "remove" : a.kind === "guest" ? "guest" : "add"}="${this._esc(a.name)}">${this._esc(a.label)}</button>`
+    ).join("")
+      + (dismissable && camera_entity
+        ? `<button class="btn faces-mark faces-dismiss" data-faces-dismiss="${this._esc(name)}" data-faces-dismiss-cam="${this._esc(camera_entity)}" title="Dismiss this sighting (reappears on the next fresh sighting)">🗑</button>` : "");
     // Reference-photo control for resident cards (enrollment for the LLM matcher).
     let refCtl = "";
     if (ref_name && !minimal) {
@@ -21520,6 +21550,8 @@ ${this._renderControlRestrictions(d)}
   .faces-card-actions { margin-top: auto; display: flex; flex-direction: column; gap: 6px; align-items: center; width: 100%; min-width: 0; }
   .faces-card-act { display: flex; gap: 6px; justify-content: center; }
   .faces-mark { font-size: 10px; padding: 3px 8px; }
+  .faces-dismiss { font-size: 16px; line-height: 1; padding: 5px 10px; background: rgba(255,90,90,.12); color: #ff8a8a; border-color: rgba(255,120,120,.35); }
+  .faces-dismiss:hover { color: #ff4d6d; border-color: #ff4d6d; }
   .faces-badge { position: absolute; top: 6px; left: 6px; font-size: 8px; letter-spacing: .06em; padding: 1px 5px; border-radius: 7px; font-family: var(--font-mono); }
   .faces-badge.resident { background: rgba(80,200,120,.85); color: #04210f; }
   .faces-badge.guest { background: rgba(90,170,235,.88); color: #04172b; }
