@@ -17075,29 +17075,6 @@ ${this._renderExcludedEntities(d)}
     }
   }
 
-  // #717: move one person's stored reference photos onto the correct identity
-  // (sibling / false-match cleanup). Guards against a no-op / same-name request.
-  async _facesReassign(fromName, toName) {
-    if (!this._hass) return;
-    const from = (fromName || "").trim();
-    const to = (toName || "").trim();
-    if (!from || !to) {
-      this._toast("Enter both a wrong name and the correct person.", "warn");
-      return;
-    }
-    if (from.toLowerCase() === to.toLowerCase()) {
-      this._toast("Those are the same person.", "warn");
-      return;
-    }
-    try {
-      await this._hass.callWS({
-        type: "jarvis/faces", action: "reassign", from_name: from, to_name: to });
-      this._toast(`✓ moved ${from}'s photos to ${to}`, "ok");
-      await this._fetchFaces();
-    } catch (err) {
-      this._toast(`✗ ${err?.message || err}`, "err");
-    }
-  }
 
   async _fetchFaces() {
     if (!this._hass) return;
@@ -17439,20 +17416,8 @@ ${this._renderExcludedEntities(d)}
     }
     html += `</div>`;
 
-    // ── Section 3: Fix a false match (#717) ──
-    // Frigate mislabels — a stored face can be enrolled under the wrong person
-    // (mixed-up siblings, an auto-inserted wrong name). Move one person's stored
-    // photos onto the right identity; the source is left clean.
-    html += `<div class="faces-section">
-      <div class="faces-section-head"><span>Fix a false match</span><span class="faces-section-sub">move a person's stored photos onto the right identity</span></div>
-      <div class="mem-sub">If a camera enrolled photos under the wrong name (e.g. mixed-up siblings, or an auto-inserted wrong name), move them to the right person. The source is left with no stored photos and its best-effort training is reset.</div>
-      <div class="faces-reassign-row">
-        <input id="faces-reassign-from" class="cfg-text" type="text" list="faces-names-dl" placeholder="From (the wrong name)">
-        <span class="faces-reassign-arrow">&rarr;</span>
-        <input id="faces-reassign-to" class="cfg-text" type="text" list="faces-names-dl" placeholder="To (the correct person)">
-        <button id="faces-reassign-btn" class="guest-btn" data-faces-reassign>Re-assign photos</button>
-      </div>
-    </div>`;
+    // (No "Fix a false match" section anymore: per-photo Re-assign and the
+    // whole-collection "Move all" both live in the gallery modal, #922.)
 
     if (f.recognition_source) {
       html += `<div class="faces-src">Reading identities from: <b>${this._esc(String(f.recognition_source))}</b> · each snapshot is the frame captured when JARVIS recognized the face (falls back to the live camera view until the next sighting).</div>`;
@@ -17475,15 +17440,6 @@ ${this._renderExcludedEntities(d)}
     // #717: remove just a guest's reference photo (keep the guest + note).
     body.querySelectorAll("[data-guest-refdel]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("remove_reference", el.getAttribute("data-guest-refdel"))));
-    // #717: re-assign one person's stored photos onto the correct identity.
-    {
-      const rBtn = body.querySelector("[data-faces-reassign]");
-      rBtn?.addEventListener("click", () => {
-        const from = (body.querySelector("#faces-reassign-from")?.value || "").trim();
-        const to = (body.querySelector("#faces-reassign-to")?.value || "").trim();
-        this._facesReassign(from, to);
-      });
-    }
     body.querySelector("#guest-add-btn")?.addEventListener("click", () => this._openAddGuestModal());
     // Privacy toggle: whether guest notes are shared with the agent context.
     const gNotesToggle = body.querySelector("[data-guest-notes-toggle]");
@@ -17934,6 +17890,11 @@ ${this._renderExcludedEntities(d)}
         ${snapCtl}
         <span class="faces-gal-hint">Newest first · the newest photo is what the card shows when there is no fresher sighting.</span>
       </div>
+      ${others.length && g.frames.length ? `<div class="faces-gal-moveall">
+        <span class="faces-gal-hint">All photos under the wrong name?</span>
+        <select class="faces-assign-sel faces-gal-moveall-sel" aria-label="Move all photos to another person">${others.map(n => `<option value="${this._esc(n)}">${this._esc(n)}</option>`).join("")}</select>
+        <button class="faces-gal-btn" data-gal-moveall title="Move ALL of ${this._esc(g.name)}'s photos onto the selected person">Move all photos →</button>
+      </div>` : ""}
       ${viewer}
       ${grid}
     </div>`;
@@ -17971,6 +17932,17 @@ ${this._renderExcludedEntities(d)}
       const inp = ov.querySelector(".faces-gal-note-input");
       await this._facesAction("set_guest", g.name, inp ? inp.value : "");
       await this._fetchFaceGallery();
+    });
+    ov.querySelector("[data-gal-moveall]")?.addEventListener("click", async () => {
+      const to = ov.querySelector(".faces-gal-moveall-sel")?.value;
+      if (!to || !window.confirm(`Move ALL ${g.frames.length} photo(s) of ${g.name} to ${to}? ${g.name} will be left with no photos.`)) return;
+      try {
+        const res = await this._hass.callWS({ type: "jarvis/face_gallery", action: "move_all", from_name: g.name, to_name: to });
+        this._toast(`✓ moved ${res?.moved ?? ""} photo(s) to ${to}`, "ok");
+        g.selectedId = null;
+        await this._fetchFaceGallery();
+        await this._fetchFaces();
+      } catch (err) { this._toast(`✗ ${err?.message || err}`, "err"); }
     });
     ov.querySelector("[data-gal-prev]")?.addEventListener("click", () => { if (selIdx > 0) { g.selectedId = g.frames[selIdx - 1].frame_id; this._renderFaceGallery(); } });
     ov.querySelector("[data-gal-next]")?.addEventListener("click", () => { if (selIdx >= 0 && selIdx < g.frames.length - 1) { g.selectedId = g.frames[selIdx + 1].frame_id; this._renderFaceGallery(); } });
@@ -21486,9 +21458,6 @@ ${this._renderExcludedEntities(d)}
   }
   .guest-card-note .guest-note::placeholder { color: var(--text-dim); }
   .guest-card-note .guest-note:focus { outline: none; border-color: var(--cyan, #00f2fe); }
-  .faces-reassign-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
-  .faces-reassign-row input { flex: 1; min-width: 0; }
-  .faces-reassign-arrow { color: var(--text-dim); font-weight: 700; }
   .guest-add-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 10px 0 2px; }
   /* Add-guest modal (#922): same shell as the gallery modal, narrow panel. */
   .faces-add-guest-panel { width: min(420px, 94vw); background: var(--bg-elev, rgba(14, 24, 44, .9)); border: 1px solid var(--line-hot, rgba(0,242,254,.35)); border-radius: var(--radius-lg, 12px); box-shadow: 0 16px 56px rgba(0,0,0,.65); padding: 16px; color: var(--text, #e2e8f0); }
@@ -21588,6 +21557,8 @@ ${this._renderExcludedEntities(d)}
   .faces-gal-train { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim, #64748b); margin: 10px 0 2px; }
   .faces-gal-guest-note { display: flex; gap: 8px; align-items: center; margin: 10px 0 2px; }
   .faces-gal-guest-note input { flex: 1; min-width: 0; }
+  .faces-gal-moveall { display: flex; gap: 8px; align-items: center; margin: 10px 0 2px; flex-wrap: wrap; }
+  .faces-gal-moveall select { min-width: 0; }
   .faces-gal-actions-row { display: flex; align-items: center; gap: 12px; margin: 12px 0; flex-wrap: wrap; }
   .faces-gal-add { cursor: pointer; }
   .faces-gal-hint { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim, #64748b); }

@@ -5077,6 +5077,26 @@ async def ws_face_gallery(
             jarvis_log("CAMERA", f"Gallery photo reclassified: {from_name} → {to_name}")
             connection.send_result(msg["id"], {"ok": True})
             return
+        if action == "move_all":
+            from_name, to_name = msg.get("from_name"), msg.get("to_name")
+            if not (from_name and to_name):
+                connection.send_error(msg["id"], "face_gallery_failed", "from_name and to_name required")
+                return
+            if not (face_roster.is_resident(to_name) or guest_roster.is_known_guest(to_name)):
+                connection.send_error(
+                    msg["id"], "face_gallery_failed",
+                    f"{to_name} isn't a resident or known guest — check the spelling, or add them first")
+                return
+            res = await hass.async_add_executor_job(
+                recognition.reassign_references, from_name, to_name)
+            if not res or not res.get("moved"):
+                connection.send_error(msg["id"], "face_gallery_failed", "nothing to move")
+                return
+            jarvis_log(
+                "CAMERA",
+                f"Gallery photos moved (all): {from_name} → {to_name} ({res.get('moved')} photo(s), {res.get('mode')})")
+            connection.send_result(msg["id"], {"ok": True, "moved": res.get("moved"), "mode": res.get("mode")})
+            return
         if action == "rename":
             from_name, to_name = msg.get("from_name"), msg.get("to_name")
             if not (from_name and to_name):
