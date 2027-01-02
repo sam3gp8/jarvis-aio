@@ -54,6 +54,12 @@ from .proactive_audio import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# The services registered and unregistered through _register_services below.
+# NOTE (#923): `speak` and `process_intent` are declared in services.yaml but
+# are NOT listed here — they are owned by proactive_audio.py, which registers and
+# unregisters them on its own lifecycle (PROACTIVE_AUDIO_SERVICE_NAMES there).
+# test_issue_923_service_registry asserts services.yaml == JARVIS_SERVICE_NAMES ∪
+# PROACTIVE_AUDIO_SERVICE_NAMES so the split cannot silently drift.
 JARVIS_SERVICE_NAMES = (
     "analyze_camera",
     "analyze_on_event",

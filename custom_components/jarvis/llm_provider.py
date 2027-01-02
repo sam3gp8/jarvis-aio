@@ -1425,6 +1425,23 @@ OLLAMA_BUSY_MAX_RETRIES = 3
 OLLAMA_BUSY_BACKOFF_BASE_S = 0.25
 OLLAMA_BUSY_BACKOFF_CAP_S = 1.5
 
+
+def _ollama_backoff_delay(attempt: int) -> float:
+    """Capped exponential backoff for a transient Ollama 503 ("server busy"),
+    the single source of truth for both the chat round-trip
+    (``_run_with_ollama_resilience``) and the stream-open (``_open_stream``)
+    paths — previously duplicated (#923). ``attempt`` is 0-based.
+
+    The result is strictly bounded by ``OLLAMA_BUSY_BACKOFF_CAP_S`` and the retry
+    count by ``OLLAMA_BUSY_MAX_RETRIES``. Both callers run in an executor worker
+    thread (``chat``/``chat_stream`` are dispatched via
+    ``hass.async_add_executor_job``), never on the event loop, and only while
+    holding an ``_OLLAMA_GATE`` concurrency slot — so even a 503 storm can hold a
+    worker for only a bounded time, matching the issue #378 hardening design
+    (bounded per-request waits + a concurrency cap)."""
+    return min(OLLAMA_BUSY_BACKOFF_BASE_S * (2 ** max(0, attempt)),
+               OLLAMA_BUSY_BACKOFF_CAP_S)
+
 _OLLAMA_BUSY_MARKERS = (
     "server busy",
     "maximum pending requests",
@@ -1521,8 +1538,7 @@ def _run_with_ollama_resilience(call):
             except Exception as exc:  # noqa: BLE001 — re-raised unless it's a 503
                 if attempt < OLLAMA_BUSY_MAX_RETRIES and _is_ollama_busy_error(exc):
                     last_busy = exc
-                    delay = min(OLLAMA_BUSY_BACKOFF_BASE_S * (2 ** attempt),
-                                OLLAMA_BUSY_BACKOFF_CAP_S)
+                    delay = _ollama_backoff_delay(attempt)
                     _LOGGER.debug(
                         "Ollama busy (503) — backoff %.2fs then retry %d/%d",
                         delay, attempt + 1, OLLAMA_BUSY_MAX_RETRIES)
@@ -1692,8 +1708,7 @@ class OllamaProvider(OpenAIProvider):
             except Exception as exc:  # noqa: BLE001 — re-raised unless it's a 503
                 if attempt < OLLAMA_BUSY_MAX_RETRIES and _is_ollama_busy_error(exc):
                     last_busy = exc
-                    delay = min(OLLAMA_BUSY_BACKOFF_BASE_S * (2 ** attempt),
-                                OLLAMA_BUSY_BACKOFF_CAP_S)
+                    delay = _ollama_backoff_delay(attempt)
                     time.sleep(delay)
                     continue
                 raise
