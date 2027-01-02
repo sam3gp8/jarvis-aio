@@ -17144,10 +17144,10 @@ ${this._renderControlRestrictions(d)}
     this._fetchVoices();
   }
 
-  async _facesAction(action, name, note) {
+  async _facesAction(action, name, note, extra) {
     if (!this._hass) return;
     try {
-      const payload = { type: "jarvis/faces", action, name };
+      const payload = { type: "jarvis/faces", action, name, ...(extra || {}) };
       if (note !== undefined) payload.note = note;   // #549 known-guest note
       await this._hass.callWS(payload);
       const toast = {
@@ -17156,6 +17156,7 @@ ${this._renderControlRestrictions(d)}
         set_guest: "✓ saved guest",
         remove_guest: "✓ removed guest",
         remove_reference: "✓ removed photo",
+        dismiss_recent: "✓ sighting dismissed",
       }[action] || "✓ done";
       this._toast(toast, "ok");
       await this._fetchFaces();
@@ -17495,10 +17496,15 @@ ${this._renderControlRestrictions(d)}
         relation: r.relationship || (r.is_unknown ? "unknown" : "guest"),
         low_conf: !!r.is_low_confidence,
         source: r.source,
-        actions: (r.is_unknown || r.is_resident) ? [] : [{ label: "+ Resident", kind: "add", name: r.name }],
+        // Named, trusted sightings can become a resident OR a known guest
+        // (#549); unknown / LLM-guess cards keep the label field only.
+        actions: (!r.is_unknown && !r.is_resident && !r.is_low_confidence)
+          ? [{ label: "+ Resident", kind: "add", name: r.name }, { label: "+ Guest", kind: "guest", name: r.name }] : [],
         guessed: r.is_low_confidence ? r.name : "",
         // Free-text "Name this face" field (residents offered as suggestions).
         labelable: true,
+        // Hide this sighting until the next fresh one (backend cache drop).
+        dismissable: !!r.camera_entity,
       })).join("") + `</div>`;
     } else {
       html += `<div class="mmwave-empty">No guests or unknown faces seen recently. When your backend names a face that isn't a resident, it appears here as a guest.</div>`;
@@ -17522,6 +17528,10 @@ ${this._renderControlRestrictions(d)}
     body.innerHTML = html;
     body.querySelectorAll("[data-faces-add]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("add_resident", el.getAttribute("data-faces-add"))));
+    body.querySelectorAll("[data-faces-guest]").forEach(el =>
+      el.addEventListener("click", () => this._facesAction("set_guest", el.getAttribute("data-faces-guest"), "")));
+    body.querySelectorAll("[data-faces-dismiss]").forEach(el =>
+      el.addEventListener("click", () => this._facesAction("dismiss_recent", el.getAttribute("data-faces-dismiss"), undefined, { camera_entity: el.getAttribute("data-faces-dismiss-cam") })) );
     body.querySelectorAll("[data-faces-remove]").forEach(el =>
       el.addEventListener("click", () => this._facesAction("remove_resident", el.getAttribute("data-faces-remove"))));
     // Guests are edited only inside the gallery modal now (#922): note and
@@ -18157,7 +18167,7 @@ ${this._renderControlRestrictions(d)}
   // One face card: snapshot (or an initial placeholder) with the name under it.
   _faceCard({ name, camera_entity, camera, confidence, age_seconds, relation, actions,
               snapshot_key, snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
-              labelable, can_capture, training, img_count, guessed, latest_frame, minimal }) {
+              labelable, can_capture, training, img_count, guessed, latest_frame, minimal, dismissable }) {
     const safe = this._esc(name || "Unknown");
     const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
     let badge = relation === "resident" ? `<span class="faces-badge resident">RESIDENT</span>`
@@ -18199,8 +18209,10 @@ ${this._renderControlRestrictions(d)}
     // Minimal cards (residents, #922 slice 3) show only photo + name + stats;
     // every function lives in the gallery modal opened by clicking the photo.
     const acts = minimal ? "" : (actions || []).map(a =>
-      `<button class="btn faces-mark" data-faces-${a.kind === "remove" ? "remove" : "add"}="${this._esc(a.name)}">${this._esc(a.label)}</button>`
-    ).join("");
+      `<button class="btn faces-mark" data-faces-${a.kind === "remove" ? "remove" : a.kind === "guest" ? "guest" : "add"}="${this._esc(a.name)}">${this._esc(a.label)}</button>`
+    ).join("")
+      + (dismissable && camera_entity
+        ? `<button class="btn faces-mark faces-dismiss" data-faces-dismiss="${this._esc(name)}" data-faces-dismiss-cam="${this._esc(camera_entity)}" title="Dismiss this sighting (reappears on the next fresh sighting)">✕</button>` : "");
     // Reference-photo control for resident cards (enrollment for the LLM matcher).
     let refCtl = "";
     if (ref_name && !minimal) {

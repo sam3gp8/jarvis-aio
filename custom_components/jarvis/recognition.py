@@ -2495,6 +2495,35 @@ def recent_faces(hass: HomeAssistant, limit: int = 20) -> list[dict]:
     return out[: max(1, int(limit or 20))]
 
 
+def dismiss_recent_sighting(camera_entity: str, name: str = None) -> bool:
+    """Drop one Recently-Seen sighting from the panel caches.
+
+    The caches hold at most one entry per camera, so dismissing removes the
+    entry for ``camera_entity`` — but only when it actually names ``name``
+    (case-insensitive); a different person seen on the same camera is kept.
+    Unknown-face entries carry no name and are dismissed only for
+    ``name`` in (None, "Unknown"). Never raises; True if anything was dropped.
+    The next fresh sighting re-populates the card."""
+    try:
+        cam = str(camera_entity or "").strip()
+        if not cam:
+            return False
+        want = (name or "").strip().lower()
+        dropped = False
+        for cache in (_RECOGNITION_CACHE, _LLM_GUESS_CACHE):
+            rec = cache.get(cam)
+            if rec and (not want or str(rec.get("name") or "").strip().lower() == want):
+                del cache[cam]
+                dropped = True
+        if not want or want == "unknown":
+            if cam in _UNKNOWN_FACE_CACHE:
+                del _UNKNOWN_FACE_CACHE[cam]
+                dropped = True
+        return dropped
+    except Exception:
+        return False
+
+
 def resident_present(hass: HomeAssistant, within_secs: int = 180) -> Optional[str]:
     """Name of a flagged household resident recognized on any camera within the
     last ``within_secs`` (confidently), else None. Used to stand intrusion
