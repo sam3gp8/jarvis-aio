@@ -2914,6 +2914,8 @@ async def test_ws_faces_training_telemetry_and_corrections(fake_hass, monkeypatc
         remove_face_reference=lambda name: True,
         # #717: per-person stored-photo counts for the panel badge.
         reference_counts=lambda names: {str(n): 2 for n in (names or [])},
+        # #922: newest enrolled photo per person (card fallback).
+        latest_gallery_frames=lambda names: {},
     ))
     _install_jc_module(monkeypatch, "face_roster", types.SimpleNamespace(
         residents=lambda: ["Sam"],
@@ -2932,6 +2934,8 @@ async def test_ws_faces_training_telemetry_and_corrections(fake_hass, monkeypatc
     assert payload["unflagged_persons"] == ["Max"]
     # #717: per-person stored-photo counts are surfaced for the panel badge.
     assert payload["reference_counts"].get("Sam") == 2
+    # #922: newest-photo fallback map rides along in the same payload.
+    assert payload["latest_frames"] == {}
 
     conn2 = _Conn()
     await websocket.ws_faces(fake_hass, conn2,

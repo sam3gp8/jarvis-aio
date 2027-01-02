@@ -102,6 +102,8 @@ def async_register(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_faces)
         websocket_api.async_register_command(hass, ws_face_reference)
         websocket_api.async_register_command(hass, ws_face_snapshot)
+        websocket_api.async_register_command(hass, ws_face_gallery)
+        websocket_api.async_register_command(hass, ws_face_gallery_frame)
         websocket_api.async_register_command(hass, ws_voices)
         websocket_api.async_register_command(hass, ws_mutes)
         websocket_api.async_register_command(hass, ws_mode)
@@ -4784,6 +4786,11 @@ async def ws_faces(
             g.get("name") for g in guests if isinstance(g, dict) and g.get("name")]
         reference_counts = await hass.async_add_executor_job(
             recognition.reference_counts, _count_names)
+        # Newest enrolled photo per person (#922): when a resident has no fresh
+        # sighting, the card shows their most recently recognized face instead
+        # of an arbitrary stored photo.
+        latest_frames = await hass.async_add_executor_job(
+            recognition.latest_gallery_frames, _count_names)
         entry = _get_entry(hass)
         connection.send_result(msg["id"], {
             "recent": recent,
@@ -4791,6 +4798,8 @@ async def ws_faces(
             "guests": guests,
             # How many reference photos are stored for each resident/guest (#717).
             "reference_counts": reference_counts,
+            # Newest enrolled photo per person (#922), for the card fallback.
+            "latest_frames": latest_frames,
             # Privacy toggle: are guest notes shared with the agent's context? (#549)
             "guest_notes_in_context": bool(
                 _runtime_opt(hass, entry, "guest_notes_in_context", True)),
@@ -4966,6 +4975,159 @@ async def ws_face_snapshot(
     except Exception as exc:
         _LOGGER.exception("ws_face_snapshot failed: %s", exc)
         connection.send_error(msg["id"], "face_snapshot_failed", str(exc))
+
+
+def _read_gallery_frame_data_url(name: str, frame_id: str) -> Optional[str]:
+    """Read one enrolled gallery frame (primary slot or a gallery file) as an
+    inline JPEG data URL (#922). Executor-only; never raises. The frame id is
+    re-validated against the person's own storage before any read."""
+    try:
+        from . import recognition
+        path = recognition._resolve_gallery_frame_path(name, frame_id)
+        return _read_jpeg_data_url(path)
+    except Exception as exc:  # pragma: no cover - defensive
+        _LOGGER.debug("read gallery frame failed for %s: %s", name, exc)
+        return None
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/face_gallery_frame",
+    vol.Required("name"): str,
+    vol.Required("frame_id"): str,
+})
+@websocket_api.async_response
+async def ws_face_gallery_frame(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Return one enrolled training photo as an inline data URL for the Faces
+    gallery modal (#922). Admin-only: it takes an arbitrary person name and
+    frame id, so it cannot be tied to the requesting household member's own
+    data (CWE-862, defense in depth) — same bar as ws_face_reference."""
+    try:
+        data_url = await hass.async_add_executor_job(
+            _read_gallery_frame_data_url, msg["name"], msg["frame_id"])
+        connection.send_result(msg["id"], {"image": data_url})
+    except Exception as exc:
+        _LOGGER.exception("ws_face_gallery_frame failed: %s", exc)
+        connection.send_error(msg["id"], "face_gallery_frame_failed", str(exc))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "jarvis/face_gallery",
+    vol.Required("action"): str,
+    vol.Optional("name"): str,
+    vol.Optional("frame_id"): str,
+    vol.Optional("from_name"): str,
+    vol.Optional("to_name"): str,
+})
+@websocket_api.async_response
+async def ws_face_gallery(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Per-person training-photo gallery (#922): list one person's enrolled
+    photos newest-first, delete one photo, move one photo onto another
+    person (per-frame reclassify, false-match fix), or rename a person's
+    whole photo collection (and their resident/guest entry with it).
+    Admin-only like ws_face_reference: every action takes an arbitrary
+    person name. All file I/O runs on the executor."""
+    from . import face_roster, guest_roster, recognition
+    try:
+        action = msg.get("action")
+        if action == "list":
+            if not msg.get("name"):
+                connection.send_error(msg["id"], "face_gallery_failed", "name required")
+                return
+            frames = await hass.async_add_executor_job(
+                recognition.list_gallery_frames, msg["name"])
+            connection.send_result(msg["id"], {"name": msg["name"], "frames": frames})
+            return
+        if action == "delete":
+            if not msg.get("name") or not msg.get("frame_id"):
+                connection.send_error(msg["id"], "face_gallery_failed", "name and frame_id required")
+                return
+            ok = await hass.async_add_executor_job(
+                recognition.delete_gallery_frame, msg["name"], msg["frame_id"])
+            if not ok:
+                connection.send_error(msg["id"], "face_gallery_failed", "no such photo")
+                return
+            jarvis_log("CAMERA", f"Gallery photo deleted: {msg['name']} ({msg['frame_id']})")
+            connection.send_result(msg["id"], {"ok": True})
+            return
+        if action == "move":
+            from_name, to_name, frame_id = msg.get("from_name"), msg.get("to_name"), msg.get("frame_id")
+            if not (from_name and to_name and frame_id):
+                connection.send_error(msg["id"], "face_gallery_failed", "from_name, to_name and frame_id required")
+                return
+            if not (face_roster.is_resident(to_name) or guest_roster.is_known_guest(to_name)):
+                connection.send_error(
+                    msg["id"], "face_gallery_failed",
+                    f"{to_name} isn't a resident or known guest — check the spelling, or add them first")
+                return
+            res = await hass.async_add_executor_job(
+                recognition.move_gallery_frame, from_name, to_name, frame_id)
+            if not res.get("moved"):
+                connection.send_error(msg["id"], "face_gallery_failed", "nothing to move")
+                return
+            jarvis_log("CAMERA", f"Gallery photo reclassified: {from_name} → {to_name}")
+            connection.send_result(msg["id"], {"ok": True})
+            return
+        if action == "move_all":
+            from_name, to_name = msg.get("from_name"), msg.get("to_name")
+            if not (from_name and to_name):
+                connection.send_error(msg["id"], "face_gallery_failed", "from_name and to_name required")
+                return
+            if not (face_roster.is_resident(to_name) or guest_roster.is_known_guest(to_name)):
+                connection.send_error(
+                    msg["id"], "face_gallery_failed",
+                    f"{to_name} isn't a resident or known guest — check the spelling, or add them first")
+                return
+            res = await hass.async_add_executor_job(
+                recognition.reassign_references, from_name, to_name)
+            if not res or not res.get("moved"):
+                connection.send_error(msg["id"], "face_gallery_failed", "nothing to move")
+                return
+            jarvis_log(
+                "CAMERA",
+                f"Gallery photos moved (all): {from_name} → {to_name} ({res.get('moved')} photo(s), {res.get('mode')})")
+            connection.send_result(msg["id"], {"ok": True, "moved": res.get("moved"), "mode": res.get("mode")})
+            return
+        if action == "rename":
+            from_name, to_name = msg.get("from_name"), msg.get("to_name")
+            if not (from_name and to_name):
+                connection.send_error(msg["id"], "face_gallery_failed", "from_name and to_name required")
+                return
+            if from_name.strip().lower() == to_name.strip().lower():
+                connection.send_error(msg["id"], "face_gallery_failed", "that is the same person")
+                return
+            if face_roster.is_resident(to_name) or guest_roster.is_known_guest(to_name):
+                connection.send_error(
+                    msg["id"], "face_gallery_failed",
+                    f"{to_name} already exists — pick a fresh name (rename does not merge two people)")
+                return
+            def _rename():
+                moved = recognition.rename_person_photos(from_name, to_name)
+                if face_roster.is_resident(from_name):
+                    face_roster.add_resident(to_name)
+                    face_roster.remove_resident(from_name)
+                elif guest_roster.is_known_guest(from_name):
+                    note = guest_roster.note_for(from_name)
+                    guest_roster.set_guest(to_name, note)
+                    guest_roster.remove_guest(from_name)
+                return moved
+            await hass.async_add_executor_job(_rename)
+            jarvis_log("CAMERA", f"Face collection renamed: {from_name} → {to_name}")
+            connection.send_result(msg["id"], {"ok": True})
+            return
+        connection.send_error(msg["id"], "face_gallery_failed", f"unknown action: {action}")
+    except Exception as exc:
+        _LOGGER.exception("ws_face_gallery failed: %s", exc)
+        connection.send_error(msg["id"], "face_gallery_failed", str(exc))
 
 
 @websocket_api.require_admin

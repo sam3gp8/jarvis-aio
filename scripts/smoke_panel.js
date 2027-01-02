@@ -267,6 +267,26 @@ const hass = {
         recognition_source: "frigate",
       };
     }
+    if (m.type === "jarvis/face_gallery") {   // #922 per-person training-photo gallery
+      if (m.action === "list") {
+        const nm = String(m.name || "").toLowerCase();
+        return { frames: [
+          { frame_id: "g-" + nm + "-2", source: "manual", bucket: "front", camera: "camera_front_door", ts: 1767300000, is_latest: true },
+          { frame_id: "g-" + nm + "-1", source: "auto", bucket: "left", camera: "camera_driveway", ts: 1767200000, is_latest: false },
+        ] };
+      }
+      if (m.action === "move_all" && m.from_name && m.to_name) {
+        const i = _faceRefs.indexOf(String(m.from_name).toLowerCase());
+        if (i >= 0) _faceRefs.splice(i, 1);
+        if (!_faceRefs.includes(String(m.to_name).toLowerCase())) _faceRefs.push(String(m.to_name).toLowerCase());
+        return { moved: 2, mode: "move_all" };
+      }
+      if (m.action === "move") return { moved: 1, mode: "move" };
+      if (m.action === "delete") return { ok: true };
+      if (m.action === "rename" && m.from_name && m.to_name) return { ok: true, renamed: m.to_name };
+      return { ok: true };
+    }
+    if (m.type === "jarvis/face_gallery_frame") return { image: "data:image/jpeg;base64,/9j/AAAA" };
     if (m.type === "jarvis/mutes") {
       if (m.action === "mute" && m.entity_id && !_mutedEntities.includes(m.entity_id)) _mutedEntities.push(m.entity_id);
       if (m.action === "unmute" && m.entity_id) { const i = _mutedEntities.indexOf(m.entity_id); if (i >= 0) _mutedEntities.splice(i, 1); }
@@ -1471,11 +1491,10 @@ setTimeout(async () => {
       !!el.shadowRoot.querySelector('[data-cfg-key="llm_face_recognition"]')],
     ["a best-effort guess is badged LLM GUESS (not shown as a trusted hit)",
       /faces-badge guess/.test(_facesBody) && /LLM GUESS/.test(_facesBody)],
-    ["resident cards expose a reference-photo upload for the matcher",
-      !!_samCard && !!_samCard.querySelector('input[type=file][data-faces-ref="Sam"]')],
   );
 
-  // ── #549 Known guests & friends: curated list + notes, round-tripped ──
+  // ── #549 Known guests & friends: the section + privacy toggle stay on the tab;
+  // the per-guest note + add flow moved into modals (#922). ──
   let _guestCall = null;
   let _guestCfgCall = null;
   const _origCallWSg = el._hass.callWS.bind(el._hass);
@@ -1489,24 +1508,19 @@ setTimeout(async () => {
   const _gNotesWasOn = !!_gNotesToggle && /\bon\b/.test(_gNotesToggle.className);
   if (_gNotesToggle) { _gNotesToggle.click(); await new Promise(r => setTimeout(r, 15)); }
   const _gNotesNowOff = (el.shadowRoot.querySelector("[data-guest-notes-toggle]")?.className || "").includes("off");
-  // Edit the seeded guest's note and Save → set_guest carries the new note.
-  const _bobNote = el.shadowRoot.querySelector('input.guest-note[data-guest-note="Bob"]');
-  const _bobSave = el.shadowRoot.querySelector('button[data-guest-save="Bob"]');
-  if (_bobNote && _bobSave) {
-    _bobNote.value = "fine alone; tell me when he arrives";
-    _bobSave.click();
-    await new Promise(r => setTimeout(r, 15));
-  }
-  const _guestSaveCall = _guestCall;
-  // Add a brand-new guest from the add form.
+  // Add a new guest: the tab's ＋ Add guest button opens a modal carrying the
+  // name + note + submit (the section itself stays photo-cards only, #922).
+  const _gAddBtn = el.shadowRoot.querySelector("#guest-add-btn");
   _guestCall = null;
-  const _gName = el.shadowRoot.querySelector("#guest-add-name");
-  const _gNote = el.shadowRoot.querySelector("#guest-add-note");
-  const _gBtn = el.shadowRoot.querySelector("#guest-add-btn");
-  if (_gName && _gNote && _gBtn) {
+  if (_gAddBtn) { _gAddBtn.click(); await new Promise(r => setTimeout(r, 10)); }
+  const _gAddModal = el.shadowRoot.getElementById("faces-add-guest-modal");
+  const _gName = _gAddModal?.querySelector("#guest-add-name");
+  const _gNote = _gAddModal?.querySelector("#guest-add-note");
+  const _gGo = _gAddModal?.querySelector("[data-add-guest-go]");
+  if (_gName && _gNote && _gGo) {
     _gName.value = "Nina";
     _gNote.value = "neighbour, has a key";
-    _gBtn.click();
+    _gGo.click();
     await new Promise(r => setTimeout(r, 15));
   }
   const _guestAddCall = _guestCall;
@@ -1516,17 +1530,12 @@ setTimeout(async () => {
   checks.push(
     ["faces tab has a Known Guests & Friends section",
       _facesSections.includes("Known Guests & Friends")],
-    ["known-guests section renders a seeded guest with its note",
-      /data-guest-note="Bob"/.test(_facesBody) && /best friend; fine here alone/.test(_facesBody)],
-    ["known-guests add form present (name + note + button)",
-      !!_gName && !!_gNote && !!_gBtn],
-    ["editing a guest note saves it via set_guest carrying the note text",
-      !!_guestSaveCall && _guestSaveCall.name === "Bob"
-      && _guestSaveCall.note === "fine alone; tell me when he arrives"],
-    ["adding a guest sends set_guest with name + note",
+    ["known-guests add opens via a ＋ Add guest button + modal (name + note + submit)",
+      !!_gAddBtn && !!_gName && !!_gNote && !!_gGo],
+    ["adding a guest from the modal sends set_guest with name + note",
       !!_guestAddCall && _guestAddCall.name === "Nina"
       && _guestAddCall.note === "neighbour, has a key"],
-    ["the newly added guest appears in the list", /data-guest-save="Nina"/.test(_facesBodyG)],
+    ["the newly added guest appears in the list", /data-faces-gallery="Nina"/.test(_facesBodyG)],
     ["known-guests privacy toggle present and defaults ON",
       !!_gNotesToggle && _gNotesWasOn],
     ["toggling guest-notes sends update_config(guest_notes_in_context=false)",
@@ -1534,37 +1543,68 @@ setTimeout(async () => {
     ["after toggling off, the control reflects OFF", _gNotesNowOff],
   );
 
-  // ── #717: per-person photo counts, guest reference photos, re-assign ──
-  let _reassignCall = null;
+  // ── #922: the per-person gallery modal now carries every control the cards
+  // used to — reference upload, per-photo re-assign, move-all, snapshot,
+  // from-sighting, and the guest note. Open a resident's and a guest's gallery. ──
+  let _galMoveCall = null, _galMoveAllCall = null, _galSetGuest = null;
   const _origCallWSr = el._hass.callWS.bind(el._hass);
   el._hass.callWS = async (m) => {
-    if (m && m.type === "jarvis/faces" && m.action === "reassign") _reassignCall = m;
+    if (m && m.type === "jarvis/face_gallery" && m.action === "move") _galMoveCall = m;
+    if (m && m.type === "jarvis/face_gallery" && m.action === "move_all") _galMoveAllCall = m;
+    if (m && m.type === "jarvis/faces" && m.action === "set_guest") _galSetGuest = m;
     return _origCallWSr(m);
   };
-  const _facesSectionsR = [...el.shadowRoot.querySelectorAll(".faces-section-head > span:first-child")]
-    .map(s => s.textContent.trim());
-  const _rFrom = el.shadowRoot.querySelector("#faces-reassign-from");
-  const _rTo = el.shadowRoot.querySelector("#faces-reassign-to");
-  const _rBtn = el.shadowRoot.querySelector("[data-faces-reassign]");
-  // Guests expose a reference-photo upload, name-keyed exactly like residents.
-  const _bobRefInput = el.shadowRoot.querySelector('input[type=file][data-faces-ref="Bob"]');
-  if (_rFrom && _rTo && _rBtn) {
-    _rFrom.value = "Quentin"; _rTo.value = "Sam"; _rBtn.click();
-    await new Promise(r => setTimeout(r, 20));   // let the re-fetch/re-render settle
+  const _openGal = async (name, opts) => {
+    await el._openFaceGallery(name, opts || {});
+    await new Promise(r => setTimeout(r, 15));
+    return el.shadowRoot.getElementById("faces-gallery-modal");
+  };
+  // Resident gallery (Sam), opened from a sighting so the From-sighting action shows.
+  const _galSam = await _openGal("Sam", { camera_entity: "camera.back", snapshot_key: "s1", confidence: 90, age_seconds: 30, source: "recent_cache", camera: "backyard" });
+  const _galSamHTML = _galSam?.innerHTML || "";
+  const _galAddInput = _galSam?.querySelector('input[type=file][data-gal-add]');
+  const _galReclassBtn = _galSam?.querySelector('[data-gal-reclass]');
+  const _galReclassSel = _galSam?.querySelector('.faces-gal-reclass-sel');
+  const _galMoveAllBtn = _galSam?.querySelector('[data-gal-moveall]');
+  const _galMoveAllSel = _galSam?.querySelector('.faces-gal-moveall-sel');
+  const _galSnapBtn = _galSam?.querySelector('[data-gal-snapnow]');
+  const _galSnapSel = _galSam?.querySelector('select.faces-gal-snap-cam');
+  const _galFromSight = _galSam?.querySelector('[data-gal-from-sighting]');
+  // Per-photo re-assign sends face_gallery move (the exact method the viewer's
+  // Re-assign button calls); move-all sends face_gallery move_all.
+  const _reTo = _galReclassSel ? Array.from(_galReclassSel.options).map(o => o.value).find(v => v && v !== "Sam") : null;
+  if (_reTo) { await el._faceGalleryMove("Sam", _reTo, "g-sam-2"); await new Promise(r => setTimeout(r, 10)); }
+  const _origConfirm = window.confirm; window.confirm = () => true;
+  const _mvAll = el.shadowRoot.getElementById("faces-gallery-modal")?.querySelector('[data-gal-moveall]');
+  if (_mvAll) { _mvAll.click(); await new Promise(r => setTimeout(r, 15)); }
+  window.confirm = _origConfirm;
+  // Guest gallery (Bob): the note field + Save live here now → jarvis/faces set_guest.
+  const _galBob = await _openGal("Bob");
+  const _galNoteInput = _galBob?.querySelector('.faces-gal-note-input');
+  const _galNoteSave = _galBob?.querySelector('[data-gal-note-save]');
+  if (_galNoteInput && _galNoteSave) {
+    _galNoteInput.value = "fine alone; tell me when he arrives";
+    _galNoteSave.click();
+    await new Promise(r => setTimeout(r, 15));
   }
   el._hass.callWS = _origCallWSr;
-  const _facesBodyR = el.shadowRoot.getElementById("faces-body")?.innerHTML || "";
   checks.push(
-    ["#717 faces tab has a Fix-a-false-match (re-assign) section",
-      _facesSectionsR.includes("Fix a false match")],
-    ["#717 re-assign row has from/to inputs + a button",
-      !!_rFrom && !!_rTo && !!_rBtn],
-    ["#717 re-assigning sends reassign with from_name + to_name",
-      !!_reassignCall && _reassignCall.from_name === "Quentin" && _reassignCall.to_name === "Sam"],
-    ["#717 guests expose a reference-photo upload (name-keyed like residents)",
-      !!_bobRefInput],
-    ["#717 a referenced person shows a stored-photo count badge",
-      /\d+ photo/.test(_facesBodyR)],
+    ["#922 gallery modal exposes a reference-photo upload (data-gal-add)", !!_galAddInput],
+    ["#922 gallery modal has a per-person switcher with stored-photo counts",
+      /faces-gal-switch/.test(_galSamHTML) && /\(\d+\)/.test(_galSamHTML)],
+    ["#922 per-photo re-assign present (target select + Re-assign button)",
+      !!_galReclassSel && !!_galReclassBtn],
+    ["#922 re-assigning a photo sends face_gallery move with from/to/frame_id",
+      !!_galMoveCall && _galMoveCall.from_name === "Sam" && !!_galMoveCall.to_name && _galMoveCall.frame_id === "g-sam-2"],
+    ["#922 move-all present and sends face_gallery move_all with from/to",
+      !!_galMoveAllBtn && !!_galMoveAllSel && !!_galMoveAllCall
+      && _galMoveAllCall.from_name === "Sam" && !!_galMoveAllCall.to_name],
+    ["#922 gallery offers Snapshot-now + camera picker",
+      !!_galSnapBtn && !!_galSnapSel && /value="camera\.front"/.test(_galSnapSel.innerHTML)],
+    ["#922 gallery offers enroll From-sighting when opened from a sighting", !!_galFromSight],
+    ["#922 a guest's note is editable in the gallery and saves via set_guest",
+      !!_galNoteInput && !!_galNoteSave && !!_galSetGuest && _galSetGuest.name === "Bob"
+      && _galSetGuest.note === "fine alone; tell me when he arrives"],
   );
 
   // #140: on-the-fly labeling — build the reference dataset straight from
@@ -1595,8 +1635,6 @@ setTimeout(async () => {
       !!_quentinLabelInput && !!_quentinLabelBtn],
     ["the name field offers existing residents as datalist suggestions",
       /<option value="Sam"/.test(_namesDatalist?.innerHTML || "")],
-    ["resident card can enroll a reference from the last sighting",
-      !!_samCapBtn],
     ["an LLM guess can be confirmed, and a correction names the guess",
       !!_leeYes && _leeAssign?.guessed === "Lee" && _leeAssign.name === "Sam"
       && _leeAssign.camera_entity === "camera.back" && !_quentinAssign?.guessed],
@@ -1617,8 +1655,6 @@ setTimeout(async () => {
   // #140-c: snapshot-from-camera-now — enroll a resident's reference from a live
   // frame off any chosen camera, so the dataset bootstraps without a prior
   // sighting or a file upload.
-  const _samSnapBtn = _samCard?.querySelector('button[data-faces-snapshot="Sam"]');
-  const _samSnapSel = _samCard?.querySelector('select.faces-snap-cam');
   let _snapGrab = null, _snapEnroll = null;
   el._hass.callWS = async (m) => {
     if (m && m.type === "jarvis/camera_snapshot") _snapGrab = m;
@@ -1628,8 +1664,6 @@ setTimeout(async () => {
   await el._snapshotReferenceNow("Sam", "camera.back");
   el._hass.callWS = _origCallWS;
   checks.push(
-    ["resident card offers a Snapshot-now button + camera picker",
-      !!_samSnapBtn && !!_samSnapSel && /value="camera\.front"/.test(_samSnapSel.innerHTML)],
     ["snapshot-now grabs a fresh frame from the chosen camera",
       !!_snapGrab && _snapGrab.entity_id === "camera.back"],
     ["snapshot-now enrolls that frame as the resident's reference",
