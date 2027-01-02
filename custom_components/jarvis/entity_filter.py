@@ -87,17 +87,16 @@ def _exclusion_config(hass: HomeAssistant):
     return ents, doms, labs
 
 
-def is_excluded(hass: HomeAssistant, entity_id: Optional[str]) -> bool:
-    """True if the user has excluded this entity (by id, domain, or label).
+def _entity_matches(hass: HomeAssistant, entity_id: str,
+                    ents: set, doms: set, labs: set) -> bool:
+    """Whether ``entity_id`` matches any of the given entity-id / domain / label
+    sets. The shared three-way matcher behind both the awareness exclusions and
+    the control denylist — identical semantics so the two config surfaces behave
+    the same way (a config that stored label *ids* or *names* both work).
 
-    Cheap and safe to call on the hot state-change path: a tiny dict read plus,
-    only when labels are configured, an in-memory registry lookup.
+    Cheap: an id/domain membership test, plus an in-memory registry lookup only
+    when labels are configured AND the id/domain tests missed.
     """
-    if not entity_id:
-        return False
-    ents, doms, labs = _exclusion_config(hass)
-    if not ents and not doms and not labs:
-        return False
     if entity_id in ents:
         return True
     domain = entity_id.split(".", 1)[0].lower()
@@ -122,6 +121,20 @@ def is_excluded(hass: HomeAssistant, entity_id: Optional[str]) -> bool:
         except Exception:
             pass
     return False
+
+
+def is_excluded(hass: HomeAssistant, entity_id: Optional[str]) -> bool:
+    """True if the user has excluded this entity (by id, domain, or label).
+
+    Cheap and safe to call on the hot state-change path: a tiny dict read plus,
+    only when labels are configured, an in-memory registry lookup.
+    """
+    if not entity_id:
+        return False
+    ents, doms, labs = _exclusion_config(hass)
+    if not ents and not doms and not labs:
+        return False
+    return _entity_matches(hass, entity_id, ents, doms, labs)
 
 
 def _presence_only_config(hass: HomeAssistant) -> set[str]:
@@ -159,6 +172,165 @@ def is_presence_only(hass: HomeAssistant, entity_id: Optional[str]) -> bool:
         return False
     pset = _presence_only_config(hass)
     return bool(pset) and entity_id in pset
+
+
+# ── Block-control denylist + read-only mode (CONTROL, not awareness) ──────────
+#
+# The control-side mirror of the awareness exclusions above, and the answer to
+# "be aware of it, never act on it — not even through a script" (discussion
+# #873). An *excluded* entity disappears from what JARVIS perceives; a
+# *control-blocked* entity stays FULLY visible — JARVIS still sees it, reports on
+# it, and answers questions about it — but JARVIS will never ACTUATE it.
+#
+# This is deliberately distinct from both the awareness exclusions here and the
+# exposure allowlist (``restrict_agent_to_exposed_entities`` in agent.py). That
+# one is an allowlist (control only what you exposed) and fails open; this is a
+# denylist (never control these) that the owner states explicitly. Two controls,
+# both default-OFF so nothing changes until the owner turns one on:
+#
+#   * ``control_read_only``       — one switch: JARVIS actuates NOTHING (it can
+#                                    still observe, report and speak).
+#   * ``block_control_entities``  — specific entity_ids JARVIS must never actuate
+#   * ``block_control_domains``   — whole domains (e.g. ``lock``, ``climate``)
+#   * ``block_control_labels``    — every entity carrying a Home Assistant label
+#
+# Both are enforced at the universal actuator seam
+# (``actuation.execute_actuator``) so every discretionary path converges on them
+# — the agent tools, the local fast-path, follow-me, autonomy and routines — plus
+# the agent tools themselves (for a clean, typed refusal) and ``execute_plan``.
+# SAFETY/securing actions (``actuation.execute_safety_actuator``) BYPASS both by
+# design: an intrusion lockdown or a nighttime lock-up must never be held by a
+# discretionary setting.
+#
+# Config is read from the live ``runtime_config`` (panel writes there for
+# no-reload changes), exactly like the exclusions, with a fall-back to the
+# persisted config for the brief window before the panel seeds runtime_config —
+# a safety feature must never silently read as empty.
+
+
+def _truthy(value, default: bool = False) -> bool:
+    """Coerce a stored flag to bool, treating the false-y strings a bespoke
+    toggle may have saved (``"false"``/``"0"``/``"off"``) as False — the same
+    trap ``websocket._as_bool`` guards against."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _first_runtime_config(hass: HomeAssistant) -> dict:
+    """The live ``runtime_config`` of the first JARVIS entry, or ``{}``."""
+    try:
+        for entry_data in (hass.data.get(DOMAIN) or {}).values():
+            if isinstance(entry_data, dict) and "runtime_config" in entry_data:
+                rc = entry_data.get("runtime_config")
+                if isinstance(rc, dict):
+                    return rc
+    except Exception:
+        pass
+    return {}
+
+
+def control_read_only(hass: HomeAssistant) -> bool:
+    """True when the owner has put JARVIS in read-only mode — it may observe and
+    report but must not actuate anything. Default OFF. Never raises."""
+    rc = _first_runtime_config(hass)
+    if "control_read_only" in rc:
+        return _truthy(rc.get("control_read_only"))
+    try:   # boot window / headless install — fall back to persisted config
+        from . import jarvis_config
+        return _truthy(jarvis_config.get("control_read_only", False))
+    except Exception:   # pragma: no cover - defensive
+        return False
+
+
+def _block_control_config(hass: HomeAssistant):
+    """Return (entities:set, domains:set, labels:set) of the control denylist,
+    from live runtime_config, falling back to the persisted config. Never raises.
+    """
+    ents: set[str] = set()
+    doms: set[str] = set()
+    labs: set[str] = set()
+    found = False
+    try:
+        for entry_data in (hass.data.get(DOMAIN) or {}).values():
+            if not isinstance(entry_data, dict):
+                continue
+            rc = entry_data.get("runtime_config") or {}
+            got = False
+            for e in _as_list(rc.get("block_control_entities")):
+                if e:
+                    ents.add(str(e))
+                    got = True
+            for d in _as_list(rc.get("block_control_domains")):
+                if d:
+                    doms.add(str(d).strip().lower())
+                    got = True
+            for lab in _as_list(rc.get("block_control_labels")):
+                if lab:
+                    labs.add(str(lab))
+                    got = True
+            if got:
+                found = True
+                break
+    except Exception:
+        pass
+    if not found:
+        # No denylist in runtime_config yet (pre-seed boot window / headless):
+        # read the persisted config so the denylist is never silently empty.
+        try:
+            from . import jarvis_config
+            for e in _as_list(jarvis_config.get("block_control_entities")):
+                if e:
+                    ents.add(str(e))
+            for d in _as_list(jarvis_config.get("block_control_domains")):
+                if d:
+                    doms.add(str(d).strip().lower())
+            for lab in _as_list(jarvis_config.get("block_control_labels")):
+                if lab:
+                    labs.add(str(lab))
+        except Exception:   # pragma: no cover - defensive
+            pass
+    return ents, doms, labs
+
+
+def is_control_blocked(hass: HomeAssistant, entity_id: Optional[str]) -> bool:
+    """True if the owner has put this entity on the never-control denylist (by
+    id, domain, or label). Control-only — this never affects JARVIS's awareness
+    of the entity (``is_excluded`` is the separate awareness switch). Cheap and
+    safe to call per actuation; never raises."""
+    if not entity_id:
+        return False
+    ents, doms, labs = _block_control_config(hass)
+    if not ents and not doms and not labs:
+        return False
+    return _entity_matches(hass, entity_id, ents, doms, labs)
+
+
+def control_block_reason(hass: HomeAssistant,
+                         entity_id: Optional[str]) -> Optional[str]:
+    """A short, human reason JARVIS must not actuate ``entity_id`` right now, or
+    ``None`` to allow. Read-only mode wins over the denylist. This is the gate
+    the universal actuator seam calls; the agent tools compose the same two
+    checks into a structured (``blocked_by``) refusal for the model. Never
+    raises."""
+    try:
+        if control_read_only(hass):
+            return ("JARVIS is in read-only mode — it can observe and report, "
+                    "but won't control anything. Turn off read-only mode in the "
+                    "JARVIS panel (Settings \u2192 Never Control) to act on "
+                    "devices.")
+        if is_control_blocked(hass, entity_id):
+            return (f"'{entity_id}' is on JARVIS's never-control list, so JARVIS "
+                    f"won't actuate it. It can still see and report on it. "
+                    f"Remove it under Settings \u2192 Never Control in the "
+                    f"JARVIS panel.")
+    except Exception:   # pragma: no cover - defensive
+        return None
+    return None
 
 
 # ── Camera object-class sensors: person vs. not-a-person (#254) ───────────────

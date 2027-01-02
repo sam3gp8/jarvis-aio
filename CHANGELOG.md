@@ -1,3 +1,19 @@
+## [9.387.0] — Never-control denylist + one-switch read-only mode
+
+### Added
+
+- **"Never Control" — a true block-control denylist (discussion #873).** A new Settings card (Settings → Safety → **Never Control**) lets you list entities, whole domains, or Home Assistant labels that JARVIS must **never actuate**. It is the control-side mirror of *Excluded Entities*: a blocked device stays **fully visible** — JARVIS still sees it, reports on it and answers questions about it — but it will never be turned on/off, pressed, sent a vacuum, swept up in a bulk command, or reached through a plan or routine. This is separate from the awareness exclusions and from the exposure allowlist (*Restrict control to exposed entities*); that one is an allowlist that fails open, this is an explicit denylist. Default empty, so nothing changes until you add something.
+
+  Matching is the same three-way model as the exclusions (entity id / domain / label, by label id **or** human name).
+
+  **Scenes vs. scripts (scope, #873).** A scene enumerates the entities it sets, so JARVIS refuses to run a scene that would touch a listed device — blocking the **device** is enough to stop a scene that sets it. A script or automation is different: Home Assistant runs its actions itself, often through templates or nested calls JARVIS can't resolve in advance, so JARVIS can't gate those by target. For a device that must never move, block the device **and** block any script/automation that controls it (listing the script/automation entity makes JARVIS refuse to run it).
+
+- **Read-only mode — one switch.** A single toggle on the same card puts JARVIS in observe-only mode: every discretionary actuation is refused — turn-on/off, button presses, scenes, routines, follow-me and autonomous actions — while speech, notifications and the panel HUD keep working. Default **off**.
+
+  **Safety is never held.** Both controls are enforced at the one universal actuator seam every discretionary path converges on (the agent's control/press/vacuum/bulk/scene tools, the local fast-path, follow-me, autonomy and routines), plus multi-step plans. Securing actions — an intrusion lockdown or a nighttime lock-up — deliberately **bypass** both, so a discretionary setting can never hold a safety response.
+
+- **Regression coverage** (`tests/unit/test_control_denylist.py`, 28 cases): the core predicate (entity/domain/label + default-off), read-only, the awareness/control separation, every agent actuating path, the seam itself, the scene-target refusal (blocking a device stops a scene that sets it), and — pinned explicitly — that a securing action still fires while read-only is on and the lock is on the denylist.
+
 ## [9.386.0] — Bind "home" and "asleep / awake" to entities of your choosing
 
 ### Added

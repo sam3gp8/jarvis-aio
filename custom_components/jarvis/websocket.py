@@ -1011,6 +1011,10 @@ async def ws_get_panel_data(
                 "excluded_entities": _get_runtime_json(hass, entry, "excluded_entities", []),
                 "excluded_domains": _get_runtime_json(hass, entry, "excluded_domains", []),
                 "excluded_labels": _get_runtime_json(hass, entry, "excluded_labels", []),
+                "control_read_only": _as_bool(_runtime_opt(hass, entry, "control_read_only", False)),
+                "block_control_entities": _get_runtime_json(hass, entry, "block_control_entities", []),
+                "block_control_domains": _get_runtime_json(hass, entry, "block_control_domains", []),
+                "block_control_labels": _get_runtime_json(hass, entry, "block_control_labels", []),
                 "available_labels": _available_labels(hass),
                 "cognition_enabled": bool(_runtime_opt(hass, entry, "cognition_enabled", True)),
                 "friday_automator": bool(_runtime_opt(hass, entry, "friday_automator", False)),
@@ -1900,6 +1904,10 @@ PANEL_WRITABLE_KEYS = {
     "excluded_entities",           # JSON list: entity_ids removed from JARVIS's awareness
     "excluded_domains",            # JSON list: whole domains removed from awareness
     "excluded_labels",             # JSON list: HA labels whose entities are removed from awareness
+    "control_read_only",           # bool: read-only mode — JARVIS actuates nothing (default off, #873)
+    "block_control_entities",      # JSON list: entity_ids JARVIS must never actuate (never-control denylist, #873)
+    "block_control_domains",       # JSON list: whole domains JARVIS must never actuate
+    "block_control_labels",        # JSON list: HA labels whose entities JARVIS must never actuate
     "notify_service",
     "departure_alerts_enabled",
     "departure_require_location",   # bool: only alert for events with a physical location (skip online meetings) — #233

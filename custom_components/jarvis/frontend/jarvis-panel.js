@@ -4116,6 +4116,7 @@ class JarvisPanel extends HTMLElement {
       { label: "Settings · Floor Plan", tab: "settings", section: "floorplan", kw: "floorplan map rooms floor plan editor" },
       { label: "Settings · Governance", tab: "settings", section: "governance", kw: "governance enforce enforcement kernel kill-switch autonomy safety continuity authority intrusion hazard" },
       { label: "Excluded Entities", tab: "settings", section: "learning", kw: "exclude ignore entity hide noise" },
+      { label: "Never Control", tab: "settings", section: "safety", kw: "never control block denylist deny read-only readonly observe lock out off-limits restrict actuate" },
       { label: "Floor Plan Editor", tab: "settings", section: "floorplan", kw: "floorplan map rooms floor plan" },
       { label: "Cameras", tab: "settings", section: "cameras", kw: "camera cameras feed" },
       { label: "Notifications", tab: "settings", section: "safety", kw: "notify phone push" },
@@ -9540,6 +9541,46 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       </div>
 `;
   }
+  // Never Control (#873): the control-side mirror of Excluded Entities. An
+  // excluded entity disappears from JARVIS's awareness; a control-blocked one
+  // stays fully visible — JARVIS still sees it and reports on it — but JARVIS
+  // will never ACTUATE it. Plus a one-switch read-only mode. Both default OFF.
+  _renderControlRestrictions(d) {
+    const cfg = d.config || {};
+    const ro = !!(cfg.control_read_only);
+    const ents = this._exclArr(cfg.block_control_entities);
+    const doms = this._exclArr(cfg.block_control_domains);
+    const labs = this._exclArr(cfg.block_control_labels);
+    const chipRow = (arr, cls) => arr.length
+      ? arr.map((e, i) => `<span class="pl-chip">${this._esc(e)}<button class="${cls}" data-i="${i}" title="Remove">\u00d7</button></span>`).join('')
+      : '<span class="pl-empty">None.</span>';
+    return `
+      <div class="panel">
+        <div class="head"><span>Never Control</span><span class="side">SAFETY</span></div>
+        <div class="appliance-intro">A true block-control list, separate from Excluded Entities above. Entities you list here stay fully visible to JARVIS \u2014 it still sees them, reports on them and answers questions about them \u2014 but it will never turn them on/off, press, send a vacuum, run them in a bulk command or reach them through a plan or routine. JARVIS also won't run a <i>scene</i> that would set a listed device. Safety responses (an intrusion or nighttime lock-up) are never held by this. Note: a <i>script</i> or <i>automation</i> runs its own actions inside Home Assistant, sometimes through templates JARVIS can't read ahead of time \u2014 so for a device that must never move, block the device here <b>and</b> block any script or automation that controls it.</div>
+        <div class="toggle-row">
+          <span class="toggle-label">Read-only mode</span>
+          <span class="toggle-desc">One switch: JARVIS observes and reports but controls nothing \u2014 every turn-on/off, press, scene, routine, follow-me and autonomous action is refused until you turn this off. Speech, notifications and the panel HUD still work. Off by default.</span>
+          <button class="toggle-btn ${ro ? 'on' : 'off'}" data-cfg-key="control_read_only" data-cfg-val="${ro ? 'false' : 'true'}">${ro ? 'ON' : 'OFF'}</button>
+        </div>
+        <div class="pl-entities" ${ro ? 'style="opacity:.5"' : ''}>
+          <div class="pl-ehead">Never control these entities</div>
+          <div class="pl-add"><input id="bc-ent-input" list="bc-ent-list" class="op-field pl-input" placeholder="type to find an entity\u2026" autocomplete="off"><datalist id="bc-ent-list">${this._allEntityDatalist()}</datalist><button class="ctrl" id="bc-ent-add">+ Add</button></div>
+          <div class="pl-chips" id="bc-ent-chips">${chipRow(ents, 'bc-ent-del')}</div>
+        </div>
+        <div class="pl-entities" ${ro ? 'style="opacity:.5"' : ''}>
+          <div class="pl-ehead">Never control whole domains <span class="pl-hint">e.g. lock, climate \u2014 every entity in the domain</span></div>
+          <div class="pl-add"><input id="bc-dom-input" list="bc-dom-list" class="op-field pl-input" placeholder="type a domain\u2026" autocomplete="off"><datalist id="bc-dom-list">${this._domainDatalist()}</datalist><button class="ctrl" id="bc-dom-add">+ Add</button></div>
+          <div class="pl-chips" id="bc-dom-chips">${chipRow(doms, 'bc-dom-del')}</div>
+        </div>
+        <div class="pl-entities" ${ro ? 'style="opacity:.5"' : ''}>
+          <div class="pl-ehead">Never control by label <span class="pl-hint">every entity carrying a Home Assistant label</span></div>
+          <div class="pl-add"><input id="bc-lab-input" list="bc-lab-list" class="op-field pl-input" placeholder="type a label\u2026" autocomplete="off"><datalist id="bc-lab-list">${this._labelDatalist()}</datalist><button class="ctrl" id="bc-lab-add">+ Add</button></div>
+          <div class="pl-chips" id="bc-lab-chips">${chipRow(labs, 'bc-lab-del')}</div>
+        </div>
+      </div>
+`;
+  }
   _roomAt(floor, x, y) {
     const rooms = ((this._getEditingPlan()[floor] || {}).rooms) || [];
     for (let i = 0; i < rooms.length; i++) {
@@ -12191,6 +12232,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
       </div>
 ${this._renderRoutineLearning(d)}
 ${this._renderExcludedEntities(d)}
+${this._renderControlRestrictions(d)}
       <!-- APPLIANCES / ENERGY PROFILE -->
       <div class="panel">
         <div class="head">
@@ -13211,6 +13253,7 @@ ${this._renderExcludedEntities(d)}
       "Anticipation & Memory": "learning", "Memory": "learning",
       "Observer Tuning": "learning", "Routine Learning": "learning",
       "Excluded Entities": "learning",
+      "Never Control": "safety",
       "Notifications": "safety", "Muted Announcements": "safety", "Sentinel Rules": "safety",
       "Hazard Monitor": "safety", "Energy Management": "safety",
       "Appliances": "safety",
@@ -14026,6 +14069,19 @@ ${this._renderExcludedEntities(d)}
     _exclDel('excl-ent-del', 'excluded_entities');
     _exclDel('excl-dom-del', 'excluded_domains');
     _exclDel('excl-lab-del', 'excluded_labels');
+
+    // Never Control (#873): same chip-picker wiring as the exclusions above, for
+    // the block-control denylist (entities / domains / labels). The read-only
+    // toggle uses data-cfg-key so the generic save handler covers it.
+    _exclAdd('bc-ent-add', 'bc-ent-input', 'block_control_entities', (v) => {
+      if (this._hass && this._hass.states && this._hass.states[v]) return true;
+      this._toast(`"${v}" is not a known entity id`, 'err'); return false;
+    });
+    _exclAdd('bc-dom-add', 'bc-dom-input', 'block_control_domains', null);
+    _exclAdd('bc-lab-add', 'bc-lab-input', 'block_control_labels', null);
+    _exclDel('bc-ent-del', 'block_control_entities');
+    _exclDel('bc-dom-del', 'block_control_domains');
+    _exclDel('bc-lab-del', 'block_control_labels');
 
     this._wirePickers();
 
