@@ -1,3 +1,17 @@
+## [9.385.0] — Security: "Restrict control to exposed entities" now covers plans and scenes
+
+### Fixed (security)
+
+- **Closed a bypass of "Restrict control to exposed entities".** The opt-in hardening (`restrict_agent_to_exposed_entities`, default **off**) is meant to stop JARVIS actuating any entity you have not exposed to Home Assistant's Assist. It was enforced on `control_device`, `bulk_control`, `press_button` and `send_vacuum`, but **two actuating paths did not consult it**:
+  - `execute_plan` — a multi-step plan could actuate an un-exposed entity.
+  - `run_scene_or_script` — activating a scene, script or automation was never checked, so it could actuate an un-exposed target.
+
+  With the restriction **on**, an action routed through either path could reach entities you had deliberately kept un-exposed — the exact protection the option promises. Both paths now go through the same `_exposure_block` gate as the others and refuse an un-exposed target with a clear reason (and never silently report "success"). **Full disclosure:** this affected only setups that had turned the option on; it is default-off, so setups that never enabled it were unaffected, and no default behaviour changes. Raised in discussion #873 (thanks **@patmtp35**).
+
+  Scope note: the gate is entity-level on the entity JARVIS actuates. A script you *have* exposed still runs its own internal actions, so "never touch this device, even via a script" is better served by a dedicated block-control denylist — tracked from #873.
+
+- **Regression coverage for the whole feature** (`tests/unit/test_agent_exposure_restriction.py`), across `control_device`, `bulk_control`, `press_button`, `run_scene_or_script` and `execute_plan` — including the default-off path so existing setups can't regress. The restriction previously had no tests.
+
 ## [9.384.0] — Ollama 503 backoff & service registry: consistency hardening
 
 ### Changed
