@@ -2240,6 +2240,51 @@ def _control_block(hass, entity_id: str) -> Optional[str]:
     return _exposure_block(hass, entity_id)
 
 
+def _scene_target_block(hass, entity_id: str) -> Optional[str]:
+    """#873: refuse to run a SCENE that would set a never-control entity.
+
+    A scene enumerates the entities it controls in its ``entity_id`` state
+    attribute, so JARVIS can tell *before* activating it whether it would touch a
+    denied device, and refuse — this is what lets "block the device" stop a scene
+    that sets it, not just the scene entity.
+
+    A script or automation is different: Home Assistant runs its actions itself,
+    often through templates / nested calls JARVIS cannot read in advance, so
+    JARVIS cannot reliably gate those by target. For those, blocking the device
+    alone is NOT a guarantee — the owner must also block the script/automation
+    entity (which ``_control_block`` then refuses). This helper therefore claims
+    nothing for script/automation and only acts on a scene's enumerated targets.
+
+    Returns a JSON refusal (naming the blocked targets) or None."""
+    domain = entity_id.split(".", 1)[0] if "." in entity_id else ""
+    if domain != "scene":
+        return None
+    st = hass.states.get(entity_id)
+    ents = (getattr(st, "attributes", {}) or {}).get("entity_id") if st else None
+    if not isinstance(ents, (list, tuple, set)):
+        return None
+    from . import entity_filter
+    denied = sorted({e for e in ents
+                     if isinstance(e, str)
+                     and entity_filter.is_control_blocked(hass, e)})
+    if not denied:
+        return None
+    try:
+        from .websocket import jarvis_log
+        jarvis_log("AGENT", f"scene {entity_id} refused — targets on the "
+                            f"never-control list: {', '.join(denied)}")
+    except Exception:
+        pass
+    _plural = "is" if len(denied) == 1 else "are"
+    return json.dumps({
+        "error": f"'{entity_id}' would control {', '.join(denied)}, which "
+                 f"{_plural} on JARVIS's never-control list, so JARVIS won't run "
+                 f"it. Remove the device from the list under Settings \u2192 "
+                 f"Never Control, or take it out of the scene.",
+        "entity_id": entity_id, "blocked_by": "block_control",
+        "blocked_targets": denied})
+
+
 async def _exec_control_device(hass: HomeAssistant, args: dict) -> str:
     """Execute a device control action."""
     entity_id = args.get("entity_id", "")
@@ -2718,12 +2763,17 @@ async def _exec_run_scene_script(hass: HomeAssistant, args: dict) -> str:
     # control_device / bulk_control / press_button apply via _control_block.
     # Without this, activating an un-exposed scene/script/automation bypassed the
     # exposure restriction (security fix, v9.385.0). SCOPE: this gates the
-    # scene/script/automation entity JARVIS actuates. A scene/script the owner
-    # has NOT denied still runs its own internal actions through Home Assistant
-    # (HA executes them, not JARVIS) — so to guarantee "never touch this device,
-    # even via a script", add the device itself to the never-control denylist,
-    # not just the script.
+    # scene/script/automation ENTITY JARVIS actuates.
     _blocked = _control_block(hass, entity_id)
+    if _blocked is not None:
+        return _blocked
+    # #873: additionally, refuse a SCENE whose enumerated targets include a
+    # never-control entity, so blocking a device also stops a scene that sets it.
+    # (A script/automation runs its actions inside HA — often templated — so its
+    # targets can't be resolved here; blocking the device is NOT a guarantee for
+    # those, and the owner must block the script/automation entity too. See
+    # _scene_target_block.)
+    _blocked = _scene_target_block(hass, entity_id)
     if _blocked is not None:
         return _blocked
     try:
@@ -3332,6 +3382,23 @@ async def _exec_execute_plan(hass: HomeAssistant, args: dict) -> str:
                 pass
             results.append({"step": i + 1, "description": desc, "ok": False,
                             "error": _why, "blocked_by": _tag})
+            continue
+
+        # #873: a plan step that activates a scene must not reach a never-control
+        # entity through the scene's enumerated targets either (same guard as
+        # run_scene_or_script).
+        _sblock = _scene_target_block(hass, entity_id)
+        if _sblock is not None:
+            _sref = {}
+            try:
+                _sref = json.loads(_sblock)
+            except Exception:  # pragma: no cover - defensive
+                pass
+            results.append({"step": i + 1, "description": desc, "ok": False,
+                            "error": _sref.get("error", "scene targets a "
+                                                "never-control entity"),
+                            "blocked_by": "block_control",
+                            "blocked_targets": _sref.get("blocked_targets", [])})
             continue
 
         # Authorization gate (v7.41.0): a protected step is confirmed before it

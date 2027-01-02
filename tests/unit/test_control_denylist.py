@@ -208,6 +208,63 @@ async def test_run_scene_blocked_by_read_only(agent, const_mod):
     assert not _called(h, "scene", "turn_on", "scene.movie")
 
 
+# ── Scene targets: blocking a DEVICE stops a scene that sets it (#873) ────────
+
+async def test_run_scene_refused_when_a_target_is_denied(agent, const_mod):
+    """A scene enumerates the entities it sets, so a scene that would touch a
+    never-control device is refused even though the scene entity itself is not on
+    the list — this is what makes blocking the *device* enough for scenes."""
+    h = _hass(const_mod, block_control_entities=["light.no"])
+    st = h.states.set("scene.movie", "off")
+    st.attributes["entity_id"] = ["light.ok", "light.no"]
+    out = await agent._exec_run_scene_script(h, {"entity_id": "scene.movie"})
+    await h.drain()
+    res = json.loads(out)
+    assert res.get("blocked_by") == "block_control"
+    assert "light.no" in res.get("blocked_targets", [])
+    assert not _called(h, "scene", "turn_on", "scene.movie")
+
+
+async def test_run_scene_runs_when_all_targets_allowed(agent, const_mod):
+    h = _hass(const_mod, block_control_entities=["light.no"])
+    st = h.states.set("scene.ok", "off")
+    st.attributes["entity_id"] = ["light.a", "light.b"]
+    out = await agent._exec_run_scene_script(h, {"entity_id": "scene.ok"})
+    await h.drain()
+    res = json.loads(out)
+    assert res.get("success") is True
+    assert _called(h, "scene", "turn_on", "scene.ok")
+
+
+async def test_run_scene_without_target_list_is_not_falsely_blocked(
+        agent, const_mod):
+    """A scene with no enumerated targets isn't over-blocked — we never claim a
+    guarantee on what we can't resolve."""
+    h = _hass(const_mod, block_control_entities=["light.no"])
+    h.states.set("scene.bare", "off")   # no entity_id attribute
+    out = await agent._exec_run_scene_script(h, {"entity_id": "scene.bare"})
+    await h.drain()
+    res = json.loads(out)
+    assert res.get("success") is True
+    assert _called(h, "scene", "turn_on", "scene.bare")
+
+
+async def test_execute_plan_scene_step_refused_by_target(agent, const_mod):
+    h = _hass(const_mod, block_control_entities=["light.no"])
+    st = h.states.set("scene.movie", "off")
+    st.attributes["entity_id"] = ["light.no"]
+    out = await agent._exec_execute_plan(h, {"goal": "scene", "steps": [
+        {"domain": "scene", "service": "turn_on", "entity_id": "scene.movie"},
+    ]})
+    await h.drain()
+    res = json.loads(out)
+    step = res["results"][0]
+    assert step["ok"] is False
+    assert step["blocked_by"] == "block_control"
+    assert "light.no" in step.get("blocked_targets", [])
+    assert not _called(h, "scene", "turn_on", "scene.movie")
+
+
 # ── Agent tools: bulk_control ────────────────────────────────────────────────
 
 async def test_bulk_control_skips_denied_targets(agent, const_mod):
