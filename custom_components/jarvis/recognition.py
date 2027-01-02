@@ -722,6 +722,41 @@ def face_snapshot_path(name_or_key: str) -> Optional[str]:
     return None
 
 
+def drop_face_snapshot(name: str) -> bool:
+    """Forget the pinned recognition-time snapshot for ``name``.
+
+    The pin lives in ``faces_snap/<norm>.jpg``, independent of the enrolled
+    photos in ``faces_ref/`` — so reclassifying or deleting a photo without
+    dropping the pin leaves the card showing the corrected false-positive
+    frame forever. Callers that move/delete a person's enrolled photo must
+    call this so the card falls back to their newest enrolled photo. Returns
+    True if an index entry or file was removed. Never raises."""
+    try:
+        key = _face_norm(name)
+        if not key:
+            return False
+        snap_dir = _face_snap_dir()
+        dropped = False
+        rec = _FACE_SNAPSHOTS.pop(key, None)
+        if rec:
+            dropped = True
+        candidates = []
+        if rec and rec.get("path"):
+            candidates.append(rec["path"])
+        candidates.append(os.path.join(snap_dir, f"{key}.jpg"))
+        for p in candidates:
+            try:
+                if (p and _is_within_dir(p, snap_dir) and os.path.isfile(p)
+                        and not os.path.islink(p)):
+                    os.remove(p)
+                    dropped = True
+            except Exception:
+                pass
+        return dropped
+    except Exception:
+        return False
+
+
 def _store_face_snapshot(path: str, data: bytes) -> None:
     """Atomically write the pinned frame (never following a pre-existing symlink)
     and prune old files. Runs on the executor."""
@@ -1471,6 +1506,8 @@ def reassign_references(from_name: str, to_name: str) -> dict:
         except Exception:
             pass
         _forget_calibration(src)
+        # The source's pinned snapshot came from the corrected sighting.
+        drop_face_snapshot(src)
         return {"moved": moved, "mode": mode}
     except Exception as exc:
         _LOGGER.debug("reassign_references %s→%s failed: %s",
@@ -1605,12 +1642,17 @@ def delete_gallery_frame(name: str, frame_id: str) -> bool:
     Returns True if a file was removed. Never raises."""
     try:
         if frame_id == _PRIMARY_FRAME_ID:
-            return remove_face_reference(name)
-        path = _resolve_gallery_frame_path(name, frame_id)
-        if not path:
-            return False
-        os.remove(path)
-        return True
+            ok = remove_face_reference(name)
+        else:
+            path = _resolve_gallery_frame_path(name, frame_id)
+            if not path:
+                return False
+            os.remove(path)
+            ok = True
+        if ok:
+            # The card's pinned snapshot came from this corrected sighting.
+            drop_face_snapshot(name)
+        return ok
     except Exception:
         return False
 
@@ -1676,6 +1718,8 @@ def move_gallery_frame(from_name: str, to_name: str, frame_id: str) -> dict:
                 os.remove(path)
             except Exception:
                 pass
+        # The source's pinned snapshot was the corrected false-positive frame.
+        drop_face_snapshot(src)
         return {"moved": True}
     except Exception:
         return {"moved": False}
