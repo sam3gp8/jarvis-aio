@@ -83,6 +83,10 @@ COVER_FEATURE_CLOSE = 2                        # homeassistant CoverEntityFeatur
 LOCKDOWN_BREACH_COOLDOWN = 120  # seconds between repeat breach announcements
 LOCKDOWN_SECURE_VERIFY_DELAY = 25  # seconds to wait before confirming a close actually took (slow covers)
 LOCKDOWN_STATE_PATH = config_path_str("jarvis", "lockdown_state.json")  # survives reboots/reloads
+# Fired on the HA event bus on every genuine lockdown engage/lift so automations
+# — and binary_sensor.jarvis_lockdown — can react to the formal lockdown state
+# (discussion #932). Payload is LockdownManager.status().
+LOCKDOWN_CHANGED_EVENT = "jarvis_lockdown_changed"
 FREEZE_WARN_TEMP_F = 35  # outdoor temp (°F) that triggers pipe concern
 FREEZE_CRITICAL_TEMP_F = 20  # act immediately
 IGNORE_FILE = config_path_str(".jarvis_ignore_rules.json")
@@ -2102,6 +2106,19 @@ class LockdownManager:
             "exempt_windows": len(self.exempt_windows),
         }
 
+    def _emit_lockdown_changed(self) -> None:
+        """Publish the current lockdown state on the HA event bus
+        (``jarvis_lockdown_changed``) so automations and
+        ``binary_sensor.jarvis_lockdown`` can react (discussion #932).
+
+        ``async_fire`` is a loop-only API; engage()/disengage() are awaited in
+        the event loop, so this is safe. Observability must never break a
+        security action, so any failure here is swallowed."""
+        try:
+            self.hass.bus.async_fire(LOCKDOWN_CHANGED_EVENT, self.status())
+        except Exception as exc:  # noqa: BLE001 — never let a notify break lockdown
+            _LOGGER.debug("lockdown changed-event emit failed: %s", exc)
+
     def _alarm_armed(self) -> bool:
         # MCU Phase C (C2): alarm context read through the WorldModel facade, which
         # reads the same async_all("alarm_control_panel") source verbatim. Falls
@@ -2322,6 +2339,10 @@ class LockdownManager:
         await self._persist()
         if not announce:
             return None
+        # Publish the transition so automations / binary_sensor.jarvis_lockdown
+        # react (discussion #932). Gated on `announce`, so a silent startup
+        # adoption (an already-armed panel at boot) does not re-fire on reboot.
+        self._emit_lockdown_changed()
         return {
             "type": "lockdown_engaged",
             "urgency": "high",
@@ -2347,6 +2368,9 @@ class LockdownManager:
         _LOGGER.warning("Lockdown DISENGAGED (%s, manual=%s, auto_suppressed=%s)",
                         reason, manual, self._auto_suppressed)
         await self._persist()
+        # Publish the lift so automations / binary_sensor.jarvis_lockdown react
+        # (discussion #932). A disengage is always a genuine transition.
+        self._emit_lockdown_changed()
         return {
             "type": "lockdown_disengaged",
             "urgency": "low",
@@ -5075,6 +5099,24 @@ def lockdown_status() -> dict:
     if _CORE.lockdown_mgr:
         return _CORE.lockdown_mgr.status()
     return {"active": False, "since": 0.0, "reason": "", "auto": False, "exempt_windows": 0}
+
+
+def lockdown_sensor_view(status: Optional[dict] = None) -> dict:
+    """Map a lockdown status snapshot to the binary sensor's on/off state and its
+    attributes (discussion #932). Pure — no Home Assistant — so it is unit-tested
+    directly; the ``binary_sensor.jarvis_lockdown`` entity is a thin shell over
+    it. ``status`` defaults to the live :func:`lockdown_status`."""
+    s = status if status is not None else lockdown_status()
+    return {
+        "is_on": bool(s.get("active")),
+        "attributes": {
+            "reason": s.get("reason", "") or "",
+            "auto": bool(s.get("auto", False)),
+            "arm_mode": s.get("arm_mode", "") or "",
+            "since": float(s.get("since", 0.0) or 0.0),
+            "exempt_windows": int(s.get("exempt_windows", 0) or 0),
+        },
+    }
 
 
 def _ensure_lockdown_mgr(hass: HomeAssistant = None) -> Optional["LockdownManager"]:
