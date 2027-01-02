@@ -1922,7 +1922,20 @@ class SafetyManager:
         test_residents_away_worldmodel_parity). Because this is an intrusion-safety
         read, any facade failure falls back to the raw state sweep so the legacy
         decision always stands — an empty person/tracker list is a *meaningful*
-        'untracked' signal here, never treated as a facade failure."""
+        'untracked' signal here, never treated as a facade failure.
+
+        Owner override: a user-bound 'presence = home' entity (panel: Presence &
+        Sleep) that is definitively on is an explicit 'someone is home' signal and
+        wins outright — the residents are in, so a door/window opening is never an
+        intruder. Additive & fail-safe: an unknown/unavailable or unconfigured
+        binding returns False from home_binding_on, so the tracked-presence
+        decision below stands unchanged."""
+        try:
+            from . import presence as _presence
+            if _presence.home_binding_on(self.hass):
+                return False
+        except Exception:  # noqa: BLE001 — safety read must never raise
+            pass
         try:
             wm = WorldModel(self.hass)
             persons = [d["state"] for d in wm.devices(domain="person")]
@@ -3904,6 +3917,17 @@ async def _tick_body(cycle_id: str):
     else:
         anyone_home = any(
             s.state == "home" for s in hass.states.async_all("person"))
+    # A user-bound "presence = home" entity (panel: Presence & Sleep) that is
+    # definitively on also means someone is home — so auto-mode keeps NORMAL (not
+    # AWAY) and the away-gated efficiency checks back off. Additive & fail-safe:
+    # never forces away, no-op when unconfigured.
+    if not anyone_home:
+        try:
+            from . import presence as _presence
+            if _presence.home_binding_on(hass):
+                anyone_home = True
+        except Exception:
+            pass
 
     # Phase Q (shadow): observe the kernel space/time model alongside the tick.
     # Observe-only, kill-switched — nothing reads it yet.

@@ -281,12 +281,77 @@ def _person_state(hass: HomeAssistant, entity_id: str) -> dict:
     }
 
 
+# ── User-bound "presence = home" signal (panel: Presence & Sleep) ─────────────
+# Let a user explicitly anchor "someone is home" to entities of their own
+# choosing (an input_boolean they toggle, a reliable mmWave/occupancy sensor, a
+# person/device_tracker, …) instead of relying only on HA's person.* tracking.
+# This is the owner's explicit control asked for in the multi-user + "all options
+# in UI" rules, and the fix for false "nobody home" while someone IS home (the
+# intrusion/lights-off-while-home complaint): bind the entity that proves you're
+# in and JARVIS stops treating an open door as an intruder or sweeping the lights
+# off around you.
+#
+# Semantics are deliberately ADDITIVE and FAIL-SAFE:
+#   * the binding can only ADD a "someone is home" signal (OR-ed with person.*);
+#     it never forces "away", so a wrong/dead bound entity can never fabricate an
+#     empty house that turns off the lights or fires an intrusion alert;
+#   * a bound entity counts only in a DEFINITE home/on state — unknown /
+#     unavailable / missing never counts (fail toward the existing behaviour);
+#   * an empty binding (the default) returns False everywhere, so nothing changes
+#     for users who configure nothing.
+_HOME_ON_STATES = ("home", "on", "true", "1", "occupied", "present", "detected")
+
+
+def _cfg_entity_list(key: str) -> list[str]:
+    """Read a config value that holds a list of entity_ids (the panel saves a
+    JSON list; a legacy comma string is tolerated). Never raises."""
+    try:
+        from . import jarvis_config
+        v = jarvis_config.get(key, []) or []
+    except Exception:
+        return []
+    if isinstance(v, str):
+        v = [x.strip() for x in v.split(",")]
+    if not isinstance(v, (list, tuple, set)):
+        return []
+    return [str(e).strip() for e in v if str(e).strip()]
+
+
+def home_binding_entities() -> list[str]:
+    """The user's chosen 'presence = home' entities (empty = feature off)."""
+    return _cfg_entity_list("presence_home_entities")
+
+
+def home_binding_on(hass) -> bool:
+    """True iff at least one user-bound 'presence = home' entity is in a definite
+    home/on state. Unknown/unavailable/missing entities never count, and an empty
+    binding is always False — so this only ever ADDS a 'someone is home' signal
+    and changes nothing when unconfigured. Never raises (intrusion-safety read)."""
+    try:
+        for eid in home_binding_entities():
+            st = hass.states.get(eid)
+            if st is None:
+                continue
+            if str(st.state or "").strip().lower() in _HOME_ON_STATES:
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def everyone_confidently_away(hass) -> bool:
     """True only when there are tracked people and EVERY one is explicitly away
     (not_home/away). Unknown or unavailable presence returns False — fail open,
     so actions like scheduled briefings are only suppressed when we are sure the
-    house is empty, not merely because presence is uncertain (v6.95.0)."""
+    house is empty, not merely because presence is uncertain (v6.95.0).
+
+    A user-bound 'presence = home' entity that is definitively on is an explicit
+    'someone is home' signal and short-circuits to False (never away), so the
+    owner can stop the empty-house lights-off sweep / away suppression firing
+    around them regardless of how their phones are tracked."""
     try:
+        if home_binding_on(hass):
+            return False
         summ = get_presence_summary(hass)
         people = summ.get("people", [])
         if not people or summ.get("home_count", 0) > 0:
@@ -468,6 +533,10 @@ def get_presence_summary(hass: HomeAssistant) -> dict:
     if PRESENCE_FUSION_SHADOW:
         _emit_presence_fusion_shadow(hass)     # multi-source fusion: observe-only
 
+    # A user-bound "presence = home" entity that is definitively on adds an
+    # explicit "someone is home" signal (never forces away). home_count stays the
+    # real person count — this only lifts anyone_home so the away-gated behaviours
+    # (briefings, the empty-house lights-off sweep, robots, wellness) back off.
     return {
         "total_people": len(people),
         "home_count":   home_count,
@@ -475,7 +544,7 @@ def get_presence_summary(hass: HomeAssistant) -> dict:
         "people":       people,
         "rooms":        rooms,
         "room_details": room_details,   # {room: {"occupants": int, "lux": float}}
-        "anyone_home":  home_count > 0,
+        "anyone_home":  home_count > 0 or home_binding_on(hass),
     }
 
 
