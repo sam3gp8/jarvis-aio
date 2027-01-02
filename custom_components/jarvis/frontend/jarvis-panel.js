@@ -4952,7 +4952,7 @@ dotLabel.textContent = lightBtn.classList.contains("adl")
     const c = cfg || {};
     return `
       <div class="cfg-row">
-        <label>"Someone is home" entities <span class="mode-bind-sub">optional — when any of these reads home/on, JARVIS treats the house as occupied (in addition to your people). Empty = use person tracking only. A door/window opening while one of these is on is never treated as an intruder, and the empty-house lights-off sweep won't run around you.</span></label>
+        <label>"Someone is home" entities <span class="mode-bind-sub">optional — when any of these reads home/on, JARVIS treats the house as occupied (in addition to your people). Empty = use person tracking only. While one of these is on, a door/window opening is never treated as an intruder and the empty-house lights-off sweep won't run. Heads-up: this means an entity left on holds back intrusion alerts even when the house is actually empty — pick something that tracks real occupancy, or turn a manual toggle off when you leave.</span></label>
         ${this._renderEntityMulti('presence_home_entities', c.presence_home_entities, { placeholder: 'type to find an entity (e.g. an input_boolean, occupancy sensor, or person)\u2026' })}
       </div>
       <div class="cfg-row">
