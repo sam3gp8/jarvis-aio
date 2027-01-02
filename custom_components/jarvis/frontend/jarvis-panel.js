@@ -21550,7 +21550,7 @@ ${this._renderControlRestrictions(d)}
   .faces-card-actions { margin-top: auto; display: flex; flex-direction: column; gap: 6px; align-items: center; width: 100%; min-width: 0; }
   .faces-card-act { display: flex; gap: 6px; justify-content: center; }
   .faces-mark { font-size: 10px; padding: 3px 8px; }
-  .faces-dismiss { color: #ff8a8a; border-color: rgba(255,120,120,.35); }
+  .faces-dismiss { font-size: 16px; line-height: 1; padding: 5px 10px; background: rgba(255,90,90,.12); color: #ff8a8a; border-color: rgba(255,120,120,.35); }
   .faces-dismiss:hover { color: #ff4d6d; border-color: #ff4d6d; }
   .faces-badge { position: absolute; top: 6px; left: 6px; font-size: 8px; letter-spacing: .06em; padding: 1px 5px; border-radius: 7px; font-family: var(--font-mono); }
   .faces-badge.resident { background: rgba(80,200,120,.85); color: #04210f; }
