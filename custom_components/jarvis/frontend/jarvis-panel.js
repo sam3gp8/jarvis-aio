@@ -17369,6 +17369,8 @@ ${this._renderExcludedEntities(d)}
           img_count: refCounts[n] || 0,
           // Newest enrolled photo (#922) — shown when there is no fresh sighting.
           latest_frame: latestFrames[n] || null,
+          // Photo + name only; all functions live in the gallery modal (#922).
+          minimal: true,
         });
       }).join("") + `</div>`;
     } else {
@@ -17568,7 +17570,13 @@ ${this._renderExcludedEntities(d)}
     body.querySelectorAll(".faces-thumb").forEach(th =>
       th.addEventListener("click", () => {
         const galleryName = th.getAttribute("data-faces-gallery");
-        if (galleryName) { this._openFaceGallery(galleryName); return; }
+        if (galleryName) {
+          this._openFaceGallery(galleryName, {
+            camera_entity: th.getAttribute("data-faces-cam") || "",
+            snapshot_key: th.getAttribute("data-faces-snapkey") || "",
+          });
+          return;
+        }
         const card = th.closest(".faces-card");
         const cap = card && card.querySelector(".faces-card-name")
           ? card.querySelector(".faces-card-name").textContent : "";
@@ -17768,10 +17776,38 @@ ${this._renderExcludedEntities(d)}
     } catch (_) { this._faceGalleryImgs[key] = null; }
   }
 
-  async _openFaceGallery(name) {
+  async _openFaceGallery(name, opts = {}) {
     if (!name || !this._hass || !this.shadowRoot) return;
-    this._faceGallery = { name: String(name), frames: [], selectedId: null, renaming: false };
+    this._faceGallery = { name: String(name), frames: [], selectedId: null, renaming: false,
+      sighting: { camera_entity: opts.camera_entity || "", snapshot_key: opts.snapshot_key || "" } };
     await this._fetchFaceGallery();
+  }
+
+  // Enroll the frame that last saw this person (#140, from the gallery
+  // modal): prefers the pinned recognition-time snapshot, falls back to a
+  // fresh frame from the sighting's camera.
+  async _galleryFromSighting(name) {
+    const s = this._faceGallery?.sighting || {};
+    if (!name || !this._hass) return;
+    try {
+      let image = null;
+      if (s.snapshot_key) {
+        const res = await this._hass.callWS({ type: "jarvis/face_snapshot", key: s.snapshot_key });
+        if (res?.image) image = res.image;
+      }
+      if (!image && s.camera_entity) {
+        const res = await this._hass.callWS({ type: "jarvis/camera_snapshot", entity_id: s.camera_entity });
+        if (res?.image) image = `data:image/jpeg;base64,${res.image}`;
+      }
+      if (!image) { this._toast("✗ no snapshot available to assign", "err"); return; }
+      const msg = { type: "jarvis/faces", action: "set_reference", name, image };
+      if (s.camera_entity) msg.camera_entity = s.camera_entity;
+      await this._hass.callWS(msg);
+      if (this._faceGalleryImgs) delete this._faceGalleryImgs[String(name) + "|__primary__"];
+      this._toast(`✓ added this sighting to ${name}'s training`, "ok");
+      await this._fetchFaceGallery();
+      await this._fetchFaces();
+    } catch (err) { this._toast(`✗ ${err?.message || err}`, "err"); }
   }
 
   async _fetchFaceGallery() {
@@ -17835,6 +17871,28 @@ ${this._renderExcludedEntities(d)}
           <button class="faces-gal-btn faces-gal-btn-accent" data-gal-rename-go>✎ Rename</button>
           <button class="faces-gal-btn" data-gal-rename-cancel>Cancel</button>
         </div>` : "";
+    // Everything the card used to carry now lives here (#922 slice 3):
+    // training progress, guest note, and the enroll/remove actions.
+    const calib = (f.calibration && typeof f.calibration === "object") ? f.calibration : {};
+    const training = calib[this._faceNorm(g.name)] || null;
+    let trainLine = "";
+    if (training && f.llm_face_recognition) {
+      const refs = Number(training.refs || 0), samples = Number(training.samples || 0);
+      const pct = samples ? Math.round(Number(training.precision || 0) * 100) : 0;
+      trainLine = `<div class="faces-gal-train">Photos ${refs} · Checks ${samples}/10${samples ? ` (${pct}%)` : ""} · <b>${training.graduated ? "GRADUATED" : "TRAINING"}</b></div>`;
+    }
+    const isGuest = !residents.includes(g.name) && guests.includes(g.name);
+    const guestNoteRow = isGuest
+      ? `<div class="faces-gal-guest-note">
+          <input class="faces-label-input faces-gal-note-input" type="text" value="${this._esc((f.guests.find(x => x.name === g.name) || {}).note || "")}" placeholder="Note — e.g. best friend; fine here alone">
+          <button class="faces-gal-btn faces-gal-btn-accent" data-gal-note-save>Save note</button>
+        </div>` : "";
+    const sighting = g.sighting || {};
+    const fromSightingBtn = (sighting.snapshot_key || sighting.camera_entity)
+      ? `<button class="faces-gal-btn" data-gal-from-sighting title="Add the frame that last saw ${this._esc(g.name)} to their training photos">📷 From sighting</button>` : "";
+    const camOpts = this._cameraEntityOptions(this._facesSnapCam());
+    const snapCtl = camOpts.includes('value="camera.')
+      ? `<select class="faces-assign-sel faces-gal-snap-cam" aria-label="Camera to snapshot ${this._esc(g.name)} from">${camOpts}</select><button class="faces-gal-btn" data-gal-snapnow title="Grab a frame from the selected camera now and add it to their training photos">📷 Snapshot now</button>` : "";
     const viewer = sel
       ? `<div class="faces-gal-viewer">
           <div class="faces-gal-view">
@@ -17872,12 +17930,17 @@ ${this._renderExcludedEntities(d)}
           <select class="faces-assign-sel faces-gal-switch" aria-label="Switch collection">${people.map(n => `<option value="${this._esc(n)}" ${String(n) === String(g.name) ? "selected" : ""}>${this._esc(n)} (${Number(counts[n] || 0)})</option>`).join("")}</select>
           <button class="faces-gal-btn" data-gal-rename title="Rename this person and move their whole photo collection">✎</button>
           <button class="faces-gal-btn" data-gal-clear title="Delete ALL of this person's training photos">🗑</button>
+          <button class="faces-gal-btn faces-gal-btn-danger" data-gal-remove-person title="Remove this person entirely (photos go too)">Remove</button>
           <button class="faces-gal-btn" data-gal-close aria-label="Close">✕</button>
         </div>
       </div>
       ${renameRow}
+      ${trainLine}
+      ${guestNoteRow}
       <div class="faces-gal-actions-row">
         <label class="faces-gal-btn faces-gal-add">📷 Add photo<input type="file" accept="image/*" data-gal-add style="display:none"/></label>
+        ${fromSightingBtn}
+        ${snapCtl}
         <span class="faces-gal-hint">Newest first · the newest photo is what the card shows when there is no fresher sighting.</span>
       </div>
       ${viewer}
@@ -17902,6 +17965,21 @@ ${this._renderExcludedEntities(d)}
     ov.querySelector("[data-gal-add]")?.addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
       if (file) { await this._uploadFaceReference(g.name, file); await this._fetchFaceGallery(); }
+    });
+    ov.querySelector("[data-gal-from-sighting]")?.addEventListener("click", () => this._galleryFromSighting(g.name));
+    ov.querySelector("[data-gal-snapnow]")?.addEventListener("click", async () => {
+      const sel = ov.querySelector(".faces-gal-snap-cam");
+      if (sel) { await this._snapshotReferenceNow(g.name, sel.value); await this._fetchFaceGallery(); }
+    });
+    ov.querySelector("[data-gal-remove-person]")?.addEventListener("click", async () => {
+      if (!window.confirm(`Remove ${g.name} entirely? Their photos go with them.`)) return;
+      await this._facesAction(residents.includes(g.name) ? "remove_resident" : "remove_guest", g.name);
+      ov._close();
+    });
+    ov.querySelector("[data-gal-note-save]")?.addEventListener("click", async () => {
+      const inp = ov.querySelector(".faces-gal-note-input");
+      await this._facesAction("set_guest", g.name, inp ? inp.value : "");
+      await this._fetchFaceGallery();
     });
     ov.querySelector("[data-gal-prev]")?.addEventListener("click", () => { if (selIdx > 0) { g.selectedId = g.frames[selIdx - 1].frame_id; this._renderFaceGallery(); } });
     ov.querySelector("[data-gal-next]")?.addEventListener("click", () => { if (selIdx >= 0 && selIdx < g.frames.length - 1) { g.selectedId = g.frames[selIdx + 1].frame_id; this._renderFaceGallery(); } });
@@ -17976,22 +18054,18 @@ ${this._renderExcludedEntities(d)}
       : has_ref
         ? `<img class="faces-thumb-img" data-faces-refimg="${this._esc(name)}" alt="${safe}" style="display:none"/><div class="faces-thumb-ph">${initial}</div>`
         : `<div class="faces-thumb-ph">${initial}</div>`;
-    const galleryAttr = nImg > 0 ? ` data-faces-gallery="${this._esc(name)}"` : "";
+    // Photo + name + note only: every photo function (upload, gallery,
+    // delete, remove) lives in the gallery modal, like residents (#922).
     const stats = nImg > 0 ? `📷 ${nImg} photo${nImg === 1 ? "" : "s"}` : "no photo yet";
-    const photoCtl = `<label class="faces-ref ${has_ref ? "set" : ""}" title="Enroll a reference photo so best-effort recognition can match this guest">${has_ref ? "📷 Add photo" : "📷 Set photo"}<input type="file" accept="image/*" data-faces-ref="${this._esc(name)}" style="display:none"/></label>`
-      + (nImg > 0 ? `<button class="faces-ref faces-refdel-res" data-guest-refdel="${this._esc(name)}" title="Remove all of this guest's training photos">✕ photos</button>` : "")
-      + (nImg > 0 ? `<button class="faces-ref" data-guest-gallery="${this._esc(name)}" title="Open this guest's training-photo gallery">📷 Gallery</button>` : "");
     return `<div class="faces-card guest-card">
-      <div class="faces-thumb"${galleryAttr} title="${nImg > 0 ? "Open training gallery" : ""}">${thumb}<span class="faces-badge guest">GUEST</span></div>
+      <div class="faces-thumb" data-faces-gallery="${this._esc(name)}" title="Open training gallery">${thumb}<span class="faces-badge guest">GUEST</span></div>
       <div class="faces-card-name">${safe}</div>
       <div class="faces-card-stats">${stats}</div>
       <div class="faces-card-actions">
-        <div class="faces-card-ref">${photoCtl}</div>
         <div class="guest-card-note">
           <input class="guest-note" type="text" data-guest-note="${this._esc(name)}" value="${this._esc(note || "")}" placeholder="Note — e.g. best friend; fine here alone">
           <button class="faces-ref" data-guest-save="${this._esc(name)}">Save</button>
         </div>
-        <div class="faces-card-act"><button class="btn faces-mark" data-guest-remove="${this._esc(name)}">Remove</button></div>
       </div>
     </div>`;
   }
@@ -17999,7 +18073,7 @@ ${this._renderExcludedEntities(d)}
   // One face card: snapshot (or an initial placeholder) with the name under it.
   _faceCard({ name, camera_entity, camera, confidence, age_seconds, relation, actions,
               snapshot_key, snapshot_url, low_conf, source, ref_name, has_ref, auto_ref, ref_hint,
-              labelable, can_capture, training, img_count, guessed, latest_frame }) {
+              labelable, can_capture, training, img_count, guessed, latest_frame, minimal }) {
     const safe = this._esc(name || "Unknown");
     const initial = this._esc((name || "?").trim().charAt(0).toUpperCase() || "?");
     let badge = relation === "resident" ? `<span class="faces-badge resident">RESIDENT</span>`
@@ -18038,12 +18112,14 @@ ${this._renderExcludedEntities(d)}
     // household can see what's enrolled rather than guess.
     const nImg = Number(img_count || 0);
     if (ref_name && nImg > 0) meta.push(`📷 ${nImg} photo${nImg === 1 ? "" : "s"}`);
-    const acts = (actions || []).map(a =>
+    // Minimal cards (residents, #922 slice 3) show only photo + name + stats;
+    // every function lives in the gallery modal opened by clicking the photo.
+    const acts = minimal ? "" : (actions || []).map(a =>
       `<button class="btn faces-mark" data-faces-${a.kind === "remove" ? "remove" : "add"}="${this._esc(a.name)}">${this._esc(a.label)}</button>`
     ).join("");
     // Reference-photo control for resident cards (enrollment for the LLM matcher).
     let refCtl = "";
-    if (ref_name) {
+    if (ref_name && !minimal) {
       // Uploads ACCUMULATE into a training set (they no longer overwrite), so the
       // label invites adding more — more angles/lighting train the matcher better.
       const lbl = has_ref ? "📷 Add photo" : "📷 Set photo";
@@ -18073,7 +18149,7 @@ ${this._renderExcludedEntities(d)}
     // so the dataset can be bootstrapped without waiting for a sighting or a
     // file upload. Only offered when at least one camera entity exists.
     let snapCtl = "";
-    if (ref_name) {
+    if (ref_name && !minimal) {
       // Preselect the camera the user last chose here, so the choice survives a
       // panel re-render / reopen instead of resetting every time (#394).
       const camOpts = this._cameraEntityOptions(this._facesSnapCam());
@@ -18116,10 +18192,15 @@ ${this._renderExcludedEntities(d)}
     // Two-zone card: identity (thumb / name / one stats line, fixed heights)
     // on top, actions bottom-aligned on one invisible line via margin-top:auto,
     // so every card in a gallery row lines up no matter which blocks exist.
-    const galleryAttr = (ref_name && Number(img_count || 0) > 0)
+    // Residents always open the gallery (even with no photos yet — the empty
+    // state carries Add photo / Snapshot now). Sightings ride along on the
+    // thumb so the modal's "From sighting" works without the card element.
+    const galleryAttr = ref_name
       ? ` data-faces-gallery="${this._esc(ref_name)}"` : "";
+    const sightingAttr = camera_entity ? ` data-faces-cam="${this._esc(camera_entity)}"` : "";
+    const snapKeyAttr = snapshot_key ? ` data-faces-snapkey="${this._esc(snapshot_key)}"` : "";
     return `<div class="faces-card" data-cam="${this._esc(camera_entity || "")}" data-guessed="${this._esc(guessed || "")}">
-      <div class="faces-thumb"${galleryAttr} title="${galleryAttr ? "Open training gallery" : "Click to enlarge"}">${thumb}${badge}${srcChip}</div>
+      <div class="faces-thumb"${galleryAttr}${sightingAttr}${snapKeyAttr} title="${galleryAttr ? "Open training gallery" : "Click to enlarge"}">${thumb}${badge}${srcChip}</div>
       <div class="faces-card-name">${safe}</div>
       <div class="faces-card-stats" title="${this._esc(statsLine.replace(/<[^>]*>/g, ""))}">${statsLine}</div>
       <div class="faces-card-actions">
@@ -21474,6 +21555,9 @@ ${this._renderExcludedEntities(d)}
   .faces-gal-btn-danger { color: #ff8a8a; border-color: rgba(255,120,120,.35); }
   .faces-gal-btn-danger:hover:not(:disabled) { color: #ff4d6d; border-color: #ff4d6d; }
   .faces-gal-rename { display: flex; gap: 8px; align-items: center; margin: 10px 0 2px; }
+  .faces-gal-train { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim, #64748b); margin: 10px 0 2px; }
+  .faces-gal-guest-note { display: flex; gap: 8px; align-items: center; margin: 10px 0 2px; }
+  .faces-gal-guest-note input { flex: 1; min-width: 0; }
   .faces-gal-actions-row { display: flex; align-items: center; gap: 12px; margin: 12px 0; flex-wrap: wrap; }
   .faces-gal-add { cursor: pointer; }
   .faces-gal-hint { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim, #64748b); }
