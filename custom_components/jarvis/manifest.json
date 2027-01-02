@@ -16,6 +16,7 @@
     "media_source",
     "ffmpeg",
     "ai_task",
+    "binary_sensor",
     "trace"
   ],
   "codeowners": [
